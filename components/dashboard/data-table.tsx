@@ -319,7 +319,7 @@ export function DataTable<TData extends Record<string, unknown>>({
               );
           return (
             <Checkbox
-              aria-label="Select all visible orders"
+              aria-label="Select all visible rows"
               checked={headerState}
               disabled={visibleIds.length === 0}
               onCheckedChange={(value) => {
@@ -563,10 +563,10 @@ export function DataTable<TData extends Record<string, unknown>>({
                           "text-xs font-semibold uppercase text-muted transition-[width,min-width,max-width] duration-150 ease-out",
                           compact ? "tracking-normal" : "tracking-wide",
                           cellPad,
-                          index === 0 && (compact ? "pl-3" : "pl-6"),
+                          index === 0 && header.id !== "_select" && (compact ? "pl-3" : "pl-6"),
                           index === group.headers.length - 1 && (compact ? "pr-3" : "pr-6"),
                           fitContainer && !column?.hug && "overflow-hidden",
-                          header.id === "_select" && "w-10",
+                          header.id === "_select" && "w-12 px-3",
                           column?.resizable && "relative",
                           column?.className
                         )}
@@ -648,9 +648,10 @@ export function DataTable<TData extends Record<string, unknown>>({
                           className={cn(
                             "align-middle text-foreground transition-[width,min-width,max-width] duration-150 ease-out",
                             cellPad,
-                            index === 0 && (compact ? "pl-3" : "pl-6"),
+                            index === 0 && cell.column.id !== "_select" && (compact ? "pl-3" : "pl-6"),
                             index === cells.length - 1 && (compact ? "pr-3" : "pr-6"),
                             fitContainer && !column?.hug && "overflow-hidden",
+                            cell.column.id === "_select" && "w-12 px-3",
                             column?.className
                           )}
                           style={columnBoxStyle(widths[cell.column.id], boxMode, column?.width)}
