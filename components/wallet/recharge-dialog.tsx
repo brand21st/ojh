@@ -33,15 +33,30 @@ export function RechargeDialog({
   open,
   onOpenChange,
   limits,
+  initialAmountPaise,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   limits: RechargeLimits;
+  /** Preselects this amount when the dialog mounts: its preset, or Other in whole rupees. */
+  initialAmountPaise?: number;
 }) {
   const client = useQueryClient();
   const presets = limits.presetsPaise;
-  const [selected, setSelected] = useState<number | "custom">(presets[2] ?? presets[0] ?? "custom");
-  const [custom, setCustom] = useState("");
+  const initialCustom =
+    initialAmountPaise !== undefined &&
+    !presets.includes(initialAmountPaise) &&
+    Number.isInteger(initialAmountPaise) &&
+    initialAmountPaise > 0 &&
+    initialAmountPaise % 100 === 0
+      ? String(initialAmountPaise / 100)
+      : null;
+  const [selected, setSelected] = useState<number | "custom">(() => {
+    if (initialAmountPaise !== undefined && presets.includes(initialAmountPaise)) return initialAmountPaise;
+    if (initialCustom !== null) return "custom";
+    return presets[2] ?? presets[0] ?? "custom";
+  });
+  const [custom, setCustom] = useState(initialCustom ?? "");
 
   const amountPaise = selected === "custom" ? Math.round(Number(custom || "0") * 100) : selected;
   const check = validateRechargeAmount(

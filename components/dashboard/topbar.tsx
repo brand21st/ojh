@@ -8,6 +8,7 @@ import { Bell, ChevronRight, Menu, Search } from "lucide-react";
 import { toast } from "sonner";
 import { CommandSearch } from "@/components/dashboard/command-search";
 import { ServiceToggle } from "@/components/dashboard/service-toggle";
+import { SidekickLauncher } from "@/components/sidekick/sidekick-launcher";
 import { ThemeToggle } from "@/components/dashboard/theme-toggle";
 import { Button } from "@/components/ui/button";
 import {
@@ -241,6 +242,8 @@ export function Topbar({
             <Search className="size-4" />
           </Button>
         </div>
+
+        <SidekickLauncher enabled={Boolean(me?.organization)} />
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
