@@ -3,7 +3,10 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
-export type HelpPage = { slug: string; title: string; body: string };
+export type HelpPage = { slug: string; title: string; covers: string; body: string };
+
+/** Pages always sent whole in the system prompt; every other page is listed by title and opened with read_help_page. */
+export const CORE_HELP_SLUGS = ["getting-started", "india-post-booking", "order-errors", "wallet-and-plan"] as const;
 export type HelpHit = { slug: string; title: string; excerpt: string };
 
 const HELP_DIR = path.join(process.cwd(), "content", "sidekick-help");
@@ -19,7 +22,8 @@ async function readPages(): Promise<HelpPage[]> {
       const body = (await readFile(path.join(HELP_DIR, name), "utf8")).replace(/\r\n/g, "\n").trim();
       const slug = name.slice(0, -".md".length);
       const title = /^#\s+(.+)$/m.exec(body)?.[1]?.trim() || slug;
-      return { slug, title, body };
+      const covers = /^>\s*Covers:\s*(.+)$/m.exec(body)?.[1]?.trim() ?? "";
+      return { slug, title, covers, body };
     })
   );
 }
@@ -35,10 +39,28 @@ export function loadHelp(): Promise<HelpPage[]> {
   return cached;
 }
 
-/** All pages as one block for the system prompt. */
+const isCore = (slug: string) => (CORE_HELP_SLUGS as readonly string[]).includes(slug);
+
+/** Core pages whole, then an index of the other pages (slug, title, what they cover) for read_help_page. */
 export async function helpForPrompt(): Promise<string> {
   const pages = await loadHelp();
-  return pages.map((page) => `<help_page slug="${page.slug}">\n${page.body}\n</help_page>`).join("\n\n");
+  const core = pages
+    .filter((page) => isCore(page.slug))
+    .map((page) => `<help_page slug="${page.slug}">\n${page.body}\n</help_page>`);
+  const others = pages
+    .filter((page) => !isCore(page.slug))
+    .map((page) => `- ${page.slug}: ${page.title}${page.covers ? ` — ${page.covers}` : ""}`);
+  if (!others.length) return core.join("\n\n");
+  return [
+    ...core,
+    "More help pages (call read_help_page with the slug to read one before answering about its topic):",
+    others.join("\n"),
+  ].join("\n\n");
+}
+
+/** One help page by slug, or null. */
+export async function getHelpPage(slug: string): Promise<HelpPage | null> {
+  return (await loadHelp()).find((page) => page.slug === slug) ?? null;
 }
 
 const MIN_TERM_LENGTH = 3;

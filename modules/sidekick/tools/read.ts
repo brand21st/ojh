@@ -5,7 +5,7 @@ import { bookingQueueEnabledFor } from "@/modules/booking-queue/flags";
 import { listQueueItems, queueSummary } from "@/modules/booking-queue/service";
 import { listContracts } from "@/modules/india-post/contracts";
 import { BULK_NOT_ON_PLAN, noAccess, routeAllowed, routePlanRefusal } from "@/modules/sidekick/gates";
-import { searchHelp } from "@/modules/sidekick/help";
+import { getHelpPage, searchHelp } from "@/modules/sidekick/help";
 import { sidekickTool, type SidekickCtx } from "@/modules/sidekick/context";
 import { NAV_LINKS, navigateTool } from "@/modules/sidekick/tools/navigate";
 import { queueItemForOrder, resolveOrder } from "@/modules/sidekick/tools/order-resolver";
@@ -300,6 +300,21 @@ export const READ_TOOLS = {
       additionalProperties: false,
     },
     run: async (_ctx, args) => ({ results: await searchHelp(args.query) }),
+  }),
+  read_help_page: sidekickTool({
+    description:
+      "Read one PostBus help page in full by its slug (from the 'More help pages' list or search_help). Read the page before answering a how-to question on its topic.",
+    schema: z.object({ slug: z.string().trim().regex(/^[a-z0-9-]{1,80}$/) }),
+    parameters: {
+      type: "object",
+      properties: { slug: { type: "string", description: "Help page slug, e.g. labels-and-printing" } },
+      required: ["slug"],
+      additionalProperties: false,
+    },
+    run: async (_ctx, args) => {
+      const page = await getHelpPage(args.slug);
+      return page ? { slug: page.slug, title: page.title, body: page.body } : { error: "No help page with that slug." };
+    },
   }),
   navigate: navigateTool,
 };

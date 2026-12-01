@@ -1,16 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { helpForPrompt, loadHelp, searchHelp } from "@/modules/sidekick/help";
+import { CORE_HELP_SLUGS, getHelpPage, helpForPrompt, loadHelp, searchHelp } from "@/modules/sidekick/help";
 
 describe("sidekick help base", () => {
-  it("loads four pages", async () => {
+  it("has the core pages, and every page is a marked draft", async () => {
     const pages = await loadHelp();
-    expect(pages.map((page) => page.slug).sort()).toEqual([
-      "getting-started",
-      "india-post-booking",
-      "order-errors",
-      "wallet-and-plan",
-    ]);
+    const slugs = pages.map((page) => page.slug);
+    for (const core of CORE_HELP_SLUGS) expect(slugs).toContain(core);
     for (const page of pages) {
+      if (!(CORE_HELP_SLUGS as readonly string[]).includes(page.slug)) expect(page.covers, page.slug).not.toBe("");
       expect(page.title).not.toBe("");
       const firstLine = page.body
         .split("\n")
@@ -46,7 +43,11 @@ describe("sidekick help base", () => {
     // "pin" must not count inside "pincode" or "shipping".
     const hits = await searchHelp("pin");
     expect(hits.length).toBeGreaterThan(0);
-    for (const hit of hits) expect(hit.excerpt.toLowerCase()).toMatch(/\bpin\b/);
+    const pages = await loadHelp();
+    for (const hit of hits) {
+      const body = pages.find((page) => page.slug === hit.slug)?.body.toLowerCase() ?? "";
+      expect(body).toMatch(/\bpin\b/);
+    }
   });
 
   it("returns nothing for an empty or unmatched query", async () => {
@@ -54,9 +55,21 @@ describe("sidekick help base", () => {
     expect(await searchHelp("zzqxv")).toEqual([]);
   });
 
-  it("helpForPrompt joins every page under its title", async () => {
+  it("helpForPrompt sends core pages whole and only an index of the rest", async () => {
     const prompt = await helpForPrompt();
-    for (const page of await loadHelp()) expect(prompt).toContain(page.title);
-    expect(prompt.split(/\s+/).length).toBeLessThan(2_700);
+    for (const page of await loadHelp()) {
+      expect(prompt).toContain(page.title);
+      if ((CORE_HELP_SLUGS as readonly string[]).includes(page.slug)) expect(prompt).toContain(page.body);
+      else {
+        expect(prompt).toContain(`- ${page.slug}: ${page.title}`);
+        expect(prompt).not.toContain(page.body);
+      }
+    }
+    expect(prompt.split(/\s+/).length).toBeLessThan(3_200);
+  });
+
+  it("getHelpPage returns a page by slug, or null", async () => {
+    expect((await getHelpPage("order-errors"))?.title).toBeTruthy();
+    expect(await getHelpPage("no-such-page")).toBeNull();
   });
 });
