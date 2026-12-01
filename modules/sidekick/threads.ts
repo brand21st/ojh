@@ -19,6 +19,7 @@ const THREAD_MESSAGES_MAX = 200;
 const THREADS_MAX = 50;
 
 const NOT_FOUND = "Conversation not found.";
+const ADMIN_REPLY_PREFIX = "[PostBus team reply] ";
 
 function isPendingCard(content: unknown): content is PendingCardContent {
   const c = content as Partial<PendingCardContent> | null;
@@ -66,8 +67,9 @@ async function actionStates(admin: SupabaseClient, tenant: TenantContext, action
 }
 
 /**
- * The last HISTORY_MESSAGES user/assistant turns for the model. Proposal cards become a short
- * assistant line with their current status, so the model knows what it already proposed.
+ * The last HISTORY_MESSAGES user/assistant/admin turns for the model. Proposal cards become a short
+ * assistant line with their current status, so the model knows what it already proposed; a
+ * PostBus team reply becomes an assistant line prefixed "[PostBus team reply] ".
  */
 export async function threadHistory(admin: SupabaseClient, tenant: TenantContext, threadId: string): Promise<ChatMessage[]> {
   const { data } = await admin
@@ -75,7 +77,7 @@ export async function threadHistory(admin: SupabaseClient, tenant: TenantContext
     .select("role, content, created_at")
     .eq("organization_id", tenant.organizationId)
     .eq("thread_id", threadId)
-    .in("role", ["user", "assistant", "action"])
+    .in("role", ["user", "assistant", "action", "admin"])
     .order("created_at", { ascending: false })
     .limit(HISTORY_FETCH);
   const rows = ((data ?? []) as Row[])
@@ -92,6 +94,7 @@ export async function threadHistory(admin: SupabaseClient, tenant: TenantContext
         return { role: "assistant", content: `[Proposed: ${card.preview.title} — status ${status}]` };
       }
       const text = String((row.content as { text?: unknown } | null)?.text ?? "");
+      if (row.role === "admin") return { role: "assistant", content: text ? `${ADMIN_REPLY_PREFIX}${text}` : "" };
       return { role: row.role as "user" | "assistant", content: text };
     })
     .filter((message) => Boolean(message.content));

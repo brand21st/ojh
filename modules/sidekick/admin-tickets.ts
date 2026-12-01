@@ -14,7 +14,7 @@ export const TICKET_STATUSES = ["open", "waiting_merchant", "resolved"] as const
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
 
 export const TICKETS_PAGE_SIZE = 20;
-/** A ticket thread is short; this only bounds a pathological one. */
+/** A ticket thread is short; this only bounds a pathological one (its newest messages are kept). */
 const TICKET_MESSAGES_MAX = 1000;
 /** Org-name search matches at most this many orgs. */
 const ORG_SEARCH_MAX = 200;
@@ -80,35 +80,51 @@ async function profilesById(admin: SupabaseClient, ids: string[]) {
   return people;
 }
 
-/** Characters that would break a PostgREST or/ilike filter are dropped from the search. */
+/**
+ * Characters that would break the quoted PostgREST or/ilike value (or act as wildcards) are
+ * dropped from the search. Dots and colons are safe inside the quotes and are kept.
+ */
 function safeSearch(q: string | undefined) {
-  return (q ?? "").replace(/[%_*,()"\\.:]/g, " ").replace(/\s+/g, " ").trim();
+  return (q ?? "").replace(/[%_*,()"\\]/g, " ").replace(/\s+/g, " ").trim();
 }
+
+/** PostgREST: the requested range starts past the last row (HTTP 416). */
+const RANGE_NOT_SATISFIABLE = "PGRST103";
 
 /** Tickets newest-activity first, 20 a page, with org and creator names. */
 export async function listTickets(admin: SupabaseClient, raw: { status?: TicketStatus; q?: string; page?: number }) {
   const input = listTicketsSchema.parse(raw);
   const from = (input.page - 1) * TICKETS_PAGE_SIZE;
-  let query = admin.from("sidekick_tickets").select(TICKET_COLUMNS, { count: "exact" });
-  if (input.status) query = query.eq("status", input.status);
-
   const search = safeSearch(input.q);
+  let searchFilter: string | null = null;
   if (search) {
     const pattern = `"%${search}%"`;
     const { data: orgs } = await admin.from("organizations").select("id").ilike("name", `%${search}%`).limit(ORG_SEARCH_MAX);
     const orgIds = ((orgs ?? []) as Row[]).map((row) => String(row.id));
     const conditions = [`public_number.ilike.${pattern}`, `summary.ilike.${pattern}`];
     if (orgIds.length) conditions.push(`organization_id.in.(${orgIds.join(",")})`);
-    query = query.or(conditions.join(","));
+    searchFilter = conditions.join(",");
   }
+  const filtered = (columns: string, head = false) => {
+    let query = admin.from("sidekick_tickets").select(columns, { count: "exact", head });
+    if (input.status) query = query.eq("status", input.status);
+    if (searchFilter) query = query.or(searchFilter);
+    return query;
+  };
 
-  const { data, error, count } = await query
+  const { data, error, count } = await filtered(TICKET_COLUMNS)
     .order("updated_at", { ascending: false })
     .order("id", { ascending: true })
     .range(from, from + TICKETS_PAGE_SIZE - 1);
+  if (error?.code === RANGE_NOT_SATISFIABLE) {
+    // A page past the end (e.g. after tickets were resolved away): empty page, real total.
+    const { count: total, error: countError } = await filtered("id", true);
+    if (countError) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not load tickets.");
+    return { tickets: [], total: total ?? 0, page: input.page, pageSize: TICKETS_PAGE_SIZE };
+  }
   if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not load tickets.");
 
-  const rows = (data ?? []) as Row[];
+  const rows = (data ?? []) as unknown as Row[];
   const [names, people] = await Promise.all([
     orgNames(admin, [...new Set(rows.map((row) => String(row.organization_id)))]),
     profilesById(admin, [...new Set(rows.map((row) => String(row.created_by)))]),
@@ -146,11 +162,12 @@ export async function getTicket(admin: SupabaseClient, id: string) {
       .select("id, role, content, tool_calls, page_context, model, tokens_in, tokens_out, created_at")
       .eq("thread_id", String(ticket.thread_id))
       .eq("organization_id", orgId)
-      .order("created_at", { ascending: true })
+      .order("created_at", { ascending: false })
       .limit(TICKET_MESSAGES_MAX),
   ]);
   if (messagesResult.error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not load the conversation.");
-  const rows = (messagesResult.data ?? []) as Row[];
+  // Newest TICKET_MESSAGES_MAX, shown oldest first.
+  const rows = ((messagesResult.data ?? []) as Row[]).reverse();
 
   const actionIds = [
     ...new Set(

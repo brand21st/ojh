@@ -277,6 +277,24 @@ describe("askSidekick", () => {
     expect(db.tables.sidekick_tickets[1]).toMatchObject({ status: "open", resolved_at: null });
   });
 
+  it("history includes PostBus team replies", async () => {
+    const old = "2026-12-01T10:00:00.000Z";
+    db.tables.sidekick_threads = [{ id: THREAD, organization_id: ORG, created_by: USER, title: "Labels", created_at: old, updated_at: old }];
+    db.tables.sidekick_messages = [
+      { id: "h1", organization_id: ORG, thread_id: THREAD, role: "user", content: { text: "Labels broken" }, created_at: old },
+      { id: "h2", organization_id: ORG, thread_id: THREAD, role: "admin", content: { text: "We reset your printer profile." }, created_at: "2026-12-01T11:00:00.000Z" },
+      { id: "h3", organization_id: ORG, thread_id: THREAD, role: "system", content: { text: "internal" }, created_at: "2026-12-01T11:00:01.000Z" },
+    ];
+    const chat = answerOnly("Glad it works.");
+    await ask({ question: "Works now?", threadId: THREAD, page: PAGE }, chat);
+    const sent = (chat.mock.calls[0][0] as { messages: Array<{ role: string; content: string }> }).messages;
+    expect(sent.slice(1, 3)).toEqual([
+      { role: "user", content: "Labels broken" },
+      { role: "assistant", content: "[PostBus team reply] We reset your printer profile." },
+    ]);
+    expect(sent.some((m) => m.content === "internal")).toBe(false);
+  });
+
   it("refuses when OpenRouter is not configured", async () => {
     mocks.config = { enabled: false, apiKey: "" };
     await expect(ask({ question: "Hello", page: PAGE }, answerOnly("x"))).rejects.toMatchObject({ code: ERROR_CODES.INTEGRATION_NOT_CONNECTED });

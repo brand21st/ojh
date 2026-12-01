@@ -71,6 +71,7 @@ function memoryDb(tables: Record<string, Row[]> = {}) {
     let range: [number, number] | null = null;
     let limit = Infinity;
     let counted = false;
+    let head = false;
     const run = () => {
       if (op === "insert") {
         const created = inserted.map((row) => ({
@@ -90,11 +91,18 @@ function memoryDb(tables: Record<string, Row[]> = {}) {
         hits = [...hits].sort((a, b) => (String(a[col]) < String(b[col]) ? -1 : String(a[col]) > String(b[col]) ? 1 : 0) * (asc ? 1 : -1));
       }
       const count = counted ? hits.length : null;
+      // PostgREST answers 416 / PGRST103 for an offset past the end of a non-empty range request.
+      if (range && range[0] > 0 && range[0] >= hits.length) {
+        return { data: null, error: { code: "PGRST103", message: "Requested range not satisfiable" }, count: null };
+      }
       if (range) hits = hits.slice(range[0], range[1] + 1);
+      if (head) return { data: null, error: null, count };
       return { data: hits.slice(0, limit).map((row) => ({ ...row })), error: null, count };
     };
     const builder: Record<string, unknown> = {
-      select: (_cols?: string, opts?: { count?: string }) => ((counted = counted || Boolean(opts?.count)), builder),
+      select: (_cols?: string, opts?: { count?: string; head?: boolean }) => (
+        (counted = counted || Boolean(opts?.count)), (head = head || Boolean(opts?.head)), builder
+      ),
       insert: (value: Row | Row[]) => ((op = "insert"), (inserted = Array.isArray(value) ? value : [value]), builder),
       update: (value: Row) => ((op = "update"), (patch = value), builder),
       eq: (col: string, v: unknown) => (filters.push((r) => r[col] === v), builder),
@@ -199,6 +207,30 @@ describe("admin tickets", () => {
     expect(second.total).toBe(25);
     expect(second.tickets).toHaveLength(5);
     expect(second.pageSize).toBe(20);
+  });
+
+  it("a page past the end is empty, with the real total", async () => {
+    const out = await listTickets(db.client, { page: 5 });
+    expect(out).toMatchObject({ tickets: [], total: 2, page: 5 });
+    const filtered = await listTickets(db.client, { status: "open", page: 3 });
+    expect(filtered).toMatchObject({ tickets: [], total: 1 });
+  });
+
+  it("search keeps dots and colons", async () => {
+    db.tables.sidekick_tickets[0].summary = "Error at 10:30 on label v2.1";
+    expect((await listTickets(db.client, { q: "v2.1", page: 1 })).tickets.map((t) => t.id)).toEqual([TICKET]);
+    expect((await listTickets(db.client, { q: "10:30", page: 1 })).tickets.map((t) => t.id)).toEqual([TICKET]);
+  });
+
+  it("getTicket keeps the newest 1000 messages, oldest first", async () => {
+    db.tables.sidekick_messages = Array.from({ length: 1003 }, (_, i) => ({
+      id: `n${i}`, organization_id: ORG, thread_id: THREAD, role: "user", content: { text: `q${i}` },
+      created_at: new Date(Date.UTC(2026, 11, 1, 0, 0, 0, i)).toISOString(),
+    }));
+    const out = await getTicket(db.client, TICKET);
+    expect(out.messages).toHaveLength(1000);
+    expect(out.messages[0].id).toBe("n3");
+    expect(out.messages.at(-1)?.id).toBe("n1002");
   });
 
   it("getTicket returns the ticket, org, creator and the full thread oldest first", async () => {
