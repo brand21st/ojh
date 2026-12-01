@@ -3,8 +3,8 @@ import { can } from "@/lib/api/context";
 import { AppError } from "@/lib/api/errors";
 import { commercePendingBookingBlocked } from "@/lib/dashboard/records";
 import { QUEUE_ACTION_MAX_ITEMS } from "@/modules/booking-queue/actions";
-import { assertBookingQueueEnabled, listQueueItems, type QueueListItem } from "@/modules/booking-queue/service";
-import { evaluateOwnedBookingRetry, FORCE_BOOK_ROLES } from "@/modules/india-post/booking-force-retry";
+import { assertBookingQueueEnabled, listQueueItems } from "@/modules/booking-queue/service";
+import { evaluateOwnedBookingRetry, FORCE_BOOK_ROLES, FORCE_RETRY_BATCH_MAX } from "@/modules/india-post/booking-force-retry";
 import { bookingForceRetryEnabled } from "@/modules/india-post/booking-recovery";
 import { updateOrderAddressSchema } from "@/modules/orders/schema";
 import { OPEN_WEIGHT_SHIPMENT_STATUSES } from "@/modules/orders/service";
@@ -19,6 +19,8 @@ import { quoteRecharge, validateRechargeAmount } from "@/modules/wallet/recharge
  * Propose-only action tools. Each one checks permission, reads what it needs through the
  * merchant's own client, and stores a pending action for the Confirm/Cancel card. None of them
  * changes merchant data: the only write is the sidekick_pending_actions row (service role).
+ * One accepted exception: listQueueItems (book ready orders) first runs syncIfPossible, the same
+ * service-role queue/shipment reconciliation the Booking queue page triggers on every load.
  * Business refusals come back as { error }, never as a throw.
  */
 
@@ -26,6 +28,7 @@ type Row = Record<string, unknown>;
 
 const RETRY_MAX_ORDERS = 50;
 const FIX_FIRST = "Fix the order details first";
+const TOO_MANY = "Too many at once — ask again for the rest";
 /**
  * Error codes that mean "fix the order before retrying". Source: the local-validation and
  * contract entries of NEVER_SUBMITTED_CODES in modules/india-post/booking-retry-eligibility.ts
@@ -62,6 +65,11 @@ function rupees(paise: number) {
 async function proposeRetryBookings(ctx: SidekickCtx, inputs: string[]) {
   if (!FORCE_BOOK_ROLES.has(String(ctx.tenant.role ?? "").toUpperCase())) {
     return { error: "Only the owner or an admin can retry bookings." };
+  }
+  // The role alone is not enough: an owner/admin can have permissions switched off. Same gates
+  // as the Orders page (orders.write) and POST shipments/retry-booking (shipments.write).
+  if (!can(ctx.tenant, "orders.write") || !can(ctx.tenant, "shipments.write")) {
+    return { error: "You do not have permission to retry bookings." };
   }
   if (!bookingForceRetryEnabled()) return { error: "Retry booking is turned off for this workspace." };
 
@@ -101,6 +109,12 @@ async function proposeRetryBookings(ctx: SidekickCtx, inputs: string[]) {
       skipped.push({ label, reason: FIX_FIRST });
       continue;
     }
+    // Contract with the executor: forceRetryBookingBatch handles at most FORCE_RETRY_BATCH_MAX
+    // shipments and silently drops the rest, so the overflow is skipped here, visibly.
+    if (shipmentIds.length >= FORCE_RETRY_BATCH_MAX) {
+      skipped.push({ label, reason: TOO_MANY });
+      continue;
+    }
     items.push({ label, detail: decision.reason });
     shipmentIds.push(shipmentId);
     orderIds.push(String(order.id));
@@ -120,15 +134,47 @@ async function proposeRetryBookings(ctx: SidekickCtx, inputs: string[]) {
   );
 }
 
-/** Every READY_FOR_BOOKING item, newest first, up to the dispatch limit. */
-async function readyQueueItems(ctx: SidekickCtx) {
-  const items: QueueListItem[] = [];
-  for (let page = 1; items.length < QUEUE_ACTION_MAX_ITEMS; page += 1) {
+type ReadyChoice = { id: string; label: string; pincode: string | null };
+
+/** Every READY_FOR_BOOKING item, newest first, deduped by item id, up to the dispatch limit. */
+async function allReadyItems(ctx: SidekickCtx): Promise<ReadyChoice[]> {
+  const byId = new Map<string, ReadyChoice>();
+  for (let page = 1; byId.size < QUEUE_ACTION_MAX_ITEMS; page += 1) {
     const result = await listQueueItems(ctx.supabase, ctx.tenant, { page, pageSize: QUEUE_PAGE_SIZE, states: ["READY_FOR_BOOKING"] });
-    items.push(...result.items);
-    if (result.items.length < QUEUE_PAGE_SIZE || items.length >= result.total) break;
+    for (const item of result.items) {
+      if (!byId.has(item.id)) byId.set(item.id, { id: item.id, label: item.orderNumber ?? item.orderId, pincode: item.pincode });
+    }
+    if (result.items.length < QUEUE_PAGE_SIZE || page * QUEUE_PAGE_SIZE >= result.total) break;
   }
-  return items.slice(0, QUEUE_ACTION_MAX_ITEMS);
+  return [...byId.values()].slice(0, QUEUE_ACTION_MAX_ITEMS);
+}
+
+/** The named orders' own queue items: ready ones are chosen, the rest skipped with their state. */
+async function namedReadyItems(ctx: SidekickCtx, inputs: string[], skipped: ActionPreview["skipped"]) {
+  const chosen = new Map<string, ReadyChoice>();
+  const seen = new Set<string>();
+  for (const input of [...new Set(inputs.map((value) => value.trim()))]) {
+    const resolved = await resolveOrder(ctx, input);
+    if ("error" in resolved) {
+      skipped.push({ label: input, reason: resolved.error });
+      continue;
+    }
+    const order = resolved.order;
+    const orderId = String(order.id);
+    if (seen.has(orderId)) continue;
+    seen.add(orderId);
+    const label = orderLabel(order, input);
+    const queued = await queueItemForOrder(ctx, orderId);
+    const state = str(queued?.state);
+    const itemId = str(queued?.id);
+    if (state === "READY_FOR_BOOKING" && itemId) {
+      const address = (order.shippingAddress as Row | null) ?? null;
+      if (!chosen.has(itemId)) chosen.set(itemId, { id: itemId, label, pincode: str(address?.pincode) ?? null });
+      continue;
+    }
+    skipped.push({ label, reason: state ? `Not ready to book (${state})` : "Not in the booking queue" });
+  }
+  return [...chosen.values()];
 }
 
 /**
@@ -146,37 +192,11 @@ async function proposeBookReadyOrders(ctx: SidekickCtx, inputs: string[] | undef
     throw error;
   }
 
-  const ready = await readyQueueItems(ctx);
   const skipped: ActionPreview["skipped"] = [];
-  let chosen = ready;
-  if (inputs?.length) {
-    const byOrder = new Map(ready.map((item) => [item.orderId, item]));
-    chosen = [];
-    const seen = new Set<string>();
-    for (const input of [...new Set(inputs.map((value) => value.trim()))]) {
-      const resolved = await resolveOrder(ctx, input);
-      if ("error" in resolved) {
-        skipped.push({ label: input, reason: resolved.error });
-        continue;
-      }
-      const orderId = String(resolved.order.id);
-      if (seen.has(orderId)) continue;
-      seen.add(orderId);
-      const label = orderLabel(resolved.order, input);
-      const item = byOrder.get(orderId);
-      if (item) {
-        chosen.push(item);
-        continue;
-      }
-      const queued = await queueItemForOrder(ctx, orderId);
-      const state = str(queued?.state);
-      skipped.push({ label, reason: state ? `Not ready to book (${state})` : "Not in the booking queue" });
-    }
-  }
-
+  const chosen = inputs?.length ? await namedReadyItems(ctx, inputs, skipped) : await allReadyItems(ctx);
   if (!chosen.length) return { error: "No orders are ready to book.", skipped };
   const items: ActionPreview["items"] = chosen.slice(0, PREVIEW_ITEMS_MAX).map((item) => ({
-    label: item.orderNumber ?? item.orderId,
+    label: item.label,
     ...(item.pincode ? { detail: `Pincode ${item.pincode}` } : {}),
   }));
   if (chosen.length > PREVIEW_ITEMS_MAX) items.push({ label: `and ${chosen.length - PREVIEW_ITEMS_MAX} more` });
@@ -294,7 +314,7 @@ const addressChangeSchema = z
 export const ACTION_TOOLS = {
   propose_retry_bookings: sidekickTool({
     description:
-      "Propose retrying India Post booking for up to 50 failed orders (ids or visible numbers). Owner/admin only. Shows which orders will be retried and which are skipped and why; the merchant must confirm.",
+      "Propose retrying India Post booking for failed orders (ids or visible numbers). Owner/admin only; at most 25 are retried per confirmation, extra ones are listed as skipped. Shows which orders will be retried and which are skipped and why; the merchant must confirm.",
     schema: z.object({ orders: z.array(orderArg).min(1).max(RETRY_MAX_ORDERS) }),
     parameters: {
       type: "object",

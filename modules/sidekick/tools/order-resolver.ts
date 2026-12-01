@@ -88,7 +88,7 @@ export async function queueItemForOrder(ctx: SidekickCtx, orderId: string) {
   if (!bookingQueueEnabledFor(ctx.tenant.organizationId)) return null;
   const { data, error } = await ctx.supabase
     .from("booking_queue_items")
-    .select("state, last_error, last_error_code")
+    .select("id, state, last_error, last_error_code")
     .eq("organization_id", ctx.tenant.organizationId)
     .eq("order_id", orderId)
     .order("updated_at", { ascending: false })

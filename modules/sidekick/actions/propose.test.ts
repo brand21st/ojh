@@ -27,6 +27,7 @@ vi.mock("@/modules/booking-queue/service", () => ({
 vi.mock("@/modules/booking-queue/flags", () => ({ bookingQueueEnabledFor: mocks.bookingQueueEnabledFor }));
 vi.mock("@/modules/india-post/booking-force-retry", () => ({
   FORCE_BOOK_ROLES: new Set(["OWNER", "ADMIN"]),
+  FORCE_RETRY_BATCH_MAX: 25,
   evaluateOwnedBookingRetry: mocks.evaluateOwnedBookingRetry,
 }));
 vi.mock("@/modules/india-post/booking-recovery", () => ({ bookingForceRetryEnabled: mocks.bookingForceRetryEnabled }));
@@ -85,7 +86,7 @@ function makeCtx(opts: { role?: string; permissions?: Permission[] } = {}) {
     organizationId: ORG,
     organizationName: "Veyncult",
     role: (opts.role ?? "OWNER") as TenantContext["role"],
-    permissions: opts.permissions ?? ["orders.write", "org.billing"],
+    permissions: opts.permissions ?? ["orders.write", "shipments.write", "org.billing"],
   };
   const ctx: SidekickCtx = { supabase: db.client, admin: admin.client, tenant, threadId: THREAD, page: { path: "/dashboard" } };
   return { ctx, db, admin };
@@ -185,6 +186,42 @@ describe("propose_retry_bookings", () => {
     expect(admin.from).not.toHaveBeenCalled();
   });
 
+  it("retry refused for ADMIN with orders.write revoked", async () => {
+    const { ctx, admin } = makeCtx({ role: "ADMIN", permissions: ["shipments.write", "org.billing"] });
+
+    const out = await call(ctx, "propose_retry_bookings", { orders: [ORDER_A] });
+
+    expect(out.value).toEqual({ error: "You do not have permission to retry bookings." });
+    expect(mocks.evaluateOwnedBookingRetry).not.toHaveBeenCalled();
+    expect(admin.from).not.toHaveBeenCalled();
+  });
+
+  it("retry refused without shipments.write", async () => {
+    const { ctx, admin } = makeCtx({ role: "OWNER", permissions: ["orders.write", "org.billing"] });
+
+    const out = await call(ctx, "propose_retry_bookings", { orders: [ORDER_A] });
+
+    expect(out.value).toEqual({ error: "You do not have permission to retry bookings." });
+    expect(admin.from).not.toHaveBeenCalled();
+  });
+
+  it("retries at most 25 and skips the overflow", async () => {
+    mocks.getOrder.mockImplementation(async (_s: unknown, _c: unknown, id: string) =>
+      order(id, `VEYNCULT-${id}`, { id: `ship-${id}`, status: "FAILED", last_error_code: "PRE_POST_TRANSIENT" })
+    );
+    const { ctx, admin } = makeCtx();
+    const ids = Array.from({ length: 27 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+
+    const out = await call(ctx, "propose_retry_bookings", { orders: ids });
+
+    expect(out.value.preview.items).toHaveLength(25);
+    expect(out.value.preview.skipped).toEqual([
+      { label: `VEYNCULT-${ids[25]}`, reason: "Too many at once — ask again for the rest" },
+      { label: `VEYNCULT-${ids[26]}`, reason: "Too many at once — ask again for the rest" },
+    ]);
+    expect((insertedRow(admin)?.payload as { shipmentIds: string[] }).shipmentIds).toHaveLength(25);
+  });
+
   it("is refused while retry booking is turned off", async () => {
     mocks.bookingForceRetryEnabled.mockReturnValue(false);
     const { ctx, admin } = makeCtx();
@@ -276,18 +313,62 @@ describe("propose_book_ready_orders", () => {
 
   it("book ready lists ready items and skips non-ready", async () => {
     const { ctx, admin } = makeCtx();
+    const queue: Record<string, { id: string; state: string } | null> = {
+      [ORDER_A]: { id: "item-a", state: "READY_FOR_BOOKING" },
+      [ORDER_B]: { id: "item-b", state: "INVALID" },
+      [ORDER_C]: null,
+    };
     const db = ctx.supabase as unknown as { from: ReturnType<typeof vi.fn> };
-    const queueRows = fakeSupabase({ booking_queue_items: { data: { state: "INVALID", last_error: "Pincode missing" } } });
-    db.from.mockImplementation((table: string) => queueRows.client.from(table));
+    const plain = fakeSupabase();
+    db.from.mockImplementation((table: string) => {
+      if (table !== "booking_queue_items") return plain.client.from(table);
+      let orderId = "";
+      const chain: unknown = new Proxy(
+        {},
+        {
+          get(_t, prop) {
+            if (prop === "then") {
+              return (resolve: (v: unknown) => unknown) => resolve({ data: queue[orderId] ?? null, error: null });
+            }
+            return (...args: unknown[]) => {
+              if (prop === "eq" && args[0] === "order_id") orderId = String(args[1]);
+              return chain;
+            };
+          },
+        }
+      );
+      return chain;
+    });
 
-    const out = await call(ctx, "propose_book_ready_orders", { orders: [ORDER_A, ORDER_B, "VEYNCULT-404"] });
+    const out = await call(ctx, "propose_book_ready_orders", { orders: [ORDER_A, ORDER_B, ORDER_C, "VEYNCULT-404"] });
 
+    expect(mocks.listQueueItems).not.toHaveBeenCalled();
     expect(out.value.preview.items).toEqual([{ label: "VEYNCULT-1", detail: "Pincode 682001" }]);
     expect(out.value.preview.skipped).toEqual([
       { label: "VEYNCULT-2", reason: "Not ready to book (INVALID)" },
+      { label: "VEYNCULT-3", reason: "Not in the booking queue" },
       { label: "VEYNCULT-404", reason: "Order not found" },
     ]);
     expect(insertedRow(admin)).toMatchObject({ kind: "book_ready_orders", payload: { itemIds: ["item-a"] } });
+  });
+
+  it("dedupes ready items by id across pages", async () => {
+    mocks.listQueueItems.mockImplementation(async (_s: unknown, _c: unknown, query: { page?: number }) => ({
+      enabled: true,
+      total: 101,
+      page: query.page,
+      pageSize: 100,
+      items:
+        (query.page ?? 1) === 1
+          ? Array.from({ length: 100 }, (_, i) => ({ id: `item-${i}`, orderId: `o-${i}`, orderNumber: `N-${i}`, pincode: null }))
+          : [{ id: "item-99", orderId: "o-99", orderNumber: "N-99", pincode: null }],
+    }));
+    const { ctx, admin } = makeCtx();
+
+    await call(ctx, "propose_book_ready_orders", {});
+
+    expect(mocks.listQueueItems).toHaveBeenCalledTimes(2);
+    expect((insertedRow(admin)?.payload as { itemIds: string[] }).itemIds).toHaveLength(100);
   });
 });
 

@@ -432,6 +432,9 @@ type BulkRow = {
   orders?: { source?: string | null; payment_status?: string | null } | { source?: string | null; payment_status?: string | null }[] | null;
 };
 
+/** Most shipments one retry-booking request handles; extra ids are dropped. */
+export const FORCE_RETRY_BATCH_MAX = 25;
+
 export async function forceRetryBookingBatch(
   supabase: SupabaseClient,
   ctx: TenantContext,
@@ -440,7 +443,7 @@ export async function forceRetryBookingBatch(
   if (!bookingForceRetryEnabled()) {
     throw new AppError(ERROR_CODES.FORBIDDEN, "Retry booking is turned off.");
   }
-  const ids = [...new Set(shipmentIds.map((id) => String(id || "").trim()).filter(Boolean))].slice(0, 25);
+  const ids = [...new Set(shipmentIds.map((id) => String(id || "").trim()).filter(Boolean))].slice(0, FORCE_RETRY_BATCH_MAX);
   if (!ids.length) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Select at least one shipment.");
 
   const [{ data: rows, error: rowError }, { data: jobs, error: jobError }] = await Promise.all([
