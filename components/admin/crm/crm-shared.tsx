@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { usePathname } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Check, Mail, MessageCircle, Phone, StickyNote, Users, X } from "lucide-react";
 import { toast } from "sonner";
@@ -96,10 +97,24 @@ export function orgName(followup: CrmFollowup) {
   return org?.name ?? followup.lead?.name ?? followup.lead?.email ?? "Signup";
 }
 
-export function targetHref(row: { organization_id?: string | null; lead_user_id?: string | null }) {
-  if (row.organization_id) return `/admin/sales/accounts/${row.organization_id}`;
-  if (row.lead_user_id) return `/admin/sales/leads/${row.lead_user_id}`;
-  return "/admin/sales";
+/** Sales pages live at /sales (sales team) and /admin/sales (Super Admin). Links stay in the area you are in. */
+export function useSalesBase() {
+  const pathname = usePathname() ?? "";
+  return pathname === "/sales" || pathname.startsWith("/sales/") ? "/sales" : "/admin/sales";
+}
+
+/** Where the full signups/workspaces list lives for the current area. */
+export function useSignupsHref() {
+  return useSalesBase() === "/sales" ? "/sales/signups" : "/admin/accounts";
+}
+
+export function targetHref(
+  row: { organization_id?: string | null; lead_user_id?: string | null },
+  base = "/admin/sales"
+) {
+  if (row.organization_id) return `${base}/accounts/${row.organization_id}`;
+  if (row.lead_user_id) return `${base}/leads/${row.lead_user_id}`;
+  return base;
 }
 
 const KIND_ICON = { call: Phone, whatsapp: MessageCircle, email: Mail, meeting: Users, task: StickyNote } as const;
@@ -145,6 +160,7 @@ export function FollowupList({
   showTarget?: boolean;
 }) {
   const queryClient = useQueryClient();
+  const base = useSalesBase();
   const [closing, setClosing] = useState<{ followup: CrmFollowup; status: "done" | "cancelled" } | null>(null);
   const [outcome, setOutcome] = useState("");
   const update = useMutation({
@@ -171,7 +187,7 @@ export function FollowupList({
                 </p>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
                   {showTarget ? (
-                    <Link href={targetHref(followup)} className="font-medium text-brand hover:underline">
+                    <Link href={targetHref(followup, base)} className="font-medium text-brand hover:underline">
                       {orgName(followup)}
                     </Link>
                   ) : null}
@@ -505,6 +521,7 @@ export function ActivityTimeline({
   team: CrmTeamMember[] | undefined;
   showTarget?: boolean;
 }) {
+  const base = useSalesBase();
   if (!items.length) return <p className="py-4 text-center text-sm text-muted">No activity yet.</p>;
   return (
     <ol className="space-y-3">
@@ -519,7 +536,7 @@ export function ActivityTimeline({
               <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
                 <span className="font-medium text-foreground">{ACTIVITY_LABEL[item.kind] ?? item.kind}</span>
                 {showTarget && (item.organization_id || item.lead_user_id) ? (
-                  <Link href={targetHref(item)} className="text-brand hover:underline">
+                  <Link href={targetHref(item, base)} className="text-brand hover:underline">
                     {org?.name ?? "Signup"}
                   </Link>
                 ) : null}

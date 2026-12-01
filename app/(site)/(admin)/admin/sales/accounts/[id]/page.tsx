@@ -15,11 +15,13 @@ import {
   SegmentFlags,
   selectClass,
   useCrmTeam,
+  useSalesBase,
   type CrmAccountRow,
   type CrmActivity,
   type CrmFollowup,
 } from "@/components/admin/crm/crm-shared";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { useIsSuperAdmin } from "@/components/admin/admin-session";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -59,6 +61,8 @@ export default function SalesAccountDetailPage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const team = useCrmTeam();
+  const base = useSalesBase();
+  const isSuper = useIsSuperAdmin();
   const [newOpen, setNewOpen] = useState(false);
   const [summaryDraft, setSummaryDraft] = useState<string | null>(null);
   const [tagDraft, setTagDraft] = useState("");
@@ -95,7 +99,7 @@ export default function SalesAccountDetailPage() {
         description={`${account.owner_name ?? account.owner_email ?? "No owner"} · joined ${formatDate(account.created_at)}`}
         actions={
           <>
-            <Link href="/admin/sales/accounts" className="inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
+            <Link href={`${base}/accounts`} className="inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
               <ArrowLeft className="size-4" />
               Accounts
             </Link>
@@ -111,10 +115,12 @@ export default function SalesAccountDetailPage() {
                 WhatsApp
               </a>
             ) : null}
-            <Link href={`/admin/accounts/${account.organization_id}`} className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2.5 text-sm hover:bg-surface-soft">
-              <ExternalLink className="size-4" />
-              Admin account
-            </Link>
+            {isSuper ? (
+              <Link href={`/admin/accounts/${account.organization_id}`} className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2.5 text-sm hover:bg-surface-soft">
+                <ExternalLink className="size-4" />
+                Admin account
+              </Link>
+            ) : null}
             <Button size="sm" onClick={() => setNewOpen(true)}>
               <CalendarPlus className="size-4" />
               Follow-up

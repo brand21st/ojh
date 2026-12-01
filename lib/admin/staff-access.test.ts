@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { salesMarketingCanCall, salesMarketingCanView } from "@/lib/admin/staff-access";
+import { salesMarketingCanCall, staffPathForAdminPath } from "@/lib/admin/staff-access";
 
 describe("salesMarketingCanCall", () => {
   it("allows the session probe and all Sales & Support calls", () => {
@@ -42,18 +42,17 @@ describe("salesMarketingCanCall", () => {
   });
 });
 
-describe("salesMarketingCanView", () => {
-  it("allows the three sections", () => {
-    expect(salesMarketingCanView("/admin/sales")).toBe(true);
-    expect(salesMarketingCanView("/admin/sales/accounts/x")).toBe(true);
-    expect(salesMarketingCanView("/admin/affiliates")).toBe(true);
-    expect(salesMarketingCanView("/admin/accounts")).toBe(true);
-    expect(salesMarketingCanView("/admin/accounts/")).toBe(true);
+describe("staffPathForAdminPath", () => {
+  it("maps admin pages into the /sales area", () => {
+    expect(staffPathForAdminPath("/admin/sales")).toBe("/sales");
+    expect(staffPathForAdminPath("/admin/sales/accounts/abc", "?x=1")).toBe("/sales/accounts/abc?x=1");
+    expect(staffPathForAdminPath("/admin/accounts", "?tab=signups")).toBe("/sales/signups?tab=signups");
+    expect(staffPathForAdminPath("/admin/affiliates")).toBe("/sales/affiliates");
   });
-  it("blocks account detail and other admin pages", () => {
-    expect(salesMarketingCanView("/admin/accounts/org-1")).toBe(false);
-    expect(salesMarketingCanView("/admin")).toBe(false);
-    expect(salesMarketingCanView("/admin/salesforce")).toBe(false);
-    expect(salesMarketingCanView("/admin/wallet")).toBe(false);
+  it("sends everything else to the sales home", () => {
+    expect(staffPathForAdminPath("/admin")).toBe("/sales");
+    expect(staffPathForAdminPath("/admin/wallet")).toBe("/sales");
+    expect(staffPathForAdminPath("/admin/accounts/org-1")).toBe("/sales");
+    expect(staffPathForAdminPath("/admin/salesforce")).toBe("/sales");
   });
 });

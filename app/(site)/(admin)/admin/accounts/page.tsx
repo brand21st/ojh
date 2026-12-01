@@ -7,6 +7,7 @@ import { Building2, ChevronLeft, ChevronRight, Download, MailWarning, Search, Us
 import { toast } from "sonner";
 import { AccountAdminActions } from "@/components/admin/account-actions";
 import { useIsSuperAdmin } from "@/components/admin/admin-session";
+import { useSalesBase } from "@/components/admin/crm/crm-shared";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { Button } from "@/components/ui/button";
@@ -149,7 +150,8 @@ export default function AdminAccountsPage() {
   const [debounced, setDebounced] = useState("");
   // Sales & Marketing staff get a read-only list: no export, no account actions, rows open in Sales & Support.
   const isSuper = useIsSuperAdmin();
-  const accountHref = (id: string) => (isSuper ? `/admin/accounts/${id}` : `/admin/sales/accounts/${id}`);
+  const salesBase = useSalesBase();
+  const accountHref = (id: string) => (isSuper ? `/admin/accounts/${id}` : `${salesBase}/accounts/${id}`);
   const [tab, setTab] = useState<TabId>("workspaces");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [workspacePage, setWorkspacePage] = useState(1);
@@ -414,8 +416,8 @@ export default function AdminAccountsPage() {
                             <Link
                               href={
                                 signup.organization
-                                  ? `/admin/sales/accounts/${signup.organization.id}`
-                                  : `/admin/sales/leads/${signup.id}`
+                                  ? `${salesBase}/accounts/${signup.organization.id}`
+                                  : `${salesBase}/leads/${signup.id}`
                               }
                               className="text-[11px] font-medium text-brand hover:underline"
                             >

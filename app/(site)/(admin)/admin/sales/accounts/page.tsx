@@ -11,6 +11,7 @@ import {
   selectClass,
   teamName,
   useCrmTeam,
+  useSalesBase,
   type CrmAccountRow,
 } from "@/components/admin/crm/crm-shared";
 import { PageHeader } from "@/components/dashboard/page-header";
@@ -36,6 +37,7 @@ function AccountsList() {
   const [q, setQ] = useState(initial.q);
   const [debounced, setDebounced] = useState(initial.q);
   const team = useCrmTeam();
+  const base = useSalesBase();
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(q.trim()), 300);
@@ -51,8 +53,8 @@ function AccountsList() {
   const queryString = params.toString();
 
   useEffect(() => {
-    router.replace(`/admin/sales/accounts${queryString ? `?${queryString}` : ""}`, { scroll: false });
-  }, [queryString, router]);
+    router.replace(`${base}/accounts${queryString ? `?${queryString}` : ""}`, { scroll: false });
+  }, [base, queryString, router]);
 
   const accounts = useQuery({
     queryKey: ["admin", "crm", "accounts", queryString],
@@ -72,7 +74,7 @@ function AccountsList() {
         title="Merchant accounts"
         description="Filter by lifecycle, open an account to log calls and plan follow-ups."
         actions={
-          <Link href="/admin/sales" className="inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
+          <Link href={base} className="inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
             <ArrowLeft className="size-4" />
             Sales & Support
           </Link>
@@ -154,7 +156,7 @@ function AccountsList() {
                 : data?.items.map((row) => (
                     <tr key={row.organization_id} className="hover:bg-surface-soft/60">
                       <td className="px-3 py-2">
-                        <Link href={`/admin/sales/accounts/${row.organization_id}`} className="font-medium text-ink hover:text-brand">
+                        <Link href={`${base}/accounts/${row.organization_id}`} className="font-medium text-ink hover:text-brand">
                           {row.name}
                         </Link>
                         <p className="text-xs text-muted">

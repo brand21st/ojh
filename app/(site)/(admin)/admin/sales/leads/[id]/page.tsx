@@ -11,6 +11,7 @@ import {
   FollowupList,
   NewFollowupDialog,
   useCrmTeam,
+  useSalesBase,
   type CrmActivity,
   type CrmFollowup,
 } from "@/components/admin/crm/crm-shared";
@@ -41,6 +42,7 @@ type LeadDetail = {
 export default function SalesLeadPage() {
   const { id } = useParams<{ id: string }>();
   const team = useCrmTeam();
+  const base = useSalesBase();
   const [newOpen, setNewOpen] = useState(false);
   const detail = useQuery({
     queryKey: ["admin", "crm", "lead", id],
@@ -62,7 +64,7 @@ export default function SalesLeadPage() {
         description={`Signed up ${formatDate(lead.created_at)} · no workspace yet`}
         actions={
           <>
-            <Link href="/admin/sales" className="inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
+            <Link href={base} className="inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
               <ArrowLeft className="size-4" />
               Sales & Support
             </Link>

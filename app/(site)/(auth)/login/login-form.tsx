@@ -111,11 +111,11 @@ async function continueAfterSession(next: string) {
       ? next
       : "/admin"
     : isStaff
-      ? next.startsWith("/admin")
+      ? next === "/sales" || next.startsWith("/sales/")
         ? next
         : STAFF_HOME
       : next;
-  if (dest.startsWith("/admin")) {
+  if (dest.startsWith("/admin") || dest === "/sales" || dest.startsWith("/sales/")) {
     window.location.assign(dest);
     return;
   }

@@ -9,7 +9,7 @@ import { AdminAccountMenu } from "@/components/admin/account-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, isConfirmedSessionLoss, isTransientApiAuthError } from "@/lib/hooks/use-api";
 import { useAdminSession } from "@/components/admin/admin-session";
-import { STAFF_HOME, salesMarketingCanView } from "@/lib/admin/staff-access";
+import { staffPathForAdminPath } from "@/lib/admin/staff-access";
 import { useEffect } from "react";
 import { useIdentifyAnalyticsUser } from "@/lib/analytics/use-identify-user";
 
@@ -19,8 +19,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const [navOpen, setNavOpen] = useState(false);
   useIdentifyAnalyticsUser();
   const query = useAdminSession();
-  const staffBlocked =
-    query.data?.role === "sales_marketing" && !salesMarketingCanView(pathname);
+  const isStaff = query.data?.role === "sales_marketing";
 
   useEffect(() => {
     if (isConfirmedSessionLoss(query.error)) {
@@ -28,12 +27,13 @@ export function AdminShell({ children }: { children: ReactNode }) {
     }
   }, [pathname, query.error, router]);
 
-  // Sales & Marketing staff land on Sales & Support instead of the Super Admin dashboard.
+  // Sales & Marketing staff never use /admin: send them to the matching page in the /sales area.
   useEffect(() => {
-    if (query.data?.role === "sales_marketing" && pathname === "/admin") router.replace(STAFF_HOME);
-  }, [pathname, query.data?.role, router]);
+    if (!isStaff) return;
+    router.replace(staffPathForAdminPath(pathname, window.location.search));
+  }, [isStaff, pathname, router]);
 
-  if (query.isLoading) {
+  if (query.isLoading || isStaff) {
     return (
       <div className="flex min-h-screen bg-surface">
         <div className="hidden w-[240px] border-r border-border bg-card p-4 md:block">
@@ -94,16 +94,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
           <AdminAccountMenu compact />
         </header>
         <main className="min-w-0 flex-1 px-4 py-5 sm:px-5 lg:px-6 lg:py-6 xl:px-8">
-          {staffBlocked ? (
-            <div className="mx-auto max-w-md py-16 text-center">
-              <h1 className="text-xl font-semibold text-ink">Not available for your role</h1>
-              <p className="mt-2 text-sm text-muted">
-                Your Sales &amp; Marketing access covers Sales &amp; Support, the Accounts list and Affiliates.
-              </p>
-            </div>
-          ) : (
-            children
-          )}
+          {children}
         </main>
       </div>
       <DialogPrimitive.Root open={navOpen} onOpenChange={setNavOpen}>

@@ -10,6 +10,8 @@ import {
   FollowupList,
   STAGE_LABEL,
   useCrmTeam,
+  useSalesBase,
+  useSignupsHref,
   type CrmActivity,
   type CrmFollowup,
 } from "@/components/admin/crm/crm-shared";
@@ -62,6 +64,8 @@ export default function SalesSupportPage() {
   const [page, setPage] = useState(1);
   const teamQuery = useCrmTeam();
   const isSuper = useIsSuperAdmin();
+  const base = useSalesBase();
+  const signupsHref = useSignupsHref();
 
   const overview = useQuery({
     queryKey: ["admin", "crm", "overview"],
@@ -104,7 +108,7 @@ export default function SalesSupportPage() {
               Run follow-up rules
             </Button>
             <Link
-              href="/admin/sales/accounts"
+              href={`${base}/accounts`}
               className="inline-flex h-8 items-center rounded-[var(--radius-input)] bg-brand px-3 text-sm font-medium text-white shadow-sm hover:bg-brand-dark"
             >
               Open accounts
@@ -125,7 +129,7 @@ export default function SalesSupportPage() {
         {SEGMENT_TILES.map((tile) => (
           <Link
             key={tile.id}
-            href={`/admin/sales/accounts?segment=${tile.id}`}
+            href={`${base}/accounts?segment=${tile.id}`}
             className="rounded-xl border border-border bg-card p-3.5 shadow-sm transition-colors hover:border-brand/40"
           >
             <p className="text-xs font-medium text-muted">{CRM_SEGMENT_LABEL[tile.id]}</p>
@@ -238,7 +242,7 @@ export default function SalesSupportPage() {
               {CRM_STAGES.map((stage) => (
                 <Link
                   key={stage}
-                  href={`/admin/sales/accounts?stage=${stage}`}
+                  href={`${base}/accounts?stage=${stage}`}
                   className="flex items-center justify-between rounded-md px-2 py-1 text-sm hover:bg-surface-soft"
                 >
                   <span>{STAGE_LABEL[stage]}</span>
@@ -248,7 +252,7 @@ export default function SalesSupportPage() {
               {data ? (
                 <p className="border-t border-border pt-2 text-xs text-muted">
                   Last 7 days: <b className="text-foreground">{data.signups7d}</b> new workspaces,{" "}
-                  <Link href="/admin/accounts?tab=abandoned" className="text-brand hover:underline">
+                  <Link href={`${signupsHref}?tab=abandoned`} className="text-brand hover:underline">
                     {data.abandoned7d} unconfirmed signups
                   </Link>
                 </p>

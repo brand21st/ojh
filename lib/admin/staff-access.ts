@@ -10,7 +10,7 @@ export const ADMIN_ROLE_LABEL: Record<AdminRole, string> = {
   sales_marketing: "Sales & Marketing",
 };
 
-export const STAFF_HOME = "/admin/sales";
+export const STAFF_HOME = "/sales";
 
 /** Affiliate sections staff may read. Audit, payment evidence, reconciliation and email outbox stay super-only. */
 export const STAFF_AFFILIATE_SECTIONS = new Set([
@@ -39,17 +39,22 @@ export function salesMarketingCanCall(slugs: string[], method: string): boolean 
   return false;
 }
 
-/** Can a Sales & Marketing user open this /admin page? */
-export function salesMarketingCanView(pathname: string): boolean {
-  const path = pathname.replace(/\/+$/, "") || "/";
-  if (path === "/admin/accounts") return true;
-  return (
-    path === "/admin/sales" ||
-    path.startsWith("/admin/sales/") ||
-    path === "/admin/affiliates" ||
-    path.startsWith("/admin/affiliates/")
-  );
-}
-
 /** Admin nav entries shown to Sales & Marketing users. */
 export const STAFF_NAV_HREFS = new Set(["/admin/sales", "/admin/accounts", "/admin/affiliates"]);
+
+/** Staff never use /admin: map an /admin page to its place in the separate /sales area. */
+export function staffPathForAdminPath(pathname: string, search = ""): string {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  if (path === "/admin/sales" || path.startsWith("/admin/sales/")) return path.replace(/^\/admin\/sales/, "/sales") + search;
+  if (path === "/admin/accounts") return "/sales/signups" + search;
+  if (path === "/admin/affiliates" || path.startsWith("/admin/affiliates/")) return "/sales/affiliates";
+  return STAFF_HOME;
+}
+
+/** Sidebar for the /sales area. */
+export const SALES_AREA_NAV = [
+  { label: "Overview", href: "/sales" },
+  { label: "Merchants", href: "/sales/accounts" },
+  { label: "Signups", href: "/sales/signups" },
+  { label: "Affiliates", href: "/sales/affiliates" },
+] as const;
