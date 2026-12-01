@@ -28,6 +28,9 @@ export type AdminNavItem = {
   icon: LucideIcon;
 };
 
+/** Nav entries that only make sense while a server feature flag is on. */
+const FLAGGED_HREFS: Record<string, "sidekick"> = { "/admin/support-tickets": "sidekick" };
+
 export const adminNav: AdminNavItem[] = [
   { label: "Dashboard", href: "/admin", icon: LayoutDashboard },
   { label: "Accounts", href: "/admin/accounts", icon: Building2 },
@@ -52,3 +55,14 @@ export const adminNav: AdminNavItem[] = [
   { label: "Audit Logs", href: "/admin/audit", icon: ScrollText },
   { label: "System Settings", href: "/admin/settings", icon: Settings },
 ];
+
+/**
+ * adminNav without entries whose feature is off. Flags come from GET /api/admin/overview
+ * (`features`); until they arrive (or if missing) flagged entries stay hidden.
+ */
+export function visibleAdminNav(features: { sidekick?: boolean } | null | undefined): AdminNavItem[] {
+  return adminNav.filter((item) => {
+    const flag = FLAGGED_HREFS[item.href];
+    return !flag || features?.[flag] === true;
+  });
+}

@@ -1,3 +1,4 @@
+import { adminFeatures } from "@/lib/admin/features";
 import { z } from "zod";
 import { handleAffiliateAdmin } from "@/modules/affiliates/api";
 import { handleTaxPolicyAdmin } from "@/modules/billing/tax-policy-admin";
@@ -104,7 +105,8 @@ export async function handleAdminRoutes(
     return loadBookingQueueHealth(supabase);
   }
   if (key === "GET billing/overview" || key === "GET overview" || key === "GET dashboard") {
-    return loadOverview(supabase);
+    // features: server flags the admin shell needs (e.g. hide Support tickets while Sidekick is off).
+    return { ...(await loadOverview(supabase)), features: adminFeatures() };
   }
   if (key === "GET revenue") return loadRevenue(supabase);
   if (key === "GET usage") return loadUsage(supabase);

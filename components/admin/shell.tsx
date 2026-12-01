@@ -6,6 +6,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Menu, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { AdminSidebar } from "@/components/admin/sidebar";
+import type { AdminFeatures } from "@/lib/admin/features";
 import { AdminAccountMenu } from "@/components/admin/account-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, ApiError, isConfirmedSessionLoss, isTransientApiAuthError } from "@/lib/hooks/use-api";
@@ -19,7 +20,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   useIdentifyAnalyticsUser();
   const query = useQuery({
     queryKey: ["admin", "session"],
-    queryFn: () => api<{ totals?: Record<string, number> }>("/api/admin/overview"),
+    queryFn: () => api<{ totals?: Record<string, number>; features?: AdminFeatures }>("/api/admin/overview"),
     retry: (failureCount, error) => {
       if (isConfirmedSessionLoss(error)) return false;
       if (isTransientApiAuthError(error)) return failureCount < 2;
@@ -27,6 +28,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
     },
     retryDelay: (failureCount) => Math.min(1000 * 2 ** failureCount, 4000),
   });
+
+  const features = query.data?.features;
 
   useEffect(() => {
     if (isConfirmedSessionLoss(query.error)) {
@@ -78,7 +81,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen bg-surface">
       <div className="hidden md:block">
-        <AdminSidebar />
+        <AdminSidebar features={features} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-card px-3 md:hidden">
@@ -114,7 +117,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
             >
               <X className="size-5" />
             </DialogPrimitive.Close>
-            <AdminSidebar onNavigate={() => setNavOpen(false)} className="w-full" />
+            <AdminSidebar onNavigate={() => setNavOpen(false)} className="w-full" features={features} />
           </DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>

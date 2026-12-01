@@ -90,6 +90,8 @@ function safeSearch(q: string | undefined) {
 
 /** PostgREST: the requested range starts past the last row (HTTP 416). */
 const RANGE_NOT_SATISFIABLE = "PGRST103";
+/** Postgres reports 42P01; PostgREST reports PGRST205 when the table is not in its schema cache. */
+const MISSING_TABLE = new Set(["42P01", "PGRST205"]);
 
 /** Tickets newest-activity first, 20 a page, with org and creator names. */
 export async function listTickets(admin: SupabaseClient, raw: { status?: TicketStatus; q?: string; page?: number }) {
@@ -116,6 +118,8 @@ export async function listTickets(admin: SupabaseClient, raw: { status?: TicketS
     .order("updated_at", { ascending: false })
     .order("id", { ascending: true })
     .range(from, from + TICKETS_PAGE_SIZE - 1);
+  // Sidekick migrations not applied yet (e.g. production before launch): nothing to list.
+  if (error?.code && MISSING_TABLE.has(error.code)) return { tickets: [], total: 0, page: input.page, pageSize: TICKETS_PAGE_SIZE };
   if (error?.code === RANGE_NOT_SATISFIABLE) {
     // A page past the end (e.g. after tickets were resolved away): empty page, real total.
     const { count: total, error: countError } = await filtered("id", true);

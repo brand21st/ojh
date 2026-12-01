@@ -4,10 +4,15 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Logo } from "@/components/layout/logo";
 import { AdminAccountMenu } from "@/components/admin/account-menu";
-import { adminNav } from "@/lib/admin/nav";
+import { visibleAdminNav } from "@/lib/admin/nav";
+import type { AdminFeatures } from "@/lib/admin/features";
 import { cn } from "@/lib/utils";
 
-export function AdminSidebar({ onNavigate, className }: { onNavigate?: () => void; className?: string } = {}) {
+export function AdminSidebar({
+  onNavigate,
+  className,
+  features,
+}: { onNavigate?: () => void; className?: string; features?: AdminFeatures } = {}) {
   const pathname = usePathname();
   return (
     <aside className={cn("sticky top-0 flex h-svh w-[232px] flex-col border-r border-border bg-card", className)}>
@@ -18,7 +23,7 @@ export function AdminSidebar({ onNavigate, className }: { onNavigate?: () => voi
         Super Admin
       </p>
       <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-4" aria-label="Super Admin">
-        {adminNav.map((item) => {
+        {visibleAdminNav(features).map((item) => {
           const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
           const Icon = item.icon;
           return (

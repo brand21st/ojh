@@ -209,6 +209,20 @@ describe("admin tickets", () => {
     expect(second.pageSize).toBe(20);
   });
 
+  it.each(["PGRST205", "42P01"])("lists nothing when the ticket table is missing (%s)", async (code) => {
+    const missing = {
+      from: vi.fn(() => {
+        const builder: Record<string, unknown> = {};
+        for (const name of ["select", "eq", "or", "order", "range", "ilike", "limit"]) builder[name] = () => builder;
+        builder.then = (resolve: (value: unknown) => unknown) =>
+          resolve({ data: null, error: { code, message: "relation \"sidekick_tickets\" does not exist" }, count: null });
+        return builder;
+      }),
+    } as unknown as SupabaseClient;
+
+    await expect(listTickets(missing, { page: 2 })).resolves.toEqual({ tickets: [], total: 0, page: 2, pageSize: 20 });
+  });
+
   it("a page past the end is empty, with the real total", async () => {
     const out = await listTickets(db.client, { page: 5 });
     expect(out).toMatchObject({ tickets: [], total: 2, page: 5 });
