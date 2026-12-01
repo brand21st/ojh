@@ -20,6 +20,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/hooks/use-api";
+import { indiaPostContractualLabel } from "@/lib/auth/register-schema";
 import { formatDate, formatNumber, formatPaise, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CRM_SEGMENTS, CRM_SEGMENT_LABEL, CRM_STAGES, parseCrmAccountQuery, type CrmSegment } from "@/modules/crm/schema";
@@ -136,6 +137,7 @@ function AccountsList() {
             <thead className="bg-surface-soft text-left text-xs text-muted">
               <tr>
                 <th className="px-3 py-2 font-medium">Account</th>
+                <th className="px-3 py-2 font-medium">India Post</th>
                 <th className="px-3 py-2 font-medium">Plan</th>
                 <th className="px-3 py-2 font-medium">Lifecycle</th>
                 <th className="px-3 py-2 text-right font-medium">Shipments 14d / 30d</th>
@@ -148,7 +150,7 @@ function AccountsList() {
               {accounts.isLoading
                 ? [0, 1, 2, 3, 4].map((key) => (
                     <tr key={key}>
-                      <td colSpan={7} className="px-3 py-2">
+                      <td colSpan={8} className="px-3 py-2">
                         <Skeleton className="h-8 w-full" />
                       </td>
                     </tr>
@@ -164,6 +166,9 @@ function AccountsList() {
                           {row.owner_whatsapp ? ` · ${row.owner_whatsapp}` : ""}
                         </p>
                         <p className="text-[11px] text-muted">Joined {formatDate(row.created_at)}</p>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 font-medium text-ink">
+                        {indiaPostContractualLabel(row.owner_india_post_contractual)}
                       </td>
                       <td className="px-3 py-2 text-xs">
                         <p className="font-medium">{row.plan_name ?? "—"}</p>
@@ -199,7 +204,7 @@ function AccountsList() {
                   ))}
               {data && data.items.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-3 py-10 text-center text-sm text-muted">
+                  <td colSpan={8} className="px-3 py-10 text-center text-sm text-muted">
                     No accounts match these filters.
                   </td>
                 </tr>

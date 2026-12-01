@@ -28,6 +28,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/hooks/use-api";
+import { indiaPostContractualLabel } from "@/lib/auth/register-schema";
 import { formatDate, formatNumber, formatPaise, formatRelative } from "@/lib/format";
 import { CRM_PRIORITIES, CRM_STAGES } from "@/modules/crm/schema";
 
@@ -144,6 +145,7 @@ export default function SalesAccountDetailPage() {
                 label={account.subscription_status === "TRIAL" ? "Trial ends" : "Renews"}
                 value={formatDate(account.subscription_status === "TRIAL" ? account.trial_end : account.current_period_end) || "—"}
               />
+              <Fact label="India Post contractual" value={indiaPostContractualLabel(account.owner_india_post_contractual)} />
               <Fact label="Workspace status" value={account.account_status} />
               <Fact label="Shipments 14d / 30d" value={`${formatNumber(account.shipments_14d)} / ${formatNumber(account.shipments_30d)}`} />
               <Fact label="Last shipment" value={account.last_shipment_at ? formatRelative(account.last_shipment_at) : "None in 30 days"} />
