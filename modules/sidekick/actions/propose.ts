@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { can, type TenantContext } from "@/lib/api/context";
 import { AppError } from "@/lib/api/errors";
@@ -10,6 +11,7 @@ import { updateOrderAddressSchema } from "@/modules/orders/schema";
 import { OPEN_WEIGHT_SHIPMENT_STATUSES } from "@/modules/orders/service";
 import { createPendingAction, type ActionPreview } from "@/modules/sidekick/actions/store";
 import { sidekickTool, type SidekickCtx } from "@/modules/sidekick/context";
+import { routePlanRefusal } from "@/modules/sidekick/gates";
 import { queueItemForOrder, resolveOrder } from "@/modules/sidekick/tools/order-resolver";
 import { walletEnabled } from "@/modules/wallet/constants";
 import { loadRechargeLimits } from "@/modules/wallet/recharge";
@@ -91,6 +93,14 @@ export function bookReadyOrdersRefusal(tenant: TenantContext): string | null {
     throw error;
   }
   return null;
+}
+
+/**
+ * The plan gate dispatchTenantRoutes applies to POST booking-queue/dispatch (lockedFeatureForApi ->
+ * bulk), with the same upgrade message. Shared with the confirm step.
+ */
+export function bookReadyOrdersPlanRefusal(supabase: SupabaseClient, tenant: TenantContext) {
+  return routePlanRefusal(supabase, tenant, "POST", "booking-queue/dispatch");
 }
 
 export function fixOrderAddressRefusal(tenant: TenantContext): string | null {
@@ -218,7 +228,7 @@ async function namedReadyItems(ctx: SidekickCtx, inputs: string[], skipped: Acti
  * books only items still READY_FOR_BOOKING at that moment.
  */
 async function proposeBookReadyOrders(ctx: SidekickCtx, inputs: string[] | undefined) {
-  const refusal = bookReadyOrdersRefusal(ctx.tenant);
+  const refusal = bookReadyOrdersRefusal(ctx.tenant) ?? (await bookReadyOrdersPlanRefusal(ctx.supabase, ctx.tenant));
   if (refusal) return { error: refusal };
 
   const skipped: ActionPreview["skipped"] = [];

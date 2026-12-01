@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   bookingQueueEnabledFor: vi.fn(),
   updateOrderShippingAddress: vi.fn(),
   walletEnabled: vi.fn(),
+  assertPlanFeature: vi.fn(),
 }));
 
 vi.mock("@/modules/orders/service", async (importOriginal) => ({
@@ -45,6 +46,10 @@ vi.mock("@/modules/wallet/constants", () => ({
   walletEnabled: mocks.walletEnabled,
 }));
 vi.mock("@/modules/wallet/recharge", () => ({ loadRechargeLimits: vi.fn() }));
+vi.mock("@/modules/billing/entitlements", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/modules/billing/entitlements")>()),
+  assertPlanFeature: mocks.assertPlanFeature,
+}));
 
 import { cancelAction, confirmAction } from "@/modules/sidekick/actions/execute";
 
@@ -250,6 +255,7 @@ beforeEach(() => {
   mocks.walletEnabled.mockReturnValue(true);
   mocks.bookingQueueEnabledFor.mockReturnValue(true);
   mocks.assertBookingQueueEnabled.mockReturnValue(undefined);
+  mocks.assertPlanFeature.mockResolvedValue({ features: ["Bulk shipping tools"] });
   mocks.evaluateOwnedBookingRetry.mockResolvedValue({
     eligible: true,
     action: "SAFE_TO_REQUEUE",
@@ -571,6 +577,37 @@ describe("confirmAction", () => {
     const out = await confirmAction(clients, tenantOf({ permissions: ["orders.write"] as Permission[] }), ACTION);
     expect(out.status).toBe("failed");
     expect(mocks.dispatchItems).not.toHaveBeenCalled();
+  });
+
+  it("book_ready_orders fails with the upgrade message when bulk booking is no longer on the plan", async () => {
+    mocks.assertPlanFeature.mockRejectedValue(new AppError(ERROR_CODES.FORBIDDEN, "This feature is on a higher plan. Upgrade to continue."));
+    const { clients, user } = setup(actionRow({ kind: "book_ready_orders", payload: { itemIds: ["item-1"] } }));
+    const out = await confirmAction(clients, tenantOf(), ACTION);
+    expect(out.status).toBe("failed");
+    expect(out.result.message).toBe("This feature is on a higher plan. Upgrade to continue.");
+    expect(mocks.assertPlanFeature).toHaveBeenCalledWith(user.client, ORG, "Bulk shipping tools");
+    expect(mocks.dispatchItems).not.toHaveBeenCalled();
+  });
+
+  it("fix_order_address saves the address but skips the re-check when bulk booking is not on the plan", async () => {
+    mocks.assertPlanFeature.mockRejectedValue(new AppError(ERROR_CODES.FORBIDDEN, "This feature is on a higher plan. Upgrade to continue."));
+    mocks.updateOrderShippingAddress.mockResolvedValue({});
+    const { clients } = setup(
+      actionRow({
+        kind: "fix_order_address",
+        payload: { orderId: ORDER_A, address: { line1: "12 MG Road", city: "Kochi", state: "Kerala", pincode: "682001", country: "IN" } },
+        preview: { title: "Update the delivery address for #1001", items: [], skipped: [], confirmLabel: "Update address" },
+      }),
+      { queue: [{ id: "item-9", organization_id: ORG, order_id: ORDER_A, state: "INVALID" }] },
+    );
+    const out = await confirmAction(clients, tenantOf(), ACTION);
+    expect(mocks.updateOrderShippingAddress).toHaveBeenCalledTimes(1);
+    expect(mocks.revalidateItems).not.toHaveBeenCalled();
+    expect(out.status).toBe("done");
+    expect(out.result.applied).toEqual(["#1001"]);
+    expect(out.result.message).toBe(
+      "Delivery address updated. Bulk booking isn't on your plan, so the booking queue did not check this order again."
+    );
   });
 
   it("fix_order_address passes the stored fingerprint and revalidates the queue item", async () => {

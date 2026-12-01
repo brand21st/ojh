@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import type { TenantContext } from "@/lib/api/context";
+import type { Permission } from "@/types/domain";
 import { runTool } from "@/modules/agent-core/tools";
 
 const mocks = vi.hoisted(() => ({
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   getWalletOverview: vi.fn(),
   listWalletTransactions: vi.fn(),
   searchHelp: vi.fn(),
+  assertPlanFeature: vi.fn(),
 }));
 
 vi.mock("@/modules/orders/service", () => ({ getOrder: mocks.getOrder }));
@@ -29,6 +31,10 @@ vi.mock("@/modules/wallet/read", () => ({
   listWalletTransactions: mocks.listWalletTransactions,
 }));
 vi.mock("@/modules/sidekick/help", () => ({ searchHelp: mocks.searchHelp }));
+vi.mock("@/modules/billing/entitlements", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/modules/billing/entitlements")>()),
+  assertPlanFeature: mocks.assertPlanFeature,
+}));
 
 import { READ_TOOLS } from "@/modules/sidekick/tools/read";
 import { NAV_DESTINATIONS, NAV_LINKS } from "@/modules/sidekick/tools/navigate";
@@ -66,7 +72,9 @@ function fakeSupabase(results: Record<string, { data: unknown; error?: unknown }
   return { client: { from } as unknown as SupabaseClient, calls, from };
 }
 
-function makeCtx(supabase: SupabaseClient, admin?: SupabaseClient): SidekickCtx {
+const READ_PERMISSIONS: Permission[] = ["orders.read", "shipments.read"];
+
+function makeCtx(supabase: SupabaseClient, admin?: SupabaseClient, permissions: Permission[] = READ_PERMISSIONS): SidekickCtx {
   const tenant: TenantContext = {
     userId: "user-1",
     email: null,
@@ -74,7 +82,7 @@ function makeCtx(supabase: SupabaseClient, admin?: SupabaseClient): SidekickCtx 
     organizationId: ORG,
     organizationName: "Veyncult",
     role: "owner" as TenantContext["role"],
-    permissions: [],
+    permissions,
   };
   return {
     supabase,
@@ -108,6 +116,7 @@ async function call(ctx: SidekickCtx, name: string, args: unknown) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.bookingQueueEnabledFor.mockReturnValue(false);
+  mocks.assertPlanFeature.mockResolvedValue({ features: ["Bulk shipping tools"] });
 });
 
 describe("get_order", () => {
@@ -423,6 +432,77 @@ describe("other read tools", () => {
     const out = await call(makeCtx(fakeSupabase().client), "search_help", { query: "pincode" });
     expect(mocks.searchHelp).toHaveBeenCalledWith("pincode");
     expect(out.value).toEqual({ results: [{ slug: "order-errors", title: "Order errors", excerpt: "pincode" }] });
+  });
+});
+
+describe("member read permissions", () => {
+  const NO_ORDERS = "You don't have access to orders. Ask your account owner.";
+
+  it("get_order needs orders.read (the Orders page's route permission)", async () => {
+    const db = fakeSupabase();
+    const out = await call(makeCtx(db.client, undefined, ["shipments.read"]), "get_order", { order: ORDER_ID });
+    expect(out.value).toEqual({ error: NO_ORDERS });
+    expect(mocks.getOrder).not.toHaveBeenCalled();
+    expect(db.from).not.toHaveBeenCalled();
+  });
+
+  it("find_orders needs orders.read", async () => {
+    const out = await call(makeCtx(fakeSupabase().client, undefined, ["shipments.read"]), "find_orders", {});
+    expect(out.value).toEqual({ error: NO_ORDERS });
+    expect(mocks.listQueueItems).not.toHaveBeenCalled();
+  });
+
+  it("find_orders also needs shipments.read, like GET booking-queue (the queue list)", async () => {
+    const out = await call(makeCtx(fakeSupabase().client, undefined, ["orders.read"]), "find_orders", {});
+    expect(out.value).toEqual({ error: "You don't have access to the booking queue. Ask your account owner." });
+    expect(mocks.listQueueItems).not.toHaveBeenCalled();
+  });
+
+  it("get_booking_queue_summary needs shipments.read, like GET booking-queue/summary", async () => {
+    const out = await call(makeCtx(fakeSupabase().client, undefined, ["orders.read"]), "get_booking_queue_summary", {});
+    expect(out.value).toEqual({ error: "You don't have access to the booking queue. Ask your account owner." });
+    expect(mocks.queueSummary).not.toHaveBeenCalled();
+  });
+
+  it("get_wallet and get_plan_usage follow GET wallet / GET billing/usage, which any member may read", async () => {
+    vi.stubEnv("WALLET_ENABLED", "false");
+    mocks.getQuotaSnapshot.mockResolvedValue({ planName: "Pro" });
+    const ctx = makeCtx(fakeSupabase().client, undefined, []);
+
+    const wallet = await call(ctx, "get_wallet", {});
+    const plan = await call(ctx, "get_plan_usage", {});
+
+    expect(wallet.value).toEqual({ enabled: false });
+    expect(plan.value).toMatchObject({ planName: "Pro" });
+    vi.unstubAllEnvs();
+  });
+});
+
+describe("bulk booking plan gate", () => {
+  const LOCKED = "Bulk booking isn't on your plan. Upgrade on the Billing page to use it.";
+
+  beforeEach(() => {
+    mocks.assertPlanFeature.mockRejectedValue(new AppError(ERROR_CODES.FORBIDDEN, "This feature is on a higher plan. Upgrade to continue."));
+  });
+
+  it("find_orders says bulk booking is not on the plan, checking the bulk feature for the tenant org", async () => {
+    const db = fakeSupabase();
+    const out = await call(makeCtx(db.client), "find_orders", { status: "failed" });
+    expect(out.value).toEqual({ error: LOCKED, link: "/dashboard/billing" });
+    expect(mocks.assertPlanFeature).toHaveBeenCalledWith(db.client, ORG, "Bulk shipping tools");
+    expect(mocks.listQueueItems).not.toHaveBeenCalled();
+  });
+
+  it("get_booking_queue_summary says bulk booking is not on the plan", async () => {
+    const out = await call(makeCtx(fakeSupabase().client), "get_booking_queue_summary", {});
+    expect(out.value).toEqual({ error: LOCKED, link: "/dashboard/billing" });
+    expect(mocks.queueSummary).not.toHaveBeenCalled();
+  });
+
+  it("get_order still works on a plan without bulk booking", async () => {
+    mocks.getOrder.mockResolvedValue(orderRow());
+    const out = await call(makeCtx(fakeSupabase().client), "get_order", { order: ORDER_ID });
+    expect(out.value.id).toBe(ORDER_ID);
   });
 });
 

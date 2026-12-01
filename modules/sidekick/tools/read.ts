@@ -4,6 +4,7 @@ import { getQuotaSnapshot } from "@/modules/billing/usage";
 import { bookingQueueEnabledFor } from "@/modules/booking-queue/flags";
 import { listQueueItems, queueSummary } from "@/modules/booking-queue/service";
 import { listContracts } from "@/modules/india-post/contracts";
+import { BULK_NOT_ON_PLAN, noAccess, routeAllowed, routePlanRefusal } from "@/modules/sidekick/gates";
 import { searchHelp } from "@/modules/sidekick/help";
 import { sidekickTool, type SidekickCtx } from "@/modules/sidekick/context";
 import { NAV_LINKS, navigateTool } from "@/modules/sidekick/tools/navigate";
@@ -17,6 +18,8 @@ import { getWalletOverview, listWalletTransactions } from "@/modules/wallet/read
  * client, so RLS applies) and takes the organization from ctx.tenant, never from tool arguments.
  * One exception: get_wallet uses ctx.admin, exactly as the dashboard's own wallet route does.
  * Results are compact: only the fields the model needs, never raw rows.
+ * Each tool applies the member permission (and, for the booking queue, the plan feature) of the
+ * dashboard route it stands in for, because RLS alone is membership-only.
  */
 
 const NO_ARGS = { type: "object", properties: {}, additionalProperties: false } as const;
@@ -51,7 +54,21 @@ function isNotFound(error: unknown) {
   return error instanceof AppError && error.code === ERROR_CODES.RESOURCE_NOT_FOUND;
 }
 
+const NO_ORDERS = noAccess("orders");
+const NO_QUEUE = noAccess("the booking queue");
+
+/** Refusal for a booking-queue read: the GET booking-queue/* permission, then its plan feature. */
+async function bookingQueueReadRefusal(ctx: SidekickCtx, path: string) {
+  if (!routeAllowed(ctx.tenant, "GET", path)) return { error: NO_QUEUE };
+  if (await routePlanRefusal(ctx.supabase, ctx.tenant, "GET", path)) {
+    return { error: BULK_NOT_ON_PLAN, link: NAV_LINKS.billing.link };
+  }
+  return null;
+}
+
 async function getOrderSummary(ctx: SidekickCtx, input: string) {
+  // GET orders/:id requires orders.read.
+  if (!routeAllowed(ctx.tenant, "GET", "orders/id")) return { error: NO_ORDERS };
   const resolved = await resolveOrder(ctx, input);
   if ("error" in resolved) return resolved;
   const order = resolved.order;
@@ -145,6 +162,8 @@ async function indiaPostSetup(ctx: SidekickCtx) {
  */
 async function walletSummary(ctx: SidekickCtx) {
   if (!walletEnabled()) return { enabled: false };
+  // GET wallet has no route permission today (any member); kept in step with it if that changes.
+  if (!routeAllowed(ctx.tenant, "GET", "wallet")) return { error: noAccess("the wallet") };
   const org = ctx.tenant.organizationId;
   let overview: Awaited<ReturnType<typeof getWalletOverview>>;
   try {
@@ -211,6 +230,10 @@ export const READ_TOOLS = {
       additionalProperties: false,
     },
     run: async (ctx, args) => {
+      // Order data from the booking queue list: orders.read, plus GET booking-queue's own gates.
+      if (!routeAllowed(ctx.tenant, "GET", "orders")) return { error: NO_ORDERS };
+      const refusal = await bookingQueueReadRefusal(ctx, "booking-queue");
+      if (refusal) return refusal;
       const pageSize = Math.min(FIND_LIMIT_MAX, args.limit ?? 10);
       const result = await listQueueItems(ctx.supabase, ctx.tenant, {
         page: 1,
@@ -238,7 +261,7 @@ export const READ_TOOLS = {
     description: "Booking queue counts by bucket (waiting approval, invalid, ready, processing, booked, failed, recovery, excluded), active runs and automation settings.",
     schema: z.object({}),
     parameters: NO_ARGS,
-    run: (ctx) => queueSummary(ctx.supabase, ctx.tenant),
+    run: async (ctx) => (await bookingQueueReadRefusal(ctx, "booking-queue/summary")) ?? queueSummary(ctx.supabase, ctx.tenant),
   }),
   get_wallet: sidekickTool({
     description: "Wallet status, balance and available amount, and the last 5 transactions. All amounts are integer paise.",
@@ -251,6 +274,8 @@ export const READ_TOOLS = {
     schema: z.object({}),
     parameters: NO_ARGS,
     run: async (ctx) => {
+      // Same gate as GET billing/usage (open to any member today).
+      if (!routeAllowed(ctx.tenant, "GET", "billing/usage")) return { error: noAccess("billing") };
       const quota = await getQuotaSnapshot(ctx.supabase, ctx.tenant.organizationId);
       return {
         status: quota.status,

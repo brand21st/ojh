@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   listQueueItems: vi.fn(),
   assertBookingQueueEnabled: vi.fn(),
   bookingQueueEnabledFor: vi.fn(),
+  assertPlanFeature: vi.fn(),
 }));
 
 vi.mock("@/modules/orders/service", async (importOriginal) => ({
@@ -33,6 +34,10 @@ vi.mock("@/modules/india-post/booking-force-retry", () => ({
 vi.mock("@/modules/india-post/booking-recovery", () => ({ bookingForceRetryEnabled: mocks.bookingForceRetryEnabled }));
 vi.mock("@/modules/wallet/constants", () => ({ walletEnabled: mocks.walletEnabled }));
 vi.mock("@/modules/wallet/recharge", () => ({ loadRechargeLimits: mocks.loadRechargeLimits }));
+vi.mock("@/modules/billing/entitlements", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/modules/billing/entitlements")>()),
+  assertPlanFeature: mocks.assertPlanFeature,
+}));
 
 import { ACTION_TOOLS } from "@/modules/sidekick/actions/propose";
 import type { SidekickCtx } from "@/modules/sidekick/context";
@@ -140,6 +145,7 @@ beforeEach(() => {
   mocks.walletEnabled.mockReturnValue(true);
   mocks.bookingQueueEnabledFor.mockReturnValue(true);
   mocks.assertBookingQueueEnabled.mockImplementation(() => undefined);
+  mocks.assertPlanFeature.mockResolvedValue({ features: ["Bulk shipping tools"] });
   mocks.listQueueItems.mockImplementation(async (_s: unknown, _c: unknown, query: { page?: number }) =>
     (query.page ?? 1) === 1
       ? {
@@ -308,6 +314,18 @@ describe("propose_book_ready_orders", () => {
     const out = await call(ctx, "propose_book_ready_orders", {});
 
     expect(out.value).toEqual({ error: "Bulk Booking queue is not enabled for this workspace yet." });
+    expect(admin.from).not.toHaveBeenCalled();
+  });
+
+  it("is refused with the dashboard's upgrade message when bulk booking is not on the plan", async () => {
+    mocks.assertPlanFeature.mockRejectedValue(new AppError(ERROR_CODES.FORBIDDEN, "This feature is on a higher plan. Upgrade to continue."));
+    const { ctx, db, admin } = makeCtx();
+
+    const out = await call(ctx, "propose_book_ready_orders", {});
+
+    expect(out.value).toEqual({ error: "This feature is on a higher plan. Upgrade to continue." });
+    expect(mocks.assertPlanFeature).toHaveBeenCalledWith(db.client, ORG, "Bulk shipping tools");
+    expect(mocks.listQueueItems).not.toHaveBeenCalled();
     expect(admin.from).not.toHaveBeenCalled();
   });
 

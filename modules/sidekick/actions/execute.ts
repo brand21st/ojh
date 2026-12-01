@@ -6,6 +6,7 @@ import { dispatchItems, revalidateItems } from "@/modules/booking-queue/actions"
 import { evaluateOwnedBookingRetry, FORCE_RETRY_BATCH_MAX, forceRetryBookingBatch } from "@/modules/india-post/booking-force-retry";
 import { updateOrderShippingAddress } from "@/modules/orders/service";
 import {
+  bookReadyOrdersPlanRefusal,
   bookReadyOrdersRefusal,
   fixOrderAddressRefusal,
   RETRY_FIX_FIRST_CODES,
@@ -14,6 +15,7 @@ import {
 } from "@/modules/sidekick/actions/propose";
 import type { ActionKind, ActionPreview } from "@/modules/sidekick/actions/store";
 import type { SidekickCtx } from "@/modules/sidekick/context";
+import { routePlanRefusal } from "@/modules/sidekick/gates";
 import type { ActionMessageContent, ActionResult, AssistantMessageContent } from "@/modules/sidekick/messages";
 import { queueItemForOrder } from "@/modules/sidekick/tools/order-resolver";
 
@@ -78,6 +80,7 @@ const GENERIC_FAILURE = "Something went wrong. Nothing more will run for this su
 const ADDRESS_CHANGED = "The address changed since Sidekick suggested this";
 const FIX_FIRST = "Fix the order details first";
 const PREVIEW_LABELS_MAX = 50;
+const BULK_SKIPPED = "Bulk booking isn't on your plan, so the booking queue did not check this order again.";
 /** Queue states revalidateItems accepts (it reports the rest as skipped). */
 const REVALIDATE_STATES = new Set(["INVALID", "EXCLUDED", "WAITING_APPROVAL", "READY_FOR_BOOKING"]);
 
@@ -247,7 +250,7 @@ async function runRetryBookings(clients: Clients, tenant: TenantContext, row: Ac
 }
 
 async function runBookReadyOrders(clients: Clients, tenant: TenantContext, row: ActionRow): Promise<Executed> {
-  const refusal = bookReadyOrdersRefusal(tenant);
+  const refusal = bookReadyOrdersRefusal(tenant) ?? (await bookReadyOrdersPlanRefusal(clients.supabase, tenant));
   if (refusal) return refused(refusal);
   const itemIds = stringList(row.payload?.itemIds);
   const labels = new Map(itemIds.map((id, i) => [id, labelAt(row.preview, i, id)]));
@@ -315,8 +318,13 @@ async function runFixOrderAddress(clients: Clients, tenant: TenantContext, row: 
     const item = await queueItemForOrder(ctx, orderId);
     const itemId = str(item?.id);
     if (itemId && REVALIDATE_STATES.has(String(item?.state ?? "")) && can(tenant, "shipments.write")) {
-      await revalidateItems(clients.supabase, tenant, [itemId]);
-      message = "Delivery address updated. The booking queue is checking this order again.";
+      // POST booking-queue/revalidate is behind the bulk plan feature, like the page's button.
+      if (await routePlanRefusal(clients.supabase, tenant, "POST", "booking-queue/revalidate")) {
+        message = `Delivery address updated. ${BULK_SKIPPED}`;
+      } else {
+        await revalidateItems(clients.supabase, tenant, [itemId]);
+        message = "Delivery address updated. The booking queue is checking this order again.";
+      }
     }
   } catch (error) {
     logError("sidekick.revalidate_failed", {
