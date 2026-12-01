@@ -153,6 +153,10 @@ export function permissionForTenantRoute(
     return method === "GET" ? "accounting.read" : "accounting.write";
   }
 
+  // Sidekick is open to every member; each proposed action checks its own permission when it is
+  // proposed and again when it is confirmed.
+  if (root === "sidekick") return undefined;
+
   if (root === "ai-credits") return "orders.read";
 
   // Any member can see the wallet; paying into it is an owner action like billing.
