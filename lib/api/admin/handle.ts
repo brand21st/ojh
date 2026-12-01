@@ -93,6 +93,10 @@ export async function handleAdminRoutes(
     const { handleAdminSidekickTickets } = await import("@/lib/api/admin/sidekick-tickets");
     return handleAdminSidekickTickets(request, supabase, ctx, slugs.slice(1), method);
   }
+  if (slugs[0] === "crm") {
+    const { handleAdminCrm } = await import("@/modules/crm/admin");
+    return handleAdminCrm(request, supabase, ctx, slugs.slice(1), method);
+  }
   if (slugs[0] === "wallet") {
     const { handleAdminWallet } = await import("@/modules/wallet/admin");
     return handleAdminWallet(request, supabase, ctx, slugs.slice(1), method);

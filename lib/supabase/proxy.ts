@@ -27,6 +27,8 @@ function needsProxyGetUser(pathname: string) {
   return (
     pathname.startsWith("/dashboard") ||
     pathname.startsWith("/admin") ||
+    pathname === "/sales" ||
+    pathname.startsWith("/sales/") ||
     pathname.startsWith("/onboarding") ||
     AUTH_PATHS.some((path) => pathname.startsWith(path))
   );
@@ -46,7 +48,8 @@ export async function updateSession(request: NextRequest, options?: SessionOptio
 
   const pathname = request.nextUrl.pathname;
   const isDashboard = pathname.startsWith("/dashboard");
-  const isAdmin = pathname.startsWith("/admin");
+  // /sales is the Sales & Marketing workspace; it needs a signed-in session like /admin.
+  const isAdmin = pathname.startsWith("/admin") || pathname === "/sales" || pathname.startsWith("/sales/");
   const isOnboarding = pathname.startsWith("/onboarding");
   const isAuthPage = AUTH_PATHS.some((path) => pathname.startsWith(path));
   const isTrackingHost = Boolean(requestHeaders.get("x-tracking-subdomain"));

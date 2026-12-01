@@ -18,6 +18,7 @@ import {
   Truck,
   Sheet,
   Wallet,
+  Headset,
   LifeBuoy,
   type LucideIcon,
 } from "lucide-react";
@@ -34,6 +35,7 @@ const FLAGGED_HREFS: Record<string, "sidekick"> = { "/admin/support-tickets": "s
 export const adminNav: AdminNavItem[] = [
   { label: "Dashboard", href: "/admin", icon: LayoutDashboard },
   { label: "Accounts", href: "/admin/accounts", icon: Building2 },
+  { label: "Sales & Support", href: "/admin/sales", icon: Headset },
   { label: "Affiliates", href: "/admin/affiliates", icon: TrendingUp },
   { label: "Subscriptions", href: "/admin/subscriptions", icon: Repeat },
   { label: "Plans", href: "/admin/plans", icon: Layers },

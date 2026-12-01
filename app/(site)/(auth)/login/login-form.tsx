@@ -13,6 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { hasPlatformAdminRow } from "@/lib/admin/access";
+import { STAFF_HOME } from "@/lib/admin/staff-access";
 import { safeAuthNext } from "@/lib/auth/safe-next";
 import { ApiError, api } from "@/lib/hooks/use-api";
 import { createClient } from "@/lib/supabase/client";
@@ -86,21 +87,35 @@ async function continueAfterSession(next: string) {
   } = await supabase.auth.getUser();
   const email = (user?.email ?? "").trim().toLowerCase();
   let isAdmin = user ? await hasPlatformAdminRow(supabase, user.id, email) : false;
+  let isStaff = false;
   if (!isAdmin) {
     // Merchants hit this probe on every sign-in. A slow or failing admin route must not hold
     // the session on "Signing in…", so give up after a few seconds and treat it as not admin.
+    // The session probe is cheap and also tells Sales & Marketing staff apart from Super Admins.
     try {
-      const probe = await fetch("/api/admin/overview", {
+      const probe = await fetch("/api/admin/session", {
         credentials: "same-origin",
         signal: AbortSignal.timeout(ADMIN_PROBE_TIMEOUT_MS),
       });
-      isAdmin = probe.ok;
+      if (probe.ok) {
+        const body = (await probe.json().catch(() => null)) as { data?: { role?: string } } | null;
+        isStaff = body?.data?.role === "sales_marketing";
+        isAdmin = !isStaff;
+      }
     } catch {
       isAdmin = false;
     }
   }
-  const dest = isAdmin ? (next.startsWith("/admin") ? next : "/admin") : next;
-  if (dest.startsWith("/admin")) {
+  const dest = isAdmin
+    ? next.startsWith("/admin")
+      ? next
+      : "/admin"
+    : isStaff
+      ? next === "/sales" || next.startsWith("/sales/")
+        ? next
+        : STAFF_HOME
+      : next;
+  if (dest.startsWith("/admin") || dest === "/sales" || dest.startsWith("/sales/")) {
     window.location.assign(dest);
     return;
   }

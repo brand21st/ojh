@@ -4,12 +4,12 @@ import { useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Menu, X } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
 import { AdminSidebar } from "@/components/admin/sidebar";
-import type { AdminFeatures } from "@/lib/admin/features";
 import { AdminAccountMenu } from "@/components/admin/account-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, ApiError, isConfirmedSessionLoss, isTransientApiAuthError } from "@/lib/hooks/use-api";
+import { ApiError, isConfirmedSessionLoss, isTransientApiAuthError } from "@/lib/hooks/use-api";
+import { useAdminSession } from "@/components/admin/admin-session";
+import { staffPathForAdminPath } from "@/lib/admin/staff-access";
 import { useEffect } from "react";
 import { useIdentifyAnalyticsUser } from "@/lib/analytics/use-identify-user";
 
@@ -18,16 +18,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [navOpen, setNavOpen] = useState(false);
   useIdentifyAnalyticsUser();
-  const query = useQuery({
-    queryKey: ["admin", "session"],
-    queryFn: () => api<{ totals?: Record<string, number>; features?: AdminFeatures }>("/api/admin/overview"),
-    retry: (failureCount, error) => {
-      if (isConfirmedSessionLoss(error)) return false;
-      if (isTransientApiAuthError(error)) return failureCount < 2;
-      return false;
-    },
-    retryDelay: (failureCount) => Math.min(1000 * 2 ** failureCount, 4000),
-  });
+  const query = useAdminSession();
+  const isStaff = query.data?.role === "sales_marketing";
 
   const features = query.data?.features;
 
@@ -37,7 +29,13 @@ export function AdminShell({ children }: { children: ReactNode }) {
     }
   }, [pathname, query.error, router]);
 
-  if (query.isLoading) {
+  // Sales & Marketing staff never use /admin: send them to the matching page in the /sales area.
+  useEffect(() => {
+    if (!isStaff) return;
+    router.replace(staffPathForAdminPath(pathname, window.location.search));
+  }, [isStaff, pathname, router]);
+
+  if (query.isLoading || isStaff) {
     return (
       <div className="flex min-h-screen bg-surface">
         <div className="hidden w-[240px] border-r border-border bg-card p-4 md:block">
@@ -97,7 +95,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
           <span className="min-w-0 flex-1 truncate font-semibold text-ink">PostBus Admin</span>
           <AdminAccountMenu compact />
         </header>
-        <main className="min-w-0 flex-1 px-4 py-5 sm:px-5 lg:px-6 lg:py-6 xl:px-8">{children}</main>
+        <main className="min-w-0 flex-1 px-4 py-5 sm:px-5 lg:px-6 lg:py-6 xl:px-8">
+          {children}
+        </main>
       </div>
       <DialogPrimitive.Root open={navOpen} onOpenChange={setNavOpen}>
         <DialogPrimitive.Portal>

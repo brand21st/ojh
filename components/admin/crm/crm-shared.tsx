@@ -1,0 +1,607 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { usePathname } from "next/navigation";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CalendarClock, Check, Mail, MessageCircle, Phone, StickyNote, Users, X } from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { api } from "@/lib/hooks/use-api";
+import { formatDate, formatRelative } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import {
+  CRM_FOLLOWUP_KINDS,
+  CRM_FOLLOWUP_REASONS,
+  CRM_PRIORITIES,
+  CRM_REASON_LABEL,
+  type CrmFollowupReason,
+} from "@/modules/crm/schema";
+
+export type CrmTeamMember = { userId: string; email: string; name: string | null };
+
+export type CrmFollowup = {
+  id: string;
+  organization_id: string | null;
+  lead_user_id: string | null;
+  team: "sales" | "support";
+  kind: (typeof CRM_FOLLOWUP_KINDS)[number];
+  reason: CrmFollowupReason;
+  title: string;
+  details: string | null;
+  priority: "low" | "normal" | "high";
+  status: "open" | "done" | "cancelled";
+  due_at: string;
+  assigned_to: string | null;
+  outcome: string | null;
+  auto_key: string | null;
+  completed_at: string | null;
+  created_at: string;
+  organizations?: { name?: string; slug?: string } | { name?: string; slug?: string }[] | null;
+  lead?: { name: string | null; email: string | null } | null;
+};
+
+export type CrmActivity = {
+  id: string;
+  kind: string;
+  body: string;
+  created_by: string | null;
+  created_at: string;
+  organization_id?: string | null;
+  lead_user_id?: string | null;
+  organizations?: { name?: string } | { name?: string }[] | null;
+};
+
+export const selectClass =
+  "h-9 rounded-[var(--radius-input)] border border-border bg-card px-2.5 text-sm text-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-brand/30";
+
+export const STAGE_LABEL: Record<string, string> = {
+  new: "New",
+  contacted: "Contacted",
+  onboarding: "Onboarding",
+  activated: "Activated",
+  paying: "Paying",
+  at_risk: "At risk",
+  churned: "Churned",
+  lost: "Lost",
+};
+
+export function useCrmTeam() {
+  return useQuery({
+    queryKey: ["admin", "crm", "team"],
+    queryFn: () => api<{ team: CrmTeamMember[] }>("/api/admin/crm/team"),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function teamName(team: CrmTeamMember[] | undefined, userId: string | null | undefined) {
+  if (!userId) return "Unassigned";
+  const member = team?.find((row) => row.userId === userId);
+  return member?.name || member?.email || "Team member";
+}
+
+export function orgName(followup: CrmFollowup) {
+  const org = Array.isArray(followup.organizations) ? followup.organizations[0] : followup.organizations;
+  return org?.name ?? followup.lead?.name ?? followup.lead?.email ?? "Signup";
+}
+
+/** Sales pages live at /sales (sales team) and /admin/sales (Super Admin). Links stay in the area you are in. */
+export function useSalesBase() {
+  const pathname = usePathname() ?? "";
+  return pathname === "/sales" || pathname.startsWith("/sales/") ? "/sales" : "/admin/sales";
+}
+
+/** Where the full signups/workspaces list lives for the current area. */
+export function useSignupsHref() {
+  return useSalesBase() === "/sales" ? "/sales/signups" : "/admin/accounts";
+}
+
+export function targetHref(
+  row: { organization_id?: string | null; lead_user_id?: string | null },
+  base = "/admin/sales"
+) {
+  if (row.organization_id) return `${base}/accounts/${row.organization_id}`;
+  if (row.lead_user_id) return `${base}/leads/${row.lead_user_id}`;
+  return base;
+}
+
+const KIND_ICON = { call: Phone, whatsapp: MessageCircle, email: Mail, meeting: Users, task: StickyNote } as const;
+
+export function KindIcon({ kind, className }: { kind: string; className?: string }) {
+  const Icon = KIND_ICON[kind as keyof typeof KIND_ICON] ?? StickyNote;
+  return <Icon className={cn("size-4", className)} />;
+}
+
+export function PriorityBadge({ priority }: { priority: string }) {
+  if (priority === "high") return <Badge variant="error">High</Badge>;
+  if (priority === "low") return <Badge variant="outline">Low</Badge>;
+  return null;
+}
+
+export function DueLabel({ dueAt, status }: { dueAt: string; status: string }) {
+  const due = new Date(dueAt).getTime();
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const overdue = status === "open" && due < startOfToday.getTime();
+  const today = status === "open" && !overdue && due < startOfToday.getTime() + 86_400_000;
+  return (
+    <span
+      className={cn("text-xs tabular-nums", overdue ? "font-medium text-red-600" : today ? "font-medium text-amber-700" : "text-muted")}
+      title={formatDate(dueAt, true)}
+    >
+      {overdue ? `Overdue · ${formatRelative(dueAt)}` : today ? "Today" : formatDate(dueAt)}
+    </span>
+  );
+}
+
+function invalidateCrm(queryClient: ReturnType<typeof useQueryClient>) {
+  return queryClient.invalidateQueries({ queryKey: ["admin", "crm"] });
+}
+
+export function FollowupList({
+  items,
+  team,
+  showTarget = true,
+}: {
+  items: CrmFollowup[];
+  team: CrmTeamMember[] | undefined;
+  showTarget?: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const base = useSalesBase();
+  const [closing, setClosing] = useState<{ followup: CrmFollowup; status: "done" | "cancelled" } | null>(null);
+  const [outcome, setOutcome] = useState("");
+  const update = useMutation({
+    mutationFn: (input: { id: string; body: Record<string, unknown> }) =>
+      api(`/api/admin/crm/followups/${input.id}`, { method: "PATCH", body: JSON.stringify(input.body) }),
+    onSuccess: () => invalidateCrm(queryClient),
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not update the follow-up."),
+  });
+
+  if (!items.length) return <p className="px-3 py-6 text-center text-sm text-muted">No follow-ups here.</p>;
+
+  return (
+    <>
+      <ul className="divide-y divide-border">
+        {items.map((followup) => (
+          <li key={followup.id} className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <span className="mt-0.5 rounded-md bg-surface-soft p-1.5 text-muted">
+                <KindIcon kind={followup.kind} />
+              </span>
+              <div className="min-w-0">
+                <p className={cn("truncate text-sm font-medium text-ink", followup.status !== "open" && "line-through opacity-70")}>
+                  {followup.title}
+                </p>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                  {showTarget ? (
+                    <Link href={targetHref(followup, base)} className="font-medium text-brand hover:underline">
+                      {orgName(followup)}
+                    </Link>
+                  ) : null}
+                  <span>{CRM_REASON_LABEL[followup.reason] ?? followup.reason}</span>
+                  <span className="capitalize">· {followup.team}</span>
+                  <span>· {teamName(team, followup.assigned_to)}</span>
+                  {followup.auto_key ? <span>· auto</span> : null}
+                </div>
+                {followup.details ? <p className="mt-1 line-clamp-2 text-xs text-foreground/80">{followup.details}</p> : null}
+                {followup.outcome ? <p className="mt-1 text-xs text-emerald-700">Outcome: {followup.outcome}</p> : null}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2 pl-9 sm:pl-0">
+              <PriorityBadge priority={followup.priority} />
+              <DueLabel dueAt={followup.due_at} status={followup.status} />
+              {followup.status === "open" ? (
+                <>
+                  <select
+                    aria-label="Snooze"
+                    className={cn(selectClass, "h-8 w-24 text-xs")}
+                    value=""
+                    onChange={(event) => {
+                      const days = Number(event.target.value);
+                      if (!days) return;
+                      update.mutate({
+                        id: followup.id,
+                        body: { dueAt: new Date(Date.now() + days * 86_400_000).toISOString() },
+                      });
+                    }}
+                  >
+                    <option value="">Snooze…</option>
+                    <option value="1">1 day</option>
+                    <option value="3">3 days</option>
+                    <option value="7">1 week</option>
+                  </select>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    title="Mark done"
+                    onClick={() => {
+                      setOutcome("");
+                      setClosing({ followup, status: "done" });
+                    }}
+                  >
+                    <Check className="size-4" />
+                    Done
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title="Cancel follow-up"
+                    aria-label="Cancel follow-up"
+                    onClick={() => {
+                      setOutcome("");
+                      setClosing({ followup, status: "cancelled" });
+                    }}
+                  >
+                    <X className="size-4" />
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => update.mutate({ id: followup.id, body: { status: "open" } })}
+                >
+                  Reopen
+                </Button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <Dialog open={Boolean(closing)} onOpenChange={(open) => !open && setClosing(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{closing?.status === "done" ? "Mark follow-up done" : "Cancel follow-up"}</DialogTitle>
+            <DialogDescription>{closing?.followup.title}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="crm-outcome">{closing?.status === "done" ? "What happened?" : "Why cancel?"}</Label>
+            <Textarea
+              id="crm-outcome"
+              rows={3}
+              value={outcome}
+              maxLength={2000}
+              onChange={(event) => setOutcome(event.target.value)}
+              placeholder={closing?.status === "done" ? "Spoke to owner, will book first parcels tomorrow…" : "Optional"}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setClosing(null)}>
+              Back
+            </Button>
+            <Button
+              disabled={update.isPending}
+              onClick={() => {
+                if (!closing) return;
+                update.mutate(
+                  { id: closing.followup.id, body: { status: closing.status, outcome: outcome.trim() || null } },
+                  { onSuccess: () => setClosing(null) }
+                );
+              }}
+            >
+              {closing?.status === "done" ? "Mark done" : "Cancel follow-up"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function defaultDue() {
+  const date = new Date(Date.now() + 86_400_000);
+  date.setHours(11, 0, 0, 0);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function NewFollowupDialog({
+  open,
+  onOpenChange,
+  target,
+  team,
+  defaultAssignee,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  target: { organizationId?: string | null; leadUserId?: string | null; name: string };
+  team: CrmTeamMember[] | undefined;
+  defaultAssignee?: string | null;
+}) {
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState({
+    title: "",
+    details: "",
+    kind: "call",
+    team: "sales",
+    reason: "manual",
+    priority: "normal",
+    due: defaultDue(),
+    assignedTo: defaultAssignee ?? "",
+  });
+  const create = useMutation({
+    mutationFn: () =>
+      api("/api/admin/crm/followups", {
+        method: "POST",
+        body: JSON.stringify({
+          organizationId: target.organizationId ?? null,
+          leadUserId: target.leadUserId ?? null,
+          title: form.title,
+          details: form.details.trim() || null,
+          kind: form.kind,
+          team: form.team,
+          reason: form.reason,
+          priority: form.priority,
+          dueAt: new Date(form.due).toISOString(),
+          assignedTo: form.assignedTo || null,
+        }),
+      }),
+    onSuccess: async () => {
+      toast.success("Follow-up added.");
+      await invalidateCrm(queryClient);
+      onOpenChange(false);
+      setForm((prev) => ({ ...prev, title: "", details: "", due: defaultDue() }));
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not add the follow-up."),
+  });
+  const set = (key: keyof typeof form) => (event: { target: { value: string } }) =>
+    setForm((prev) => ({ ...prev, [key]: event.target.value }));
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>New follow-up</DialogTitle>
+          <DialogDescription>{target.name}</DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (form.title.trim().length < 2) return toast.error("Add a short title.");
+            create.mutate();
+          }}
+        >
+          <div className="space-y-1.5">
+            <Label htmlFor="crm-title">What needs doing?</Label>
+            <Input id="crm-title" value={form.title} onChange={set("title")} maxLength={160} placeholder="Call to help connect Shopify" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1.5 text-sm">
+              <span className="font-medium">Type</span>
+              <select className={cn(selectClass, "w-full")} value={form.kind} onChange={set("kind")}>
+                {CRM_FOLLOWUP_KINDS.map((kind) => (
+                  <option key={kind} value={kind} className="capitalize">
+                    {kind === "whatsapp" ? "WhatsApp" : kind[0].toUpperCase() + kind.slice(1)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1.5 text-sm">
+              <span className="font-medium">Team</span>
+              <select className={cn(selectClass, "w-full")} value={form.team} onChange={set("team")}>
+                <option value="sales">Sales</option>
+                <option value="support">Support</option>
+              </select>
+            </label>
+            <label className="space-y-1.5 text-sm">
+              <span className="font-medium">Reason</span>
+              <select className={cn(selectClass, "w-full")} value={form.reason} onChange={set("reason")}>
+                {CRM_FOLLOWUP_REASONS.map((reason) => (
+                  <option key={reason} value={reason}>
+                    {CRM_REASON_LABEL[reason]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1.5 text-sm">
+              <span className="font-medium">Priority</span>
+              <select className={cn(selectClass, "w-full")} value={form.priority} onChange={set("priority")}>
+                {CRM_PRIORITIES.map((priority) => (
+                  <option key={priority} value={priority}>
+                    {priority[0].toUpperCase() + priority.slice(1)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1.5 text-sm">
+              <span className="font-medium">Due</span>
+              <Input type="datetime-local" className="h-9" value={form.due} onChange={set("due")} />
+            </label>
+            <label className="space-y-1.5 text-sm">
+              <span className="font-medium">Assign to</span>
+              <select className={cn(selectClass, "w-full")} value={form.assignedTo} onChange={set("assignedTo")}>
+                <option value="">Me</option>
+                {team?.map((member) => (
+                  <option key={member.userId} value={member.userId}>
+                    {member.name || member.email}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="crm-details">Notes</Label>
+            <Textarea id="crm-details" rows={3} value={form.details} onChange={set("details")} maxLength={4000} />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={create.isPending}>
+              <CalendarClock className="size-4" />
+              Add follow-up
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const ACTIVITY_LABEL: Record<string, string> = {
+  note: "Note",
+  call: "Call",
+  whatsapp: "WhatsApp",
+  email: "Email",
+  meeting: "Meeting",
+  followup_done: "Follow-up done",
+  followup_cancelled: "Follow-up cancelled",
+  stage_change: "Stage",
+  owner_change: "Owner",
+};
+
+export function ActivityComposer({ target }: { target: { organizationId?: string | null; leadUserId?: string | null } }) {
+  const queryClient = useQueryClient();
+  const [kind, setKind] = useState("note");
+  const [body, setBody] = useState("");
+  const save = useMutation({
+    mutationFn: () =>
+      api("/api/admin/crm/activities", {
+        method: "POST",
+        body: JSON.stringify({ organizationId: target.organizationId ?? null, leadUserId: target.leadUserId ?? null, kind, body }),
+      }),
+    onSuccess: async () => {
+      setBody("");
+      await invalidateCrm(queryClient);
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not save."),
+  });
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (body.trim()) save.mutate();
+      }}
+    >
+      <Textarea
+        rows={3}
+        value={body}
+        maxLength={4000}
+        onChange={(event) => setBody(event.target.value)}
+        placeholder="Log a call, WhatsApp chat or note…"
+        aria-label="Activity"
+      />
+      <div className="flex items-center justify-between gap-2">
+        <select className={selectClass} value={kind} onChange={(event) => setKind(event.target.value)} aria-label="Activity type">
+          <option value="note">Note</option>
+          <option value="call">Call</option>
+          <option value="whatsapp">WhatsApp</option>
+          <option value="email">Email</option>
+          <option value="meeting">Meeting</option>
+        </select>
+        <Button type="submit" size="sm" disabled={save.isPending || !body.trim()}>
+          Save
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export function ActivityTimeline({
+  items,
+  team,
+  showTarget = false,
+}: {
+  items: CrmActivity[];
+  team: CrmTeamMember[] | undefined;
+  showTarget?: boolean;
+}) {
+  const base = useSalesBase();
+  if (!items.length) return <p className="py-4 text-center text-sm text-muted">No activity yet.</p>;
+  return (
+    <ol className="space-y-3">
+      {items.map((item) => {
+        const org = Array.isArray(item.organizations) ? item.organizations[0] : item.organizations;
+        return (
+          <li key={item.id} className="flex gap-2.5">
+            <span className="mt-0.5 rounded-md bg-surface-soft p-1.5 text-muted">
+              <KindIcon kind={item.kind} className="size-3.5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+                <span className="font-medium text-foreground">{ACTIVITY_LABEL[item.kind] ?? item.kind}</span>
+                {showTarget && (item.organization_id || item.lead_user_id) ? (
+                  <Link href={targetHref(item, base)} className="text-brand hover:underline">
+                    {org?.name ?? "Signup"}
+                  </Link>
+                ) : null}
+                <span>{teamName(team, item.created_by)}</span>
+                <span title={formatDate(item.created_at, true)}>{formatRelative(item.created_at)}</span>
+              </div>
+              <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-foreground">{item.body}</p>
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+export type CrmAccountRow = {
+  organization_id: string;
+  name: string;
+  slug: string;
+  account_status: string;
+  created_at: string;
+  owner_user_id: string | null;
+  owner_name: string | null;
+  owner_email: string | null;
+  owner_whatsapp: string | null;
+  owner_city: string | null;
+  last_active_at: string | null;
+  shipments_14d: number;
+  shipments_30d: number;
+  last_shipment_at: string | null;
+  subscription_status: string | null;
+  plan_name: string | null;
+  billing_cycle: string | null;
+  amount_paise: number;
+  trial_end: string | null;
+  current_period_end: string | null;
+  owner_admin_id: string | null;
+  pipeline_stage: string;
+  priority: string;
+  tags: string[];
+  last_contacted_at: string | null;
+  next_followup_at: string | null;
+  open_followups: number;
+  is_new: boolean;
+  is_active: boolean;
+  is_paid: boolean;
+  is_trial_ending: boolean;
+  is_at_risk: boolean;
+  is_payment_failed: boolean;
+  is_churned: boolean;
+  ever_paid: boolean;
+  is_trial_expired: boolean;
+};
+
+export function SegmentFlags({ row }: { row: CrmAccountRow }) {
+  return (
+    <span className="flex flex-wrap gap-1">
+      {row.is_new ? <Badge variant="brand">New</Badge> : null}
+      {row.is_paid ? <Badge variant="success">Paid</Badge> : null}
+      {row.is_trial_ending ? <Badge variant="warning">Trial ending</Badge> : null}
+      {row.is_payment_failed ? <Badge variant="error">Payment failed</Badge> : null}
+      {row.is_at_risk ? <Badge variant="error">At risk</Badge> : null}
+      {row.is_churned ? <Badge variant="error">Churned</Badge> : null}
+      {row.is_trial_expired ? <Badge variant="outline">Trial expired</Badge> : null}
+      {!row.is_active && !row.is_churned && !row.is_trial_expired ? <Badge variant="outline">Inactive</Badge> : null}
+    </span>
+  );
+}
