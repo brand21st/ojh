@@ -37,7 +37,8 @@ const ACTION_TOOL_KINDS: Record<keyof typeof ACTION_TOOLS, ActionKind> = {
   create_support_ticket: "create_ticket",
 };
 
-export type AskedAction = { actionId: string; kind: ActionKind; preview: ActionPreview };
+/** expiresAt: sidekick_pending_actions.expires_at, so the card expires when the action does. */
+export type AskedAction = { actionId: string; kind: ActionKind; preview: ActionPreview; expiresAt: string | null };
 
 type Clients = { supabase: SupabaseClient; admin: SupabaseClient };
 
@@ -54,7 +55,7 @@ function collectActions(toolLog: ToolLogEntry[]): AskedAction[] {
       logError("sidekick.action_result_unparsed", { tool: entry.name });
       continue;
     }
-    const value = parsed as { actionId?: unknown; preview?: unknown } | null;
+    const value = parsed as { actionId?: unknown; preview?: unknown; expiresAt?: unknown } | null;
     if (!value || typeof value.actionId !== "string" || !value.preview || typeof value.preview !== "object") continue;
     if (seen.has(value.actionId)) continue;
     seen.add(value.actionId);
@@ -62,6 +63,7 @@ function collectActions(toolLog: ToolLogEntry[]): AskedAction[] {
       actionId: value.actionId,
       kind: ACTION_TOOL_KINDS[entry.name as keyof typeof ACTION_TOOL_KINDS],
       preview: value.preview as ActionPreview,
+      expiresAt: typeof value.expiresAt === "string" ? value.expiresAt : null,
     });
   }
   return actions;

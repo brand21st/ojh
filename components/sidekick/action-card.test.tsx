@@ -4,7 +4,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ACTION_TTL_MS, ActionCard, type SidekickActionCard } from "@/components/sidekick/action-card";
+import { ACTION_TTL_MS, ActionCard, displayStatus, type SidekickActionCard } from "@/components/sidekick/action-card";
 import { AnswerText, safeDashboardHref } from "@/components/sidekick/message-list";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -113,6 +113,25 @@ describe("ActionCard", () => {
     expect(buttons()).toHaveLength(0);
     expect(el.textContent).toContain("Expired");
     expect(el.querySelector("[data-status]")?.getAttribute("data-status")).toBe("expired");
+  });
+
+  it("uses the server's expiresAt, not createdAt + 15 minutes, when it is known", () => {
+    // Message saved late (createdAt is recent) but the action itself has already expired.
+    const lateSave = { ...card, expiresAt: new Date(NOW - 1000).toISOString() };
+    const el = render(<ActionCard card={lateSave} createdAt={FRESH} now={NOW} onConfirm={() => {}} onCancel={() => {}} />);
+    expect(buttons()).toHaveLength(0);
+    expect(el.querySelector("[data-status]")?.getAttribute("data-status")).toBe("expired");
+  });
+
+  it("keeps a card pending until expiresAt even if createdAt is older than 15 minutes", () => {
+    expect(displayStatus("pending", OLD, NOW, new Date(NOW + 60_000).toISOString())).toBe("pending");
+    expect(displayStatus("pending", FRESH, NOW, new Date(NOW).toISOString())).toBe("expired");
+  });
+
+  it("falls back to createdAt + 15 minutes without expiresAt", () => {
+    expect(displayStatus("pending", OLD, NOW, null)).toBe("expired");
+    expect(displayStatus("pending", FRESH, NOW, undefined)).toBe("pending");
+    expect(displayStatus("pending", FRESH, NOW, "not a date")).toBe("pending");
   });
 
   it("shows Cancelled with no buttons", () => {

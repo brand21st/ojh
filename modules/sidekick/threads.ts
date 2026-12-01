@@ -49,7 +49,7 @@ export async function ownedThread(admin: SupabaseClient, tenant: TenantContext, 
 
 /** Current status and result of each action id, for this user in this org. */
 async function actionStates(admin: SupabaseClient, tenant: TenantContext, actionIds: string[]) {
-  const states = new Map<string, { status: CardStatus; result: ActionResult | null }>();
+  const states = new Map<string, { status: CardStatus; result: ActionResult | null; expiresAt: string | null }>();
   if (!actionIds.length) return states;
   const { data } = await admin
     .from("sidekick_pending_actions")
@@ -61,7 +61,11 @@ async function actionStates(admin: SupabaseClient, tenant: TenantContext, action
   for (const row of (data ?? []) as Row[]) {
     let status = String(row.status) as CardStatus;
     if (status === "pending" && new Date(String(row.expires_at)).getTime() <= now) status = "expired";
-    states.set(String(row.id), { status, result: (row.result as ActionResult | null) ?? null });
+    states.set(String(row.id), {
+      status,
+      result: (row.result as ActionResult | null) ?? null,
+      expiresAt: row.expires_at ? String(row.expires_at) : null,
+    });
   }
   return states;
 }
@@ -161,7 +165,12 @@ export async function getThread(admin: SupabaseClient, tenant: TenantContext, th
   const messages = list.map((row) => {
     if (row.role === "action" && isPendingCard(row.content)) {
       const state = states.get(row.content.actionId);
-      const card: ActionCard = { ...row.content, status: state?.status ?? "expired", result: state?.result ?? null };
+      const card: ActionCard = {
+        ...row.content,
+        status: state?.status ?? "expired",
+        result: state?.result ?? null,
+        expiresAt: state?.expiresAt ?? null,
+      };
       return { id: String(row.id), role: "action" as const, content: card, createdAt: String(row.created_at) };
     }
     return { id: String(row.id), role: String(row.role), content: row.content, createdAt: String(row.created_at) };

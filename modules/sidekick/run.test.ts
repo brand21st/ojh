@@ -198,6 +198,7 @@ describe("askSidekick", () => {
         actionId: pending.id,
         kind: "create_ticket",
         preview: expect.objectContaining({ title: "Create a support ticket", confirmLabel: "Create ticket" }),
+        expiresAt: pending.expires_at,
       },
     ]);
     expect(out.tools).toEqual([{ name: "create_support_ticket", ok: true }]);
@@ -369,7 +370,7 @@ describe("threads", () => {
     const thread = await getThread(db.client, tenantOf(), THREAD);
     const actions = thread.messages.filter((m) => m.role === "action");
     expect(actions).toHaveLength(1);
-    expect(actions[0]).toMatchObject({ id: "c1", content: { actionId: "a-1", status: "done", result, preview } });
+    expect(actions[0]).toMatchObject({ id: "c1", content: { actionId: "a-1", status: "done", result, preview, expiresAt: later } });
   });
 
   it("shows an unconfirmed card past its expiry as expired", async () => {
@@ -385,6 +386,6 @@ describe("threads", () => {
       { id: "a-1", organization_id: ORG, user_id: USER, status: "pending", result: null, expires_at: old },
     ];
     const thread = await getThread(db.client, tenantOf(), THREAD);
-    expect(thread.messages.find((m) => m.role === "action")?.content).toMatchObject({ status: "expired", result: null });
+    expect(thread.messages.find((m) => m.role === "action")?.content).toMatchObject({ status: "expired", result: null, expiresAt: old });
   });
 });

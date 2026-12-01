@@ -24,7 +24,8 @@ export async function createPendingAction(
   kind: ActionKind,
   payload: unknown,
   preview: ActionPreview
-): Promise<{ actionId: string; preview: ActionPreview }> {
+): Promise<{ actionId: string; preview: ActionPreview; expiresAt: string }> {
+  const expiresAt = new Date(Date.now() + PENDING_ACTION_TTL_MS).toISOString();
   const { data, error } = await ctx.admin
     .from("sidekick_pending_actions")
     .insert({
@@ -34,10 +35,11 @@ export async function createPendingAction(
       kind,
       payload,
       preview,
-      expires_at: new Date(Date.now() + PENDING_ACTION_TTL_MS).toISOString(),
+      expires_at: expiresAt,
     })
     .select("id")
     .single();
   if (error || !data) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error?.message ?? "Could not save the action.");
-  return { actionId: String((data as { id: string }).id), preview };
+  // expiresAt is the stored expires_at, so the card can count down from the real expiry.
+  return { actionId: String((data as { id: string }).id), preview, expiresAt };
 }

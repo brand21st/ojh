@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { SidekickActionResult, SidekickCardStatus } from "@/components/sidekick/action-card";
+import { withLocalAnswer, type AskedAction, type LocalAnswer } from "@/components/sidekick/local-answer";
 import { MessageList, type SidekickMessage } from "@/components/sidekick/message-list";
 import {
   SIDEKICK_UNREAD_KEY,
@@ -35,7 +36,7 @@ type ThreadDetail = {
   ticket: { publicNumber: string; status: string } | null;
   messages: SidekickMessage[];
 };
-type AskResponse = { threadId: string; answer: string; actions: unknown[]; tools: unknown[] };
+type AskResponse = { threadId: string; answer: string; actions: AskedAction[]; tools: unknown[] };
 type ConfirmResponse = {
   status: "done" | "failed" | "running";
   result: SidekickActionResult;
@@ -94,6 +95,8 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
   const [askError, setAskError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [decided, setDecided] = useState<Record<string, { status: SidekickCardStatus; result: SidekickActionResult | null }>>({});
+  // The last answer, shown from here while the saved thread does not have it (save failed).
+  const [localAnswer, setLocalAnswer] = useState<LocalAnswer | null>(null);
   const [recharge, setRecharge] = useState<{ amountPaise: number; limits: RechargeLimits } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -115,7 +118,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
     queryFn: () => fetchThread(threadId as string),
     enabled: visible && Boolean(threadId),
   });
-  const messages = threadId ? thread.data?.messages ?? [] : [];
+  const messages = withLocalAnswer(threadId ? thread.data?.messages ?? [] : [], localAnswer, threadId);
 
   // Focus moves in only when the merchant opened the panel, not when it is restored on load.
   useEffect(() => {
@@ -154,10 +157,16 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
         method: "POST",
         body: JSON.stringify({ question: text, ...(threadId ? { threadId } : {}), page }),
       });
+      setLocalAnswer({
+        threadId: data.threadId,
+        answer: data.answer,
+        actions: Array.isArray(data.actions) ? data.actions : [],
+        createdAt: new Date().toISOString(),
+      });
       try {
         await client.fetchQuery({ queryKey: threadKey(data.threadId), queryFn: () => fetchThread(data.threadId), staleTime: 0 });
       } catch {
-        // the thread query retries once it is shown
+        // the thread query retries once it is shown; the answer stays on screen meanwhile
       }
       // Only follow the answer if the merchant is still on the thread they asked from.
       if (currentThread.current === startedIn) {

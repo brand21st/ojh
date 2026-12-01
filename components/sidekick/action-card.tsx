@@ -29,11 +29,23 @@ export type SidekickActionCard = {
   preview: SidekickActionPreview;
   status: SidekickCardStatus;
   result: SidekickActionResult | null;
+  /** When the server stops accepting a confirm (sidekick_pending_actions.expires_at). */
+  expiresAt?: string | null;
 };
 
-/** The status to show: a pending card past its 15 minutes reads as expired. */
-export function displayStatus(status: SidekickCardStatus, createdAt: string, now: number): SidekickCardStatus {
+/**
+ * The status to show: a pending card past the action's expiresAt reads as expired. Without a
+ * usable expiresAt (older responses), it falls back to the message's createdAt + 15 minutes.
+ */
+export function displayStatus(
+  status: SidekickCardStatus,
+  createdAt: string,
+  now: number,
+  expiresAt?: string | null
+): SidekickCardStatus {
   if (status !== "pending") return status;
+  const expires = expiresAt ? Date.parse(expiresAt) : NaN;
+  if (Number.isFinite(expires)) return now >= expires ? "expired" : "pending";
   const created = Date.parse(createdAt);
   return Number.isFinite(created) && now - created > ACTION_TTL_MS ? "expired" : "pending";
 }
@@ -68,7 +80,7 @@ function SkippedList({ skipped, heading }: { skipped: Array<{ label: string; rea
 
 /**
  * A Sidekick proposal. Nothing happens until the merchant presses Confirm; both buttons are off
- * while a decision is in flight and gone once one is made. A pending card older than 15 minutes
+ * while a decision is in flight and gone once one is made. A pending card past its expiry
  * shows Expired with no buttons.
  */
 export function ActionCard({
@@ -86,7 +98,7 @@ export function ActionCard({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const status = displayStatus(card.status, createdAt, now);
+  const status = displayStatus(card.status, createdAt, now, card.expiresAt);
   const { preview, result } = card;
   const badge = status === "pending" ? null : STATUS_BADGE[status];
 

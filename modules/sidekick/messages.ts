@@ -36,7 +36,12 @@ export type PendingCardContent = {
 export type CardStatus = "pending" | "running" | "done" | "failed" | "cancelled" | "expired";
 
 /** A proposal card as getThread returns it: the stored card with its current status and result. */
-export type ActionCard = Omit<PendingCardContent, "status"> & { status: CardStatus; result: ActionResult | null };
+export type ActionCard = Omit<PendingCardContent, "status"> & {
+  status: CardStatus;
+  result: ActionResult | null;
+  /** sidekick_pending_actions.expires_at; null when the action row is gone. */
+  expiresAt: string | null;
+};
 
 /** sidekick_messages.content for role 'admin': a PostBus team reply on a ticket. */
 export type AdminMessageContent = { text: string };
