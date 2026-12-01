@@ -17,6 +17,7 @@ import {
   updateAccountSchema,
   updateFollowupSchema,
   addStaffSchema,
+  reopenTrialSchema,
   type CrmAutoSource,
   type CrmFollowupView,
 } from "@/modules/crm/schema";
@@ -65,6 +66,7 @@ export async function handleAdminCrm(
     if (!id && method === "GET") return listAccounts(supabase, ctx, url.searchParams);
     if (isUuid(id) && !sub && method === "GET") return loadAccount(supabase, id!);
     if (isUuid(id) && !sub && method === "PATCH") return updateAccount(request, supabase, ctx, id!);
+    if (isUuid(id) && sub === "reopen-trial" && method === "POST") return reopenTrial(request, supabase, ctx, id!);
   }
 
   if (section === "leads" && isUuid(id) && method === "GET") return loadLead(supabase, id!);
@@ -284,17 +286,59 @@ async function loadAccount(supabase: Db, organizationId: string) {
   ]);
   const row = checked(account, "load the account");
   if (!row) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Account not found.");
-  const { data: profile } = await supabase
-    .from("crm_account_profiles")
-    .select("summary")
-    .eq("organization_id", organizationId)
-    .maybeSingle();
+  const [{ data: profile }, { data: reopen }] = await Promise.all([
+    supabase.from("crm_account_profiles").select("summary").eq("organization_id", organizationId).maybeSingle(),
+    // Absent until the trial-reopen migration is applied; treat errors as "no reopen yet".
+    supabase.from("crm_trial_reopens").select("days, granted_by, granted_at").eq("organization_id", organizationId).maybeSingle(),
+  ]);
   return {
     account: { ...(row as Record<string, unknown>), summary: profile?.summary ?? null },
+    trialReopen: reopen
+      ? {
+          days: Number(reopen.days),
+          grantedBy: (reopen.granted_by as string | null) ?? null,
+          grantedAt: reopen.granted_at as string,
+        }
+      : null,
     followups: checked(followups, "load follow-ups") ?? [],
     activities: checked(activities, "load activity") ?? [],
     members: await attachMemberProfiles(supabase, (checked(members, "load members") ?? []) as Array<{ user_id: string; role: string }>),
   };
+}
+
+const REOPEN_ERRORS: Array<[string, (typeof ERROR_CODES)[keyof typeof ERROR_CODES], string]> = [
+  ["ALREADY_REOPENED", ERROR_CODES.CONFLICT, "This merchant already got their one free trial reopen."],
+  ["NOT_EXPIRED_TRIAL", ERROR_CODES.VALIDATION_ERROR, "Only expired trials that never paid can be reopened."],
+  ["NO_SUBSCRIPTION", ERROR_CODES.RESOURCE_NOT_FOUND, "This merchant has no subscription to reopen."],
+  ["BAD_DAYS", ERROR_CODES.VALIDATION_ERROR, "A trial reopen must be 3 or 7 days."],
+];
+
+async function reopenTrial(request: NextRequest, supabase: Db, ctx: AdminContext, organizationId: string) {
+  const body = reopenTrialSchema.parse(await request.json());
+  const { data, error } = await supabase.rpc("crm_reopen_trial", {
+    p_org: organizationId,
+    p_days: body.days,
+    p_actor: ctx.userId,
+    p_role: ctx.role ?? "super",
+  });
+  if (error) {
+    const known = REOPEN_ERRORS.find(([prefix]) => (error.message ?? "").includes(prefix));
+    if (known) throw new AppError(known[1], known[2]);
+    checked({ data: null, error }, "reopen the trial");
+  }
+  const trialEnd = String(data);
+  const endLabel = new Date(trialEnd).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  checked(
+    await supabase.from("crm_activities").insert({
+      organization_id: organizationId,
+      kind: "note",
+      body: `Gave a ${body.days}-day trial (ends ${endLabel})`,
+      created_by: ctx.userId,
+    }),
+    "log the trial reopen"
+  );
+  await touchContacted(supabase, organizationId, new Date().toISOString());
+  return { trialEnd };
 }
 
 /** organization_members has no foreign key to profiles, so join them here instead of an embedded select. */

@@ -171,6 +171,11 @@ export const createActivitySchema = z
     path: ["organizationId"],
   });
 
+/** Sales trial reopen: exactly 3 or 7 days (see crm_reopen_trial). */
+export const reopenTrialSchema = z.object({
+  days: z.union([z.literal(3), z.literal(7)]),
+});
+
 export const addStaffSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
 });

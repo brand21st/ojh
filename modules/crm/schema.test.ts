@@ -4,6 +4,7 @@ import {
   createFollowupSchema,
   followupWindow,
   parseCrmAccountQuery,
+  reopenTrialSchema,
   type CrmAutoSource,
 } from "@/modules/crm/schema";
 
@@ -114,5 +115,15 @@ describe("autoFollowupsFor", () => {
     const nextWeek = autoFollowupsFor({ ...base, is_at_risk: true }, new Date("2026-12-08T09:00:00Z"))[0];
     expect(monday.auto_key).toBe(wednesday.auto_key);
     expect(nextWeek.auto_key).not.toBe(monday.auto_key);
+  });
+});
+
+describe("reopenTrialSchema", () => {
+  it("accepts 3 and 7 days only", () => {
+    expect(reopenTrialSchema.parse({ days: 3 })).toEqual({ days: 3 });
+    expect(reopenTrialSchema.parse({ days: 7 })).toEqual({ days: 7 });
+    for (const days of [5, 0, "7", 14, -3]) {
+      expect(reopenTrialSchema.safeParse({ days }).success).toBe(false);
+    }
   });
 });
