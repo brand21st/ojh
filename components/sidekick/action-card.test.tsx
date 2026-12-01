@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ACTION_TTL_MS, ActionCard, displayStatus, type SidekickActionCard } from "@/components/sidekick/action-card";
-import { AnswerText, safeDashboardHref } from "@/components/sidekick/message-list";
+import { AnswerText, openLinks, safeDashboardHref } from "@/components/sidekick/message-list";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -163,6 +163,24 @@ describe("AnswerText", () => {
     expect(links).toEqual(["/dashboard/wallet", "/dashboard/orders"]);
     expect(el.textContent).toContain("docs (https://evil.example/x)");
     expect(el.textContent).toContain("https://site.example/dashboard/orders");
+  });
+
+  it("turns an Open: line of dashboard links into page buttons", () => {
+    const el = render(
+      <AnswerText text={"Recharge from the wallet.\nOpen: [Wallet](/dashboard/wallet), [Printing settings](/dashboard/settings?tab=printing)"} />
+    );
+    const links = [...el.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.textContent]);
+    expect(links).toEqual([
+      ["/dashboard/wallet", "Open Wallet"],
+      ["/dashboard/settings?tab=printing", "Open Printing settings"],
+    ]);
+  });
+
+  it("keeps an Open: line with outside links or extra words as plain text", () => {
+    expect(openLinks("Open: [docs](https://evil.example)")).toBeNull();
+    expect(openLinks("Open: [Wallet](/dashboard/wallet) to see your balance")).toBeNull();
+    expect(openLinks("Open the Wallet page")).toBeNull();
+    expect(openLinks("Open: [Wallet](/dashboard/wallet) and [Billing](/dashboard/billing)")).toHaveLength(2);
   });
 
   it("rejects protocol-relative and traversal hrefs", () => {

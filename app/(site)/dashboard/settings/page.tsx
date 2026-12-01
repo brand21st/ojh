@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { Suspense, useRef, useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/dashboard/page-header";
@@ -23,9 +24,7 @@ import { useMe } from "@/lib/hooks/use-me";
 import { meCan } from "@/lib/permissions/me";
 import type { OrganizationSettings } from "@/types/api";
 
-function initialSettingsTab() {
-  if (typeof window === "undefined") return "organization";
-  const tabParam = new URLSearchParams(window.location.search).get("tab");
+function settingsTabFrom(tabParam: string | null) {
   if (
     tabParam === "printing" ||
     tabParam === "shipping" ||
@@ -39,7 +38,22 @@ function initialSettingsTab() {
 }
 
 export default function SettingsPage() {
-  const [tab, setTab] = useState(initialSettingsTab);
+  return (
+    <Suspense fallback={null}>
+      <SettingsContent />
+    </Suspense>
+  );
+}
+
+function SettingsContent() {
+  // Follows ?tab= on every navigation (in-app links such as Sidekick's "Open Printing settings"), not just the first load.
+  const paramTab = settingsTabFrom(useSearchParams().get("tab"));
+  const [tab, setTab] = useState(paramTab);
+  const [shownParam, setShownParam] = useState(paramTab);
+  if (paramTab !== shownParam) {
+    setShownParam(paramTab);
+    setTab(paramTab);
+  }
 
   return (
     <div className="space-y-6">

@@ -1,5 +1,6 @@
 import type { TenantContext } from "@/lib/api/context";
 import type { PageContext } from "@/modules/sidekick/context";
+import { pagesForPrompt } from "@/modules/sidekick/pages";
 
 /**
  * Sidekick's system prompt. `help` is helpForPrompt(): every reviewed help page, included whole.
@@ -23,9 +24,13 @@ export function sidekickSystemPrompt(input: { today: string; tenant: TenantConte
     "- If the merchant lacks a permission for something, say so and suggest asking the workspace owner.",
     "- Questions about profit, GST, expenses, P&L, ledgers or tax: say the AI Accountant handles those and link /dashboard/ai-accountant.",
     "- Amounts in tool results are integer paise when the field name says Paise. Show money as ₹ with Indian digit grouping (e.g. ₹1,23,456.78).",
-    "- Use only dashboard links that tools or help pages give you, as markdown links.",
+    "- Always link the page or setting you are talking about, as a markdown link from the Dashboard pages list below, e.g. [Wallet](/dashboard/wallet). Write page and setting names as links, never as bold text: \"Open [Wallet](/dashboard/wallet)\", not \"Open the **Wallet** page\". For how-to answers, link each page in the step where it is used and end with one line \"Open: [Page](/link)\" for the main page (two or three links on that line, comma-separated, if the answer spans pages). Use only links from that list, tool results or the help pages; never invent a path.",
+    "- When a tool result has a `link` field, include it as a markdown link.",
     "- If the question is not about PostBus or this merchant's workspace, say you can only help with PostBus.",
     "- Be concise: a direct answer first, then at most five short bullet points.",
+    "",
+    "Dashboard pages (the only links you may use):",
+    pagesForPrompt(),
     "",
     "Help pages:",
     help,

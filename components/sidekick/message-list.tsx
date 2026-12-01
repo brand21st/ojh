@@ -2,7 +2,7 @@
 
 import { Fragment, type ReactNode } from "react";
 import Link from "next/link";
-import { Headset } from "lucide-react";
+import { ArrowUpRight, Headset } from "lucide-react";
 import { AiMark } from "@/components/ui/ai-mark";
 import { ActionCard, type SidekickActionCard, type SidekickActionResult } from "@/components/sidekick/action-card";
 import { cn } from "@/lib/utils";
@@ -73,6 +73,39 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
 
 const BULLET = /^\s*(?:[-*•])\s+/;
 
+/** "Open: [Wallet](/dashboard/wallet), [Billing](/dashboard/billing)" → safe links for buttons, else null. */
+export function openLinks(line: string): Array<{ label: string; href: string }> | null {
+  const match = /^\s*Open:\s*(.+)$/i.exec(line);
+  if (!match) return null;
+  const links: Array<{ label: string; href: string }> = [];
+  const rest = match[1].replace(/\[([^\]\n]{1,200})\]\(([^)\s]{1,500})\)/g, (_whole, label: string, target: string) => {
+    const href = safeDashboardHref(target);
+    if (href) links.push({ label: label.replace(/\*\*/g, ""), href });
+    return href ? "" : _whole;
+  });
+  // Only a line made of links (and separators) becomes buttons.
+  if (links.length === 0 || rest.replace(/\band\b|[\s,.;&|]+/gi, "") !== "") return null;
+  return links;
+}
+
+function OpenButtons({ links }: { links: Array<{ label: string; href: string }> }) {
+  return (
+    <div className="flex flex-wrap gap-2 pt-1">
+      {links.map((link) => (
+        <Link
+          key={link.href}
+          href={link.href}
+          prefetch={false}
+          className="inline-flex items-center gap-1 rounded-md border border-brand/30 bg-brand/5 px-2.5 py-1 text-xs font-medium text-brand hover:bg-brand/10"
+        >
+          Open {link.label}
+          <ArrowUpRight className="size-3.5" aria-hidden="true" />
+        </Link>
+      ))}
+    </div>
+  );
+}
+
 /** Plain text with line breaks, "-" / "*" / "•" bullets and in-app links. */
 export function AnswerText({ text }: { text: string }) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
@@ -96,6 +129,11 @@ export function AnswerText({ text }: { text: string }) {
     }
     flush(index);
     if (line.trim() === "") return;
+    const buttons = openLinks(line);
+    if (buttons) {
+      blocks.push(<OpenButtons key={`open-${index}`} links={buttons} />);
+      return;
+    }
     blocks.push(<p key={`p-${index}`}>{inline(line.replace(/^#{1,6}\s+/, ""), `p-${index}`)}</p>);
   });
   flush(lines.length);
