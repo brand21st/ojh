@@ -45,6 +45,7 @@ const OTHER_ORG = "99999999-9999-4999-8999-999999999999";
 const USER = "66666666-6666-4666-8666-666666666666";
 const OTHER_USER = "77777777-7777-4777-8777-777777777777";
 const THREAD = "55555555-5555-4555-8555-555555555555";
+const THREAD_2 = "55555555-5555-4555-8555-000000000002";
 const PAGE = { path: "/dashboard/orders" };
 
 type Row = Record<string, unknown>;
@@ -255,6 +256,25 @@ describe("askSidekick", () => {
     ).rejects.toThrow();
     await expect(ask({ question: "H", page: PAGE }, chat)).rejects.toThrow();
     expect(chat).not.toHaveBeenCalled();
+  });
+
+  it("merchant reply reopens ticket", async () => {
+    const old = "2026-12-01T10:00:00.000Z";
+    db.tables.sidekick_threads = [
+      { id: THREAD, organization_id: ORG, created_by: USER, title: "Labels", created_at: old, updated_at: old },
+      { id: THREAD_2, organization_id: ORG, created_by: USER, title: "Other", created_at: old, updated_at: old },
+    ];
+    db.tables.sidekick_tickets = [
+      { id: "k-1", organization_id: ORG, thread_id: THREAD, status: "waiting_merchant", updated_at: old, resolved_at: null },
+      { id: "k-2", organization_id: ORG, thread_id: THREAD_2, status: "resolved", updated_at: old, resolved_at: old },
+    ];
+    await ask({ question: "Still broken", threadId: THREAD, page: PAGE }, answerOnly("Noted."));
+    expect(db.tables.sidekick_tickets[0]).toMatchObject({ status: "open", resolved_at: null });
+    expect(String(db.tables.sidekick_tickets[0].updated_at) > old).toBe(true);
+    expect(db.tables.sidekick_tickets[1]).toMatchObject({ status: "resolved", updated_at: old });
+
+    await ask({ question: "Again please", threadId: THREAD_2, page: PAGE }, answerOnly("Noted."));
+    expect(db.tables.sidekick_tickets[1]).toMatchObject({ status: "open", resolved_at: null });
   });
 
   it("refuses when OpenRouter is not configured", async () => {

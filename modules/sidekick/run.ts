@@ -78,6 +78,20 @@ async function createThread(admin: SupabaseClient, tenant: TenantContext, questi
 }
 
 /**
+ * A merchant message in a ticketed thread puts the ticket back in the PostBus team's queue:
+ * 'waiting_merchant' or 'resolved' becomes 'open'. A failure is logged, never shown to the merchant.
+ */
+async function reopenTicket(admin: SupabaseClient, tenant: TenantContext, threadId: string) {
+  const { error } = await admin
+    .from("sidekick_tickets")
+    .update({ status: "open", resolved_at: null, updated_at: new Date().toISOString() })
+    .eq("thread_id", threadId)
+    .eq("organization_id", tenant.organizationId)
+    .in("status", ["waiting_merchant", "resolved"]);
+  if (error) logError("sidekick.ticket_reopen_failed", { threadId, message: error.message });
+}
+
+/**
  * Answers one merchant question. The user message is saved before the model runs and kept when
  * the provider fails; the assistant answer and any proposal cards are saved only on success.
  * Sidekick is free: no quota, credits or wallet charge. sidekick_* writes use the service role,
@@ -114,6 +128,7 @@ export async function askSidekick(clients: Clients, tenant: TenantContext, raw: 
     created_at: new Date(askedAt).toISOString(),
   });
   if (userError) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not save your question. Try again.");
+  if (body.threadId) await reopenTicket(admin, tenant, threadId);
 
   const model = config.model || DEFAULT_OPENROUTER_MODEL;
   const ctx: SidekickCtx = { supabase, admin, tenant, threadId, page: body.page };
