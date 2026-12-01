@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { can } from "@/lib/api/context";
+import { can, type TenantContext } from "@/lib/api/context";
 import { AppError } from "@/lib/api/errors";
 import { commercePendingBookingBlocked } from "@/lib/dashboard/records";
 import { QUEUE_ACTION_MAX_ITEMS } from "@/modules/booking-queue/actions";
@@ -62,16 +62,48 @@ function rupees(paise: number) {
   return `₹${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-async function proposeRetryBookings(ctx: SidekickCtx, inputs: string[]) {
-  if (!FORCE_BOOK_ROLES.has(String(ctx.tenant.role ?? "").toUpperCase())) {
-    return { error: "Only the owner or an admin can retry bookings." };
+/**
+ * Permission gates shared by the proposal (here) and the confirm step (execute.ts), so a
+ * confirmation is re-checked against the confirming user's permissions as of now.
+ * Each returns a merchant-readable refusal, or null when allowed.
+ */
+export function retryBookingsRefusal(tenant: TenantContext): string | null {
+  if (!FORCE_BOOK_ROLES.has(String(tenant.role ?? "").toUpperCase())) {
+    return "Only the owner or an admin can retry bookings.";
   }
   // The role alone is not enough: an owner/admin can have permissions switched off. Same gates
   // as the Orders page (orders.write) and POST shipments/retry-booking (shipments.write).
-  if (!can(ctx.tenant, "orders.write") || !can(ctx.tenant, "shipments.write")) {
-    return { error: "You do not have permission to retry bookings." };
+  if (!can(tenant, "orders.write") || !can(tenant, "shipments.write")) {
+    return "You do not have permission to retry bookings.";
   }
-  if (!bookingForceRetryEnabled()) return { error: "Retry booking is turned off for this workspace." };
+  if (!bookingForceRetryEnabled()) return "Retry booking is turned off for this workspace.";
+  return null;
+}
+
+export function bookReadyOrdersRefusal(tenant: TenantContext): string | null {
+  if (!can(tenant, "orders.write")) return "You do not have permission to book orders.";
+  try {
+    assertBookingQueueEnabled(tenant);
+  } catch (error) {
+    if (error instanceof AppError) return error.message;
+    throw error;
+  }
+  return null;
+}
+
+export function fixOrderAddressRefusal(tenant: TenantContext): string | null {
+  return can(tenant, "orders.write") ? null : "You do not have permission to edit orders.";
+}
+
+export function walletRechargeRefusal(tenant: TenantContext): string | null {
+  if (!walletEnabled()) return "The wallet is not available for this workspace.";
+  if (!can(tenant, "org.billing")) return "Only members with billing access can recharge the wallet.";
+  return null;
+}
+
+async function proposeRetryBookings(ctx: SidekickCtx, inputs: string[]) {
+  const refusal = retryBookingsRefusal(ctx.tenant);
+  if (refusal) return { error: refusal };
 
   const org = ctx.tenant.organizationId;
   const items: ActionPreview["items"] = [];
@@ -184,13 +216,8 @@ async function namedReadyItems(ctx: SidekickCtx, inputs: string[], skipped: Acti
  * books only items still READY_FOR_BOOKING at that moment.
  */
 async function proposeBookReadyOrders(ctx: SidekickCtx, inputs: string[] | undefined) {
-  if (!can(ctx.tenant, "orders.write")) return { error: "You do not have permission to book orders." };
-  try {
-    assertBookingQueueEnabled(ctx.tenant);
-  } catch (error) {
-    if (error instanceof AppError) return { error: error.message };
-    throw error;
-  }
+  const refusal = bookReadyOrdersRefusal(ctx.tenant);
+  if (refusal) return { error: refusal };
 
   const skipped: ActionPreview["skipped"] = [];
   const chosen = inputs?.length ? await namedReadyItems(ctx, inputs, skipped) : await allReadyItems(ctx);
@@ -224,7 +251,8 @@ const ADDRESS_FIELDS = [
 type AddressChange = { pincode?: string; city?: string; state?: string; line1?: string; line2?: string };
 
 async function proposeFixOrderAddress(ctx: SidekickCtx, input: string, change: AddressChange) {
-  if (!can(ctx.tenant, "orders.write")) return { error: "You do not have permission to edit orders." };
+  const refusal = fixOrderAddressRefusal(ctx.tenant);
+  if (refusal) return { error: refusal };
   const resolved = await resolveOrder(ctx, input);
   if ("error" in resolved) return resolved;
   const order = resolved.order;
@@ -273,8 +301,8 @@ async function proposeFixOrderAddress(ctx: SidekickCtx, input: string, change: A
 }
 
 async function proposeWalletRecharge(ctx: SidekickCtx, amountRupees: number) {
-  if (!walletEnabled()) return { error: "The wallet is not available for this workspace." };
-  if (!can(ctx.tenant, "org.billing")) return { error: "Only members with billing access can recharge the wallet." };
+  const refusal = walletRechargeRefusal(ctx.tenant);
+  if (refusal) return { error: refusal };
   const limits = await loadRechargeLimits(ctx.admin);
   const checked = validateRechargeAmount(amountRupees * 100, limits);
   if (!checked.ok) return { error: checked.message };
@@ -380,7 +408,8 @@ export const ACTION_TOOLS = {
       createPendingAction(
         ctx,
         "create_ticket",
-        { summary: args.summary },
+        // The page the merchant was on, so the PostBus team sees where the problem was.
+        { summary: args.summary, page: ctx.page },
         {
           title: "Create a support ticket",
           items: [{ label: "Summary", detail: args.summary }],
