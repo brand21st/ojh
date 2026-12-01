@@ -18,6 +18,7 @@ import {
   Truck,
   Sheet,
   Wallet,
+  LifeBuoy,
   type LucideIcon,
 } from "lucide-react";
 
@@ -44,6 +45,7 @@ export const adminNav: AdminNavItem[] = [
   { label: "Razorpay", href: "/admin/razorpay", icon: Landmark },
   { label: "Trial Settings", href: "/admin/trial", icon: Timer },
   { label: "Tutorials", href: "/admin/tutorials", icon: Clapperboard },
+  { label: "Support tickets", href: "/admin/support-tickets", icon: LifeBuoy },
   { label: "India Post webhooks", href: "/admin/india-post-webhooks", icon: Radio },
   { label: "Integrations", href: "/admin/integrations/google-sheets", icon: Sheet },
   { label: "Booking queue", href: "/admin/booking-queue", icon: Truck },
