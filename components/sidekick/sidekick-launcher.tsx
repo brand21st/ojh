@@ -29,7 +29,17 @@ function readOpen() {
   }
 }
 
+let focusRequested = false;
+
+/** True once after the merchant opened the panel; the panel then moves focus into its input. */
+export function consumeSidekickFocusRequest() {
+  const requested = focusRequested;
+  focusRequested = false;
+  return requested;
+}
+
 export function setSidekickOpen(open: boolean) {
+  focusRequested = open;
   try {
     window.localStorage.setItem(OPEN_KEY, open ? "1" : "0");
   } catch {
@@ -59,6 +69,8 @@ export function useSidekickUnread(enabled = true) {
     retry: (count, error) => !isNotFound(error) && count < 2,
     refetchInterval: (q) => (isNotFound(q.state.error) ? false : UNREAD_POLL_MS),
     refetchOnWindowFocus: (q) => !isNotFound(q.state.error),
+    refetchOnReconnect: (q) => !isNotFound(q.state.error),
+    refetchOnMount: (q) => !isNotFound(q.state.error),
     staleTime: 15_000,
   });
   return {

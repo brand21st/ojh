@@ -151,6 +151,9 @@ describe("AnswerText", () => {
     expect(safeDashboardHref("//evil.example/dashboard")).toBeNull();
     expect(safeDashboardHref("/dashboard//evil.example")).toBeNull();
     expect(safeDashboardHref("/dashboard/../admin")).toBeNull();
+    expect(safeDashboardHref("/dashboard/%2e%2e/admin")).toBeNull();
+    expect(safeDashboardHref("/dashboard/%2E%2E/admin")).toBeNull();
+    expect(safeDashboardHref("/dashboard")).toBe("/dashboard");
     expect(safeDashboardHref("/dashboardx")).toBeNull();
     expect(safeDashboardHref("https://postbus.in/dashboard")).toBeNull();
   });

@@ -26,7 +26,16 @@ function isCard(content: SidekickActionCard | SidekickActionOutcome): content is
 /** Only an in-app dashboard path may become a link; anything else stays plain text. */
 export function safeDashboardHref(href: string) {
   if (!/^\/dashboard(?:[/?#][^\s]*)?$/.test(href)) return null;
-  if (href.includes("//") || href.includes("\\") || href.includes("..")) return null;
+  if (href.includes("//") || href.includes("\\") || href.includes("..") || /%2e/i.test(href)) return null;
+  let pathname: string;
+  try {
+    const url = new URL(href, "https://x.invalid");
+    if (url.origin !== "https://x.invalid") return null;
+    pathname = url.pathname;
+  } catch {
+    return null;
+  }
+  if (pathname !== "/dashboard" && !pathname.startsWith("/dashboard/")) return null;
   return href;
 }
 

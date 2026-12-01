@@ -13,6 +13,7 @@ import type { SidekickActionResult, SidekickCardStatus } from "@/components/side
 import { MessageList, type SidekickMessage } from "@/components/sidekick/message-list";
 import {
   SIDEKICK_UNREAD_KEY,
+  consumeSidekickFocusRequest,
   setSidekickOpen,
   useSidekickOpen,
   useSidekickUnread,
@@ -73,14 +74,21 @@ function closePanel() {
  */
 export function SidekickPanel({ enabled }: { enabled: boolean }) {
   const client = useQueryClient();
-  const { available } = useSidekickUnread(enabled);
+  const { available, unread } = useSidekickUnread(enabled);
   const open = useSidekickOpen();
   const visible = available && open;
   const page = usePageContext();
   const now = useNow();
 
   const [view, setView] = useState<"chat" | "threads">("chat");
-  const [threadId, setThreadId] = useState<string | null>(null);
+  const [threadId, setThreadIdState] = useState<string | null>(null);
+  // The thread on screen, read after an ask resolves so a switch made meanwhile is not undone.
+  const currentThread = useRef<string | null>(null);
+  const setThreadId = (id: string | null) => {
+    currentThread.current = id;
+    setThreadIdState(id);
+  };
+  const [announcement, setAnnouncement] = useState("");
   const [draft, setDraft] = useState("");
   const [asking, setAsking] = useState<string | null>(null);
   const [askError, setAskError] = useState<string | null>(null);
@@ -109,9 +117,25 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
   });
   const messages = threadId ? thread.data?.messages ?? [] : [];
 
+  // Focus moves in only when the merchant opened the panel, not when it is restored on load.
   useEffect(() => {
-    if (visible && view === "chat") input.current?.focus();
-  }, [visible, view]);
+    if (visible && consumeSidekickFocusRequest()) input.current?.focus();
+  }, [visible]);
+
+  // A new PostBus team reply: refresh the open thread and the list without waiting for focus.
+  const lastUnread = useRef(unread);
+  useEffect(() => {
+    if (unread > lastUnread.current) {
+      if (threadId) void client.invalidateQueries({ queryKey: threadKey(threadId) });
+      void client.invalidateQueries({ queryKey: THREADS_KEY });
+    }
+    lastUnread.current = unread;
+  }, [unread, threadId, client]);
+
+  function showChat() {
+    setView("chat");
+    input.current?.focus();
+  }
 
   useEffect(() => {
     if (visible) bottom.current?.scrollIntoView({ block: "end" });
@@ -124,6 +148,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
     setAskError(null);
     setDraft("");
     setView("chat");
+    const startedIn = currentThread.current;
     try {
       const data = await api<AskResponse>("/api/v1/sidekick/ask", {
         method: "POST",
@@ -134,13 +159,17 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
       } catch {
         // the thread query retries once it is shown
       }
-      setThreadId(data.threadId);
+      // Only follow the answer if the merchant is still on the thread they asked from.
+      if (currentThread.current === startedIn) {
+        setThreadId(data.threadId);
+        setAnnouncement(data.answer);
+      }
       void client.invalidateQueries({ queryKey: THREADS_KEY });
     } catch (error) {
       setAskError(error instanceof Error ? error.message : "Sidekick could not answer. Try again.");
-      setDraft((current) => current || text);
+      if (currentThread.current === startedIn) setDraft((current) => current || text);
       // The question is saved before the model runs, so an existing thread shows it.
-      if (threadId) void client.invalidateQueries({ queryKey: threadKey(threadId) });
+      if (startedIn) void client.invalidateQueries({ queryKey: threadKey(startedIn) });
     } finally {
       setAsking(null);
     }
@@ -183,7 +212,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
   function newChat() {
     setThreadId(null);
     setAskError(null);
-    setView("chat");
+    showChat();
   }
 
   function onSubmit(event: FormEvent) {
@@ -233,7 +262,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
               size="icon-xs"
               aria-label={view === "threads" ? "Back to chat" : "Past chats"}
               aria-pressed={view === "threads"}
-              onClick={() => setView(view === "threads" ? "chat" : "threads")}
+              onClick={() => (view === "threads" ? showChat() : setView("threads"))}
             >
               <History />
             </Button>
@@ -268,7 +297,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
                         onClick={() => {
                           setThreadId(item.id);
                           setAskError(null);
-                          setView("chat");
+                          showChat();
                         }}
                         className={cn(
                           "flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-surface-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
@@ -291,7 +320,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
               )}
             </div>
           ) : (
-            <div className="min-h-0 flex-1 overflow-y-auto p-3" aria-live="polite">
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
               {showWelcome ? (
                 <div className="space-y-3">
                   <div className="rounded-xl border border-border bg-surface p-3">
@@ -332,8 +361,8 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
                       {asking}
                     </p>
                   </div>
-                  <p className="flex items-center gap-2 text-sm text-muted">
-                    <Loader2 className="size-4 animate-spin" aria-hidden /> Thinking…
+                  <p className="flex items-center gap-2 text-sm text-muted" aria-hidden>
+                    <Loader2 className="size-4 animate-spin" /> Thinking…
                   </p>
                 </div>
               ) : null}
@@ -342,6 +371,9 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
                   {askError}
                 </p>
               ) : null}
+              <p className="sr-only" role="status" aria-live="polite">
+                {asking ? "Thinking…" : announcement}
+              </p>
               <div ref={bottom} />
             </div>
           )}
