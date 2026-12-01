@@ -62,8 +62,9 @@ export async function POST(request: NextRequest) {
       const { sweepAbandonedSignups } = await import("@/modules/vachat/abandoned-signup");
       await sweepAbandonedSignups(createAdminClient());
     }
-    if (hasAdminClient() && !jobTypes) {
+    if (hasAdminClient() && (!jobTypes || jobTypes.includes("reports"))) {
       // Sales & Support: create due follow-ups (new signup, trial ending, payment failed, paid but idle).
+      // Production cron always passes JOB_TYPES, so ride the general lane that drains "reports".
       // Throttled in-process; auto_key dedupes across processes, so extra runs are harmless.
       try {
         const { runAutoFollowupsThrottled } = await import("@/modules/crm/auto-followups");
