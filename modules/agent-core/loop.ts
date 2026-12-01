@@ -73,8 +73,11 @@ export async function runAgentLoop<C>(input: {
       answer = message?.content?.trim() ?? "";
       break;
     }
-    messages.push({ role: "assistant", content: message?.content ?? null, tool_calls: calls });
-    for (const call of calls.slice(0, maxCallsPerRound)) {
+    // Providers require a tool reply for every tool_call on the assistant message, so the
+    // message keeps only the calls that are actually run this round.
+    const kept = calls.slice(0, maxCallsPerRound);
+    messages.push({ role: "assistant", content: message?.content ?? null, tool_calls: kept });
+    for (const call of kept) {
       const result = await runTool(tools, ctx, call.function.name, call.function.arguments);
       toolLog.push({ name: call.function.name, arguments: call.function.arguments, ...result });
       messages.push({ role: "tool", tool_call_id: call.id, content: result.ok ? result.result! : JSON.stringify({ error: result.error }) });

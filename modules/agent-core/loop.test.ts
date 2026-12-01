@@ -77,6 +77,21 @@ describe("runAgentLoop", () => {
     expect(ctx.calls).toEqual(["t0", "t1", "t2", "t3", "t4", "t5"]);
   });
 
+  it("keeps only the answered tool_calls on the assistant message", async () => {
+    const calls = Array.from({ length: 9 }, (_, i) => toolCall(`c${i}`, `t${i}`));
+    const chat = vi
+      .fn()
+      .mockResolvedValueOnce({ choices: [{ message: { content: null, tool_calls: calls } }] })
+      .mockResolvedValueOnce({ choices: [{ message: { content: "ok" } }] });
+    const input = base(chat as unknown as ChatFetch);
+    await runAgentLoop(input);
+    const assistant = input.messages.find((m) => m.role === "assistant") as Extract<ChatMessage, { role: "assistant" }>;
+    expect(assistant.tool_calls?.map((c) => c.id)).toEqual(["c0", "c1", "c2", "c3", "c4", "c5"]);
+    const replied = input.messages.flatMap((m) => (m.role === "tool" ? [m.tool_call_id] : []));
+    // Every tool_call on the assistant message has exactly one tool reply, as providers require.
+    expect(replied).toEqual(assistant.tool_calls?.map((c) => c.id));
+  });
+
   it("sums tokens", async () => {
     const chat = vi
       .fn()
