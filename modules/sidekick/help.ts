@@ -41,21 +41,42 @@ export async function helpForPrompt(): Promise<string> {
   return pages.map((page) => `<help_page slug="${page.slug}">\n${page.body}\n</help_page>`).join("\n\n");
 }
 
-function terms(query: string) {
-  return Array.from(new Set(query.toLowerCase().match(/[a-z0-9_]{2,}/g) ?? []));
+const MIN_TERM_LENGTH = 3;
+const STOP_WORDS = new Set([
+  "the", "and", "for", "are", "was", "were", "but", "not", "you", "your", "yours", "our", "its", "his", "her",
+  "they", "them", "their", "this", "that", "these", "those", "there", "here", "with", "from", "into", "onto",
+  "about", "what", "when", "where", "which", "who", "whom", "why", "how", "does", "did", "doing", "done", "can",
+  "could", "should", "would", "will", "shall", "may", "might", "must", "have", "has", "had", "get", "got",
+  "any", "all", "some", "out", "off", "too", "very", "just", "also", "than", "then", "mean", "means", "meaning",
+  "please", "help", "tell", "want", "need", "use", "using", "one",
+]);
+
+/** Lowercase words; underscores stay inside a word so codes like INVALID_BARCODE remain whole. */
+function tokenize(text: string) {
+  return text.toLowerCase().match(/[a-z0-9_]+/g) ?? [];
 }
 
-function count(haystack: string, term: string) {
-  let hits = 0;
-  for (let at = haystack.indexOf(term); at !== -1; at = haystack.indexOf(term, at + term.length)) hits += 1;
-  return hits;
+function terms(query: string) {
+  return Array.from(
+    new Set(tokenize(query).filter((word) => word.length >= MIN_TERM_LENGTH && !STOP_WORDS.has(word)))
+  );
+}
+
+function frequencies(text: string) {
+  const counts = new Map<string, number>();
+  for (const word of tokenize(text)) counts.set(word, (counts.get(word) ?? 0) + 1);
+  return counts;
 }
 
 function excerptFor(body: string, words: string[]) {
   const blocks = body.split(/\n\s*\n/).map((block) => block.trim()).filter(Boolean);
+  const hasTerm = (block: string) => {
+    const present = new Set(tokenize(block));
+    return words.some((word) => present.has(word));
+  };
   const match =
-    blocks.find((block) => !block.startsWith("#") && words.some((word) => block.toLowerCase().includes(word))) ??
-    blocks.find((block) => words.some((word) => block.toLowerCase().includes(word))) ??
+    blocks.find((block) => !block.startsWith("#") && hasTerm(block)) ??
+    blocks.find(hasTerm) ??
     blocks[0] ??
     "";
   const flat = match.replace(/\s+/g, " ");
@@ -69,10 +90,10 @@ export async function searchHelp(query: string): Promise<HelpHit[]> {
   const pages = await loadHelp();
   return pages
     .map((page) => {
-      const lower = page.body.toLowerCase();
-      const headings = (page.body.match(/^#{1,6}\s+.+$/gm) ?? []).join("\n").toLowerCase();
+      const body = frequencies(page.body);
+      const headings = frequencies((page.body.match(/^#{1,6}\s+.+$/gm) ?? []).join("\n"));
       const score = words.reduce(
-        (sum, word) => sum + count(lower, word) + HEADING_WEIGHT * count(headings, word),
+        (sum, word) => sum + (body.get(word) ?? 0) + HEADING_WEIGHT * (headings.get(word) ?? 0),
         0
       );
       return { page, score };
