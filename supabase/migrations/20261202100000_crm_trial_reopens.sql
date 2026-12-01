@@ -36,11 +36,8 @@ begin
     raise exception 'ALREADY_REOPENED: this merchant already had its one trial reopen';
   end if;
 
-  select a.is_trial_expired into v_expired from public.admin_crm_accounts a where a.organization_id = p_org;
-  if not coalesce(v_expired, false) then
-    raise exception 'NOT_EXPIRED_TRIAL: only expired, never-paid trials can be reopened';
-  end if;
-
+  -- Lock the merchant's latest subscription first, then decide eligibility, so a payment that lands
+  -- between the check and the update cannot be overwritten with a short trial.
   select * into v_sub from public.subscriptions s
   where s.organization_id = p_org
   order by s.created_at desc
@@ -48,6 +45,13 @@ begin
   for update;
   if not found then
     raise exception 'NO_SUBSCRIPTION: merchant has no subscription to reopen';
+  end if;
+
+  select a.is_trial_expired into v_expired from public.admin_crm_accounts a where a.organization_id = p_org;
+  if not coalesce(v_expired, false)
+     or v_sub.status not in ('EXPIRED', 'CANCELLED')
+     or v_sub.razorpay_subscription_id is not null then
+    raise exception 'NOT_EXPIRED_TRIAL: only expired, never-paid trials can be reopened';
   end if;
 
   begin
@@ -61,6 +65,10 @@ begin
 
   update public.subscriptions
   set status = 'TRIAL',
+      -- billing_usage is keyed on current_period_start: a new start gives the reopened trial a fresh quota
+      -- instead of the orders already used in the original trial.
+      current_period_start = now(),
+      renews_at = v_end,
       trial_end = v_end,
       current_period_end = v_end,
       expires_at = v_end,

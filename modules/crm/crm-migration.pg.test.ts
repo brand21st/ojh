@@ -88,6 +88,7 @@ beforeAll(async () => {
       plan_id uuid not null references public.plans(id), billing_cycle text not null default 'monthly',
       status text not null, amount_paise bigint not null default 0, trial_end timestamptz, current_period_end timestamptz,
       razorpay_subscription_id text, created_at timestamptz not null default now(),
+      current_period_start timestamptz default now() - interval '45 days', renews_at timestamptz,
       expires_at timestamptz, trial_manual_override boolean not null default false,
       updated_at timestamptz not null default now()
     );
@@ -328,6 +329,15 @@ describe("crm_reopen_trial", () => {
       [ids.trial_expired, end]
     );
     expect(sub).toEqual({ status: "TRIAL", trial_manual_override: true, same_end: true });
+
+    // Usage quotas are keyed on current_period_start: a reopen must start a fresh period, not inherit
+    // the orders used in the original trial.
+    const period = await one<{ fresh_start: boolean; renews_at_end: boolean }>(
+      `select (current_period_start > now() - interval '1 minute') as fresh_start, (renews_at = $2::timestamptz) as renews_at_end
+       from public.subscriptions where organization_id = $1 order by created_at desc limit 1`,
+      [ids.trial_expired, end]
+    );
+    expect(period).toEqual({ fresh_start: true, renews_at_end: true });
     expect((await flags("trial_expired")).is_trial_expired).toBe(false);
 
     const counts = await one<{ reopens: number; history: number; audit: number }>(
