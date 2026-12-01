@@ -55,8 +55,21 @@ type Executed = {
 };
 
 /** A run that has been 'running' this long is treated as dead. */
-// A stale 'running' row is only reported failed, never re-executed; the underlying retry has its own 10-minute cooldown and eligibility guards.
-export const STUCK_RUNNING_MS = 5 * 60 * 1000;
+/**
+ * How long a row may stay 'running' before a re-confirm reports it failed. A stale row is only
+ * reported failed, never re-executed. Booking kinds get longer because a large batch can take a
+ * while; what guards a retry from running twice is not this timer but the conditional requeue
+ * claim in scheduleForceRetryBooking and its "retry already scheduled" check (and, for dispatch,
+ * the idempotency key).
+ */
+export const STUCK_RUNNING_MS: Record<ActionKind, number> = {
+  retry_bookings: 30 * 60 * 1000,
+  book_ready_orders: 30 * 60 * 1000,
+  fix_order_address: 5 * 60 * 1000,
+  wallet_recharge: 5 * 60 * 1000,
+  create_ticket: 5 * 60 * 1000,
+};
+const DEFAULT_STUCK_MS = 5 * 60 * 1000;
 const EXPIRED = "This suggestion expired. Ask Sidekick again.";
 const CANCELLED = "This suggestion was cancelled.";
 const IN_PROGRESS = "Already in progress";
@@ -118,18 +131,18 @@ async function appendMessage(
   row: ActionRow,
   ...[role, content]: ["action", ActionMessageContent] | ["assistant", AssistantMessageContent]
 ) {
-  const { error } = await admin.from("sidekick_messages").insert({
-    organization_id: row.organization_id,
-    thread_id: row.thread_id,
-    role,
-    content,
-  });
-  if (error)
-    logError("sidekick.message_insert_failed", {
-      actionId: row.id,
+  // Best effort: the action's own row is the record; a missing chat line must not fail the action.
+  try {
+    const { error } = await admin.from("sidekick_messages").insert({
+      organization_id: row.organization_id,
+      thread_id: row.thread_id,
       role,
-      message: error.message,
+      content,
     });
+    if (error) logError("sidekick.message_insert_failed", { actionId: row.id, role, message: error.message });
+  } catch (error) {
+    logError("sidekick.message_insert_failed", { actionId: row.id, role, message: error instanceof Error ? error.message : "unknown" });
+  }
 }
 
 function actionMessage(admin: SupabaseClient, row: ActionRow, status: ActionMessageContent["status"], result: ActionResult | null) {
@@ -429,7 +442,7 @@ async function settled(clients: Clients, tenant: TenantContext, actionId: string
   if (row.status === "expired") throw new AppError(ERROR_CODES.VALIDATION_ERROR, EXPIRED);
   if (row.status === "running") {
     const started = Date.parse(String(row.decided_at ?? ""));
-    if (Number.isFinite(started) && Date.now() - started > STUCK_RUNNING_MS) {
+    if (Number.isFinite(started) && Date.now() - started > (STUCK_RUNNING_MS[row.kind] ?? DEFAULT_STUCK_MS)) {
       const result: ActionResult = { message: STUCK, applied: [], skipped: [] };
       const moved = await transition(
         clients.admin,
@@ -451,14 +464,38 @@ async function settled(clients: Clients, tenant: TenantContext, actionId: string
     };
   }
   // Still pending, so the claim failed on expiry.
-  if (Date.parse(row.expires_at) <= Date.now()) {
-    await transition(clients.admin, tenant, actionId, "pending", {
-      status: "expired",
-      decided_at: nowIso(),
-    });
-    throw new AppError(ERROR_CODES.VALIDATION_ERROR, EXPIRED);
-  }
+  await expireIfDue(clients.admin, tenant, row);
   throw new AppError(ERROR_CODES.CONFLICT, "This suggestion changed while confirming. Try again.");
+}
+
+/** A pending row past expires_at is marked 'expired' and refused with the expired error. */
+async function expireIfDue(admin: SupabaseClient, tenant: TenantContext, row: ActionRow) {
+  if (row.status !== "pending" || Date.parse(row.expires_at) > Date.now()) return;
+  await transition(admin, tenant, row.id, "pending", { status: "expired", decided_at: nowIso() });
+  throw new AppError(ERROR_CODES.VALIDATION_ERROR, EXPIRED);
+}
+
+/**
+ * Stores the outcome (running -> done/failed). One retry on a database error; if it still fails
+ * the outcome is logged and returned anyway, because the work has already happened.
+ */
+async function storeOutcome(admin: SupabaseClient, tenant: TenantContext, row: ActionRow, outcome: Executed) {
+  const patch = { status: outcome.status, result: outcome.result };
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      // Only this request holds the claim; the status filter keeps a stuck-run sweep from being overwritten.
+      const stored = await transition(admin, tenant, row.id, "running", patch);
+      if (!stored) logError("sidekick.action_result_not_stored", { actionId: row.id, status: outcome.status });
+      return;
+    } catch (error) {
+      logError("sidekick.action_result_write_failed", {
+        actionId: row.id,
+        status: outcome.status,
+        attempt,
+        message: error instanceof Error ? error.message : "unknown",
+      });
+    }
+  }
 }
 
 /**
@@ -492,16 +529,7 @@ export async function confirmAction(clients: Clients, tenant: TenantContext, act
     outcome = refused(errorMessage(runError));
   }
 
-  // Only this request holds the claim; the status filter keeps a stuck-run sweep from being overwritten.
-  const stored = await transition(clients.admin, tenant, actionId, "running", {
-    status: outcome.status,
-    result: outcome.result,
-  });
-  if (!stored)
-    logError("sidekick.action_result_not_stored", {
-      actionId: row.id,
-      status: outcome.status,
-    });
+  await storeOutcome(clients.admin, tenant, row, outcome);
   await actionMessage(clients.admin, row, outcome.status, outcome.result);
   return outcome;
 }
@@ -515,6 +543,7 @@ export async function cancelAction(clients: Clients, tenant: TenantContext, acti
     .eq("organization_id", tenant.organizationId)
     .eq("user_id", tenant.userId)
     .eq("status", "pending")
+    .gt("expires_at", nowIso())
     .select("*")
     .maybeSingle();
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
@@ -524,6 +553,7 @@ export async function cancelAction(clients: Clients, tenant: TenantContext, acti
   }
   const row = await loadAction(clients.admin, tenant, actionId);
   if (row.status === "cancelled") return { status: "cancelled" };
+  await expireIfDue(clients.admin, tenant, row);
   if (row.status === "running") throw new AppError(ERROR_CODES.VALIDATION_ERROR, "This is already running and cannot be cancelled.");
   if (row.status === "expired") throw new AppError(ERROR_CODES.VALIDATION_ERROR, EXPIRED);
   throw new AppError(ERROR_CODES.VALIDATION_ERROR, "This suggestion has already been confirmed.");

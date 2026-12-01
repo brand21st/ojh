@@ -67,6 +67,8 @@ type Filter = (row: Row) => boolean;
  */
 function memoryDb(tables: Record<string, Row[]> = {}, rpcs: Record<string, () => { data: unknown; error: unknown }> = {}) {
   const writes: Array<{ table: string; op: string; value: unknown }> = [];
+  /** Updates whose patch matches this fail with a database error, this many times. */
+  const failUpdates = { match: null as null | ((patch: Row) => boolean), times: 0 };
   let seq = 0;
   function from(table: string) {
     const rows = (tables[table] ??= []);
@@ -96,6 +98,10 @@ function memoryDb(tables: Record<string, Row[]> = {}, rpcs: Record<string, () =>
         rows.push(...created);
         writes.push({ table, op, value: created });
         return { data: created, error: null };
+      }
+      if (op === "update" && failUpdates.times > 0 && failUpdates.match?.(patch)) {
+        failUpdates.times -= 1;
+        return { data: null, error: { message: "connection reset" } };
       }
       const hits = rows.filter((row) => filters.every((f) => f(row))).slice(0, limit);
       if (op === "update") {
@@ -148,6 +154,7 @@ function memoryDb(tables: Record<string, Row[]> = {}, rpcs: Record<string, () =>
     client: { from: vi.fn(from), rpc } as unknown as SupabaseClient,
     tables,
     writes,
+    failUpdates,
     rpc,
   };
 }
@@ -459,9 +466,17 @@ describe("confirmAction", () => {
     expect(mocks.forceRetryBookingBatch).not.toHaveBeenCalled();
   });
 
-  it("a row stuck in running for more than 5 minutes is reported as failed", async () => {
+  it("a booking row running for 6 minutes is still in progress (30-minute threshold)", async () => {
+    const { clients, admin } = setup(actionRow({ status: "running", decided_at: new Date(Date.now() - 6 * 60 * 1000).toISOString() }));
+    const out = await confirmAction(clients, tenantOf(), ACTION);
+    expect(out.status).toBe("running");
+    expect(admin.tables.sidekick_pending_actions[0].status).toBe("running");
+  });
+
+  it("a non-booking row stuck in running for more than 5 minutes is reported as failed", async () => {
     const { clients, admin } = setup(
       actionRow({
+        kind: "fix_order_address",
         status: "running",
         decided_at: new Date(Date.now() - 6 * 60 * 1000).toISOString(),
       }),
@@ -469,7 +484,43 @@ describe("confirmAction", () => {
     const out = await confirmAction(clients, tenantOf(), ACTION);
     expect(out.status).toBe("failed");
     expect(admin.tables.sidekick_pending_actions[0].status).toBe("failed");
+    expect(mocks.updateOrderShippingAddress).not.toHaveBeenCalled();
+  });
+
+  it("a booking row stuck in running for more than 30 minutes is reported as failed", async () => {
+    const { clients, admin } = setup(
+      actionRow({
+        status: "running",
+        decided_at: new Date(Date.now() - 31 * 60 * 1000).toISOString(),
+      }),
+    );
+    const out = await confirmAction(clients, tenantOf(), ACTION);
+    expect(out.status).toBe("failed");
+    expect(admin.tables.sidekick_pending_actions[0].status).toBe("failed");
     expect(mocks.forceRetryBookingBatch).not.toHaveBeenCalled();
+  });
+
+  it("a failed final write is retried once", async () => {
+    const { clients, admin } = setup();
+    admin.failUpdates.match = (patch) => patch.status === "done";
+    admin.failUpdates.times = 1;
+    const out = await confirmAction(clients, tenantOf(), ACTION);
+    expect(out.status).toBe("done");
+    expect(admin.tables.sidekick_pending_actions[0]).toMatchObject({ status: "done", result: out.result });
+    expect(actionMessages(admin)).toHaveLength(1);
+  });
+
+  it("when the final write keeps failing, the real outcome is still returned and the action message appended", async () => {
+    const { clients, admin } = setup();
+    admin.failUpdates.match = (patch) => patch.status === "done";
+    admin.failUpdates.times = 5;
+    const out = await confirmAction(clients, tenantOf(), ACTION);
+    expect(out.status).toBe("done");
+    expect(out.result.applied).toEqual(["#1001", "#1002"]);
+    expect(mocks.forceRetryBookingBatch).toHaveBeenCalledTimes(1);
+    expect(admin.failUpdates.times).toBe(3);
+    expect(actionMessages(admin)).toHaveLength(1);
+    expect(actionMessages(admin)[0].content).toMatchObject({ status: "done", result: out.result });
   });
 
   it("two concurrent confirms run the action once", async () => {
@@ -685,6 +736,15 @@ describe("cancelAction", () => {
     const error = await refusal(cancelAction(clients, tenantOf(), ACTION));
     expect(error.code).toBe(ERROR_CODES.RESOURCE_NOT_FOUND);
     expect(admin.tables.sidekick_pending_actions[0].status).toBe("pending");
+  });
+
+  it("cancelling an expired pending action marks it expired and refuses", async () => {
+    const { clients, admin } = setup(actionRow({ expires_at: new Date(Date.now() - 1000).toISOString() }));
+    const error = await refusal(cancelAction(clients, tenantOf(), ACTION));
+    expect(error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+    expect(error.message).toBe("This suggestion expired. Ask Sidekick again.");
+    expect(admin.tables.sidekick_pending_actions[0].status).toBe("expired");
+    expect(actionMessages(admin)).toHaveLength(0);
   });
 
   it("cannot cancel a finished action", async () => {
