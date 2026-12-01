@@ -13,6 +13,11 @@ import {
 export const BOOKING_RECOVERY_BATCH = 20;
 /** All workspaces: Failed / Recovery Required with no article number, per cron tick. */
 export const FIRST_BARCODE_RECOVERY_BATCH = 100;
+/**
+ * Failures a blind retry cannot fix: bad order data, a lapsed plan, or a missing contract.
+ * The merchant's own edit, Book or Force book re-queues these rows, so the cron leaves them Failed.
+ */
+export const FIRST_BARCODE_NO_RETRY_CODES = ["VALIDATION_ERROR", "INVALID_CONTRACT"] as const;
 const ORPHAN_MIN_AGE_MS = 2 * 60 * 1000;
 
 let recoveryInFlight: Promise<BookingRecoveryResult> | null = null;
@@ -145,6 +150,11 @@ type RecoveryRow = {
   created_by?: string | null;
 };
 
+export function firstBarcodeRetryIsPointless(row: { last_error_code?: string | null }) {
+  const code = (row.last_error_code ?? "").trim().toUpperCase();
+  return (FIRST_BARCODE_NO_RETRY_CODES as readonly string[]).includes(code);
+}
+
 /**
  * Every workspace: Failed / Recovery Required rows with no article number.
  * The booking run allocates a barcode and submits. Not a second POST of an unknown article.
@@ -158,6 +168,8 @@ async function enqueueFirstBarcodeRecovery(supabase: SupabaseClient) {
     .is("tracking_number", null)
     .is("provider_ref", null)
     .in("status", ["FAILED", "RECOVERY_REQUIRED"])
+    // Filtered in SQL so these rows never fill the oldest-first batch ahead of retryable ones.
+    .or(`last_error_code.is.null,last_error_code.not.in.(${FIRST_BARCODE_NO_RETRY_CODES.join(",")})`)
     .order("updated_at", { ascending: true })
     .limit(FIRST_BARCODE_RECOVERY_BATCH);
   if (error) throw new Error(error.message);
@@ -165,6 +177,7 @@ async function enqueueFirstBarcodeRecovery(supabase: SupabaseClient) {
   let queued = 0;
   for (const row of (data ?? []) as RecoveryRow[]) {
     if (!shipmentMayAllocateFirstBarcode(row)) continue;
+    if (firstBarcodeRetryIsPointless(row)) continue;
     try {
       await supabase
         .from("shipments")

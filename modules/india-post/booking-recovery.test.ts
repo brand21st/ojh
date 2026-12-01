@@ -6,7 +6,9 @@ vi.mock("@/modules/jobs/shipment-booking-job", () => ({
   enqueueShipmentBookingJob: (...args: unknown[]) => enqueueShipmentBookingJob(...args),
 }));
 
-import { enqueueSameBarcodeRecovery } from "@/modules/india-post/booking-recovery";
+import { enqueueSameBarcodeRecovery, firstBarcodeRetryIsPointless } from "@/modules/india-post/booking-recovery";
+
+const orFilters: string[] = [];
 
 function thenable(result: unknown) {
   const query: Record<string, unknown> = {};
@@ -16,6 +18,10 @@ function thenable(result: unknown) {
   query.eq = self;
   query.is = self;
   query.in = self;
+  query.or = (filter: string) => {
+    orFilters.push(filter);
+    return query;
+  };
   query.order = self;
   query.limit = self;
   query.then = (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
@@ -26,6 +32,7 @@ function thenable(result: unknown) {
 describe("enqueueSameBarcodeRecovery", () => {
   beforeEach(() => {
     enqueueShipmentBookingJob.mockClear();
+    orFilters.length = 0;
   });
 
   it("queues a first barcode for every workspace Recovery Required row with no article", async () => {
@@ -107,5 +114,41 @@ describe("enqueueSameBarcodeRecovery", () => {
 
     await expect(enqueueSameBarcodeRecovery(supabase as never)).resolves.toEqual({ queued: 0 });
     expect(enqueueShipmentBookingJob).not.toHaveBeenCalled();
+  });
+
+  it("leaves validation, billing and contract failures Failed instead of retrying them every minute", async () => {
+    const base = { barcode: null, tracking_number: null, provider_ref: null, booked_at: null, metadata: {}, created_by: null };
+    const rows = [
+      { ...base, id: "ship-billing", organization_id: "org-x", status: "FAILED", last_error_code: "VALIDATION_ERROR", last_error: "Your subscription is not active. Please choose a plan to continue processing orders." },
+      { ...base, id: "ship-contract", organization_id: "org-y", status: "FAILED", last_error_code: "INVALID_CONTRACT" },
+      { ...base, id: "ship-transient", organization_id: "org-z", status: "FAILED", last_error_code: "PRE_POST_TRANSIENT" },
+    ];
+    let selectCalls = 0;
+    const supabase = {
+      from() {
+        return {
+          select() {
+            selectCalls += 1;
+            return thenable({ data: selectCalls === 1 ? rows : [], error: null });
+          },
+          update: () => thenable({ data: { id: "ok" }, error: null }),
+        };
+      },
+    };
+
+    await expect(enqueueSameBarcodeRecovery(supabase as never)).resolves.toEqual({ queued: 1 });
+    expect(enqueueShipmentBookingJob).toHaveBeenCalledTimes(1);
+    expect(enqueueShipmentBookingJob).toHaveBeenCalledWith(
+      supabase,
+      expect.objectContaining({ entityId: "ship-transient" })
+    );
+    expect(orFilters).toContain("last_error_code.is.null,last_error_code.not.in.(VALIDATION_ERROR,INVALID_CONTRACT)");
+  });
+
+  it("treats only validation and contract codes as pointless to retry", () => {
+    expect(firstBarcodeRetryIsPointless({ last_error_code: "VALIDATION_ERROR" })).toBe(true);
+    expect(firstBarcodeRetryIsPointless({ last_error_code: "invalid_contract" })).toBe(true);
+    expect(firstBarcodeRetryIsPointless({ last_error_code: "PRE_POST_TRANSIENT" })).toBe(false);
+    expect(firstBarcodeRetryIsPointless({ last_error_code: null })).toBe(false);
   });
 });
