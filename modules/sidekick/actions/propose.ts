@@ -81,7 +81,9 @@ export function retryBookingsRefusal(tenant: TenantContext): string | null {
 }
 
 export function bookReadyOrdersRefusal(tenant: TenantContext): string | null {
-  if (!can(tenant, "orders.write")) return "You do not have permission to book orders.";
+  // POST booking-queue/dispatch requires shipments.write (lib/api/v1-permissions.ts), so the card
+  // is only offered to someone whose confirm would be allowed.
+  if (!can(tenant, "orders.write") || !can(tenant, "shipments.write")) return "You do not have permission to book orders.";
   try {
     assertBookingQueueEnabled(tenant);
   } catch (error) {

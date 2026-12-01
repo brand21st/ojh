@@ -1,0 +1,19 @@
+import type { ActionKind } from "@/modules/sidekick/actions/store";
+
+/** Outcome of a confirmed Sidekick action, as stored on the pending action and shown on its card. */
+export type ActionResult = {
+  message: string;
+  applied: string[];
+  skipped: Array<{ label: string; reason: string }>;
+};
+
+/** sidekick_messages.content for role 'assistant'. */
+export type AssistantMessageContent = { text: string };
+
+/** sidekick_messages.content for role 'action': written after each confirm or cancel. */
+export type ActionMessageContent = {
+  actionId: string;
+  kind: ActionKind;
+  status: "done" | "failed" | "cancelled";
+  result: ActionResult | null;
+};

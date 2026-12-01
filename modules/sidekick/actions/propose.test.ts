@@ -289,6 +289,16 @@ describe("propose_book_ready_orders", () => {
     expect(admin.from).not.toHaveBeenCalled();
   });
 
+  it("book ready refused without shipments.write", async () => {
+    const { ctx, admin } = makeCtx({ role: "ADMIN", permissions: ["orders.write"] as Permission[] });
+
+    const out = await call(ctx, "propose_book_ready_orders", {});
+
+    expect(out.value.error).toBe("You do not have permission to book orders.");
+    expect(mocks.listQueueItems).not.toHaveBeenCalled();
+    expect(admin.from).not.toHaveBeenCalled();
+  });
+
   it("is refused when the booking queue is off", async () => {
     mocks.assertBookingQueueEnabled.mockImplementation(() => {
       throw new AppError(ERROR_CODES.FORBIDDEN, "Bulk Booking queue is not enabled for this workspace yet.");

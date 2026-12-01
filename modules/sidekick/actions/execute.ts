@@ -14,6 +14,7 @@ import {
 } from "@/modules/sidekick/actions/propose";
 import type { ActionKind, ActionPreview } from "@/modules/sidekick/actions/store";
 import type { SidekickCtx } from "@/modules/sidekick/context";
+import type { ActionMessageContent, ActionResult, AssistantMessageContent } from "@/modules/sidekick/messages";
 import { queueItemForOrder } from "@/modules/sidekick/tools/order-resolver";
 
 /**
@@ -24,11 +25,7 @@ import { queueItemForOrder } from "@/modules/sidekick/tools/order-resolver";
  * client; sidekick_* rows are written with the service role (authenticated is select-only).
  */
 
-export type ActionResult = {
-  message: string;
-  applied: string[];
-  skipped: Array<{ label: string; reason: string }>;
-};
+export type { ActionResult };
 export type ClientEffect = { openRecharge: { amountPaise: number } };
 export type ConfirmOutcome = {
   status: "done" | "failed" | "running";
@@ -58,6 +55,7 @@ type Executed = {
 };
 
 /** A run that has been 'running' this long is treated as dead. */
+// A stale 'running' row is only reported failed, never re-executed; the underlying retry has its own 10-minute cooldown and eligibility guards.
 export const STUCK_RUNNING_MS = 5 * 60 * 1000;
 const EXPIRED = "This suggestion expired. Ask Sidekick again.";
 const CANCELLED = "This suggestion was cancelled.";
@@ -115,7 +113,11 @@ async function loadAction(admin: SupabaseClient, tenant: TenantContext, actionId
   return data as ActionRow;
 }
 
-async function appendMessage(admin: SupabaseClient, row: ActionRow, role: "action" | "assistant", content: Row) {
+async function appendMessage(
+  admin: SupabaseClient,
+  row: ActionRow,
+  ...[role, content]: ["action", ActionMessageContent] | ["assistant", AssistantMessageContent]
+) {
   const { error } = await admin.from("sidekick_messages").insert({
     organization_id: row.organization_id,
     thread_id: row.thread_id,
@@ -130,7 +132,7 @@ async function appendMessage(admin: SupabaseClient, row: ActionRow, role: "actio
     });
 }
 
-function actionMessage(admin: SupabaseClient, row: ActionRow, status: string, result: ActionResult | null) {
+function actionMessage(admin: SupabaseClient, row: ActionRow, status: ActionMessageContent["status"], result: ActionResult | null) {
   return appendMessage(admin, row, "action", {
     actionId: row.id,
     kind: row.kind,
@@ -234,8 +236,6 @@ async function runRetryBookings(clients: Clients, tenant: TenantContext, row: Ac
 async function runBookReadyOrders(clients: Clients, tenant: TenantContext, row: ActionRow): Promise<Executed> {
   const refusal = bookReadyOrdersRefusal(tenant);
   if (refusal) return refused(refusal);
-  // POST booking-queue/dispatch also requires shipments.write (lib/api/v1-permissions.ts).
-  if (!can(tenant, "shipments.write")) return refused("You do not have permission to book orders.");
   const itemIds = stringList(row.payload?.itemIds);
   const labels = new Map(itemIds.map((id, i) => [id, labelAt(row.preview, i, id)]));
   const label = (id: string) => labels.get(id) ?? id;
