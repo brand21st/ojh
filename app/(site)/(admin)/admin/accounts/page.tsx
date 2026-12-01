@@ -407,6 +407,16 @@ export default function AdminAccountsPage() {
                           <div className="min-w-0">
                             <div className="truncate font-medium text-ink">{signup.fullName || "—"}</div>
                             <div className="truncate text-xs text-muted">{signup.email || "No email"}</div>
+                            <Link
+                              href={
+                                signup.organization
+                                  ? `/admin/sales/accounts/${signup.organization.id}`
+                                  : `/admin/sales/leads/${signup.id}`
+                              }
+                              className="text-[11px] font-medium text-brand hover:underline"
+                            >
+                              Sales follow-up
+                            </Link>
                           </div>
                         </div>
                       </td>

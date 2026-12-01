@@ -1,0 +1,237 @@
+"use client";
+
+import Link from "next/link";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, Search } from "lucide-react";
+import {
+  STAGE_LABEL,
+  SegmentFlags,
+  selectClass,
+  teamName,
+  useCrmTeam,
+  type CrmAccountRow,
+} from "@/components/admin/crm/crm-shared";
+import { PageHeader } from "@/components/dashboard/page-header";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { api } from "@/lib/hooks/use-api";
+import { formatDate, formatNumber, formatPaise, formatRelative } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { CRM_SEGMENTS, CRM_SEGMENT_LABEL, CRM_STAGES, parseCrmAccountQuery, type CrmSegment } from "@/modules/crm/schema";
+
+type AccountPage = { total: number; page: number; pageSize: number; items: CrmAccountRow[] };
+
+function AccountsList() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const initial = parseCrmAccountQuery(searchParams);
+  const [segment, setSegment] = useState<CrmSegment>(initial.segment);
+  const [stage, setStage] = useState(initial.stage ?? "");
+  const [owner, setOwner] = useState(initial.owner);
+  const [page, setPage] = useState(initial.page);
+  const [q, setQ] = useState(initial.q);
+  const [debounced, setDebounced] = useState(initial.q);
+  const team = useCrmTeam();
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(q.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [q]);
+
+  const params = new URLSearchParams();
+  if (segment !== "all") params.set("segment", segment);
+  if (stage) params.set("stage", stage);
+  if (owner) params.set("owner", owner);
+  if (debounced) params.set("q", debounced);
+  if (page > 1) params.set("page", String(page));
+  const queryString = params.toString();
+
+  useEffect(() => {
+    router.replace(`/admin/sales/accounts${queryString ? `?${queryString}` : ""}`, { scroll: false });
+  }, [queryString, router]);
+
+  const accounts = useQuery({
+    queryKey: ["admin", "crm", "accounts", queryString],
+    queryFn: () => api<AccountPage>(`/api/admin/crm/accounts?${queryString}`),
+    placeholderData: (previous) => previous,
+  });
+  const data = accounts.data;
+  const pageCount = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  const reset = <T,>(setter: (value: T) => void) => (value: T) => {
+    setter(value);
+    setPage(1);
+  };
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="Merchant accounts"
+        description="Filter by lifecycle, open an account to log calls and plan follow-ups."
+        actions={
+          <Link href="/admin/sales" className="inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
+            <ArrowLeft className="size-4" />
+            Sales & Support
+          </Link>
+        }
+      />
+
+      <div className="flex flex-wrap gap-1.5">
+        {CRM_SEGMENTS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => reset(setSegment)(id)}
+            className={cn(
+              "rounded-full border px-3 py-1 text-xs font-medium",
+              segment === id ? "border-ink bg-ink text-white dark:border-white dark:bg-white dark:text-ink" : "border-border text-muted hover:bg-surface-soft"
+            )}
+          >
+            {CRM_SEGMENT_LABEL[id]}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
+          <Input
+            value={q}
+            onChange={(event) => {
+              setQ(event.target.value);
+              setPage(1);
+            }}
+            placeholder="Search workspace, owner, email or WhatsApp"
+            className="h-9 pl-9"
+          />
+        </div>
+        <select aria-label="Stage" className={selectClass} value={stage} onChange={(event) => reset(setStage)(event.target.value)}>
+          <option value="">Any stage</option>
+          {CRM_STAGES.map((item) => (
+            <option key={item} value={item}>
+              {STAGE_LABEL[item]}
+            </option>
+          ))}
+        </select>
+        <select aria-label="Account owner" className={selectClass} value={owner} onChange={(event) => reset(setOwner)(event.target.value)}>
+          <option value="">Any owner</option>
+          <option value="me">Mine</option>
+          <option value="unassigned">Unassigned</option>
+          {team.data?.team.map((member) => (
+            <option key={member.userId} value={member.userId}>
+              {member.name || member.email}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <Card className="overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[960px] text-sm">
+            <thead className="bg-surface-soft text-left text-xs text-muted">
+              <tr>
+                <th className="px-3 py-2 font-medium">Account</th>
+                <th className="px-3 py-2 font-medium">Plan</th>
+                <th className="px-3 py-2 font-medium">Lifecycle</th>
+                <th className="px-3 py-2 text-right font-medium">Shipments 14d / 30d</th>
+                <th className="px-3 py-2 font-medium">Last seen</th>
+                <th className="px-3 py-2 font-medium">Stage · owner</th>
+                <th className="px-3 py-2 font-medium">Next follow-up</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {accounts.isLoading
+                ? [0, 1, 2, 3, 4].map((key) => (
+                    <tr key={key}>
+                      <td colSpan={7} className="px-3 py-2">
+                        <Skeleton className="h-8 w-full" />
+                      </td>
+                    </tr>
+                  ))
+                : data?.items.map((row) => (
+                    <tr key={row.organization_id} className="hover:bg-surface-soft/60">
+                      <td className="px-3 py-2">
+                        <Link href={`/admin/sales/accounts/${row.organization_id}`} className="font-medium text-ink hover:text-brand">
+                          {row.name}
+                        </Link>
+                        <p className="text-xs text-muted">
+                          {row.owner_name ?? row.owner_email ?? "No owner"}
+                          {row.owner_whatsapp ? ` · ${row.owner_whatsapp}` : ""}
+                        </p>
+                        <p className="text-[11px] text-muted">Joined {formatDate(row.created_at)}</p>
+                      </td>
+                      <td className="px-3 py-2 text-xs">
+                        <p className="font-medium">{row.plan_name ?? "—"}</p>
+                        <p className="text-muted">
+                          {row.subscription_status ?? "No subscription"}
+                          {row.amount_paise ? ` · ${formatPaise(row.amount_paise)}/${row.billing_cycle === "yearly" ? "yr" : "mo"}` : ""}
+                        </p>
+                        {row.trial_end && row.subscription_status === "TRIAL" ? (
+                          <p className="text-muted">Trial ends {formatDate(row.trial_end)}</p>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2">
+                        <SegmentFlags row={row} />
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {formatNumber(row.shipments_14d)} / {formatNumber(row.shipments_30d)}
+                      </td>
+                      <td className="px-3 py-2 text-xs text-muted">{row.last_active_at ? formatRelative(row.last_active_at) : "Never"}</td>
+                      <td className="px-3 py-2 text-xs">
+                        <p className="font-medium">{STAGE_LABEL[row.pipeline_stage] ?? row.pipeline_stage}</p>
+                        <p className="text-muted">{teamName(team.data?.team, row.owner_admin_id)}</p>
+                      </td>
+                      <td className="px-3 py-2 text-xs">
+                        {row.next_followup_at ? (
+                          <span className={cn(new Date(row.next_followup_at) < new Date() ? "font-medium text-red-600" : "text-muted")}>
+                            {formatDate(row.next_followup_at)} · {row.open_followups} open
+                          </span>
+                        ) : (
+                          <span className="text-muted">None</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+              {data && data.items.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-3 py-10 text-center text-sm text-muted">
+                    No accounts match these filters.
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+        {data && data.total > 0 ? (
+          <div className="flex items-center justify-between border-t border-border px-3 py-2 text-xs text-muted">
+            <span>
+              {formatNumber(data.total)} accounts · page {data.page} of {pageCount}
+            </span>
+            <div className="flex gap-1.5">
+              <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                Previous
+              </Button>
+              <Button size="sm" variant="secondary" disabled={page >= pageCount} onClick={() => setPage(page + 1)}>
+                Next
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Card>
+      {accounts.error ? (
+        <p className="text-sm text-red-700">{accounts.error instanceof Error ? accounts.error.message : "Could not load accounts."}</p>
+      ) : null}
+    </div>
+  );
+}
+
+export default function SalesAccountsPage() {
+  return (
+    <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+      <AccountsList />
+    </Suspense>
+  );
+}

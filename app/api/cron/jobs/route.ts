@@ -62,6 +62,18 @@ export async function POST(request: NextRequest) {
       const { sweepAbandonedSignups } = await import("@/modules/vachat/abandoned-signup");
       await sweepAbandonedSignups(createAdminClient());
     }
+    if (hasAdminClient() && !jobTypes) {
+      // Sales & Support: create due follow-ups (new signup, trial ending, payment failed, paid but idle).
+      // Throttled in-process; auto_key dedupes across processes, so extra runs are harmless.
+      try {
+        const { runAutoFollowupsThrottled } = await import("@/modules/crm/auto-followups");
+        await runAutoFollowupsThrottled(createAdminClient());
+      } catch (crmError) {
+        logError("crm.auto_followups_failed", {
+          message: crmError instanceof Error ? crmError.message : "CRM auto follow-ups failed.",
+        });
+      }
+    }
     if (hasAdminClient() && (!jobTypes || jobTypes.includes("accounting-rebuild"))) {
       const { enqueueDueLedgerSyncJobs } = await import("@/modules/ai-accountant/ledger/schedule");
       await enqueueDueLedgerSyncJobs(createAdminClient());
