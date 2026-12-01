@@ -87,7 +87,19 @@ beforeAll(async () => {
       id uuid primary key default gen_random_uuid(), organization_id uuid not null references public.organizations(id),
       plan_id uuid not null references public.plans(id), billing_cycle text not null default 'monthly',
       status text not null, amount_paise bigint not null default 0, trial_end timestamptz, current_period_end timestamptz,
-      razorpay_subscription_id text, created_at timestamptz not null default now()
+      razorpay_subscription_id text, created_at timestamptz not null default now(),
+      expires_at timestamptz, trial_manual_override boolean not null default false,
+      updated_at timestamptz not null default now()
+    );
+    create table public.subscription_history (
+      id uuid primary key default gen_random_uuid(), organization_id uuid not null, subscription_id uuid,
+      from_status text, to_status text, reason text, actor text, metadata jsonb not null default '{}'::jsonb,
+      created_at timestamptz not null default now()
+    );
+    create table public.billing_audit_logs (
+      id uuid primary key default gen_random_uuid(), actor_id uuid, actor_type text not null default 'SYSTEM',
+      action text not null, target_type text, target_id text, organization_id uuid, ip text,
+      metadata jsonb not null default '{}'::jsonb, created_at timestamptz not null default now()
     );
     create table public.usage_events (
       id uuid primary key default gen_random_uuid(), organization_id uuid not null references public.organizations(id),
@@ -109,6 +121,8 @@ beforeAll(async () => {
   await db.exec(migration("20261202013000_crm_owner_india_post.sql"));
   await db.exec(migration("20261201150000_admin_staff_roles.sql"));
   await db.exec(migration("20261201150000_admin_staff_roles.sql"));
+  await db.exec(migration("20261202100000_crm_trial_reopens.sql"));
+  await db.exec(migration("20261202100000_crm_trial_reopens.sql"));
 
   ids.plan = (await one<{ id: string }>("insert into public.plans (name) values ('Growth') returning id")).id;
 
@@ -290,5 +304,66 @@ describe("admin_staff", () => {
     await expect(
       db.query("insert into public.admin_staff (user_id, email, role) values ($1, 'x@example.test', 'super')", [other])
     ).rejects.toThrow();
+  });
+});
+
+describe("crm_reopen_trial", () => {
+  async function agent() {
+    return (await one<{ id: string }>("insert into auth.users default values returning id")).id;
+  }
+
+  it("reopens an expired trial for 7 days and records everything", async () => {
+    const actor = await agent();
+    const { end } = await one<{ end: string }>("select public.crm_reopen_trial($1, 7, $2, 'sales_marketing')::text as end", [
+      ids.trial_expired,
+      actor,
+    ]);
+    const days = (new Date(end).getTime() - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(6.9);
+    expect(days).toBeLessThan(7.1);
+
+    const sub = await one<{ status: string; trial_manual_override: boolean; same_end: boolean }>(
+      `select status, trial_manual_override, (trial_end = $2::timestamptz and current_period_end = $2::timestamptz) as same_end
+       from public.subscriptions where organization_id = $1 order by created_at desc limit 1`,
+      [ids.trial_expired, end]
+    );
+    expect(sub).toEqual({ status: "TRIAL", trial_manual_override: true, same_end: true });
+    expect((await flags("trial_expired")).is_trial_expired).toBe(false);
+
+    const counts = await one<{ reopens: number; history: number; audit: number }>(
+      `select
+         (select count(*)::int from public.crm_trial_reopens where organization_id = $1 and days = 7 and granted_by = $2) as reopens,
+         (select count(*)::int from public.subscription_history where organization_id = $1 and to_status = 'TRIAL' and reason = 'sales_trial_reopen') as history,
+         (select count(*)::int from public.billing_audit_logs where organization_id = $1 and action = 'subscription.trial_reopened'
+            and actor_type = 'USER' and metadata->>'via' = 'sales' and metadata->>'days' = '7') as audit`,
+      [ids.trial_expired, actor]
+    );
+    expect(counts).toEqual({ reopens: 1, history: 1, audit: 1 });
+  });
+
+  it("second call is refused", async () => {
+    await expect(db.query("select public.crm_reopen_trial($1, 3, $2, 'sales_marketing')", [ids.trial_expired, await agent()])).rejects.toThrow(
+      /ALREADY_REOPENED/
+    );
+  });
+
+  it("refuses non-expired", async () => {
+    const before = await one<{ status: string }>(
+      "select status from public.subscriptions where organization_id = $1 order by created_at desc limit 1",
+      [ids.paid_busy]
+    );
+    await expect(db.query("select public.crm_reopen_trial($1, 7, $2, 'super')", [ids.paid_busy, await agent()])).rejects.toThrow(
+      /NOT_EXPIRED_TRIAL/
+    );
+    const after = await one<{ status: string }>(
+      "select status from public.subscriptions where organization_id = $1 order by created_at desc limit 1",
+      [ids.paid_busy]
+    );
+    expect(after.status).toBe(before.status);
+    expect((await one<{ n: number }>("select count(*)::int as n from public.crm_trial_reopens where organization_id = $1", [ids.paid_busy])).n).toBe(0);
+  });
+
+  it("refuses 5 days", async () => {
+    await expect(db.query("select public.crm_reopen_trial($1, 5, $2, 'super')", [ids.churned, await agent()])).rejects.toThrow(/BAD_DAYS/);
   });
 });
