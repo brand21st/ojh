@@ -12,11 +12,12 @@ import { sidekickTool, type SidekickCtx } from "@/modules/sidekick/context";
 import { NAV_LINKS, navigateTool } from "@/modules/sidekick/tools/navigate";
 import { walletEnabled } from "@/modules/wallet/constants";
 import { MICROS_PER_PAISA, toMicros } from "@/modules/wallet/money";
-import { listWalletTransactions } from "@/modules/wallet/read";
+import { getWalletOverview, listWalletTransactions } from "@/modules/wallet/read";
 
 /**
  * Read-only tools for Sidekick. Every read goes through ctx.supabase (the merchant's own request
  * client, so RLS applies) and takes the organization from ctx.tenant, never from tool arguments.
+ * One exception: get_wallet uses ctx.admin, exactly as the dashboard's own wallet route does.
  * Results are compact: only the fields the model needs, never raw rows.
  */
 
@@ -144,7 +145,7 @@ async function indiaPostSetup(ctx: SidekickCtx) {
   const org = ctx.tenant.organizationId;
   const { data: connection, error } = await ctx.supabase
     .from("india_post_connections")
-    .select("status, contract_id, pickup_office_id, pickup_dropoff_office_id")
+    .select("status, encrypted_password, contract_id, pickup_office_id, pickup_dropoff_office_id")
     .eq("organization_id", org)
     .maybeSingle();
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
@@ -153,7 +154,10 @@ async function indiaPostSetup(ctx: SidekickCtx) {
   const queueOn = bookingQueueEnabledFor(org);
   const [quota, summary] = await Promise.all([getQuotaSnapshot(ctx.supabase, org), queueOn ? queueSummary(ctx.supabase, ctx.tenant) : null]);
 
-  const connected = row?.status === "CONNECTED";
+  // Same predicate the India Post page uses for "logged in": saved password (hasPassword), or
+  // status CONNECTED / PENDING. The ciphertext is only tested for presence and never returned.
+  const connectionStatus = text(row?.status) ?? "NOT_CONNECTED";
+  const connected = Boolean(row?.encrypted_password) || connectionStatus === "CONNECTED" || connectionStatus === "PENDING";
   const contractConfigured = contracts.some((contract) => Boolean(contract.contractId?.trim())) || Boolean(text(row?.contract_id));
   const pickupOfficeSet = Boolean(text(row?.pickup_office_id) || text(row?.pickup_dropoff_office_id));
   const readyToBook = summary?.counts?.ready ?? 0;
@@ -184,6 +188,7 @@ async function indiaPostSetup(ctx: SidekickCtx) {
 
   return {
     connected,
+    connectionStatus,
     contractConfigured,
     pickupOfficeSet,
     bookingQueueEnabled: queueOn,
@@ -195,28 +200,35 @@ async function indiaPostSetup(ctx: SidekickCtx) {
 }
 
 /**
- * Wallet summary through the user client. getWalletOverview needs the service role (its RPC is
- * service_role-only), so the balance comes from the wallets row the merchant may read under RLS.
+ * Wallet summary. Narrow exception to "read tools never use ctx.admin": the wallet_summary RPC is
+ * granted to service_role only, and the dashboard's own read route does the same thing
+ * (lib/api/v1/wallet.ts, GET wallet: getWalletOverview(createAdminClient(), ctx.organizationId),
+ * open to any member). Always scoped to ctx.tenant.organizationId.
  */
 async function walletSummary(ctx: SidekickCtx) {
   if (!walletEnabled()) return { enabled: false };
   const org = ctx.tenant.organizationId;
-  const { data, error } = await ctx.supabase
-    .from("wallets")
-    .select("status, balance_micros, reserved_micros, credit_limit_micros")
-    .eq("organization_id", org)
-    .maybeSingle();
-  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
-  if (!data) return { enabled: true, error: "Wallet is not set up yet." };
-  const wallet = data as Row;
-  const balance = toMicros(String(wallet.balance_micros ?? "0"));
-  const available = balance + toMicros(String(wallet.credit_limit_micros ?? "0")) - toMicros(String(wallet.reserved_micros ?? "0"));
-  const transactions = await listWalletTransactions(ctx.supabase, org, { page: 1, pageSize: 5 });
+  let overview: Awaited<ReturnType<typeof getWalletOverview>>;
+  try {
+    overview = await getWalletOverview(ctx.admin, org);
+  } catch (error) {
+    if (isNotFound(error)) return { enabled: true, error: "Wallet is not set up yet." };
+    throw error;
+  }
+  const transactions = await listWalletTransactions(ctx.admin, org, { page: 1, pageSize: 5 });
   return {
     enabled: true,
-    status: wallet.status === "FROZEN" ? "FROZEN" : "ACTIVE",
-    balancePaise: paise(balance),
-    availablePaise: paise(available),
+    status: overview.walletStatus,
+    balancePaise: paise(overview.balanceMicros),
+    availablePaise: paise(overview.availableMicros),
+    reservedPaise: paise(overview.reservedMicros),
+    monthSpendPaise: paise(overview.monthSpendMicros),
+    monthWhatsappPaise: paise(overview.monthWhatsappMicros),
+    monthAiPaise: paise(overview.monthAiMicros),
+    monthRechargedPaise: paise(overview.monthRechargedMicros),
+    lowBalance: overview.lowBalance,
+    lowestOpenAlertPaise: overview.lowestOpenAlertMicros == null ? null : paise(overview.lowestOpenAlertMicros),
+    lastRechargedAt: overview.lastRechargedAt,
     recent: transactions.entries.map((entry) => ({
       date: entry.date,
       label: entry.label,

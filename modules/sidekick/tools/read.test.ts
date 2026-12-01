@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   bookingQueueEnabledFor: vi.fn(),
   listContracts: vi.fn(),
   getQuotaSnapshot: vi.fn(),
+  getWalletOverview: vi.fn(),
   listWalletTransactions: vi.fn(),
   searchHelp: vi.fn(),
 }));
@@ -23,7 +24,10 @@ vi.mock("@/modules/booking-queue/service", () => ({
 vi.mock("@/modules/booking-queue/flags", () => ({ bookingQueueEnabledFor: mocks.bookingQueueEnabledFor }));
 vi.mock("@/modules/india-post/contracts", () => ({ listContracts: mocks.listContracts }));
 vi.mock("@/modules/billing/usage", () => ({ getQuotaSnapshot: mocks.getQuotaSnapshot }));
-vi.mock("@/modules/wallet/read", () => ({ listWalletTransactions: mocks.listWalletTransactions }));
+vi.mock("@/modules/wallet/read", () => ({
+  getWalletOverview: mocks.getWalletOverview,
+  listWalletTransactions: mocks.listWalletTransactions,
+}));
 vi.mock("@/modules/sidekick/help", () => ({ searchHelp: mocks.searchHelp }));
 
 import { READ_TOOLS } from "@/modules/sidekick/tools/read";
@@ -62,7 +66,7 @@ function fakeSupabase(results: Record<string, { data: unknown; error?: unknown }
   return { client: { from } as unknown as SupabaseClient, calls, from };
 }
 
-function makeCtx(supabase: SupabaseClient): SidekickCtx {
+function makeCtx(supabase: SupabaseClient, admin?: SupabaseClient): SidekickCtx {
   const tenant: TenantContext = {
     userId: "user-1",
     email: null,
@@ -74,7 +78,9 @@ function makeCtx(supabase: SupabaseClient): SidekickCtx {
   };
   return {
     supabase,
-    admin: { from: () => { throw new Error("read tools must not use admin"); } } as unknown as SupabaseClient,
+    admin:
+      admin ??
+      ({ from: () => { throw new Error("read tools must not use admin"); }, rpc: () => { throw new Error("read tools must not use admin"); } } as unknown as SupabaseClient),
     tenant,
     threadId: "thread-1",
     page: { path: "/dashboard" },
@@ -195,6 +201,7 @@ describe("get_india_post_setup", () => {
     expect(out.ok).toBe(true);
     expect(out.value).toMatchObject({
       connected: false,
+      connectionStatus: "NOT_CONNECTED",
       contractConfigured: false,
       pickupOfficeSet: false,
       bookingQueueEnabled: false,
@@ -205,6 +212,33 @@ describe("get_india_post_setup", () => {
     expect(out.value.nextStep).toMatch(/log in/i);
     expect(mocks.listContracts).toHaveBeenCalledWith(db.client, ORG);
     expect(db.calls).toContainEqual({ table: "india_post_connections", method: "eq", args: ["organization_id", ORG] });
+  });
+
+  it("treats PENDING as logged in, like the India Post page, and reports the raw status", async () => {
+    const db = fakeSupabase({
+      india_post_connections: { data: { status: "PENDING", encrypted_password: null, contract_id: null, pickup_office_id: null } },
+    });
+    mocks.listContracts.mockResolvedValue([]);
+    mocks.getQuotaSnapshot.mockResolvedValue({ remaining: 5 });
+
+    const out = await call(makeCtx(db.client), "get_india_post_setup", {});
+
+    expect(out.value).toMatchObject({ connected: true, connectionStatus: "PENDING", contractConfigured: false });
+    expect(out.value.nextStep).toMatch(/contract/i);
+    expect(JSON.stringify(out.value)).not.toContain("encrypted");
+  });
+
+  it("treats a saved password as logged in and never returns the ciphertext", async () => {
+    const db = fakeSupabase({
+      india_post_connections: { data: { status: "ERROR", encrypted_password: "v1:ciphertext", contract_id: "C-9", pickup_office_id: null } },
+    });
+    mocks.listContracts.mockResolvedValue([]);
+    mocks.getQuotaSnapshot.mockResolvedValue({ remaining: 5 });
+
+    const out = await call(makeCtx(db.client), "get_india_post_setup", {});
+
+    expect(out.value).toMatchObject({ connected: true, connectionStatus: "ERROR", contractConfigured: true, pickupOfficeSet: false });
+    expect(out.result).not.toContain("ciphertext");
   });
 
   it("is ready when connected, contracted, office set and orders are ready", async () => {
@@ -304,25 +338,54 @@ describe("navigate", () => {
 });
 
 describe("other read tools", () => {
-  it("get_wallet reports amounts in paise via the user client", async () => {
+  it("get_wallet uses the service-role read like the wallet route, scoped to the tenant org", async () => {
     vi.stubEnv("WALLET_ENABLED", "true");
-    const db = fakeSupabase({
-      wallets: { data: { status: "ACTIVE", balance_micros: "12345670000", reserved_micros: "10000", credit_limit_micros: "0" } },
+    const db = fakeSupabase();
+    const admin = { tag: "admin" } as unknown as SupabaseClient;
+    mocks.getWalletOverview.mockResolvedValue({
+      walletStatus: "ACTIVE",
+      balanceMicros: "12345670000",
+      reservedMicros: "10000",
+      availableMicros: "12345660000",
+      monthSpendMicros: "2500000",
+      monthWhatsappMicros: "2000000",
+      monthAiMicros: "500000",
+      monthRechargedMicros: "10000000",
+      lowBalance: true,
+      lowestOpenAlertMicros: "20000000",
+      lastRechargedAt: "2026-11-30",
     });
     mocks.listWalletTransactions.mockResolvedValue({
       entries: [{ id: "1", date: "2026-12-01", label: "Recharge", type: "RECHARGE", amountMicros: "5000000", balanceAfterMicros: "12345670000" }],
     });
 
-    const out = await call(makeCtx(db.client), "get_wallet", {});
+    const out = await call(makeCtx(db.client, admin), "get_wallet", { organizationId: "99999999-9999-4999-8999-999999999999" });
 
+    expect(mocks.getWalletOverview).toHaveBeenCalledWith(admin, ORG);
+    expect(mocks.listWalletTransactions).toHaveBeenCalledWith(admin, ORG, { page: 1, pageSize: 5 });
     expect(out.value).toEqual({
       enabled: true,
       status: "ACTIVE",
       balancePaise: 1234567,
       availablePaise: 1234566,
+      reservedPaise: 1,
+      monthSpendPaise: 250,
+      monthWhatsappPaise: 200,
+      monthAiPaise: 50,
+      monthRechargedPaise: 1000,
+      lowBalance: true,
+      lowestOpenAlertPaise: 2000,
+      lastRechargedAt: "2026-11-30",
       recent: [{ date: "2026-12-01", label: "Recharge", amountPaise: 500, balanceAfterPaise: 1234567 }],
     });
-    expect(mocks.listWalletTransactions).toHaveBeenCalledWith(db.client, ORG, { page: 1, pageSize: 5 });
+    vi.unstubAllEnvs();
+  });
+
+  it("get_wallet says not set up when the wallet does not exist", async () => {
+    vi.stubEnv("WALLET_ENABLED", "true");
+    mocks.getWalletOverview.mockRejectedValue(new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Wallet is not set up yet."));
+    const out = await call(makeCtx(fakeSupabase().client, {} as SupabaseClient), "get_wallet", {});
+    expect(out.value).toEqual({ enabled: true, error: "Wallet is not set up yet." });
     vi.unstubAllEnvs();
   });
 
