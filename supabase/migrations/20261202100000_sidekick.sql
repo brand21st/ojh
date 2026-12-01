@@ -1,7 +1,7 @@
 -- PostBus Sidekick: in-dashboard AI assistant threads, messages, pending actions, tickets.
 -- Staging-first. Do not apply to production until approved.
 -- Merchants see only their own threads (created_by = auth.uid()) inside orgs they belong to.
--- Tickets and ticket numbers are written only by the API (service_role).
+-- Merchants (authenticated) have SELECT only; every write goes through the API (service_role).
 
 create table if not exists public.sidekick_threads (
   id uuid primary key default gen_random_uuid(),
@@ -135,19 +135,13 @@ alter table public.sidekick_pending_actions enable row level security;
 alter table public.sidekick_tickets enable row level security;
 alter table public.sidekick_ticket_counters enable row level security;
 
+-- Merchant (authenticated) access is SELECT only. All writes go through service_role
+-- in modules/sidekick server code, which always filters by tenant org + user.
+
 -- Threads: owner inside an org they are an active member of.
 drop policy if exists sidekick_threads_select on public.sidekick_threads;
 create policy sidekick_threads_select on public.sidekick_threads
   for select using (public.is_org_member(organization_id) and created_by = auth.uid());
-
-drop policy if exists sidekick_threads_insert on public.sidekick_threads;
-create policy sidekick_threads_insert on public.sidekick_threads
-  for insert with check (public.is_org_member(organization_id) and created_by = auth.uid());
-
-drop policy if exists sidekick_threads_update on public.sidekick_threads;
-create policy sidekick_threads_update on public.sidekick_threads
-  for update using (public.is_org_member(organization_id) and created_by = auth.uid())
-  with check (public.is_org_member(organization_id) and created_by = auth.uid());
 
 -- Messages: visible through the thread owner. The thread subquery is itself under thread RLS.
 drop policy if exists sidekick_messages_select on public.sidekick_messages;
@@ -162,62 +156,12 @@ create policy sidekick_messages_select on public.sidekick_messages
     )
   );
 
-drop policy if exists sidekick_messages_insert on public.sidekick_messages;
-create policy sidekick_messages_insert on public.sidekick_messages
-  for insert with check (
-    public.is_org_member(organization_id)
-    and exists (
-      select 1 from public.sidekick_threads t
-      where t.id = sidekick_messages.thread_id
-        and t.organization_id = sidekick_messages.organization_id
-        and t.created_by = auth.uid()
-    )
-  );
-
-drop policy if exists sidekick_messages_update on public.sidekick_messages;
-create policy sidekick_messages_update on public.sidekick_messages
-  for update using (
-    public.is_org_member(organization_id)
-    and exists (
-      select 1 from public.sidekick_threads t
-      where t.id = sidekick_messages.thread_id
-        and t.organization_id = sidekick_messages.organization_id
-        and t.created_by = auth.uid()
-    )
-  ) with check (
-    public.is_org_member(organization_id)
-    and exists (
-      select 1 from public.sidekick_threads t
-      where t.id = sidekick_messages.thread_id
-        and t.organization_id = sidekick_messages.organization_id
-        and t.created_by = auth.uid()
-    )
-  );
-
 -- Pending actions: only the user they were proposed to.
 drop policy if exists sidekick_pending_actions_select on public.sidekick_pending_actions;
 create policy sidekick_pending_actions_select on public.sidekick_pending_actions
   for select using (public.is_org_member(organization_id) and user_id = auth.uid());
 
-drop policy if exists sidekick_pending_actions_insert on public.sidekick_pending_actions;
-create policy sidekick_pending_actions_insert on public.sidekick_pending_actions
-  for insert with check (
-    public.is_org_member(organization_id)
-    and user_id = auth.uid()
-    and exists (
-      select 1 from public.sidekick_threads t
-      where t.id = sidekick_pending_actions.thread_id
-        and t.organization_id = sidekick_pending_actions.organization_id
-        and t.created_by = auth.uid()
-    )
-  );
-
-drop policy if exists sidekick_pending_actions_update on public.sidekick_pending_actions;
-create policy sidekick_pending_actions_update on public.sidekick_pending_actions
-  for update using (public.is_org_member(organization_id) and user_id = auth.uid())
-  with check (public.is_org_member(organization_id) and user_id = auth.uid());
-
--- Tickets: thread owner can read. No insert/update policy for authenticated: API (service_role) only.
+-- Tickets: thread owner can read.
 drop policy if exists sidekick_tickets_select on public.sidekick_tickets;
 create policy sidekick_tickets_select on public.sidekick_tickets
   for select using (
@@ -232,18 +176,20 @@ create policy sidekick_tickets_select on public.sidekick_tickets
 
 -- Ticket counters: no policies; service_role only.
 
+-- Supabase default privileges grant ALL (incl. TRUNCATE) to anon/authenticated; strip them first.
 revoke all on table public.sidekick_threads from public, anon, authenticated;
 revoke all on table public.sidekick_messages from public, anon, authenticated;
 revoke all on table public.sidekick_pending_actions from public, anon, authenticated;
 revoke all on table public.sidekick_tickets from public, anon, authenticated;
 revoke all on table public.sidekick_ticket_counters from public, anon, authenticated;
 
-grant select, insert, update on table public.sidekick_threads to authenticated;
-grant select, insert, update, delete on table public.sidekick_threads to service_role;
-grant select, insert, update on table public.sidekick_messages to authenticated;
-grant select, insert, update, delete on table public.sidekick_messages to service_role;
-grant select, insert, update on table public.sidekick_pending_actions to authenticated;
-grant select, insert, update, delete on table public.sidekick_pending_actions to service_role;
+grant select on table public.sidekick_threads to authenticated;
+grant select on table public.sidekick_messages to authenticated;
+grant select on table public.sidekick_pending_actions to authenticated;
 grant select on table public.sidekick_tickets to authenticated;
+
+grant select, insert, update, delete on table public.sidekick_threads to service_role;
+grant select, insert, update, delete on table public.sidekick_messages to service_role;
+grant select, insert, update, delete on table public.sidekick_pending_actions to service_role;
 grant select, insert, update, delete on table public.sidekick_tickets to service_role;
 grant select, insert, update, delete on table public.sidekick_ticket_counters to service_role;

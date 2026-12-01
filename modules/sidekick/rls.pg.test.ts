@@ -118,19 +118,6 @@ describe("Sidekick schema + RLS", () => {
     expect(ids(messages.rows)).toEqual([MSG_A]);
     const actions = await asUser(USER_A, "select id from public.sidekick_pending_actions");
     expect(ids(actions.rows)).toEqual([ACTION_A]);
-
-    const created = await asUser(
-      USER_A,
-      "insert into public.sidekick_threads (organization_id, created_by, title) values ($1, $2, 'new') returning id",
-      [ORG_A, USER_A]
-    );
-    expect(created.rows).toHaveLength(1);
-    const msg = await asUser(
-      USER_A,
-      "insert into public.sidekick_messages (organization_id, thread_id, role, content) values ($1, $2, 'user', '{}') returning id",
-      [ORG_A, THREAD_A]
-    );
-    expect(msg.rows).toHaveLength(1);
   });
 
   it("same-org other user cannot see thread or messages", async () => {
@@ -168,20 +155,79 @@ describe("Sidekick schema + RLS", () => {
   });
 
   it("cannot update another user's pending action", async () => {
-    const other = await asUser(
-      USER_A2,
-      "update public.sidekick_pending_actions set status = 'cancelled' where id = $1 returning id",
-      [ACTION_A]
-    );
-    expect(other.rows).toEqual([]);
-    const own = await asUser(
-      USER_A,
-      "update public.sidekick_pending_actions set status = 'cancelled', decided_at = now() where id = $1 returning id",
-      [ACTION_A]
-    );
-    expect(own.rows).toHaveLength(1);
     await expect(
-      asUser(USER_A, "update public.sidekick_pending_actions set status = 'bogus' where id = $1", [ACTION_A])
+      asUser(USER_A2, "update public.sidekick_pending_actions set status = 'cancelled' where id = $1", [ACTION_A])
+    ).rejects.toThrow(/permission denied/);
+    const unchanged = await asService("select status from public.sidekick_pending_actions where id = $1", [ACTION_A]);
+    expect(unchanged.rows[0].status).toBe("pending");
+  });
+
+  it("authenticated cannot insert a message", async () => {
+    await expect(
+      asUser(
+        USER_A,
+        "insert into public.sidekick_messages (organization_id, thread_id, role, content) values ($1, $2, 'user', '{}')",
+        [ORG_A, THREAD_A]
+      )
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      asUser(
+        USER_A,
+        "insert into public.sidekick_threads (organization_id, created_by, title) values ($1, $2, 'new')",
+        [ORG_A, USER_A]
+      )
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  it("authenticated cannot update own pending action status", async () => {
+    await expect(
+      asUser(USER_A, "update public.sidekick_pending_actions set status = 'done' where id = $1", [ACTION_A])
+    ).rejects.toThrow(/permission denied/);
+    const unchanged = await asService("select status from public.sidekick_pending_actions where id = $1", [ACTION_A]);
+    expect(unchanged.rows[0].status).toBe("pending");
+  });
+
+  it("authenticated cannot set last_admin_reply_at", async () => {
+    await expect(
+      asUser(USER_A, "update public.sidekick_threads set last_admin_reply_at = now() where id = $1", [THREAD_A])
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      asUser(USER_A, "delete from public.sidekick_messages where id = $1", [MSG_A])
+    ).rejects.toThrow(/permission denied/);
+    const thread = await asService("select last_admin_reply_at from public.sidekick_threads where id = $1", [THREAD_A]);
+    expect(thread.rows[0].last_admin_reply_at).toBeNull();
+  });
+
+  it("service_role can insert thread, message, pending action", async () => {
+    const thread = await asService(
+      "insert into public.sidekick_threads (organization_id, created_by, title) values ($1, $2, 'svc') returning id",
+      [ORG_A, USER_A]
+    );
+    const threadId = String(thread.rows[0].id);
+    const msg = await asService(
+      "insert into public.sidekick_messages (organization_id, thread_id, role, content) values ($1, $2, 'assistant', '{}') returning id",
+      [ORG_A, threadId]
+    );
+    const action = await asService(
+      `insert into public.sidekick_pending_actions (organization_id, thread_id, user_id, kind, payload, preview, expires_at)
+       values ($1, $2, $3, 'book_ready_orders', '{}', '{}', now() + interval '10 minutes') returning id`,
+      [ORG_A, threadId, USER_A]
+    );
+    const claimed = await asService(
+      "update public.sidekick_pending_actions set status = 'running' where id = $1 and status = 'pending' returning id",
+      [action.rows[0].id]
+    );
+    expect(claimed.rows).toHaveLength(1);
+    // Owner now sees the service-written rows.
+    expect(ids((await asUser(USER_A, "select id from public.sidekick_messages where thread_id = $1", [threadId])).rows)).toEqual([
+      String(msg.rows[0].id),
+    ]);
+    // Composite FK keeps child rows in the thread's org.
+    await expect(
+      asService(
+        "insert into public.sidekick_messages (organization_id, thread_id, role, content) values ($1, $2, 'user', '{}')",
+        [ORG_B, threadId]
+      )
     ).rejects.toThrow();
   });
 
