@@ -278,7 +278,7 @@ async function loadAccount(supabase: Db, organizationId: string) {
       .limit(200),
     supabase
       .from("organization_members")
-      .select("user_id, role, profiles(full_name, email, whatsapp_number, last_active_at)")
+      .select("user_id, role")
       .eq("organization_id", organizationId)
       .limit(50),
   ]);
@@ -293,8 +293,33 @@ async function loadAccount(supabase: Db, organizationId: string) {
     account: { ...(row as Record<string, unknown>), summary: profile?.summary ?? null },
     followups: checked(followups, "load follow-ups") ?? [],
     activities: checked(activities, "load activity") ?? [],
-    members: checked(members, "load members") ?? [],
+    members: await attachMemberProfiles(supabase, (checked(members, "load members") ?? []) as Array<{ user_id: string; role: string }>),
   };
+}
+
+/** organization_members has no foreign key to profiles, so join them here instead of an embedded select. */
+async function attachMemberProfiles(supabase: Db, members: Array<{ user_id: string; role: string }>) {
+  const ids = members.map((member) => member.user_id);
+  const { data: profiles } =
+    ids.length > 0
+      ? await supabase.from("profiles").select("id, full_name, email, whatsapp_number, last_active_at").in("id", ids)
+      : { data: [] };
+  const byId = new Map((profiles ?? []).map((row) => [row.id as string, row]));
+  return members.map((member) => {
+    const profile = byId.get(member.user_id);
+    return {
+      user_id: member.user_id,
+      role: member.role,
+      profiles: profile
+        ? {
+            full_name: (profile.full_name as string | null) ?? null,
+            email: (profile.email as string | null) ?? null,
+            whatsapp_number: (profile.whatsapp_number as string | null) ?? null,
+            last_active_at: (profile.last_active_at as string | null) ?? null,
+          }
+        : null,
+    };
+  });
 }
 
 async function loadLead(supabase: Db, userId: string) {
