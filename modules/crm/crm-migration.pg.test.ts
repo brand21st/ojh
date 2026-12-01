@@ -122,8 +122,8 @@ beforeAll(async () => {
   await db.exec(migration("20261202013000_crm_owner_india_post.sql"));
   await db.exec(migration("20261201150000_admin_staff_roles.sql"));
   await db.exec(migration("20261201150000_admin_staff_roles.sql"));
-  await db.exec(migration("20261202100000_crm_trial_reopens.sql"));
-  await db.exec(migration("20261202100000_crm_trial_reopens.sql"));
+  await db.exec(migration("20261202110000_crm_trial_reopens.sql"));
+  await db.exec(migration("20261202110000_crm_trial_reopens.sql"));
 
   ids.plan = (await one<{ id: string }>("insert into public.plans (name) values ('Growth') returning id")).id;
 
