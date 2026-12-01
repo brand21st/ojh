@@ -1,12 +1,16 @@
 import { z } from "zod";
 import { can } from "@/lib/api/context";
+import { AppError } from "@/lib/api/errors";
 import { commercePendingBookingBlocked } from "@/lib/dashboard/records";
+import { QUEUE_ACTION_MAX_ITEMS } from "@/modules/booking-queue/actions";
+import { assertBookingQueueEnabled, listQueueItems, type QueueListItem } from "@/modules/booking-queue/service";
 import { evaluateOwnedBookingRetry, FORCE_BOOK_ROLES } from "@/modules/india-post/booking-force-retry";
 import { bookingForceRetryEnabled } from "@/modules/india-post/booking-recovery";
 import { updateOrderAddressSchema } from "@/modules/orders/schema";
+import { OPEN_WEIGHT_SHIPMENT_STATUSES } from "@/modules/orders/service";
 import { createPendingAction, type ActionPreview } from "@/modules/sidekick/actions/store";
 import { sidekickTool, type SidekickCtx } from "@/modules/sidekick/context";
-import { resolveOrder } from "@/modules/sidekick/tools/order-resolver";
+import { queueItemForOrder, resolveOrder } from "@/modules/sidekick/tools/order-resolver";
 import { walletEnabled } from "@/modules/wallet/constants";
 import { loadRechargeLimits } from "@/modules/wallet/recharge";
 import { quoteRecharge, validateRechargeAmount } from "@/modules/wallet/recharge-quote";
@@ -23,11 +27,12 @@ type Row = Record<string, unknown>;
 const RETRY_MAX_ORDERS = 50;
 const FIX_FIRST = "Fix the order details first";
 /**
- * Failures raised by local validation or a bad contract before India Post was called. Retrying
- * without changing the order fails the same way, so these are skipped even when the eligibility
- * check would allow a requeue.
+ * Error codes that mean "fix the order before retrying". Source: the local-validation and
+ * contract entries of NEVER_SUBMITTED_CODES in modules/india-post/booking-retry-eligibility.ts
+ * (raised before India Post is called). The eligibility check allows a requeue for these, but a
+ * retry without changing the order fails the same way, so Sidekick skips them.
  */
-const FIX_FIRST_CODES = new Set([
+export const RETRY_FIX_FIRST_CODES: ReadonlySet<string> = new Set([
   "VALIDATION_ERROR",
   "INVALID_CONTRACT",
   "INVALID_PINCODE",
@@ -36,9 +41,9 @@ const FIX_FIRST_CODES = new Set([
   "INVALID_DIMENSIONS",
   "MISSING_MANDATORY_FIELD",
 ]);
-/** Same rule as updateOrderShippingAddress: the address is editable only while no shipment is past these. */
-const ADDRESS_OPEN_SHIPMENT_STATUSES = new Set(["DRAFT", "QUEUED", "FAILED", "CANCELLED"]);
 const ADDRESS_LOCKED = "Address is locked after India Post booking.";
+const QUEUE_PAGE_SIZE = 100;
+const PREVIEW_ITEMS_MAX = 50;
 
 function str(value: unknown): string | undefined {
   if (value === null || value === undefined) return undefined;
@@ -92,7 +97,7 @@ async function proposeRetryBookings(ctx: SidekickCtx, inputs: string[]) {
       skipped.push({ label, reason: decision.reason });
       continue;
     }
-    if (FIX_FIRST_CODES.has(String(shipment?.last_error_code ?? "").toUpperCase())) {
+    if (RETRY_FIX_FIRST_CODES.has(String(shipment?.last_error_code ?? "").toUpperCase())) {
       skipped.push({ label, reason: FIX_FIRST });
       continue;
     }
@@ -115,6 +120,79 @@ async function proposeRetryBookings(ctx: SidekickCtx, inputs: string[]) {
   );
 }
 
+/** Every READY_FOR_BOOKING item, newest first, up to the dispatch limit. */
+async function readyQueueItems(ctx: SidekickCtx) {
+  const items: QueueListItem[] = [];
+  for (let page = 1; items.length < QUEUE_ACTION_MAX_ITEMS; page += 1) {
+    const result = await listQueueItems(ctx.supabase, ctx.tenant, { page, pageSize: QUEUE_PAGE_SIZE, states: ["READY_FOR_BOOKING"] });
+    items.push(...result.items);
+    if (result.items.length < QUEUE_PAGE_SIZE || items.length >= result.total) break;
+  }
+  return items.slice(0, QUEUE_ACTION_MAX_ITEMS);
+}
+
+/**
+ * Proposes booking approved queue items. Task 6 runs it with
+ * dispatchItems(supabase, tenant, { itemIds, idempotencyKey: `sidekick-${actionId}` }), the same
+ * path as the Booking queue page's Book button (POST booking-queue/dispatch); dispatchItems
+ * books only items still READY_FOR_BOOKING at that moment.
+ */
+async function proposeBookReadyOrders(ctx: SidekickCtx, inputs: string[] | undefined) {
+  if (!can(ctx.tenant, "orders.write")) return { error: "You do not have permission to book orders." };
+  try {
+    assertBookingQueueEnabled(ctx.tenant);
+  } catch (error) {
+    if (error instanceof AppError) return { error: error.message };
+    throw error;
+  }
+
+  const ready = await readyQueueItems(ctx);
+  const skipped: ActionPreview["skipped"] = [];
+  let chosen = ready;
+  if (inputs?.length) {
+    const byOrder = new Map(ready.map((item) => [item.orderId, item]));
+    chosen = [];
+    const seen = new Set<string>();
+    for (const input of [...new Set(inputs.map((value) => value.trim()))]) {
+      const resolved = await resolveOrder(ctx, input);
+      if ("error" in resolved) {
+        skipped.push({ label: input, reason: resolved.error });
+        continue;
+      }
+      const orderId = String(resolved.order.id);
+      if (seen.has(orderId)) continue;
+      seen.add(orderId);
+      const label = orderLabel(resolved.order, input);
+      const item = byOrder.get(orderId);
+      if (item) {
+        chosen.push(item);
+        continue;
+      }
+      const queued = await queueItemForOrder(ctx, orderId);
+      const state = str(queued?.state);
+      skipped.push({ label, reason: state ? `Not ready to book (${state})` : "Not in the booking queue" });
+    }
+  }
+
+  if (!chosen.length) return { error: "No orders are ready to book.", skipped };
+  const items: ActionPreview["items"] = chosen.slice(0, PREVIEW_ITEMS_MAX).map((item) => ({
+    label: item.orderNumber ?? item.orderId,
+    ...(item.pincode ? { detail: `Pincode ${item.pincode}` } : {}),
+  }));
+  if (chosen.length > PREVIEW_ITEMS_MAX) items.push({ label: `and ${chosen.length - PREVIEW_ITEMS_MAX} more` });
+  return createPendingAction(
+    ctx,
+    "book_ready_orders",
+    { itemIds: chosen.map((item) => item.id) },
+    {
+      title: `Book ${chosen.length} ready order${chosen.length === 1 ? "" : "s"} with India Post`,
+      items,
+      skipped,
+      confirmLabel: "Book now",
+    }
+  );
+}
+
 const ADDRESS_FIELDS = [
   ["line1", "Address line 1"],
   ["line2", "Address line 2"],
@@ -133,7 +211,7 @@ async function proposeFixOrderAddress(ctx: SidekickCtx, input: string, change: A
   const label = orderLabel(order, input);
 
   const shipments = (Array.isArray(order.shipments) ? order.shipments : []) as Row[];
-  if (shipments.some((row) => !ADDRESS_OPEN_SHIPMENT_STATUSES.has(String(row.status ?? "").toUpperCase()))) {
+  if (shipments.some((row) => !OPEN_WEIGHT_SHIPMENT_STATUSES.has(String(row.status ?? "").toUpperCase()))) {
     return { error: ADDRESS_LOCKED };
   }
 
@@ -225,6 +303,17 @@ export const ACTION_TOOLS = {
       additionalProperties: false,
     },
     run: (ctx, args) => proposeRetryBookings(ctx, args.orders),
+  }),
+  propose_book_ready_orders: sidekickTool({
+    description:
+      "Propose booking orders that are ready in the Bulk Excel Booking queue with India Post. Without orders, proposes every ready order; with orders (ids or visible numbers), only those, and says why others are skipped. The merchant must confirm.",
+    schema: z.object({ orders: z.array(orderArg).min(1).max(RETRY_MAX_ORDERS).optional() }),
+    parameters: {
+      type: "object",
+      properties: { orders: { type: "array", items: { type: "string" }, minItems: 1, maxItems: RETRY_MAX_ORDERS } },
+      additionalProperties: false,
+    },
+    run: (ctx, args) => proposeBookReadyOrders(ctx, args.orders),
   }),
   propose_fix_order_address: sidekickTool({
     description:

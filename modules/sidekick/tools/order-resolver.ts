@@ -1,5 +1,6 @@
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { sanitizePostgrestValue } from "@/lib/api/filters";
+import { bookingQueueEnabledFor } from "@/modules/booking-queue/flags";
 import { canonicalOrderNumber, isUuid } from "@/modules/orders/order-number";
 import { getOrder } from "@/modules/orders/service";
 import type { SidekickCtx } from "@/modules/sidekick/context";
@@ -80,4 +81,19 @@ export async function resolveOrder(ctx: SidekickCtx, input: string): Promise<Res
     if (resolved) order = await loadOrder(ctx, resolved.id);
   }
   return order ? { order } : { error: "Order not found" };
+}
+
+/** The order's latest booking queue item (state and last error), or null when the queue is off. */
+export async function queueItemForOrder(ctx: SidekickCtx, orderId: string) {
+  if (!bookingQueueEnabledFor(ctx.tenant.organizationId)) return null;
+  const { data, error } = await ctx.supabase
+    .from("booking_queue_items")
+    .select("state, last_error, last_error_code")
+    .eq("organization_id", ctx.tenant.organizationId)
+    .eq("order_id", orderId)
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
+  return (data as Row | null) ?? null;
 }

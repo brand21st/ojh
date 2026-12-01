@@ -11,9 +11,20 @@ const mocks = vi.hoisted(() => ({
   bookingForceRetryEnabled: vi.fn(),
   walletEnabled: vi.fn(),
   loadRechargeLimits: vi.fn(),
+  listQueueItems: vi.fn(),
+  assertBookingQueueEnabled: vi.fn(),
+  bookingQueueEnabledFor: vi.fn(),
 }));
 
-vi.mock("@/modules/orders/service", () => ({ getOrder: mocks.getOrder }));
+vi.mock("@/modules/orders/service", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/modules/orders/service")>()),
+  getOrder: mocks.getOrder,
+}));
+vi.mock("@/modules/booking-queue/service", () => ({
+  listQueueItems: mocks.listQueueItems,
+  assertBookingQueueEnabled: mocks.assertBookingQueueEnabled,
+}));
+vi.mock("@/modules/booking-queue/flags", () => ({ bookingQueueEnabledFor: mocks.bookingQueueEnabledFor }));
 vi.mock("@/modules/india-post/booking-force-retry", () => ({
   FORCE_BOOK_ROLES: new Set(["OWNER", "ADMIN"]),
   evaluateOwnedBookingRetry: mocks.evaluateOwnedBookingRetry,
@@ -126,6 +137,22 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.bookingForceRetryEnabled.mockReturnValue(true);
   mocks.walletEnabled.mockReturnValue(true);
+  mocks.bookingQueueEnabledFor.mockReturnValue(true);
+  mocks.assertBookingQueueEnabled.mockImplementation(() => undefined);
+  mocks.listQueueItems.mockImplementation(async (_s: unknown, _c: unknown, query: { page?: number }) =>
+    (query.page ?? 1) === 1
+      ? {
+          enabled: true,
+          total: 2,
+          page: 1,
+          pageSize: 100,
+          items: [
+            { id: "item-a", orderId: ORDER_A, orderNumber: "VEYNCULT-1", state: "READY_FOR_BOOKING", pincode: "682001" },
+            { id: "item-x", orderId: "other-order", orderNumber: "VEYNCULT-9", state: "READY_FOR_BOOKING", pincode: "110001" },
+          ],
+        }
+      : { enabled: true, total: 2, page: query.page, pageSize: 100, items: [] }
+  );
   mocks.loadRechargeLimits.mockResolvedValue({
     presetsPaise: [50000],
     minPaise: 10000,
@@ -211,6 +238,56 @@ describe("propose_retry_bookings", () => {
     const { ctx } = makeCtx();
     const out = await call(ctx, "propose_retry_bookings", { orders: Array.from({ length: 51 }, (_, i) => `X-${i}`) });
     expect(out.ok).toBe(false);
+  });
+});
+
+describe("propose_book_ready_orders", () => {
+  it("book ready refused without orders.write", async () => {
+    const { ctx, admin } = makeCtx({ role: "VIEWER", permissions: [] });
+
+    const out = await call(ctx, "propose_book_ready_orders", {});
+
+    expect(out.value.error).toBeTruthy();
+    expect(mocks.listQueueItems).not.toHaveBeenCalled();
+    expect(admin.from).not.toHaveBeenCalled();
+  });
+
+  it("is refused when the booking queue is off", async () => {
+    mocks.assertBookingQueueEnabled.mockImplementation(() => {
+      throw new AppError(ERROR_CODES.FORBIDDEN, "Bulk Booking queue is not enabled for this workspace yet.");
+    });
+    const { ctx, admin } = makeCtx();
+
+    const out = await call(ctx, "propose_book_ready_orders", {});
+
+    expect(out.value).toEqual({ error: "Bulk Booking queue is not enabled for this workspace yet." });
+    expect(admin.from).not.toHaveBeenCalled();
+  });
+
+  it("defaults to every ready item", async () => {
+    const { ctx, admin } = makeCtx();
+
+    const out = await call(ctx, "propose_book_ready_orders", {});
+
+    expect(mocks.listQueueItems.mock.calls[0][2]).toMatchObject({ states: ["READY_FOR_BOOKING"], page: 1 });
+    expect(out.value.preview.items.map((i: { label: string }) => i.label)).toEqual(["VEYNCULT-1", "VEYNCULT-9"]);
+    expect(insertedRow(admin)).toMatchObject({ kind: "book_ready_orders", payload: { itemIds: ["item-a", "item-x"] } });
+  });
+
+  it("book ready lists ready items and skips non-ready", async () => {
+    const { ctx, admin } = makeCtx();
+    const db = ctx.supabase as unknown as { from: ReturnType<typeof vi.fn> };
+    const queueRows = fakeSupabase({ booking_queue_items: { data: { state: "INVALID", last_error: "Pincode missing" } } });
+    db.from.mockImplementation((table: string) => queueRows.client.from(table));
+
+    const out = await call(ctx, "propose_book_ready_orders", { orders: [ORDER_A, ORDER_B, "VEYNCULT-404"] });
+
+    expect(out.value.preview.items).toEqual([{ label: "VEYNCULT-1", detail: "Pincode 682001" }]);
+    expect(out.value.preview.skipped).toEqual([
+      { label: "VEYNCULT-2", reason: "Not ready to book (INVALID)" },
+      { label: "VEYNCULT-404", reason: "Order not found" },
+    ]);
+    expect(insertedRow(admin)).toMatchObject({ kind: "book_ready_orders", payload: { itemIds: ["item-a"] } });
   });
 });
 
@@ -321,11 +398,12 @@ describe("propose-only", () => {
     await call(ctx, "propose_retry_bookings", { orders: [ORDER_A, ORDER_B, ORDER_C] });
     await call(ctx, "propose_fix_order_address", { order: ORDER_A, line1: "14 MG Road" });
     await call(ctx, "propose_wallet_recharge", { amountRupees: 500 });
+    await call(ctx, "propose_book_ready_orders", {});
     await call(ctx, "create_support_ticket", { summary: "Labels print blank since this morning." });
 
     expect(db.calls.filter((c) => WRITES.has(c.method) || c.method === "rpc")).toEqual([]);
     const adminWrites = admin.calls.filter((c) => WRITES.has(c.method) || c.method === "rpc");
-    expect(adminWrites.length).toBe(4);
+    expect(adminWrites.length).toBe(5);
     expect(adminWrites.every((c) => c.table === "sidekick_pending_actions" && c.method === "insert")).toBe(true);
   });
 });

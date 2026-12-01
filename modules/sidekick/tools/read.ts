@@ -7,7 +7,7 @@ import { listContracts } from "@/modules/india-post/contracts";
 import { searchHelp } from "@/modules/sidekick/help";
 import { sidekickTool, type SidekickCtx } from "@/modules/sidekick/context";
 import { NAV_LINKS, navigateTool } from "@/modules/sidekick/tools/navigate";
-import { resolveOrder } from "@/modules/sidekick/tools/order-resolver";
+import { queueItemForOrder, resolveOrder } from "@/modules/sidekick/tools/order-resolver";
 import { walletEnabled } from "@/modules/wallet/constants";
 import { MICROS_PER_PAISA, toMicros } from "@/modules/wallet/money";
 import { getWalletOverview, listWalletTransactions } from "@/modules/wallet/read";
@@ -49,20 +49,6 @@ function paise(micros: unknown): number {
 
 function isNotFound(error: unknown) {
   return error instanceof AppError && error.code === ERROR_CODES.RESOURCE_NOT_FOUND;
-}
-
-async function queueItemForOrder(ctx: SidekickCtx, orderId: string) {
-  if (!bookingQueueEnabledFor(ctx.tenant.organizationId)) return null;
-  const { data, error } = await ctx.supabase
-    .from("booking_queue_items")
-    .select("state, last_error, last_error_code")
-    .eq("organization_id", ctx.tenant.organizationId)
-    .eq("order_id", orderId)
-    .order("updated_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
-  return (data as Row | null) ?? null;
 }
 
 async function getOrderSummary(ctx: SidekickCtx, input: string) {
