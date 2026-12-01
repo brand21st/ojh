@@ -1,15 +1,13 @@
 import { z } from "zod";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
-import { orIlike } from "@/lib/api/filters";
 import { getQuotaSnapshot } from "@/modules/billing/usage";
 import { bookingQueueEnabledFor } from "@/modules/booking-queue/flags";
 import { listQueueItems, queueSummary } from "@/modules/booking-queue/service";
 import { listContracts } from "@/modules/india-post/contracts";
-import { canonicalOrderNumber, isUuid } from "@/modules/orders/order-number";
-import { getOrder } from "@/modules/orders/service";
 import { searchHelp } from "@/modules/sidekick/help";
 import { sidekickTool, type SidekickCtx } from "@/modules/sidekick/context";
 import { NAV_LINKS, navigateTool } from "@/modules/sidekick/tools/navigate";
+import { resolveOrder } from "@/modules/sidekick/tools/order-resolver";
 import { walletEnabled } from "@/modules/wallet/constants";
 import { MICROS_PER_PAISA, toMicros } from "@/modules/wallet/money";
 import { getWalletOverview, listWalletTransactions } from "@/modules/wallet/read";
@@ -22,10 +20,8 @@ import { getWalletOverview, listWalletTransactions } from "@/modules/wallet/read
  */
 
 const NO_ARGS = { type: "object", properties: {}, additionalProperties: false } as const;
-const ORDER_NOT_FOUND = { error: "Order not found" } as const;
 const ERROR_TEXT_MAX = 300;
 const FIND_LIMIT_MAX = 20;
-const NUMBER_SEARCH_LIMIT = 10;
 
 /** find_orders status -> booking queue summary buckets (see QUEUE_SUMMARY_BUCKETS). */
 const STATUS_BUCKETS = {
@@ -55,45 +51,6 @@ function isNotFound(error: unknown) {
   return error instanceof AppError && error.code === ERROR_CODES.RESOURCE_NOT_FOUND;
 }
 
-async function loadOrder(ctx: SidekickCtx, key: string): Promise<Row | null> {
-  try {
-    return (await getOrder(ctx.supabase, ctx.tenant, key)) as Row;
-  } catch (error) {
-    if (isNotFound(error)) return null;
-    throw error;
-  }
-}
-
-/**
- * A visible number such as "1143" for VEYNCULT-1143: the orders page search (order_number or
- * source_order_id contains the term), scoped to the org. Only a whole match or a "-1143" / "#1143"
- * suffix counts, so 1143 never resolves to 11430.
- */
-async function resolveOrderNumber(ctx: SidekickCtx, input: string): Promise<{ id: string } | { matches: string[] } | null> {
-  const filter = orIlike(["order_number", "source_order_id"], input);
-  if (!filter) return null;
-  const { data, error } = await ctx.supabase
-    .from("orders")
-    .select("id, order_number, source_order_id")
-    .eq("organization_id", ctx.tenant.organizationId)
-    .or(filter)
-    .limit(NUMBER_SEARCH_LIMIT);
-  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
-  const wanted = canonicalOrderNumber(input);
-  const rows = (data ?? []) as Array<{ id: string; order_number: string | null; source_order_id: string | null }>;
-  const exact = rows.filter(
-    (row) => canonicalOrderNumber(row.order_number ?? "") === wanted || canonicalOrderNumber(row.source_order_id ?? "") === wanted
-  );
-  const suffix = rows.filter((row) => {
-    const number = canonicalOrderNumber(row.order_number ?? "");
-    return number.endsWith(`-${wanted}`) || number.endsWith(`#${wanted}`);
-  });
-  const candidates = exact.length ? exact : suffix;
-  if (candidates.length === 1) return { id: String(candidates[0].id) };
-  if (candidates.length > 1) return { matches: candidates.map((row) => String(row.order_number ?? row.id)).slice(0, 5) };
-  return null;
-}
-
 async function queueItemForOrder(ctx: SidekickCtx, orderId: string) {
   if (!bookingQueueEnabledFor(ctx.tenant.organizationId)) return null;
   const { data, error } = await ctx.supabase
@@ -109,14 +66,9 @@ async function queueItemForOrder(ctx: SidekickCtx, orderId: string) {
 }
 
 async function getOrderSummary(ctx: SidekickCtx, input: string) {
-  const key = input.trim();
-  let order = await loadOrder(ctx, key);
-  if (!order && !isUuid(key)) {
-    const resolved = await resolveOrderNumber(ctx, key);
-    if (resolved && "matches" in resolved) return { error: "More than one order matches", matches: resolved.matches };
-    if (resolved) order = await loadOrder(ctx, resolved.id);
-  }
-  if (!order) return ORDER_NOT_FOUND;
+  const resolved = await resolveOrder(ctx, input);
+  if ("error" in resolved) return resolved;
+  const order = resolved.order;
 
   const id = String(order.id);
   const shipment = (order.shipment as Row | null) ?? null;

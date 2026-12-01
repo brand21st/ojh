@@ -18,7 +18,11 @@ export type PageContext = z.infer<typeof pageContextSchema>;
 export type SidekickCtx = {
   /** User-scoped request client: every merchant-data read goes through existing services with this. */
   supabase: SupabaseClient;
-  /** Service role: only for sidekick_* table writes. Read tools never touch it. */
+  /**
+   * Service role. Used only for sidekick_* table writes (pending actions) and the sanctioned
+   * wallet reads the dashboard itself does with service role (wallet overview, recharge limits).
+   * Always scoped to tenant.organizationId; never for merchant-data writes.
+   */
   admin: SupabaseClient;
   tenant: TenantContext;
   threadId: string;

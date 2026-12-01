@@ -1,0 +1,283 @@
+import { z } from "zod";
+import { can } from "@/lib/api/context";
+import { commercePendingBookingBlocked } from "@/lib/dashboard/records";
+import { evaluateOwnedBookingRetry, FORCE_BOOK_ROLES } from "@/modules/india-post/booking-force-retry";
+import { bookingForceRetryEnabled } from "@/modules/india-post/booking-recovery";
+import { updateOrderAddressSchema } from "@/modules/orders/schema";
+import { createPendingAction, type ActionPreview } from "@/modules/sidekick/actions/store";
+import { sidekickTool, type SidekickCtx } from "@/modules/sidekick/context";
+import { resolveOrder } from "@/modules/sidekick/tools/order-resolver";
+import { walletEnabled } from "@/modules/wallet/constants";
+import { loadRechargeLimits } from "@/modules/wallet/recharge";
+import { quoteRecharge, validateRechargeAmount } from "@/modules/wallet/recharge-quote";
+
+/**
+ * Propose-only action tools. Each one checks permission, reads what it needs through the
+ * merchant's own client, and stores a pending action for the Confirm/Cancel card. None of them
+ * changes merchant data: the only write is the sidekick_pending_actions row (service role).
+ * Business refusals come back as { error }, never as a throw.
+ */
+
+type Row = Record<string, unknown>;
+
+const RETRY_MAX_ORDERS = 50;
+const FIX_FIRST = "Fix the order details first";
+/**
+ * Failures raised by local validation or a bad contract before India Post was called. Retrying
+ * without changing the order fails the same way, so these are skipped even when the eligibility
+ * check would allow a requeue.
+ */
+const FIX_FIRST_CODES = new Set([
+  "VALIDATION_ERROR",
+  "INVALID_CONTRACT",
+  "INVALID_PINCODE",
+  "INVALID_ADDRESS",
+  "INVALID_WEIGHT",
+  "INVALID_DIMENSIONS",
+  "MISSING_MANDATORY_FIELD",
+]);
+/** Same rule as updateOrderShippingAddress: the address is editable only while no shipment is past these. */
+const ADDRESS_OPEN_SHIPMENT_STATUSES = new Set(["DRAFT", "QUEUED", "FAILED", "CANCELLED"]);
+const ADDRESS_LOCKED = "Address is locked after India Post booking.";
+
+function str(value: unknown): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  const s = String(value).trim();
+  return s ? s : undefined;
+}
+
+function orderLabel(order: Row, fallback: string) {
+  return str(order.orderNumber) ?? str(order.order_number) ?? fallback;
+}
+
+function rupees(paise: number) {
+  return `₹${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+async function proposeRetryBookings(ctx: SidekickCtx, inputs: string[]) {
+  if (!FORCE_BOOK_ROLES.has(String(ctx.tenant.role ?? "").toUpperCase())) {
+    return { error: "Only the owner or an admin can retry bookings." };
+  }
+  if (!bookingForceRetryEnabled()) return { error: "Retry booking is turned off for this workspace." };
+
+  const org = ctx.tenant.organizationId;
+  const items: ActionPreview["items"] = [];
+  const skipped: ActionPreview["skipped"] = [];
+  const shipmentIds: string[] = [];
+  const orderIds: string[] = [];
+  const seen = new Set<string>();
+
+  for (const input of [...new Set(inputs.map((value) => value.trim()))]) {
+    const resolved = await resolveOrder(ctx, input);
+    if ("error" in resolved) {
+      skipped.push({ label: input, reason: resolved.error });
+      continue;
+    }
+    const order = resolved.order;
+    const label = orderLabel(order, input);
+    const shipment = (order.shipment as Row | null) ?? null;
+    const shipmentId = str(shipment?.id);
+    if (!shipmentId) {
+      skipped.push({ label, reason: "This order has no India Post shipment to retry." });
+      continue;
+    }
+    if (seen.has(shipmentId)) continue;
+    seen.add(shipmentId);
+    if (commercePendingBookingBlocked(order)) {
+      skipped.push({ label, reason: "Payment must be confirmed as Prepaid or COD before booking." });
+      continue;
+    }
+    const decision = await evaluateOwnedBookingRetry(ctx.supabase, org, shipmentId);
+    if (!decision.eligible) {
+      skipped.push({ label, reason: decision.reason });
+      continue;
+    }
+    if (FIX_FIRST_CODES.has(String(shipment?.last_error_code ?? "").toUpperCase())) {
+      skipped.push({ label, reason: FIX_FIRST });
+      continue;
+    }
+    items.push({ label, detail: decision.reason });
+    shipmentIds.push(shipmentId);
+    orderIds.push(String(order.id));
+  }
+
+  if (!items.length) return { error: "None of these orders can be retried.", skipped };
+  return createPendingAction(
+    ctx,
+    "retry_bookings",
+    { shipmentIds, orderIds },
+    {
+      title: `Retry India Post booking for ${items.length} order${items.length === 1 ? "" : "s"}`,
+      items,
+      skipped,
+      confirmLabel: "Retry booking",
+    }
+  );
+}
+
+const ADDRESS_FIELDS = [
+  ["line1", "Address line 1"],
+  ["line2", "Address line 2"],
+  ["city", "City"],
+  ["state", "State"],
+  ["pincode", "Pincode"],
+] as const;
+
+type AddressChange = { pincode?: string; city?: string; state?: string; line1?: string; line2?: string };
+
+async function proposeFixOrderAddress(ctx: SidekickCtx, input: string, change: AddressChange) {
+  if (!can(ctx.tenant, "orders.write")) return { error: "You do not have permission to edit orders." };
+  const resolved = await resolveOrder(ctx, input);
+  if ("error" in resolved) return resolved;
+  const order = resolved.order;
+  const label = orderLabel(order, input);
+
+  const shipments = (Array.isArray(order.shipments) ? order.shipments : []) as Row[];
+  if (shipments.some((row) => !ADDRESS_OPEN_SHIPMENT_STATUSES.has(String(row.status ?? "").toUpperCase()))) {
+    return { error: ADDRESS_LOCKED };
+  }
+
+  const current = (order.shippingAddress as Row | null) ?? {};
+  const merged = {
+    name: str(current.name),
+    phone: str(current.phone),
+    line1: change.line1 ?? str(current.line1),
+    line2: change.line2 ?? str(current.line2),
+    line3: str(current.line3),
+    city: change.city ?? str(current.city),
+    state: change.state ?? str(current.state),
+    pincode: change.pincode ?? str(current.pincode),
+    country: str(current.country) ?? "IN",
+  };
+  const parsed = updateOrderAddressSchema.safeParse(merged);
+  if (!parsed.success) {
+    return { error: `The new address is not complete: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}` };
+  }
+
+  const items = ADDRESS_FIELDS.flatMap(([key, name]) => {
+    const before = str(current[key]) ?? "";
+    const after = parsed.data[key] ?? "";
+    return change[key] !== undefined && before !== after ? [{ label: name, detail: `${before || "(empty)"} → ${after || "(empty)"}` }] : [];
+  });
+  if (!items.length) return { error: "That is already the delivery address on this order." };
+
+  const fingerprint = str(current.address_validation_fingerprint);
+  return createPendingAction(
+    ctx,
+    "fix_order_address",
+    {
+      orderId: String(order.id),
+      address: parsed.data,
+      ...(fingerprint && fingerprint.length >= 16 && fingerprint.length <= 128 ? { expectedFingerprint: fingerprint } : {}),
+    },
+    { title: `Update the delivery address for ${label}`, items, skipped: [], confirmLabel: "Update address" }
+  );
+}
+
+async function proposeWalletRecharge(ctx: SidekickCtx, amountRupees: number) {
+  if (!walletEnabled()) return { error: "The wallet is not available for this workspace." };
+  if (!can(ctx.tenant, "org.billing")) return { error: "Only members with billing access can recharge the wallet." };
+  const limits = await loadRechargeLimits(ctx.admin);
+  const checked = validateRechargeAmount(amountRupees * 100, limits);
+  if (!checked.ok) return { error: checked.message };
+  const quote = quoteRecharge(checked.amountPaise, limits.gstRateBps, limits.placeOfSupply);
+  const gstPercent = (limits.gstRateBps / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  return createPendingAction(
+    ctx,
+    "wallet_recharge",
+    { amountPaise: checked.amountPaise },
+    {
+      title: `Recharge the wallet with ${rupees(quote.amountPaise)}`,
+      items: [
+        { label: "You pay", detail: rupees(quote.amountPaise) },
+        { label: `GST (${gstPercent}%)`, detail: rupees(quote.taxPaise) },
+        { label: "Wallet credit", detail: rupees(quote.taxablePaise) },
+      ],
+      skipped: [],
+      confirmLabel: "Continue to payment",
+    }
+  );
+}
+
+const orderArg = z.string().trim().min(1).max(100);
+const addressChangeSchema = z
+  .object({
+    order: orderArg,
+    pincode: z.string().trim().regex(/^\d{6}$/, "Pincode must be 6 digits").optional(),
+    city: z.string().trim().min(2).max(100).optional(),
+    state: z.string().trim().min(2).max(100).optional(),
+    line1: z.string().trim().min(3).max(200).optional(),
+    line2: z.string().trim().max(200).optional(),
+  })
+  .refine((v) => [v.pincode, v.city, v.state, v.line1, v.line2].some((value) => value !== undefined), {
+    message: "Give at least one address field to change.",
+  });
+
+export const ACTION_TOOLS = {
+  propose_retry_bookings: sidekickTool({
+    description:
+      "Propose retrying India Post booking for up to 50 failed orders (ids or visible numbers). Owner/admin only. Shows which orders will be retried and which are skipped and why; the merchant must confirm.",
+    schema: z.object({ orders: z.array(orderArg).min(1).max(RETRY_MAX_ORDERS) }),
+    parameters: {
+      type: "object",
+      properties: { orders: { type: "array", items: { type: "string" }, minItems: 1, maxItems: RETRY_MAX_ORDERS } },
+      required: ["orders"],
+      additionalProperties: false,
+    },
+    run: (ctx, args) => proposeRetryBookings(ctx, args.orders),
+  }),
+  propose_fix_order_address: sidekickTool({
+    description:
+      "Propose correcting an order's delivery address before booking (pincode, city, state, line1, line2). Shows old → new; the merchant must confirm.",
+    schema: addressChangeSchema,
+    parameters: {
+      type: "object",
+      properties: {
+        order: { type: "string", description: "Order id or visible order number" },
+        pincode: { type: "string", pattern: "^\\d{6}$" },
+        city: { type: "string" },
+        state: { type: "string" },
+        line1: { type: "string" },
+        line2: { type: "string" },
+      },
+      required: ["order"],
+      additionalProperties: false,
+    },
+    run: (ctx, args) => proposeFixOrderAddress(ctx, args.order, args),
+  }),
+  propose_wallet_recharge: sidekickTool({
+    description:
+      "Propose a wallet recharge of a whole rupee amount (100 to 100000), GST included. Shows the GST split and wallet credit; the merchant must confirm and then pay.",
+    schema: z.object({ amountRupees: z.number().int().min(100).max(100000) }),
+    parameters: {
+      type: "object",
+      properties: { amountRupees: { type: "integer", minimum: 100, maximum: 100000 } },
+      required: ["amountRupees"],
+      additionalProperties: false,
+    },
+    run: (ctx, args) => proposeWalletRecharge(ctx, args.amountRupees),
+  }),
+  create_support_ticket: sidekickTool({
+    description:
+      "Propose a support ticket for the PostBus team with a short summary of the problem (10 to 1000 characters). The merchant must confirm.",
+    schema: z.object({ summary: z.string().trim().min(10).max(1000) }),
+    parameters: {
+      type: "object",
+      properties: { summary: { type: "string", minLength: 10, maxLength: 1000 } },
+      required: ["summary"],
+      additionalProperties: false,
+    },
+    run: (ctx, args) =>
+      createPendingAction(
+        ctx,
+        "create_ticket",
+        { summary: args.summary },
+        {
+          title: "Create a support ticket",
+          items: [{ label: "Summary", detail: args.summary }],
+          skipped: [],
+          confirmLabel: "Create ticket",
+        }
+      ),
+  }),
+};

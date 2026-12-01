@@ -162,8 +162,23 @@ describe("get_order", () => {
     expect(out.value.id).toBe(ORDER_ID);
     expect(db.calls).toContainEqual({ table: "orders", method: "eq", args: ["organization_id", ORG] });
     expect(db.calls.find((c) => c.method === "or")?.args[0]).toBe(
-      "order_number.ilike.%1143%,source_order_id.ilike.%1143%"
+      "order_number.ilike.1143,order_number.ilike.#1143,order_number.ilike.%-1143,order_number.ilike.%#1143,source_order_id.ilike.1143,source_order_id.ilike.#1143"
     );
+  });
+
+  it("anchors the number search in the query, newest first, so a large org cannot cut the real order off", async () => {
+    const db = fakeSupabase({ orders: { data: [{ id: ORDER_ID, order_number: "VEYNCULT-1143", source_order_id: null }] } });
+    mocks.getOrder.mockImplementation(async (_s: unknown, _c: unknown, id: string) => {
+      if (id === ORDER_ID) return orderRow();
+      throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Order not found.");
+    });
+
+    await call(makeCtx(db.client), "get_order", { order: "#1143" });
+
+    const filter = String(db.calls.find((c) => c.method === "or")?.args[0]);
+    expect(filter).not.toContain("%1143%");
+    expect(filter.split(",").every((part) => part.endsWith("1143"))).toBe(true);
+    expect(db.calls).toContainEqual({ table: "orders", method: "order", args: ["created_at", { ascending: false }] });
   });
 
   it("does not guess when a number only matches as a substring", async () => {
