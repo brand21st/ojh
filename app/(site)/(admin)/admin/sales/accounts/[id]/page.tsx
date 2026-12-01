@@ -21,6 +21,7 @@ import {
   type CrmFollowup,
 } from "@/components/admin/crm/crm-shared";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { TrialReopenCard, type TrialReopen } from "@/components/admin/crm/trial-reopen-card";
 import { useIsSuperAdmin } from "@/components/admin/admin-session";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,6 +35,7 @@ import { CRM_PRIORITIES, CRM_STAGES } from "@/modules/crm/schema";
 
 type AccountDetail = {
   account: CrmAccountRow & { summary: string | null };
+  trialReopen?: TrialReopen;
   followups: CrmFollowup[];
   activities: CrmActivity[];
   members: Array<{
@@ -87,7 +89,7 @@ export default function SalesAccountDetailPage() {
       <p className="text-sm text-red-700">{detail.error instanceof Error ? detail.error.message : "Account not found."}</p>
     );
   }
-  const { account, followups, activities, members } = detail.data;
+  const { account, followups, activities, members, trialReopen = null } = detail.data;
   const wa = whatsappLink(account.owner_whatsapp);
   const openFollowups = followups.filter((row) => row.status === "open");
   const closedFollowups = followups.filter((row) => row.status !== "open");
@@ -131,6 +133,14 @@ export default function SalesAccountDetailPage() {
       />
 
       <SegmentFlags row={account} />
+
+      <TrialReopenCard
+        organizationId={account.organization_id}
+        merchantName={account.name}
+        eligible={account.is_trial_expired}
+        trialReopen={trialReopen}
+        team={team.data?.team}
+      />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
