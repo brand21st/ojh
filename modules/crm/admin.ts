@@ -16,6 +16,7 @@ import {
   parseCrmAccountQuery,
   updateAccountSchema,
   updateFollowupSchema,
+  addStaffSchema,
   type CrmAutoSource,
   type CrmFollowupView,
 } from "@/modules/crm/schema";
@@ -78,23 +79,84 @@ export async function handleAdminCrm(
 
   if (section === "auto-run" && method === "POST") return runAutoFollowups(supabase);
 
+  if (section === "staff") {
+    if (ctx.role && ctx.role !== "super") throw new AppError(ERROR_CODES.FORBIDDEN, "Super Admin access required.");
+    if (!id && method === "GET") return { staff: await listStaff(supabase) };
+    if (!id && method === "POST") return addStaff(request, supabase, ctx);
+    if (isUuid(id) && method === "DELETE") return removeStaff(supabase, id!);
+  }
+
   throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Not found.");
 }
 
 async function loadTeam(supabase: Db) {
-  const rows = checked(
+  const admins = checked(
     await supabase.from("platform_admins").select("user_id, email").not("user_id", "is", null).order("email"),
     "load the team"
   );
-  const ids = (rows ?? []).map((row) => row.user_id as string);
+  // Staff table may not exist yet if its migration is unapplied; the team is then admins only.
+  const { data: staffRows } = await supabase.from("admin_staff").select("user_id, email").order("email");
+  const seen = new Set<string>();
+  const rows = [...(admins ?? []), ...(staffRows ?? [])].filter((row) => {
+    const id = row.user_id as string;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  const ids = rows.map((row) => row.user_id as string);
   const { data: profiles } =
     ids.length > 0 ? await supabase.from("profiles").select("id, full_name").in("id", ids) : { data: [] };
   const names = new Map((profiles ?? []).map((row) => [row.id as string, (row.full_name as string | null) ?? null]));
-  return (rows ?? []).map((row) => ({
+  return rows.map((row) => ({
     userId: row.user_id as string,
     email: row.email as string,
     name: names.get(row.user_id as string) ?? null,
   }));
+}
+
+async function listStaff(supabase: Db) {
+  const rows = checked(
+    await supabase.from("admin_staff").select("user_id, email, role, created_at").order("created_at", { ascending: true }),
+    "load staff"
+  ) as Array<{ user_id: string; email: string; role: string; created_at: string }>;
+  const ids = rows.map((row) => row.user_id);
+  const { data: profiles } =
+    ids.length > 0 ? await supabase.from("profiles").select("id, full_name, last_active_at").in("id", ids) : { data: [] };
+  const byId = new Map((profiles ?? []).map((row) => [row.id as string, row]));
+  return rows.map((row) => ({
+    userId: row.user_id,
+    email: row.email,
+    role: row.role,
+    createdAt: row.created_at,
+    name: (byId.get(row.user_id)?.full_name as string | null | undefined) ?? null,
+    lastActiveAt: (byId.get(row.user_id)?.last_active_at as string | null | undefined) ?? null,
+  }));
+}
+
+async function addStaff(request: NextRequest, supabase: Db, ctx: AdminContext) {
+  const body = addStaffSchema.parse(await request.json());
+  const email = body.email;
+  const { data: profile } = await supabase.from("profiles").select("id, email").ilike("email", email.replace(/[%_\\]/g, "\\$&")).maybeSingle();
+  if (!profile) {
+    throw new AppError(
+      ERROR_CODES.VALIDATION_ERROR,
+      "No confirmed PostBus account uses that email. Ask them to sign up and confirm their email first."
+    );
+  }
+  const { data: admin } = await supabase.from("platform_admins").select("id").eq("user_id", profile.id).maybeSingle();
+  if (admin) throw new AppError(ERROR_CODES.CONFLICT, "That person is already a Super Admin.");
+  checked(
+    await supabase
+      .from("admin_staff")
+      .upsert({ user_id: profile.id, email: email, role: "sales_marketing", created_by: ctx.userId }, { onConflict: "user_id" }),
+    "add the staff member"
+  );
+  return { staff: await listStaff(supabase) };
+}
+
+async function removeStaff(supabase: Db, userId: string) {
+  checked(await supabase.from("admin_staff").delete().eq("user_id", userId), "remove the staff member");
+  return { staff: await listStaff(supabase) };
 }
 
 async function countWhere(supabase: Db, column: string | null, extra?: (q: AnyQuery) => AnyQuery) {

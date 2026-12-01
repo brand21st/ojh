@@ -105,6 +105,8 @@ beforeAll(async () => {
   await db.exec(migration("20261201120000_merchant_crm.sql"));
   await db.exec(migration("20261201130000_crm_trial_expired_segment.sql"));
   await db.exec(migration("20261201130000_crm_trial_expired_segment.sql"));
+  await db.exec(migration("20261201150000_admin_staff_roles.sql"));
+  await db.exec(migration("20261201150000_admin_staff_roles.sql"));
 
   ids.plan = (await one<{ id: string }>("insert into public.plans (name) values ('Growth') returning id")).id;
 
@@ -272,6 +274,19 @@ describe("crm follow-ups", () => {
     expect((await one<{ pipeline_stage: string }>("select pipeline_stage from public.admin_crm_accounts where organization_id = $1", [ids.paid_busy])).pipeline_stage).toBe("new");
     await expect(
       db.query("update public.crm_account_profiles set pipeline_stage = 'vip' where organization_id = $1", [ids.paid_busy])
+    ).rejects.toThrow();
+  });
+});
+
+describe("admin_staff", () => {
+  it("accepts the sales_marketing role once per user and email, rejects other roles", async () => {
+    const user = (await one<{ id: string }>("insert into auth.users default values returning id")).id;
+    await db.query("insert into public.admin_staff (user_id, email) values ($1, 'Sales@Example.test')", [user]);
+    expect((await one<{ role: string }>("select role from public.admin_staff where user_id = $1", [user])).role).toBe("sales_marketing");
+    const other = (await one<{ id: string }>("insert into auth.users default values returning id")).id;
+    await expect(db.query("insert into public.admin_staff (user_id, email) values ($1, 'sales@example.test')", [other])).rejects.toThrow();
+    await expect(
+      db.query("insert into public.admin_staff (user_id, email, role) values ($1, 'x@example.test', 'super')", [other])
     ).rejects.toThrow();
   });
 });

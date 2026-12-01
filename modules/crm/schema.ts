@@ -171,6 +171,10 @@ export const createActivitySchema = z
     path: ["organizationId"],
   });
 
+export const addStaffSchema = z.object({
+  email: z.string().trim().toLowerCase().email().max(254),
+});
+
 /** Snapshot of an account used to decide which automatic follow-ups it needs. */
 export type CrmAutoSource = {
   organization_id: string;

@@ -5,20 +5,26 @@ import { usePathname } from "next/navigation";
 import { Logo } from "@/components/layout/logo";
 import { AdminAccountMenu } from "@/components/admin/account-menu";
 import { adminNav } from "@/lib/admin/nav";
+import { useAdminSession } from "@/components/admin/admin-session";
+import { STAFF_HOME, STAFF_NAV_HREFS } from "@/lib/admin/staff-access";
 import { cn } from "@/lib/utils";
 
 export function AdminSidebar({ onNavigate, className }: { onNavigate?: () => void; className?: string } = {}) {
   const pathname = usePathname();
+  const session = useAdminSession().data;
+  const staff = session?.role === "sales_marketing";
+  const items = staff ? adminNav.filter((item) => STAFF_NAV_HREFS.has(item.href)) : adminNav;
+  const heading = session?.roleLabel ?? "Super Admin";
   return (
     <aside className={cn("sticky top-0 flex h-svh w-[232px] flex-col border-r border-border bg-card", className)}>
       <div className="flex h-14 shrink-0 items-center px-3">
-        <Logo href="/admin" className="[&_img]:h-8 [&_img]:sm:h-8" />
+        <Logo href={staff ? STAFF_HOME : "/admin"} className="[&_img]:h-8 [&_img]:sm:h-8" />
       </div>
       <p className="px-4 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
-        Super Admin
+        {heading}
       </p>
-      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-4" aria-label="Super Admin">
-        {adminNav.map((item) => {
+      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-4" aria-label={heading}>
+        {items.map((item) => {
           const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
           const Icon = item.icon;
           return (

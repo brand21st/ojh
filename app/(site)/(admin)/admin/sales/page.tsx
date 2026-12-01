@@ -14,6 +14,8 @@ import {
   type CrmFollowup,
 } from "@/components/admin/crm/crm-shared";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { SalesStaffCard } from "@/components/admin/crm/staff-card";
+import { useIsSuperAdmin } from "@/components/admin/admin-session";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -59,6 +61,7 @@ export default function SalesSupportPage() {
   const [team, setTeam] = useState<"" | "sales" | "support">("");
   const [page, setPage] = useState(1);
   const teamQuery = useCrmTeam();
+  const isSuper = useIsSuperAdmin();
 
   const overview = useQuery({
     queryKey: ["admin", "crm", "overview"],
@@ -226,6 +229,7 @@ export default function SalesSupportPage() {
         </Card>
 
         <div className="space-y-6">
+          {isSuper ? <SalesStaffCard /> : null}
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Pipeline</CardTitle>

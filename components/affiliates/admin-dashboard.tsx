@@ -24,6 +24,8 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/hooks/use-api";
+import { toast } from "sonner";
+import { useIsSuperAdmin } from "@/components/admin/admin-session";
 import { formatDate } from "@/lib/format";
 import { percentToBasisPoints, rupeesToPaise } from "@/modules/affiliates/policy";
 import { destinationAction, payoutAction, statusAction, type PayoutDecision } from "./admin-actions";
@@ -46,7 +48,16 @@ function useSection(section: string, params: Record<string, string | number>, en
 
 export function AffiliateAdminDashboard({ payoutsEnabled, accrualEnabled, razorpayxReady = false }: { payoutsEnabled: boolean; accrualEnabled: boolean; razorpayxReady?: boolean }) {
   const [tab, setTab] = useState<Section>("applications");
-  const [action, setAction] = useState<PendingAction | null>(null);
+  const [action, setActionState] = useState<PendingAction | null>(null);
+  // Sales & Marketing staff can look but not act: approvals, payouts and settings stay Super Admin only.
+  const isSuper = useIsSuperAdmin();
+  const setAction = (next: PendingAction | null) => {
+    if (next && !isSuper) {
+      toast.error("Only a Super Admin can do this.");
+      return;
+    }
+    setActionState(next);
+  };
   const [partnerId, setPartnerId] = useState<string | null>(null);
 
   const overview = useQuery({ queryKey: ["admin-affiliates", "overview"], queryFn: () => api<Row>("/api/admin/affiliates/overview"), retry: false });
@@ -73,6 +84,7 @@ export function AffiliateAdminDashboard({ payoutsEnabled, accrualEnabled, razorp
         description="Approve affiliates, track referred merchants and settle commission payouts."
         icon={<span className="flex size-10 items-center justify-center rounded-xl bg-rose-100 text-brand-dark"><Handshake className="size-5" /></span>}
         actions={
+          isSuper ? (
           <>
             <Button variant="secondary" size="sm" disabled={!program} onClick={() => program && setAction(autoPayoutAction(program))}>
               <Zap /> Automatic payouts
@@ -81,6 +93,7 @@ export function AffiliateAdminDashboard({ payoutsEnabled, accrualEnabled, razorp
               <Settings2 /> Program settings
             </Button>
           </>
+          ) : null
         }
       />
 
@@ -107,7 +120,7 @@ export function AffiliateAdminDashboard({ payoutsEnabled, accrualEnabled, razorp
         )}
       </div>
 
-      {o && Number(o.review) > 0 ? (
+      {isSuper && o && Number(o.review) > 0 ? (
         <button
           type="button"
           onClick={() => setTab("health")}
@@ -129,8 +142,10 @@ export function AffiliateAdminDashboard({ payoutsEnabled, accrualEnabled, razorp
             <TabsTrigger value="payouts">Payouts</TabsTrigger>
             <TabsTrigger value="commissions">Commissions</TabsTrigger>
             <TabsTrigger value="referrals">Referrals</TabsTrigger>
-            <TabsTrigger value="audit">Activity</TabsTrigger>
-            <TabsTrigger value="health">Health{o && Number(o.review) > 0 ? <Count n={o.review} /> : null}</TabsTrigger>
+            {isSuper ? <TabsTrigger value="audit">Activity</TabsTrigger> : null}
+            {isSuper ? (
+              <TabsTrigger value="health">Health{o && Number(o.review) > 0 ? <Count n={o.review} /> : null}</TabsTrigger>
+            ) : null}
           </TabsList>
         </div>
 
@@ -149,16 +164,20 @@ export function AffiliateAdminDashboard({ payoutsEnabled, accrualEnabled, razorp
         <TabsContent value="referrals" className="mt-4">
           <Referrals onOpen={setPartnerId} />
         </TabsContent>
-        <TabsContent value="audit" className="mt-4">
-          <Activity onOpen={setPartnerId} />
-        </TabsContent>
-        <TabsContent value="health" className="mt-4">
-          <Health />
-        </TabsContent>
+        {isSuper ? (
+          <TabsContent value="audit" className="mt-4">
+            <Activity onOpen={setPartnerId} />
+          </TabsContent>
+        ) : null}
+        {isSuper ? (
+          <TabsContent value="health" className="mt-4">
+            <Health />
+          </TabsContent>
+        ) : null}
       </Tabs>
 
       <PartnerSheet partnerId={partnerId} defaultBp={defaultBp} onClose={() => setPartnerId(null)} onAction={setAction} />
-      <ActionDialog action={action} onClose={() => setAction(null)} />
+      <ActionDialog action={action} onClose={() => setActionState(null)} />
     </div>
   );
 }

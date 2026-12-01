@@ -4,11 +4,12 @@ import { useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Menu, X } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
 import { AdminSidebar } from "@/components/admin/sidebar";
 import { AdminAccountMenu } from "@/components/admin/account-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, ApiError, isConfirmedSessionLoss, isTransientApiAuthError } from "@/lib/hooks/use-api";
+import { ApiError, isConfirmedSessionLoss, isTransientApiAuthError } from "@/lib/hooks/use-api";
+import { useAdminSession } from "@/components/admin/admin-session";
+import { STAFF_HOME, salesMarketingCanView } from "@/lib/admin/staff-access";
 import { useEffect } from "react";
 import { useIdentifyAnalyticsUser } from "@/lib/analytics/use-identify-user";
 
@@ -17,22 +18,20 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [navOpen, setNavOpen] = useState(false);
   useIdentifyAnalyticsUser();
-  const query = useQuery({
-    queryKey: ["admin", "session"],
-    queryFn: () => api<{ totals?: Record<string, number> }>("/api/admin/overview"),
-    retry: (failureCount, error) => {
-      if (isConfirmedSessionLoss(error)) return false;
-      if (isTransientApiAuthError(error)) return failureCount < 2;
-      return false;
-    },
-    retryDelay: (failureCount) => Math.min(1000 * 2 ** failureCount, 4000),
-  });
+  const query = useAdminSession();
+  const staffBlocked =
+    query.data?.role === "sales_marketing" && !salesMarketingCanView(pathname);
 
   useEffect(() => {
     if (isConfirmedSessionLoss(query.error)) {
       router.replace(`/login?next=${encodeURIComponent(pathname)}`);
     }
   }, [pathname, query.error, router]);
+
+  // Sales & Marketing staff land on Sales & Support instead of the Super Admin dashboard.
+  useEffect(() => {
+    if (query.data?.role === "sales_marketing" && pathname === "/admin") router.replace(STAFF_HOME);
+  }, [pathname, query.data?.role, router]);
 
   if (query.isLoading) {
     return (
@@ -94,7 +93,18 @@ export function AdminShell({ children }: { children: ReactNode }) {
           <span className="min-w-0 flex-1 truncate font-semibold text-ink">PostBus Admin</span>
           <AdminAccountMenu compact />
         </header>
-        <main className="min-w-0 flex-1 px-4 py-5 sm:px-5 lg:px-6 lg:py-6 xl:px-8">{children}</main>
+        <main className="min-w-0 flex-1 px-4 py-5 sm:px-5 lg:px-6 lg:py-6 xl:px-8">
+          {staffBlocked ? (
+            <div className="mx-auto max-w-md py-16 text-center">
+              <h1 className="text-xl font-semibold text-ink">Not available for your role</h1>
+              <p className="mt-2 text-sm text-muted">
+                Your Sales &amp; Marketing access covers Sales &amp; Support, the Accounts list and Affiliates.
+              </p>
+            </div>
+          ) : (
+            children
+          )}
+        </main>
       </div>
       <DialogPrimitive.Root open={navOpen} onOpenChange={setNavOpen}>
         <DialogPrimitive.Portal>

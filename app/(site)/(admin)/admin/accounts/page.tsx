@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Building2, ChevronLeft, ChevronRight, Download, MailWarning, Search, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { AccountAdminActions } from "@/components/admin/account-actions";
+import { useIsSuperAdmin } from "@/components/admin/admin-session";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { Button } from "@/components/ui/button";
@@ -146,6 +147,9 @@ function planName(account: AccountRow) {
 export default function AdminAccountsPage() {
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
+  // Sales & Marketing staff get a read-only list: no export, no account actions, rows open in Sales & Support.
+  const isSuper = useIsSuperAdmin();
+  const accountHref = (id: string) => (isSuper ? `/admin/accounts/${id}` : `/admin/sales/accounts/${id}`);
   const [tab, setTab] = useState<TabId>("workspaces");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [workspacePage, setWorkspacePage] = useState(1);
@@ -344,7 +348,7 @@ export default function AdminAccountsPage() {
                   : "People who registered, with or without a workspace."}
               </p>
             )}
-            {tab === "workspaces" || tab === "abandoned" ? (
+            {isSuper && (tab === "workspaces" || tab === "abandoned") ? (
               <Button type="button" variant="secondary" size="sm" disabled={exporting} onClick={() => void downloadExcel()}>
                 <Download className="size-4" />
                 {exporting ? "Downloading" : "Download Excel"}
@@ -432,7 +436,7 @@ export default function AdminAccountsPage() {
                       </td>
                       <td className="px-3 py-2">
                         {signup.organization ? (
-                          <Link href={`/admin/accounts/${signup.organization.id}`} className="block min-w-0 hover:text-brand">
+                          <Link href={accountHref(signup.organization.id)} className="block min-w-0 hover:text-brand">
                             <div className="truncate font-medium text-ink">{signup.organization.name}</div>
                             <div className="truncate text-xs font-normal text-muted">{signup.organization.slug}</div>
                           </Link>
@@ -483,7 +487,7 @@ export default function AdminAccountsPage() {
                 {visibleAccounts.map((account) => (
                   <tr key={account.id} className="border-t border-border hover:bg-surface-soft/50">
                     <td className="px-3 py-2">
-                      <Link href={`/admin/accounts/${account.id}`} className="flex min-w-0 items-center gap-2.5 hover:text-brand">
+                      <Link href={accountHref(account.id)} className="flex min-w-0 items-center gap-2.5 hover:text-brand">
                         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-[11px] font-semibold text-brand-dark">
                           {initials(account.name)}
                         </span>
@@ -505,12 +509,14 @@ export default function AdminAccountsPage() {
                       {formatRelative(account.created_at)}
                     </td>
                     <td className="px-2 py-1.5 text-right">
-                      <AccountAdminActions
-                        accountId={account.id}
-                        accountName={account.name}
-                        currentPlanId={account.subscription?.plan_id}
-                        currentBillingCycle={account.subscription?.billing_cycle}
-                      />
+                      {isSuper ? (
+                        <AccountAdminActions
+                          accountId={account.id}
+                          accountName={account.name}
+                          currentPlanId={account.subscription?.plan_id}
+                          currentBillingCycle={account.subscription?.billing_cycle}
+                        />
+                      ) : null}
                     </td>
                   </tr>
                 ))}
