@@ -28,7 +28,12 @@ const nextConfig: NextConfig = {
     },
   },
   outputFileTracingIncludes: {
-    "*": ["./assets/fonts/noto/**/*", "./node_modules/@napi-rs/canvas/**/*"],
+    "*": [
+      "./assets/fonts/noto/**/*",
+      "./node_modules/@napi-rs/canvas/**/*",
+      // Sidekick help pages, read with fs at runtime by modules/sidekick/help.ts.
+      "./content/sidekick-help/**/*",
+    ],
   },
   webpack: (config, { isServer }) => {
     config.externals = config.externals ?? [];
