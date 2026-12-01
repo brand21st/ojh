@@ -11,7 +11,7 @@ import type { ActionKind, ActionPreview } from "@/modules/sidekick/actions/store
 import { pageContextSchema, type SidekickCtx } from "@/modules/sidekick/context";
 import { helpForPrompt } from "@/modules/sidekick/help";
 import type { AssistantMessageContent, PendingCardContent, UserMessageContent } from "@/modules/sidekick/messages";
-import { sidekickSystemPrompt } from "@/modules/sidekick/prompt";
+import { pageContextMessage, sidekickSystemPrompt } from "@/modules/sidekick/prompt";
 import { ownedThread, threadHistory } from "@/modules/sidekick/threads";
 import { READ_TOOLS } from "@/modules/sidekick/tools/read";
 
@@ -119,9 +119,14 @@ export async function askSidekick(clients: Clients, tenant: TenantContext, raw: 
   const ctx: SidekickCtx = { supabase, admin, tenant, threadId, page: body.page };
   let result: Awaited<ReturnType<typeof runAgentLoop<SidekickCtx>>>;
   try {
-    const system = sidekickSystemPrompt({ today: istDate(), page: body.page, tenant, help: await helpForPrompt() });
+    const system = sidekickSystemPrompt({ today: istDate(), tenant, help: await helpForPrompt() });
     result = await runAgentLoop<SidekickCtx>({
-      messages: [{ role: "system", content: system }, ...history, { role: "user", content: body.question }],
+      messages: [
+        { role: "system", content: system },
+        ...history,
+        { role: "user", content: pageContextMessage(body.page) },
+        { role: "user", content: body.question },
+      ],
       tools: { ...READ_TOOLS, ...ACTION_TOOLS },
       ctx,
       model,

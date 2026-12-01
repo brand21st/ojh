@@ -118,8 +118,9 @@ export async function listThreads(admin: SupabaseClient, tenant: TenantContext) 
 }
 
 /**
- * One thread with its messages (user, assistant, action, admin). Proposal cards carry their
- * current status and result. Opening a thread with an unread PostBus team reply marks it seen.
+ * One thread with its newest messages (user, assistant, action, admin), oldest first. Each
+ * proposal appears once, as its card, carrying the current status and result. Opening a thread
+ * with an unread PostBus team reply marks it seen.
  */
 export async function getThread(admin: SupabaseClient, tenant: TenantContext, threadId: string) {
   const thread = await ownedThread(admin, tenant, threadId);
@@ -130,7 +131,7 @@ export async function getThread(admin: SupabaseClient, tenant: TenantContext, th
       .eq("organization_id", tenant.organizationId)
       .eq("thread_id", threadId)
       .in("role", ["user", "assistant", "action", "admin"])
-      .order("created_at", { ascending: true })
+      .order("created_at", { ascending: false })
       .limit(THREAD_MESSAGES_MAX),
     admin
       .from("sidekick_tickets")
@@ -141,8 +142,18 @@ export async function getThread(admin: SupabaseClient, tenant: TenantContext, th
   ]);
   if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not load the conversation.");
 
-  const list = (rows ?? []) as Row[];
-  const cardIds = list.flatMap((row) => (row.role === "action" && isPendingCard(row.content) ? [row.content.actionId] : []));
+  // Newest THREAD_MESSAGES_MAX, shown oldest first.
+  const fetched = ((rows ?? []) as Row[]).reverse();
+  const cardIds = fetched.flatMap((row) => (row.role === "action" && isPendingCard(row.content) ? [row.content.actionId] : []));
+  const cards = new Set(cardIds);
+  // execute.ts also writes an outcome 'action' row on confirm/cancel. Its status and result are
+  // already on the card (read live below), so it is dropped; an outcome whose card is not in
+  // this page of messages is kept so the result is still visible.
+  const list = fetched.filter((row) => {
+    if (row.role !== "action" || isPendingCard(row.content)) return true;
+    const actionId = (row.content as { actionId?: unknown } | null)?.actionId;
+    return !(typeof actionId === "string" && cards.has(actionId));
+  });
   const states = await actionStates(admin, tenant, cardIds);
   const messages = list.map((row) => {
     if (row.role === "action" && isPendingCard(row.content)) {

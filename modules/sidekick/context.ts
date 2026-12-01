@@ -3,14 +3,21 @@ import { z } from "zod";
 import type { TenantContext } from "@/lib/api/context";
 import { defineTool, type AgentToolDef } from "@/modules/agent-core/tools";
 
-/** The dashboard page the merchant had open when they asked. Sent by the browser, so untrusted. */
+/**
+ * The dashboard page the merchant had open when they asked. Sent by the browser, so untrusted:
+ * only a bare pathname (letters, digits, _ - [ ] segments) and an id-shaped entityId pass, so no
+ * free text reaches the model. The client must send `usePathname()` without query or fragment.
+ */
 export const pageContextSchema = z.object({
   path: z
     .string()
     .max(200)
-    .regex(/^\/dashboard(?:[/?#]|$)/, "path must be a dashboard page"),
+    .regex(/^\/dashboard(\/[A-Za-z0-9_\-\[\]]+)*$/, "path must be a dashboard page, without query or fragment"),
   entityType: z.enum(["order", "shipment", "manifest"]).optional(),
-  entityId: z.string().trim().min(1).max(100).optional(),
+  entityId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,100}$/, "entityId must be an id")
+    .optional(),
 });
 
 export type PageContext = z.infer<typeof pageContextSchema>;
