@@ -5,51 +5,22 @@ import { logError } from "@/lib/logger";
 import { getAddonCatalogRow } from "@/modules/addons/catalog";
 import { AI_ACCOUNTANT_SLUG } from "@/modules/addons/constants";
 import { getAddonEntitlement } from "@/modules/addons/entitlements";
-import { openRouterToolSpecs, runAssistantTool } from "@/modules/ai-accountant/assistant/tools";
+import { openRouterFetch, runAgentLoop, type ChatFetch, type ChatMessage } from "@/modules/agent-core/loop";
+import { ASSISTANT_TOOLS, type AccountantToolContext } from "@/modules/ai-accountant/assistant/tools";
 import { fiscalYearPeriod, istDate } from "@/modules/ai-accountant/period";
-import {
-  DEFAULT_OPENROUTER_MODEL,
-  OPENROUTER_API_BASE,
-  getPlatformOpenRouterConfig,
-} from "@/modules/openrouter/platform-config";
+import { DEFAULT_OPENROUTER_MODEL, getPlatformOpenRouterConfig } from "@/modules/openrouter/platform-config";
+
+export type { ChatFetch } from "@/modules/agent-core/loop";
 
 const METRIC = "assistant_questions";
 const MAX_TOOL_ROUNDS = 4;
 const HISTORY_MESSAGES = 10;
+const accountantFetch = openRouterFetch("PostBus AI Accountant");
 
 export const askSchema = z.object({
   question: z.string().trim().min(3).max(1000),
   threadId: z.string().uuid().optional(),
 });
-
-type ChatMessage =
-  | { role: "system" | "user"; content: string }
-  | { role: "assistant"; content: string | null; tool_calls?: ToolCall[] }
-  | { role: "tool"; tool_call_id: string; content: string };
-type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
-type Completion = {
-  choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] }; finish_reason?: string }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
-  model?: string;
-};
-
-export type ChatFetch = (body: Record<string, unknown>, apiKey: string) => Promise<Completion>;
-
-const defaultFetch: ChatFetch = async (body, apiKey) => {
-  const response = await fetch(`${OPENROUTER_API_BASE}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      "HTTP-Referer": "https://postbus.in",
-      "X-Title": "PostBus AI Accountant",
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok) throw new Error(`OpenRouter ${response.status}`);
-  return (await response.json()) as Completion;
-};
 
 export function systemPrompt(today: string, fiscalStartMonth: number) {
   const fy = fiscalYearPeriod(today, fiscalStartMonth);
@@ -149,46 +120,24 @@ export async function askAiAccountant(
     ...history,
     { role: "user", content: body.question },
   ];
-  const toolLog: Array<{ name: string; arguments: string; ok: boolean; result?: string; error?: string }> = [];
   const model = config.model || DEFAULT_OPENROUTER_MODEL;
-  const chat = input.chat ?? defaultFetch;
-  let answer = "";
-  let tokensIn = 0;
-  let tokensOut = 0;
+  let result: Awaited<ReturnType<typeof runAgentLoop<AccountantToolContext>>>;
   try {
-    for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
-      const lastRound = round === MAX_TOOL_ROUNDS;
-      const completion = await chat(
-        {
-          model,
-          temperature: 0.1,
-          messages,
-          tools: openRouterToolSpecs(),
-          tool_choice: lastRound ? "none" : "auto",
-        },
-        config.apiKey
-      );
-      tokensIn += completion.usage?.prompt_tokens ?? 0;
-      tokensOut += completion.usage?.completion_tokens ?? 0;
-      const message = completion.choices?.[0]?.message;
-      const calls = message?.tool_calls ?? [];
-      if (!calls.length || lastRound) {
-        answer = message?.content?.trim() ?? "";
-        break;
-      }
-      messages.push({ role: "assistant", content: message?.content ?? null, tool_calls: calls });
-      for (const call of calls.slice(0, 6)) {
-        const result = await runAssistantTool(supabase, organizationId, call.function.name, call.function.arguments);
-        toolLog.push({ name: call.function.name, arguments: call.function.arguments, ...result });
-        messages.push({ role: "tool", tool_call_id: call.id, content: result.ok ? result.result! : JSON.stringify({ error: result.error }) });
-      }
-    }
-    if (!answer) throw new Error("empty answer");
+    result = await runAgentLoop<AccountantToolContext>({
+      messages,
+      tools: ASSISTANT_TOOLS,
+      ctx: { supabase, organizationId },
+      model,
+      apiKey: config.apiKey,
+      chat: input.chat ?? accountantFetch,
+      maxRounds: MAX_TOOL_ROUNDS,
+    });
   } catch (error) {
     await supabase.from("addon_usage_events").delete().eq("id", quota.usageId);
     logError("ai_accountant.assistant_failed", { organizationId, message: error instanceof Error ? error.message : "unknown" });
     throw new AppError(ERROR_CODES.PROVIDER_ERROR, "The accounting assistant is temporarily unavailable. Your question was not counted.");
   }
+  const { answer, toolLog, tokensIn, tokensOut } = result;
 
   let threadId = body.threadId ?? null;
   if (!threadId) {
