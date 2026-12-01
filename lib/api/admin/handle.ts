@@ -436,7 +436,7 @@ async function listAccountSignups(
   const range = listPageRange(page, pageSize, total);
   let query = supabase
     .from("profiles")
-    .select("id, email, full_name, whatsapp_number, pincode, city, created_at, last_active_at, active_organization_id")
+    .select("id, email, full_name, whatsapp_number, pincode, city, india_post_contractual_customer, created_at, last_active_at, active_organization_id")
     .order("created_at", { ascending: false })
     .range(range.from, range.to);
   const filter = signupSearchFilter(q);
@@ -480,6 +480,7 @@ async function listAccountSignups(
       whatsappNumber: profile.whatsapp_number ?? null,
       pincode: profile.pincode ?? null,
       city: profile.city ?? null,
+      indiaPostContractualCustomer: profile.india_post_contractual_customer ?? null,
       createdAt: profile.created_at,
       lastActiveAt: profile.last_active_at ?? null,
       organization: orgByUser.get(profile.id) ?? null,
@@ -498,7 +499,7 @@ async function listAbandonedSignups(
   const range = listPageRange(page, pageSize, total);
   let query = supabase
     .from("admin_abandoned_signups")
-    .select("id, email, full_name, whatsapp_number, pincode, city, created_at")
+    .select("id, email, full_name, whatsapp_number, pincode, city, india_post_contractual_customer, created_at")
     .order("created_at", { ascending: false })
     .range(range.from, range.to);
   const filter = signupSearchFilter(q);
@@ -514,6 +515,7 @@ async function listAbandonedSignups(
       whatsappNumber: row.whatsapp_number ?? null,
       pincode: row.pincode ?? null,
       city: row.city ?? null,
+      indiaPostContractualCustomer: row.india_post_contractual_customer ?? null,
       createdAt: row.created_at,
       lastActiveAt: null,
       organization: null,
@@ -565,8 +567,8 @@ async function attachWorkspaceExportFields(
   if (membersError) throw new AppError(ERROR_CODES.VALIDATION_ERROR, membersError.message);
   const userIds = [...new Set((members ?? []).map((row) => row.user_id))];
   const { data: profiles, error: profilesError } = userIds.length
-    ? await supabase.from("profiles").select("id, full_name, email, whatsapp_number, last_active_at").in("id", userIds)
-    : { data: [] as { id: string; full_name: string | null; email: string | null; whatsapp_number: string | null; last_active_at: string | null }[], error: null };
+    ? await supabase.from("profiles").select("id, full_name, email, whatsapp_number, india_post_contractual_customer, last_active_at").in("id", userIds)
+    : { data: [] as { id: string; full_name: string | null; email: string | null; whatsapp_number: string | null; india_post_contractual_customer: boolean | null; last_active_at: string | null }[], error: null };
   if (profilesError) throw new AppError(ERROR_CODES.VALIDATION_ERROR, profilesError.message);
 
   const profileById = new Map((profiles ?? []).map((row) => [row.id, row]));
@@ -602,6 +604,7 @@ async function attachWorkspaceExportFields(
       ownerName: ownerProfile?.full_name ?? null,
       ownerEmail: ownerProfile?.email ?? null,
       ownerWhatsapp: ownerProfile?.whatsapp_number ?? null,
+      ownerIndiaPostContractualCustomer: ownerProfile?.india_post_contractual_customer ?? null,
     };
   });
 }
@@ -637,7 +640,7 @@ async function listAbandonedForExport(supabase: AdminClient, q: string) {
   for (;;) {
     let query = supabase
       .from("admin_abandoned_signups")
-      .select("id, email, full_name, whatsapp_number, pincode, city, created_at")
+      .select("id, email, full_name, whatsapp_number, pincode, city, india_post_contractual_customer, created_at")
       .order("created_at", { ascending: false });
     const filter = signupSearchFilter(q);
     if (filter) query = query.or(filter);
@@ -652,6 +655,7 @@ async function listAbandonedForExport(supabase: AdminClient, q: string) {
         whatsapp_number: row.whatsapp_number ?? null,
         pincode: row.pincode ?? null,
         city: row.city ?? null,
+        india_post_contractual_customer: row.india_post_contractual_customer ?? null,
         created_at: row.created_at,
       }))
     );
@@ -742,13 +746,22 @@ async function handleAccounts(
             .in("status", ["TRIAL", "ACTIVE", "PAST_DUE", "PAUSED", "PAYMENT_FAILED"])
         : { data: [] as never[] };
       const { data: members } = ids.length
-        ? await supabase.from("organization_members").select("organization_id, user_id").in("organization_id", ids)
+        ? await supabase
+            .from("organization_members")
+            .select("organization_id, user_id, role, created_at")
+            .in("organization_id", ids)
         : { data: [] as never[] };
       const memberUserIds = [...new Set((members ?? []).map((row) => row.user_id))];
       const { data: memberProfiles } = memberUserIds.length
-        ? await supabase.from("profiles").select("id, last_active_at").in("id", memberUserIds)
+        ? await supabase.from("profiles").select("id, last_active_at, india_post_contractual_customer").in("id", memberUserIds)
         : { data: [] as never[] };
+      const profileByUser = new Map((memberProfiles ?? []).map((row) => [row.id, row]));
       const lastByUser = new Map((memberProfiles ?? []).map((row) => [row.id, row.last_active_at ?? null]));
+      const contractualByOrg = new Map<string, boolean | null>();
+      for (const row of [...(members ?? [])].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))) {
+        if (row.role !== "OWNER" || contractualByOrg.has(row.organization_id)) continue;
+        contractualByOrg.set(row.organization_id, profileByUser.get(row.user_id)?.india_post_contractual_customer ?? null);
+      }
       const lastByOrg = new Map<string, string | null>();
       for (const row of members ?? []) {
         lastByOrg.set(
@@ -760,6 +773,7 @@ async function handleAccounts(
       accounts = (orgs ?? []).map((org) => ({
         ...org,
         lastActiveAt: lastByOrg.get(org.id) ?? null,
+        ownerIndiaPostContractualCustomer: contractualByOrg.get(org.id) ?? null,
         subscription: byOrg.get(org.id) ?? null,
       }));
     }
@@ -810,7 +824,7 @@ async function handleAccounts(
       .limit(50);
     const { data: members } = await supabase
       .from("organization_members")
-      .select("user_id, role, profiles(email, full_name)")
+      .select("user_id, role, profiles(email, full_name, india_post_contractual_customer)")
       .eq("organization_id", orgId);
     return { account: org, subscription, payments: payments ?? [], usage: usage ?? [], history: history ?? [], members: members ?? [] };
   }

@@ -76,7 +76,7 @@ beforeAll(async () => {
     );
     create table public.profiles (
       id uuid primary key references auth.users(id), full_name text, email text, whatsapp_number text, city text,
-      last_active_at timestamptz
+      india_post_contractual_customer boolean, last_active_at timestamptz
     );
     create table public.organization_members (
       id uuid primary key default gen_random_uuid(), organization_id uuid not null references public.organizations(id),
@@ -105,6 +105,8 @@ beforeAll(async () => {
   await db.exec(migration("20261201120000_merchant_crm.sql"));
   await db.exec(migration("20261201130000_crm_trial_expired_segment.sql"));
   await db.exec(migration("20261201130000_crm_trial_expired_segment.sql"));
+  await db.exec(migration("20261202013000_crm_owner_india_post.sql"));
+  await db.exec(migration("20261202013000_crm_owner_india_post.sql"));
   await db.exec(migration("20261201150000_admin_staff_roles.sql"));
   await db.exec(migration("20261201150000_admin_staff_roles.sql"));
 

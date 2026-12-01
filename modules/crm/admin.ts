@@ -27,7 +27,7 @@ type Db = ReturnType<typeof createAdminClient>;
 type AnyQuery = any;
 
 const ACCOUNT_COLUMNS =
-  "organization_id, name, slug, account_status, created_at, owner_user_id, owner_name, owner_email, owner_whatsapp, owner_city, last_active_at, shipments_14d, shipments_30d, last_shipment_at, subscription_id, subscription_status, plan_name, billing_cycle, amount_paise, trial_end, current_period_end, owner_admin_id, pipeline_stage, priority, tags, last_contacted_at, next_followup_at, open_followups, is_new, is_active, is_paid, is_trial_ending, is_at_risk, is_payment_failed, is_churned, ever_paid, is_trial_expired";
+  "organization_id, name, slug, account_status, created_at, owner_user_id, owner_name, owner_email, owner_whatsapp, owner_city, last_active_at, shipments_14d, shipments_30d, last_shipment_at, subscription_id, subscription_status, plan_name, billing_cycle, amount_paise, trial_end, current_period_end, owner_admin_id, pipeline_stage, priority, tags, last_contacted_at, next_followup_at, open_followups, is_new, is_active, is_paid, is_trial_ending, is_at_risk, is_payment_failed, is_churned, ever_paid, is_trial_expired, owner_india_post_contractual";
 
 const FOLLOWUP_COLUMNS =
   "id, organization_id, lead_user_id, team, kind, reason, title, details, priority, status, due_at, assigned_to, outcome, auto_key, created_by, completed_by, completed_at, created_at, updated_at, organizations(name, slug)";

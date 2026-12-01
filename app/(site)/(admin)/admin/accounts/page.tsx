@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ADMIN_ACCOUNT_PAGE_SIZE } from "@/lib/admin/account-list";
 import { isUserOnline } from "@/lib/admin/user-presence";
 import { api } from "@/lib/hooks/use-api";
+import { indiaPostContractualLabel } from "@/lib/auth/register-schema";
 import { formatDate, formatNumber, formatRelative, initials } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +34,7 @@ type AccountRow = {
     plan_id?: string;
     plans?: { name?: string } | { name?: string }[] | null;
   } | null;
+  ownerIndiaPostContractualCustomer?: boolean | null;
 };
 
 type SignupRow = {
@@ -42,6 +44,7 @@ type SignupRow = {
   whatsappNumber: string | null;
   pincode: string | null;
   city: string | null;
+  indiaPostContractualCustomer?: boolean | null;
   createdAt: string;
   lastActiveAt?: string | null;
   organization: { id: string; name: string; slug: string } | null;
@@ -146,12 +149,12 @@ function planName(account: AccountRow) {
 }
 
 export default function AdminAccountsPage() {
-  const [q, setQ] = useState("");
-  const [debounced, setDebounced] = useState("");
   // Sales & Marketing staff get a read-only list: no export, no account actions, rows open in Sales & Support.
   const isSuper = useIsSuperAdmin();
   const salesBase = useSalesBase();
   const accountHref = (id: string) => (isSuper ? `/admin/accounts/${id}` : `${salesBase}/accounts/${id}`);
+  const [q, setQ] = useState("");
+  const [debounced, setDebounced] = useState("");
   const [tab, setTab] = useState<TabId>("workspaces");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [workspacePage, setWorkspacePage] = useState(1);
@@ -398,6 +401,7 @@ export default function AdminAccountsPage() {
                     <th className="hidden px-3 py-2 sm:table-cell">WhatsApp</th>
                     <th className="hidden px-3 py-2 sm:table-cell">PIN</th>
                     <th className="hidden px-3 py-2 sm:table-cell">City</th>
+                    <th className="px-3 py-2">India Post</th>
                     <th className="px-3 py-2">Workspace</th>
                     <th className="hidden px-3 py-2 md:table-cell">Created</th>
                   </tr>
@@ -435,6 +439,9 @@ export default function AdminAccountsPage() {
                       </td>
                       <td className="hidden px-3 py-2 text-muted sm:table-cell">
                         {signup.city || "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 font-medium text-ink">
+                        {indiaPostContractualLabel(signup.indiaPostContractualCustomer)}
                       </td>
                       <td className="px-3 py-2">
                         {signup.organization ? (
@@ -477,6 +484,7 @@ export default function AdminAccountsPage() {
                 <tr>
                   <th className="px-3 py-2">Account</th>
                   <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2">India Post</th>
                   <th className="hidden px-3 py-2 sm:table-cell">Plan</th>
                   <th className="px-3 py-2">Active</th>
                   <th className="hidden px-3 py-2 md:table-cell">Created</th>
@@ -501,6 +509,9 @@ export default function AdminAccountsPage() {
                     </td>
                     <td className="px-3 py-2">
                       <StatusBadge value={account.account_status} />
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 font-medium text-ink">
+                      {indiaPostContractualLabel(account.ownerIndiaPostContractualCustomer)}
                     </td>
                     <td className="hidden px-3 py-2 text-muted sm:table-cell">{planName(account) ?? "—"}</td>
                     <ActiveTimeCell lastActiveAt={account.lastActiveAt} now={now} />
