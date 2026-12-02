@@ -33,6 +33,7 @@ import {
   registerPlatformVachatWebhook,
   savePlatformVachatSettings,
   sendPlatformVachatTest,
+  sendPlatformVachatTestOtp,
   testPlatformVachatSettings,
 } from "@/modules/vachat/admin-settings";
 import { getRazorpayConfig, publicRazorpayStatus } from "@/modules/razorpay/config";
@@ -47,6 +48,7 @@ import {
   workspaceListOrder,
   type AccountListOrder,
   type AdminAccountSort,
+  type AdminAccountSortDir,
 } from "@/lib/admin/account-list";
 import {
   abandonedExportRows,
@@ -132,6 +134,7 @@ export async function handleAdminRoutes(
   if (key === "PATCH settings/vachat") return savePlatformVachatSettings(request, supabase, ctx);
   if (key === "POST settings/vachat/test") return testPlatformVachatSettings(request, supabase, ctx);
   if (key === "POST settings/vachat/send-test") return sendPlatformVachatTest(request, supabase, ctx);
+  if (key === "POST settings/vachat/send-test-otp") return sendPlatformVachatTestOtp(request, supabase, ctx);
   if (key === "POST settings/vachat/webhook") return registerPlatformVachatWebhook(request, supabase, ctx);
   if (key === "GET settings/vachat/stats") return loadPlatformVachatStats(supabase);
   if (key === "GET settings/vachat/logs") return loadPlatformVachatLogs(request, supabase);
@@ -456,7 +459,8 @@ async function listAccountSignups(
   page: number,
   pageSize: number,
   knownTotal?: number,
-  sort: AdminAccountSort = "created"
+  sort: AdminAccountSort = "created",
+  dir?: AdminAccountSortDir
 ) {
   const total = knownTotal ?? (await countAccountSignups(supabase, q));
   const range = listPageRange(page, pageSize, total);
@@ -465,7 +469,7 @@ async function listAccountSignups(
     .select("id, email, full_name, whatsapp_number, pincode, city, india_post_contractual_customer, created_at, last_active_at, active_organization_id");
   const filter = signupSearchFilter(q);
   if (filter) query = query.or(filter);
-  const { data: profiles } = await applyListOrder(query, signupListOrder(sort)).range(range.from, range.to);
+  const { data: profiles } = await applyListOrder(query, signupListOrder(sort, dir)).range(range.from, range.to);
   const userIds = (profiles ?? []).map((row) => row.id);
   const { data: members } =
     userIds.length > 0
@@ -518,7 +522,8 @@ async function listAbandonedSignups(
   page: number,
   pageSize: number,
   knownTotal?: number,
-  sort: AdminAccountSort = "created"
+  sort: AdminAccountSort = "created",
+  dir?: AdminAccountSortDir
 ) {
   const total = knownTotal ?? (await countAbandonedSignups(supabase, q));
   const range = listPageRange(page, pageSize, total);
@@ -527,7 +532,7 @@ async function listAbandonedSignups(
     .select("id, email, full_name, whatsapp_number, pincode, city, india_post_contractual_customer, created_at");
   const filter = signupSearchFilter(q);
   if (filter) query = query.or(filter);
-  const { data: rows } = await applyListOrder(query, abandonedListOrder(sort)).range(range.from, range.to);
+  const { data: rows } = await applyListOrder(query, abandonedListOrder(sort, dir)).range(range.from, range.to);
   return {
     total: range.total,
     page: range.page,
@@ -725,7 +730,7 @@ async function handleAccounts(
   if (method === "GET" && slugs.length === 1) {
     const url = new URL(request.url);
     const q = url.searchParams.get("q")?.trim() ?? "";
-    const { tab, page, pageSize, status, sort } = parseAdminAccountListParams(url.searchParams);
+    const { tab, page, pageSize, status, sort, dir } = parseAdminAccountListParams(url.searchParams);
     const [workspaceCounts, signupTotal, abandonedTotal] = await Promise.all([
       countWorkspaces(supabase, q),
       countAccountSignups(supabase, q),
@@ -746,9 +751,9 @@ async function handleAccounts(
     let accounts: Array<Record<string, unknown>> = [];
     let signups: Awaited<ReturnType<typeof listAccountSignups>>["items"] = [];
     if (tab === "signups") {
-      signups = (await listAccountSignups(supabase, q, range.page, pageSize, signupTotal, sort)).items;
+      signups = (await listAccountSignups(supabase, q, range.page, pageSize, signupTotal, sort, dir)).items;
     } else if (tab === "abandoned") {
-      signups = (await listAbandonedSignups(supabase, q, range.page, pageSize, abandonedTotal, sort)).items;
+      signups = (await listAbandonedSignups(supabase, q, range.page, pageSize, abandonedTotal, sort, dir)).items;
     } else {
       let query = applyOrgSearch(
         supabase.from("admin_crm_accounts").select(
@@ -757,7 +762,7 @@ async function handleAccounts(
         q
       );
       if (status) query = query.eq("account_status", status);
-      const { data: orgs } = await applyListOrder(query, workspaceListOrder(sort)).range(range.from, range.to);
+      const { data: orgs } = await applyListOrder(query, workspaceListOrder(sort, dir)).range(range.from, range.to);
       const ids = (orgs ?? []).map((row) => row.organization_id);
       const { data: subs } = ids.length
         ? await supabase

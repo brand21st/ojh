@@ -15,6 +15,7 @@ describe("parseAdminAccountListParams", () => {
       pageSize: 25,
       status: "",
       sort: "created",
+      dir: "desc",
     });
   });
 
@@ -29,6 +30,7 @@ describe("parseAdminAccountListParams", () => {
       pageSize: 50,
       status: "HOLD",
       sort: "created",
+      dir: "desc",
     });
   });
 
@@ -39,6 +41,7 @@ describe("parseAdminAccountListParams", () => {
       pageSize: 25,
       status: "",
       sort: "created",
+      dir: "desc",
     });
   });
 
@@ -47,6 +50,14 @@ describe("parseAdminAccountListParams", () => {
     expect(parseAdminAccountListParams(new URLSearchParams("sort=active")).sort).toBe("active");
     expect(parseAdminAccountListParams(new URLSearchParams("sort=trial")).sort).toBe("trial");
     expect(parseAdminAccountListParams(new URLSearchParams("sort=nope")).sort).toBe("created");
+  });
+
+  it("defaults dir from the sort and accepts an explicit reverse", () => {
+    expect(parseAdminAccountListParams(new URLSearchParams("sort=workspace")).dir).toBe("asc");
+    expect(parseAdminAccountListParams(new URLSearchParams("sort=created&dir=asc"))).toMatchObject({
+      sort: "created",
+      dir: "asc",
+    });
   });
 });
 
@@ -69,6 +80,12 @@ describe("list order specs", () => {
 
   it("sorts abandoned rows by name when workspace sort is selected", () => {
     expect(abandonedListOrder("workspace")[0]).toMatchObject({ column: "full_name", ascending: true });
+  });
+
+  it("reverses created and active when dir is asc", () => {
+    expect(signupListOrder("created", "asc")[0]).toMatchObject({ column: "created_at", ascending: true });
+    expect(signupListOrder("active", "asc")[0]).toMatchObject({ column: "last_active_at", ascending: true });
+    expect(workspaceListOrder("workspace", "desc")[0]).toMatchObject({ column: "name", ascending: false });
   });
 });
 

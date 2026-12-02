@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, ChevronLeft, ChevronRight, Download, MailWarning, Search, UserPlus } from "lucide-react";
+import { Building2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUpDown, Download, MailWarning, Search, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { AccountAdminActions } from "@/components/admin/account-actions";
 import { useIsSuperAdmin } from "@/components/admin/admin-session";
@@ -14,7 +14,12 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ADMIN_ACCOUNT_PAGE_SIZE, type AdminAccountSort } from "@/lib/admin/account-list";
+import {
+  ADMIN_ACCOUNT_PAGE_SIZE,
+  defaultAdminAccountSortDir,
+  type AdminAccountSort,
+  type AdminAccountSortDir,
+} from "@/lib/admin/account-list";
 import { isUserOnline } from "@/lib/admin/user-presence";
 import { api } from "@/lib/hooks/use-api";
 import { indiaPostContractualLabel } from "@/lib/auth/register-schema";
@@ -183,6 +188,50 @@ const SIGNUP_SORTS: Array<{ id: AdminAccountSort; label: string }> = [
   { id: "active", label: "Active" },
 ];
 
+function SortableTh({
+  label,
+  sortKey,
+  sort,
+  dir,
+  className,
+  onSort,
+}: {
+  label: string;
+  sortKey: AdminAccountSort;
+  sort: AdminAccountSort;
+  dir: AdminAccountSortDir;
+  className?: string;
+  onSort: (next: AdminAccountSort) => void;
+}) {
+  const active = sort === sortKey;
+  return (
+    <th
+      className={cn("px-3 py-2", className)}
+      aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : "none"}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className={cn(
+          "-ml-1 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-semibold uppercase tracking-wide hover:bg-surface-soft hover:text-ink",
+          active ? "text-ink" : "text-muted"
+        )}
+      >
+        {label}
+        {active ? (
+          dir === "asc" ? (
+            <ChevronUp className="size-3.5 shrink-0" aria-hidden />
+          ) : (
+            <ChevronDown className="size-3.5 shrink-0" aria-hidden />
+          )
+        ) : (
+          <ChevronsUpDown className="size-3.5 shrink-0 opacity-50" aria-hidden />
+        )}
+      </button>
+    </th>
+  );
+}
+
 export default function AdminAccountsPage() {
   // Sales & Marketing staff get a read-only list: no export, no account actions, rows open in Sales & Support.
   const isSuper = useIsSuperAdmin();
@@ -193,6 +242,7 @@ export default function AdminAccountsPage() {
   const [tab, setTab] = useState<TabId>("workspaces");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [sort, setSort] = useState<AdminAccountSort>("created");
+  const [dir, setDir] = useState<AdminAccountSortDir>("desc");
   const [workspacePage, setWorkspacePage] = useState(1);
   const [signupPage, setSignupPage] = useState(1);
   const [abandonedPage, setAbandonedPage] = useState(1);
@@ -217,19 +267,21 @@ export default function AdminAccountsPage() {
 
   const page = tab === "signups" ? signupPage : tab === "abandoned" ? abandonedPage : workspacePage;
   const query = useQuery({
-    queryKey: ["admin", "accounts", debounced, tab, page, status, sort],
+    queryKey: ["admin", "accounts", debounced, tab, page, status, sort, dir],
     queryFn: ({ queryKey }) => {
       const q = String(queryKey[2] ?? "");
       const activeTab = queryKey[3] as TabId;
       const activePage = Number(queryKey[4] ?? 1);
       const activeStatus = queryKey[5] as StatusFilter;
       const activeSort = queryKey[6] as AdminAccountSort;
+      const activeDir = queryKey[7] as AdminAccountSortDir;
       const params = new URLSearchParams({
         q,
         tab: activeTab,
         page: String(activePage),
         pageSize: String(ADMIN_ACCOUNT_PAGE_SIZE),
         sort: activeTab === "workspaces" || activeSort !== "trial" ? activeSort : "created",
+        dir: activeDir,
       });
       if (activeTab === "workspaces" && activeStatus !== "all") params.set("status", activeStatus);
       return api<AccountsResponse>(`/api/admin/accounts?${params.toString()}`, { cache: "no-store" });
@@ -262,6 +314,27 @@ export default function AdminAccountsPage() {
     tab === "signups" ? signupCount : tab === "abandoned" ? abandonedCount : status === "all" ? workspaceCount : statusCounts[status];
   const setPage =
     tab === "signups" ? setSignupPage : tab === "abandoned" ? setAbandonedPage : setWorkspacePage;
+
+  function resetListPages() {
+    setWorkspacePage(1);
+    setSignupPage(1);
+    setAbandonedPage(1);
+  }
+
+  function applySortKey(next: AdminAccountSort) {
+    setSort(next);
+    setDir(defaultAdminAccountSortDir(next));
+    resetListPages();
+  }
+
+  function applyColumnSort(next: AdminAccountSort) {
+    if (sort === next) {
+      setDir((current) => (current === "asc" ? "desc" : "asc"));
+      resetListPages();
+      return;
+    }
+    applySortKey(next);
+  }
 
   const visibleFilters = STATUS_FILTERS.filter((filter) => filter.id === "all" || statusCounts[filter.id] > 0);
 
@@ -335,7 +408,7 @@ export default function AdminAccountsPage() {
                   type="button"
                   onClick={() => {
                     setTab(item.id);
-                    if (item.id !== "workspaces" && sort === "trial") setSort("created");
+                    if (item.id !== "workspaces" && sort === "trial") applySortKey("created");
                   }}
                   className={cn(
                     "inline-flex min-w-0 w-full items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-medium transition-colors sm:gap-1.5 sm:px-2.5 sm:text-sm",
@@ -397,12 +470,7 @@ export default function AdminAccountsPage() {
               <select
                 aria-label="Sort accounts"
                 value={tab === "workspaces" ? sort : sort === "trial" ? "created" : sort}
-                onChange={(event) => {
-                  setSort(event.target.value as AdminAccountSort);
-                  setWorkspacePage(1);
-                  setSignupPage(1);
-                  setAbandonedPage(1);
-                }}
+                onChange={(event) => applySortKey(event.target.value as AdminAccountSort)}
                 className="h-8 rounded-lg border border-border bg-card px-2 text-xs font-medium text-ink"
               >
                 {(tab === "workspaces" ? WORKSPACE_SORTS : SIGNUP_SORTS).map((option) => (
@@ -461,25 +529,20 @@ export default function AdminAccountsPage() {
                 <thead className="bg-surface-soft/60 text-left text-[11px] font-semibold uppercase tracking-wide text-muted">
                   <tr>
                     <th className="px-3 py-2">Person</th>
-                    <th className="px-3 py-2">
-                      <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "active" && "text-ink")} onClick={() => { setSort("active"); setPage(1); }}>
-                        Active
-                      </button>
-                    </th>
+                    <SortableTh label="Active" sortKey="active" sort={sort} dir={dir} onSort={applyColumnSort} />
                     <th className="hidden px-3 py-2 sm:table-cell">WhatsApp</th>
                     <th className="hidden px-3 py-2 sm:table-cell">PIN</th>
                     <th className="hidden px-3 py-2 sm:table-cell">City</th>
                     <th className="px-3 py-2">India Post</th>
-                    <th className="px-3 py-2">
-                      <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "workspace" && "text-ink")} onClick={() => { setSort("workspace"); setPage(1); }}>
-                        Workspace
-                      </button>
-                    </th>
-                    <th className="hidden px-3 py-2 md:table-cell">
-                      <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "created" && "text-ink")} onClick={() => { setSort("created"); setPage(1); }}>
-                        Created
-                      </button>
-                    </th>
+                    <SortableTh label="Workspace" sortKey="workspace" sort={sort} dir={dir} onSort={applyColumnSort} />
+                    <SortableTh
+                      label="Created"
+                      sortKey="created"
+                      sort={sort}
+                      dir={dir}
+                      className="hidden md:table-cell"
+                      onSort={applyColumnSort}
+                    />
                   </tr>
                 </thead>
                 <tbody>
@@ -564,28 +627,26 @@ export default function AdminAccountsPage() {
             <table className="w-full text-sm">
               <thead className="bg-surface-soft/60 text-left text-[11px] font-semibold uppercase tracking-wide text-muted">
                 <tr>
-                  <th className="px-3 py-2">
-                    <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "workspace" && "text-ink")} onClick={() => { setSort("workspace"); setWorkspacePage(1); }}>
-                      Account
-                    </button>
-                  </th>
+                  <SortableTh label="Account" sortKey="workspace" sort={sort} dir={dir} onSort={applyColumnSort} />
                   <th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2">India Post</th>
-                  <th className="hidden px-3 py-2 sm:table-cell">
-                    <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "trial" && "text-ink")} onClick={() => { setSort("trial"); setWorkspacePage(1); }}>
-                      Plan
-                    </button>
-                  </th>
-                  <th className="px-3 py-2">
-                    <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "active" && "text-ink")} onClick={() => { setSort("active"); setWorkspacePage(1); }}>
-                      Active
-                    </button>
-                  </th>
-                  <th className="hidden px-3 py-2 md:table-cell">
-                    <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "created" && "text-ink")} onClick={() => { setSort("created"); setWorkspacePage(1); }}>
-                      Created
-                    </button>
-                  </th>
+                  <SortableTh
+                    label="Plan"
+                    sortKey="trial"
+                    sort={sort}
+                    dir={dir}
+                    className="hidden sm:table-cell"
+                    onSort={applyColumnSort}
+                  />
+                  <SortableTh label="Active" sortKey="active" sort={sort} dir={dir} onSort={applyColumnSort} />
+                  <SortableTh
+                    label="Created"
+                    sortKey="created"
+                    sort={sort}
+                    dir={dir}
+                    className="hidden md:table-cell"
+                    onSort={applyColumnSort}
+                  />
                   <th className="w-10 px-2 py-2 text-right">
                     <span className="sr-only">Actions</span>
                   </th>
