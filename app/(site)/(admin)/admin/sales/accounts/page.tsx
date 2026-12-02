@@ -14,6 +14,7 @@ import {
   useSalesBase,
   type CrmAccountRow,
 } from "@/components/admin/crm/crm-shared";
+import { TrialReopenActions } from "@/components/admin/crm/trial-reopen-card";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -144,13 +145,14 @@ function AccountsList() {
                 <th className="px-3 py-2 font-medium">Last seen</th>
                 <th className="px-3 py-2 font-medium">Stage · owner</th>
                 <th className="px-3 py-2 font-medium">Next follow-up</th>
+                <th className="px-3 py-2 font-medium">Trial</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {accounts.isLoading
                 ? [0, 1, 2, 3, 4].map((key) => (
                     <tr key={key}>
-                      <td colSpan={8} className="px-3 py-2">
+                      <td colSpan={9} className="px-3 py-2">
                         <Skeleton className="h-8 w-full" />
                       </td>
                     </tr>
@@ -200,11 +202,18 @@ function AccountsList() {
                           <span className="text-muted">None</span>
                         )}
                       </td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        {row.is_trial_expired ? (
+                          <TrialReopenActions organizationId={row.organization_id} merchantName={row.name} compact />
+                        ) : (
+                          <span className="text-muted">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
               {data && data.items.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-3 py-10 text-center text-sm text-muted">
+                  <td colSpan={9} className="px-3 py-10 text-center text-sm text-muted">
                     No accounts match these filters.
                   </td>
                 </tr>

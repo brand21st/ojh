@@ -19,22 +19,15 @@ import { formatDate } from "@/lib/format";
 
 export type TrialReopen = { days: number; grantedBy: string | null; grantedAt: string } | null;
 
-/**
- * Win-back for expired, never-paid trials: one 3- or 7-day trial per merchant (crm_reopen_trial).
- * Shows the buttons while unused, and who gave it once used.
- */
-export function TrialReopenCard({
+/** 3- or 7-day reopen with the same confirm copy as the account card. */
+export function TrialReopenActions({
   organizationId,
   merchantName,
-  eligible,
-  trialReopen,
-  team,
+  compact = false,
 }: {
   organizationId: string;
   merchantName: string;
-  eligible: boolean;
-  trialReopen: TrialReopen;
-  team: CrmTeamMember[] | undefined;
+  compact?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [days, setDays] = useState<3 | 7 | null>(null);
@@ -55,26 +48,10 @@ export function TrialReopenCard({
     },
   });
 
-  if (trialReopen) {
-    return (
-      <p className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted">
-        <Gift className="size-4 text-brand" />
-        {trialReopen.days}-day trial given by {teamName(team, trialReopen.grantedBy)} on {formatDate(trialReopen.grantedAt)}.
-      </p>
-    );
-  }
-  if (!eligible) return null;
-
   const endPreview = days ? formatDate(new Date(Date.now() + days * 86_400_000).toISOString()) : "";
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-brand/30 bg-rose-50/60 px-3 py-2.5 sm:flex-row sm:items-center dark:bg-rose-950/20">
-      <p className="flex flex-1 items-center gap-2 text-sm">
-        <Gift className="size-4 text-brand" />
-        <span>
-          <b>Win back with a trial.</b> Their trial ended without paying. You can reopen it once.
-        </span>
-      </p>
-      <div className="flex gap-1.5">
+    <>
+      <div className={compact ? "flex flex-col gap-1" : "flex gap-1.5"}>
         <Button size="sm" variant="secondary" disabled={reopen.isPending} onClick={() => setDays(3)}>
           Give 3-day trial
         </Button>
@@ -100,6 +77,46 @@ export function TrialReopenCard({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </>
+  );
+}
+
+/**
+ * Win-back for expired, never-paid trials: one 3- or 7-day trial per merchant (crm_reopen_trial).
+ * Shows the buttons while unused, and who gave it once used.
+ */
+export function TrialReopenCard({
+  organizationId,
+  merchantName,
+  eligible,
+  trialReopen,
+  team,
+}: {
+  organizationId: string;
+  merchantName: string;
+  eligible: boolean;
+  trialReopen: TrialReopen;
+  team: CrmTeamMember[] | undefined;
+}) {
+  if (trialReopen) {
+    return (
+      <p className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted">
+        <Gift className="size-4 text-brand" />
+        {trialReopen.days}-day trial given by {teamName(team, trialReopen.grantedBy)} on {formatDate(trialReopen.grantedAt)}.
+      </p>
+    );
+  }
+  if (!eligible) return null;
+
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-brand/30 bg-rose-50/60 px-3 py-2.5 sm:flex-row sm:items-center dark:bg-rose-950/20">
+      <p className="flex flex-1 items-center gap-2 text-sm">
+        <Gift className="size-4 text-brand" />
+        <span>
+          <b>Win back with a trial.</b> Their trial ended without paying. You can reopen it once.
+        </span>
+      </p>
+      <TrialReopenActions organizationId={organizationId} merchantName={merchantName} />
     </div>
   );
 }
