@@ -70,11 +70,13 @@ function AccountsPager({
   page,
   pageSize,
   total,
+  busy = false,
   onPageChange,
 }: {
   page: number;
   pageSize: number;
   total: number;
+  busy?: boolean;
   onPageChange: (page: number) => void;
 }) {
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -91,7 +93,7 @@ function AccountsPager({
           type="button"
           variant="secondary"
           size="sm"
-          disabled={page <= 1}
+          disabled={busy || page <= 1}
           onClick={() => onPageChange(page - 1)}
         >
           <ChevronLeft className="size-4" />
@@ -104,7 +106,7 @@ function AccountsPager({
           type="button"
           variant="secondary"
           size="sm"
-          disabled={page >= pageCount}
+          disabled={busy || page >= pageCount}
           onClick={() => onPageChange(page + 1)}
         >
           Next
@@ -168,13 +170,11 @@ export default function AdminAccountsPage() {
     return () => window.clearTimeout(timer);
   }, [q]);
 
-  const [pagesForQuery, setPagesForQuery] = useState(debounced);
-  if (debounced !== pagesForQuery) {
-    setPagesForQuery(debounced);
+  useEffect(() => {
     setWorkspacePage(1);
     setSignupPage(1);
     setAbandonedPage(1);
-  }
+  }, [debounced]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -184,24 +184,24 @@ export default function AdminAccountsPage() {
   const page = tab === "signups" ? signupPage : tab === "abandoned" ? abandonedPage : workspacePage;
   const query = useQuery({
     queryKey: ["admin", "accounts", debounced, tab, page, status],
-    queryFn: () => {
+    queryFn: ({ queryKey }) => {
+      const q = String(queryKey[2] ?? "");
+      const activeTab = queryKey[3] as TabId;
+      const activePage = Number(queryKey[4] ?? 1);
+      const activeStatus = queryKey[5] as StatusFilter;
       const params = new URLSearchParams({
-        q: debounced,
-        tab,
-        page: String(page),
+        q,
+        tab: activeTab,
+        page: String(activePage),
         pageSize: String(ADMIN_ACCOUNT_PAGE_SIZE),
       });
-      if (tab === "workspaces" && status !== "all") params.set("status", status);
-      return api<AccountsResponse>(`/api/admin/accounts?${params.toString()}`);
+      if (activeTab === "workspaces" && activeStatus !== "all") params.set("status", activeStatus);
+      return api<AccountsResponse>(`/api/admin/accounts?${params.toString()}`, { cache: "no-store" });
     },
+    staleTime: 0,
     refetchInterval: 15_000,
-    placeholderData: (previousData, previousQuery) => {
-      const prevKey = previousQuery?.queryKey;
-      if (!previousData || !Array.isArray(prevKey)) return undefined;
-      if (prevKey[2] !== debounced || prevKey[3] !== tab) return undefined;
-      return previousData;
-    },
   });
+  const pagePending = query.isFetching && query.data?.page !== page;
   const signups = query.data?.signups ?? [];
   const accounts = query.data?.accounts ?? [];
   const totals = query.data?.totals;
@@ -362,6 +362,11 @@ export default function AdminAccountsPage() {
           </div>
         </div>
 
+        {query.error ? (
+          <p className="border-t border-border px-3 py-2 text-sm text-danger">
+            Could not load this page. Try Next again.
+          </p>
+        ) : null}
         {query.isLoading ? (
           <div className="space-y-2 p-3">
             {Array.from({ length: 8 }).map((_, index) => (
@@ -392,7 +397,7 @@ export default function AdminAccountsPage() {
             />
           ) : (
             <div>
-              <div className="overflow-x-auto">
+              <div className={cn("overflow-x-auto", pagePending && "pointer-events-none opacity-50")}>
               <table className="w-full text-sm">
                 <thead className="bg-surface-soft/60 text-left text-[11px] font-semibold uppercase tracking-wide text-muted">
                   <tr>
@@ -462,7 +467,13 @@ export default function AdminAccountsPage() {
                 </tbody>
               </table>
               </div>
-              <AccountsPager page={page} pageSize={ADMIN_ACCOUNT_PAGE_SIZE} total={listTotal} onPageChange={setPage} />
+              <AccountsPager
+                page={page}
+                pageSize={ADMIN_ACCOUNT_PAGE_SIZE}
+                total={listTotal}
+                busy={pagePending}
+                onPageChange={setPage}
+              />
             </div>
           )
         ) : visibleAccounts.length === 0 ? (
@@ -478,7 +489,7 @@ export default function AdminAccountsPage() {
           />
         ) : (
           <div>
-            <div className="overflow-x-auto">
+            <div className={cn("overflow-x-auto", pagePending && "pointer-events-none opacity-50")}>
             <table className="w-full text-sm">
               <thead className="bg-surface-soft/60 text-left text-[11px] font-semibold uppercase tracking-wide text-muted">
                 <tr>
@@ -536,7 +547,13 @@ export default function AdminAccountsPage() {
               </tbody>
             </table>
             </div>
-              <AccountsPager page={page} pageSize={ADMIN_ACCOUNT_PAGE_SIZE} total={listTotal} onPageChange={setPage} />
+              <AccountsPager
+                page={page}
+                pageSize={ADMIN_ACCOUNT_PAGE_SIZE}
+                total={listTotal}
+                busy={pagePending}
+                onPageChange={setPage}
+              />
           </div>
         )}
       </div>

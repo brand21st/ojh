@@ -444,6 +444,7 @@ async function listAccountSignups(
     .from("profiles")
     .select("id, email, full_name, whatsapp_number, pincode, city, india_post_contractual_customer, created_at, last_active_at, active_organization_id")
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .range(range.from, range.to);
   const filter = signupSearchFilter(q);
   if (filter) query = query.or(filter);
@@ -507,6 +508,7 @@ async function listAbandonedSignups(
     .from("admin_abandoned_signups")
     .select("id, email, full_name, whatsapp_number, pincode, city, india_post_contractual_customer, created_at")
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .range(range.from, range.to);
   const filter = signupSearchFilter(q);
   if (filter) query = query.or(filter);
@@ -738,6 +740,7 @@ async function handleAccounts(
           .from("organizations")
           .select("id, name, slug, account_status, created_at, created_by")
           .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
           .range(range.from, range.to),
         q
       );
