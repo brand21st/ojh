@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { listPageRange, parseAdminAccountListParams } from "@/lib/admin/account-list";
+import {
+  abandonedListOrder,
+  listPageRange,
+  parseAdminAccountListParams,
+  signupListOrder,
+  workspaceListOrder,
+} from "@/lib/admin/account-list";
 
 describe("parseAdminAccountListParams", () => {
   it("defaults to workspaces page 1 with 25 rows", () => {
@@ -8,6 +14,7 @@ describe("parseAdminAccountListParams", () => {
       page: 1,
       pageSize: 25,
       status: "",
+      sort: "created",
     });
   });
 
@@ -21,6 +28,7 @@ describe("parseAdminAccountListParams", () => {
       page: 3,
       pageSize: 50,
       status: "HOLD",
+      sort: "created",
     });
   });
 
@@ -30,7 +38,37 @@ describe("parseAdminAccountListParams", () => {
       page: 2,
       pageSize: 25,
       status: "",
+      sort: "created",
     });
+  });
+
+  it("parses workspace, active, and trial sorts", () => {
+    expect(parseAdminAccountListParams(new URLSearchParams("sort=workspace")).sort).toBe("workspace");
+    expect(parseAdminAccountListParams(new URLSearchParams("sort=active")).sort).toBe("active");
+    expect(parseAdminAccountListParams(new URLSearchParams("sort=trial")).sort).toBe("trial");
+    expect(parseAdminAccountListParams(new URLSearchParams("sort=nope")).sort).toBe("created");
+  });
+});
+
+describe("list order specs", () => {
+  it("puts expired trials first, then the soonest trial end", () => {
+    expect(workspaceListOrder("trial")[0]).toEqual({
+      column: "is_trial_expired",
+      ascending: false,
+      nullsFirst: false,
+    });
+    expect(workspaceListOrder("trial")[1]).toMatchObject({ column: "trial_end", ascending: true });
+  });
+
+  it("sorts signups with a workspace ahead of people who have none", () => {
+    expect(signupListOrder("workspace")[0]).toMatchObject({
+      column: "active_organization_id",
+      nullsFirst: false,
+    });
+  });
+
+  it("sorts abandoned rows by name when workspace sort is selected", () => {
+    expect(abandonedListOrder("workspace")[0]).toMatchObject({ column: "full_name", ascending: true });
   });
 });
 

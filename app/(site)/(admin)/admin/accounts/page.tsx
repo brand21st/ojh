@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ADMIN_ACCOUNT_PAGE_SIZE } from "@/lib/admin/account-list";
+import { ADMIN_ACCOUNT_PAGE_SIZE, type AdminAccountSort } from "@/lib/admin/account-list";
 import { isUserOnline } from "@/lib/admin/user-presence";
 import { api } from "@/lib/hooks/use-api";
 import { indiaPostContractualLabel } from "@/lib/auth/register-schema";
@@ -28,6 +28,9 @@ type AccountRow = {
   account_status: string;
   created_at: string;
   lastActiveAt?: string | null;
+  trial_end?: string | null;
+  is_trial_expired?: boolean;
+  is_trial_ending?: boolean;
   subscription?: {
     status?: string;
     billing_cycle?: string;
@@ -150,6 +153,36 @@ function planName(account: AccountRow) {
   return Array.isArray(plan) ? plan[0]?.name : plan?.name;
 }
 
+function PlanCell({ account }: { account: AccountRow }) {
+  const name = planName(account) ?? "—";
+  const trialEnded = account.is_trial_expired;
+  const trialEnd = account.trial_end;
+  const onTrial = account.subscription?.status === "TRIAL";
+  return (
+    <td className="hidden px-3 py-2 text-muted sm:table-cell">
+      <div className="font-medium text-ink">{name}</div>
+      {trialEnded ? (
+        <div className="text-xs text-brand">Trial ended</div>
+      ) : onTrial && trialEnd ? (
+        <div className="text-xs">{account.is_trial_ending ? "Trial ending " : "Trial ends "}{formatDate(trialEnd)}</div>
+      ) : null}
+    </td>
+  );
+}
+
+const WORKSPACE_SORTS: Array<{ id: AdminAccountSort; label: string }> = [
+  { id: "created", label: "Created" },
+  { id: "workspace", label: "Workspace" },
+  { id: "active", label: "Active" },
+  { id: "trial", label: "Trial end" },
+];
+
+const SIGNUP_SORTS: Array<{ id: AdminAccountSort; label: string }> = [
+  { id: "created", label: "Created" },
+  { id: "workspace", label: "Workspace" },
+  { id: "active", label: "Active" },
+];
+
 export default function AdminAccountsPage() {
   // Sales & Marketing staff get a read-only list: no export, no account actions, rows open in Sales & Support.
   const isSuper = useIsSuperAdmin();
@@ -159,6 +192,7 @@ export default function AdminAccountsPage() {
   const [debounced, setDebounced] = useState("");
   const [tab, setTab] = useState<TabId>("workspaces");
   const [status, setStatus] = useState<StatusFilter>("all");
+  const [sort, setSort] = useState<AdminAccountSort>("created");
   const [workspacePage, setWorkspacePage] = useState(1);
   const [signupPage, setSignupPage] = useState(1);
   const [abandonedPage, setAbandonedPage] = useState(1);
@@ -183,17 +217,19 @@ export default function AdminAccountsPage() {
 
   const page = tab === "signups" ? signupPage : tab === "abandoned" ? abandonedPage : workspacePage;
   const query = useQuery({
-    queryKey: ["admin", "accounts", debounced, tab, page, status],
+    queryKey: ["admin", "accounts", debounced, tab, page, status, sort],
     queryFn: ({ queryKey }) => {
       const q = String(queryKey[2] ?? "");
       const activeTab = queryKey[3] as TabId;
       const activePage = Number(queryKey[4] ?? 1);
       const activeStatus = queryKey[5] as StatusFilter;
+      const activeSort = queryKey[6] as AdminAccountSort;
       const params = new URLSearchParams({
         q,
         tab: activeTab,
         page: String(activePage),
         pageSize: String(ADMIN_ACCOUNT_PAGE_SIZE),
+        sort: activeTab === "workspaces" || activeSort !== "trial" ? activeSort : "created",
       });
       if (activeTab === "workspaces" && activeStatus !== "all") params.set("status", activeStatus);
       return api<AccountsResponse>(`/api/admin/accounts?${params.toString()}`, { cache: "no-store" });
@@ -297,7 +333,10 @@ export default function AdminAccountsPage() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setTab(item.id)}
+                  onClick={() => {
+                    setTab(item.id);
+                    if (item.id !== "workspaces" && sort === "trial") setSort("created");
+                  }}
                   className={cn(
                     "inline-flex min-w-0 w-full items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-medium transition-colors sm:gap-1.5 sm:px-2.5 sm:text-sm",
                     active ? "bg-card text-ink shadow-sm" : "text-muted hover:text-ink"
@@ -353,6 +392,26 @@ export default function AdminAccountsPage() {
                   : "People who registered, with or without a workspace."}
               </p>
             )}
+            <label className="flex items-center gap-1.5 text-xs text-muted">
+              <span className="hidden sm:inline">Sort</span>
+              <select
+                aria-label="Sort accounts"
+                value={tab === "workspaces" ? sort : sort === "trial" ? "created" : sort}
+                onChange={(event) => {
+                  setSort(event.target.value as AdminAccountSort);
+                  setWorkspacePage(1);
+                  setSignupPage(1);
+                  setAbandonedPage(1);
+                }}
+                className="h-8 rounded-lg border border-border bg-card px-2 text-xs font-medium text-ink"
+              >
+                {(tab === "workspaces" ? WORKSPACE_SORTS : SIGNUP_SORTS).map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             {isSuper && (tab === "workspaces" || tab === "abandoned") ? (
               <Button type="button" variant="secondary" size="sm" disabled={exporting} onClick={() => void downloadExcel()}>
                 <Download className="size-4" />
@@ -402,13 +461,25 @@ export default function AdminAccountsPage() {
                 <thead className="bg-surface-soft/60 text-left text-[11px] font-semibold uppercase tracking-wide text-muted">
                   <tr>
                     <th className="px-3 py-2">Person</th>
-                    <th className="px-3 py-2">Active</th>
+                    <th className="px-3 py-2">
+                      <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "active" && "text-ink")} onClick={() => { setSort("active"); setPage(1); }}>
+                        Active
+                      </button>
+                    </th>
                     <th className="hidden px-3 py-2 sm:table-cell">WhatsApp</th>
                     <th className="hidden px-3 py-2 sm:table-cell">PIN</th>
                     <th className="hidden px-3 py-2 sm:table-cell">City</th>
                     <th className="px-3 py-2">India Post</th>
-                    <th className="px-3 py-2">Workspace</th>
-                    <th className="hidden px-3 py-2 md:table-cell">Created</th>
+                    <th className="px-3 py-2">
+                      <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "workspace" && "text-ink")} onClick={() => { setSort("workspace"); setPage(1); }}>
+                        Workspace
+                      </button>
+                    </th>
+                    <th className="hidden px-3 py-2 md:table-cell">
+                      <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "created" && "text-ink")} onClick={() => { setSort("created"); setPage(1); }}>
+                        Created
+                      </button>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -493,12 +564,28 @@ export default function AdminAccountsPage() {
             <table className="w-full text-sm">
               <thead className="bg-surface-soft/60 text-left text-[11px] font-semibold uppercase tracking-wide text-muted">
                 <tr>
-                  <th className="px-3 py-2">Account</th>
+                  <th className="px-3 py-2">
+                    <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "workspace" && "text-ink")} onClick={() => { setSort("workspace"); setWorkspacePage(1); }}>
+                      Account
+                    </button>
+                  </th>
                   <th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2">India Post</th>
-                  <th className="hidden px-3 py-2 sm:table-cell">Plan</th>
-                  <th className="px-3 py-2">Active</th>
-                  <th className="hidden px-3 py-2 md:table-cell">Created</th>
+                  <th className="hidden px-3 py-2 sm:table-cell">
+                    <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "trial" && "text-ink")} onClick={() => { setSort("trial"); setWorkspacePage(1); }}>
+                      Plan
+                    </button>
+                  </th>
+                  <th className="px-3 py-2">
+                    <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "active" && "text-ink")} onClick={() => { setSort("active"); setWorkspacePage(1); }}>
+                      Active
+                    </button>
+                  </th>
+                  <th className="hidden px-3 py-2 md:table-cell">
+                    <button type="button" className={cn("font-semibold uppercase tracking-wide", sort === "created" && "text-ink")} onClick={() => { setSort("created"); setWorkspacePage(1); }}>
+                      Created
+                    </button>
+                  </th>
                   <th className="w-10 px-2 py-2 text-right">
                     <span className="sr-only">Actions</span>
                   </th>
@@ -524,7 +611,7 @@ export default function AdminAccountsPage() {
                     <td className="whitespace-nowrap px-3 py-2 font-medium text-ink">
                       {indiaPostContractualLabel(account.ownerIndiaPostContractualCustomer)}
                     </td>
-                    <td className="hidden px-3 py-2 text-muted sm:table-cell">{planName(account) ?? "—"}</td>
+                    <PlanCell account={account} />
                     <ActiveTimeCell lastActiveAt={account.lastActiveAt} now={now} />
                     <td
                       className="hidden whitespace-nowrap px-3 py-2 text-xs text-muted md:table-cell"

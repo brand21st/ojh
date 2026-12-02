@@ -40,8 +40,13 @@ import { handleAdminTutorials } from "@/lib/api/admin/tutorials";
 import { latestLastActiveAt } from "@/lib/admin/user-presence";
 import {
   ADMIN_ACCOUNT_STATUSES,
+  abandonedListOrder,
   listPageRange,
   parseAdminAccountListParams,
+  signupListOrder,
+  workspaceListOrder,
+  type AccountListOrder,
+  type AdminAccountSort,
 } from "@/lib/admin/account-list";
 import {
   abandonedExportRows,
@@ -389,6 +394,20 @@ function applyOrgSearch<T extends { ilike: (column: string, pattern: string) => 
   return q ? query.ilike("name", `%${q}%`) : query;
 }
 
+function applyListOrder<T extends { order: (column: string, options?: { ascending?: boolean; nullsFirst?: boolean }) => T }>(
+  query: T,
+  specs: AccountListOrder[]
+) {
+  let next = query;
+  for (const spec of specs) {
+    next = next.order(spec.column, {
+      ascending: spec.ascending,
+      ...(spec.nullsFirst === undefined ? {} : { nullsFirst: spec.nullsFirst }),
+    });
+  }
+  return next;
+}
+
 async function countAccountSignups(supabase: AdminClient, q: string) {
   let query = supabase.from("profiles").select("id", { count: "exact", head: true });
   const filter = signupSearchFilter(q);
@@ -436,19 +455,17 @@ async function listAccountSignups(
   q: string,
   page: number,
   pageSize: number,
-  knownTotal?: number
+  knownTotal?: number,
+  sort: AdminAccountSort = "created"
 ) {
   const total = knownTotal ?? (await countAccountSignups(supabase, q));
   const range = listPageRange(page, pageSize, total);
   let query = supabase
     .from("profiles")
-    .select("id, email, full_name, whatsapp_number, pincode, city, india_post_contractual_customer, created_at, last_active_at, active_organization_id")
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .range(range.from, range.to);
+    .select("id, email, full_name, whatsapp_number, pincode, city, india_post_contractual_customer, created_at, last_active_at, active_organization_id");
   const filter = signupSearchFilter(q);
   if (filter) query = query.or(filter);
-  const { data: profiles } = await query;
+  const { data: profiles } = await applyListOrder(query, signupListOrder(sort)).range(range.from, range.to);
   const userIds = (profiles ?? []).map((row) => row.id);
   const { data: members } =
     userIds.length > 0
@@ -500,19 +517,17 @@ async function listAbandonedSignups(
   q: string,
   page: number,
   pageSize: number,
-  knownTotal?: number
+  knownTotal?: number,
+  sort: AdminAccountSort = "created"
 ) {
   const total = knownTotal ?? (await countAbandonedSignups(supabase, q));
   const range = listPageRange(page, pageSize, total);
   let query = supabase
     .from("admin_abandoned_signups")
-    .select("id, email, full_name, whatsapp_number, pincode, city, india_post_contractual_customer, created_at")
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .range(range.from, range.to);
+    .select("id, email, full_name, whatsapp_number, pincode, city, india_post_contractual_customer, created_at");
   const filter = signupSearchFilter(q);
   if (filter) query = query.or(filter);
-  const { data: rows } = await query;
+  const { data: rows } = await applyListOrder(query, abandonedListOrder(sort)).range(range.from, range.to);
   return {
     total: range.total,
     page: range.page,
@@ -710,7 +725,7 @@ async function handleAccounts(
   if (method === "GET" && slugs.length === 1) {
     const url = new URL(request.url);
     const q = url.searchParams.get("q")?.trim() ?? "";
-    const { tab, page, pageSize, status } = parseAdminAccountListParams(url.searchParams);
+    const { tab, page, pageSize, status, sort } = parseAdminAccountListParams(url.searchParams);
     const [workspaceCounts, signupTotal, abandonedTotal] = await Promise.all([
       countWorkspaces(supabase, q),
       countAccountSignups(supabase, q),
@@ -731,22 +746,19 @@ async function handleAccounts(
     let accounts: Array<Record<string, unknown>> = [];
     let signups: Awaited<ReturnType<typeof listAccountSignups>>["items"] = [];
     if (tab === "signups") {
-      signups = (await listAccountSignups(supabase, q, range.page, pageSize, signupTotal)).items;
+      signups = (await listAccountSignups(supabase, q, range.page, pageSize, signupTotal, sort)).items;
     } else if (tab === "abandoned") {
-      signups = (await listAbandonedSignups(supabase, q, range.page, pageSize, abandonedTotal)).items;
+      signups = (await listAbandonedSignups(supabase, q, range.page, pageSize, abandonedTotal, sort)).items;
     } else {
       let query = applyOrgSearch(
-        supabase
-          .from("organizations")
-          .select("id, name, slug, account_status, created_at, created_by")
-          .order("created_at", { ascending: false })
-          .order("id", { ascending: false })
-          .range(range.from, range.to),
+        supabase.from("admin_crm_accounts").select(
+          "organization_id, name, slug, account_status, created_at, last_active_at, trial_end, is_trial_expired, is_trial_ending, subscription_status, plan_name, billing_cycle, owner_india_post_contractual"
+        ),
         q
       );
       if (status) query = query.eq("account_status", status);
-      const { data: orgs } = await query;
-      const ids = (orgs ?? []).map((row) => row.id);
+      const { data: orgs } = await applyListOrder(query, workspaceListOrder(sort)).range(range.from, range.to);
+      const ids = (orgs ?? []).map((row) => row.organization_id);
       const { data: subs } = ids.length
         ? await supabase
             .from("subscriptions")
@@ -754,37 +766,31 @@ async function handleAccounts(
             .in("organization_id", ids)
             .in("status", ["TRIAL", "ACTIVE", "PAST_DUE", "PAUSED", "PAYMENT_FAILED"])
         : { data: [] as never[] };
-      const { data: members } = ids.length
-        ? await supabase
-            .from("organization_members")
-            .select("organization_id, user_id, role, created_at")
-            .in("organization_id", ids)
-        : { data: [] as never[] };
-      const memberUserIds = [...new Set((members ?? []).map((row) => row.user_id))];
-      const { data: memberProfiles } = memberUserIds.length
-        ? await supabase.from("profiles").select("id, last_active_at, india_post_contractual_customer").in("id", memberUserIds)
-        : { data: [] as never[] };
-      const profileByUser = new Map((memberProfiles ?? []).map((row) => [row.id, row]));
-      const lastByUser = new Map((memberProfiles ?? []).map((row) => [row.id, row.last_active_at ?? null]));
-      const contractualByOrg = new Map<string, boolean | null>();
-      for (const row of [...(members ?? [])].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))) {
-        if (row.role !== "OWNER" || contractualByOrg.has(row.organization_id)) continue;
-        contractualByOrg.set(row.organization_id, profileByUser.get(row.user_id)?.india_post_contractual_customer ?? null);
-      }
-      const lastByOrg = new Map<string, string | null>();
-      for (const row of members ?? []) {
-        lastByOrg.set(
-          row.organization_id,
-          latestLastActiveAt([lastByOrg.get(row.organization_id), lastByUser.get(row.user_id)])
-        );
-      }
       const byOrg = new Map((subs ?? []).map((row) => [row.organization_id, row]));
-      accounts = (orgs ?? []).map((org) => ({
-        ...org,
-        lastActiveAt: lastByOrg.get(org.id) ?? null,
-        ownerIndiaPostContractualCustomer: contractualByOrg.get(org.id) ?? null,
-        subscription: byOrg.get(org.id) ?? null,
-      }));
+      accounts = (orgs ?? []).map((org) => {
+        const live = byOrg.get(org.organization_id);
+        return {
+          id: org.organization_id,
+          name: org.name,
+          slug: org.slug,
+          account_status: org.account_status,
+          created_at: org.created_at,
+          lastActiveAt: org.last_active_at ?? null,
+          trial_end: org.trial_end ?? null,
+          is_trial_expired: Boolean(org.is_trial_expired),
+          is_trial_ending: Boolean(org.is_trial_ending),
+          ownerIndiaPostContractualCustomer: org.owner_india_post_contractual ?? null,
+          subscription:
+            live ??
+            (org.plan_name
+              ? {
+                  status: org.subscription_status,
+                  billing_cycle: org.billing_cycle,
+                  plans: { name: org.plan_name },
+                }
+              : null),
+        };
+      });
     }
 
     return {
@@ -799,6 +805,7 @@ async function handleAccounts(
       page: range.page,
       pageSize,
       tab,
+      sort,
     };
   }
 

@@ -1,9 +1,80 @@
 export const ADMIN_ACCOUNT_PAGE_SIZE = 25;
 export const ADMIN_ACCOUNT_PAGE_SIZE_MAX = 100;
 export const ADMIN_ACCOUNT_STATUSES = ["ACTIVE", "BLOCKED", "SUSPENDED", "HOLD", "DISABLED"] as const;
+export const ADMIN_ACCOUNT_SORTS = ["created", "workspace", "active", "trial"] as const;
 
 export type AdminAccountTab = "workspaces" | "signups" | "abandoned";
 export type AdminAccountStatus = (typeof ADMIN_ACCOUNT_STATUSES)[number];
+export type AdminAccountSort = (typeof ADMIN_ACCOUNT_SORTS)[number];
+
+export type AccountListOrder = {
+  column: string;
+  ascending: boolean;
+  nullsFirst?: boolean;
+};
+
+export function parseAdminAccountSort(raw: string | null): AdminAccountSort {
+  const value = (raw ?? "").toLowerCase();
+  return (ADMIN_ACCOUNT_SORTS as readonly string[]).includes(value) ? (value as AdminAccountSort) : "created";
+}
+
+export function workspaceListOrder(sort: AdminAccountSort): AccountListOrder[] {
+  if (sort === "workspace") {
+    return [
+      { column: "name", ascending: true },
+      { column: "organization_id", ascending: true },
+    ];
+  }
+  if (sort === "active") {
+    return [
+      { column: "last_active_at", ascending: false, nullsFirst: false },
+      { column: "organization_id", ascending: false },
+    ];
+  }
+  if (sort === "trial") {
+    return [
+      { column: "is_trial_expired", ascending: false, nullsFirst: false },
+      { column: "trial_end", ascending: true, nullsFirst: false },
+      { column: "organization_id", ascending: false },
+    ];
+  }
+  return [
+    { column: "created_at", ascending: false },
+    { column: "organization_id", ascending: false },
+  ];
+}
+
+export function signupListOrder(sort: AdminAccountSort): AccountListOrder[] {
+  if (sort === "active") {
+    return [
+      { column: "last_active_at", ascending: false, nullsFirst: false },
+      { column: "id", ascending: false },
+    ];
+  }
+  if (sort === "workspace") {
+    return [
+      { column: "active_organization_id", ascending: true, nullsFirst: false },
+      { column: "created_at", ascending: false },
+    ];
+  }
+  return [
+    { column: "created_at", ascending: false },
+    { column: "id", ascending: false },
+  ];
+}
+
+export function abandonedListOrder(sort: AdminAccountSort): AccountListOrder[] {
+  if (sort === "workspace") {
+    return [
+      { column: "full_name", ascending: true, nullsFirst: false },
+      { column: "id", ascending: false },
+    ];
+  }
+  return [
+    { column: "created_at", ascending: false },
+    { column: "id", ascending: false },
+  ];
+}
 
 export function parseAdminAccountListParams(search: {
   get(name: string): string | null;
@@ -20,7 +91,7 @@ export function parseAdminAccountListParams(search: {
   const status = ADMIN_ACCOUNT_STATUSES.includes(statusRaw as AdminAccountStatus)
     ? (statusRaw as AdminAccountStatus)
     : "";
-  return { tab: tab as AdminAccountTab, page, pageSize, status };
+  return { tab: tab as AdminAccountTab, page, pageSize, status, sort: parseAdminAccountSort(search.get("sort")) };
 }
 
 export function listPageRange(page: number, pageSize: number, total: number) {
