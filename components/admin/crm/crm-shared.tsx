@@ -590,6 +590,7 @@ export type CrmAccountRow = {
   ever_paid: boolean;
   is_trial_expired: boolean;
   owner_india_post_contractual: boolean | null;
+  current_period_start: string | null;
 };
 
 export function SegmentFlags({ row }: { row: CrmAccountRow }) {

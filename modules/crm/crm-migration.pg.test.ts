@@ -124,6 +124,8 @@ beforeAll(async () => {
   await db.exec(migration("20261201150000_admin_staff_roles.sql"));
   await db.exec(migration("20261202110000_crm_trial_reopens.sql"));
   await db.exec(migration("20261202110000_crm_trial_reopens.sql"));
+  await db.exec(migration("20261202120000_crm_period_start.sql"));
+  await db.exec(migration("20261202120000_crm_period_start.sql"));
 
   ids.plan = (await one<{ id: string }>("insert into public.plans (name) values ('Growth') returning id")).id;
 
@@ -181,6 +183,7 @@ type Flags = {
   shipments_14d: number;
   shipments_30d: number;
   owner_email: string | null;
+  current_period_start: string | null;
 };
 
 async function flags(key: string) {
@@ -210,13 +213,15 @@ describe("admin_crm_accounts lifecycle flags", () => {
   });
 
   it("paid account shipping this week is active, not at risk; old usage is ignored", async () => {
-    expect(await flags("paid_busy")).toMatchObject({
+    const row = await flags("paid_busy");
+    expect(row).toMatchObject({
       is_paid: true,
       is_active: true,
       is_at_risk: false,
       shipments_14d: 5,
       shipments_30d: 5,
     });
+    expect(row.current_period_start).toBeTruthy();
   });
 
   it("failed payment and churned accounts are flagged", async () => {

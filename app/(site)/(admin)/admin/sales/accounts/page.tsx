@@ -28,6 +28,20 @@ import { CRM_SEGMENTS, CRM_SEGMENT_LABEL, CRM_STAGES, parseCrmAccountQuery, type
 
 type AccountPage = { total: number; page: number; pageSize: number; items: CrmAccountRow[] };
 
+/** Calendar days from today until the period end. */
+function periodDaysLeft(end: string | null): string | null {
+  if (!end) return null;
+  const endDate = new Date(end);
+  if (Number.isNaN(endDate.getTime())) return null;
+  const today = new Date();
+  const startOfToday = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const startOfEnd = Date.UTC(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+  const days = Math.round((startOfEnd - startOfToday) / 86_400_000);
+  if (days < 0) return "Ended";
+  if (days === 0) return "Ends today";
+  return days === 1 ? "1 day left" : `${days} days left`;
+}
+
 function AccountsList() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -180,6 +194,12 @@ function AccountsList() {
                         </p>
                         {row.trial_end && row.subscription_status === "TRIAL" ? (
                           <p className="text-muted">Trial ends {formatDate(row.trial_end)}</p>
+                        ) : null}
+                        {row.is_paid && row.current_period_start ? (
+                          <p className="text-muted">Paid {formatDate(row.current_period_start)}</p>
+                        ) : null}
+                        {row.is_paid && periodDaysLeft(row.current_period_end) ? (
+                          <p className="text-muted">{periodDaysLeft(row.current_period_end)}</p>
                         ) : null}
                       </td>
                       <td className="px-3 py-2">
