@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { BILLING_NOTICE, insertBillingNotification } from "@/lib/notifications/billing";
-import { TRIAL_ENDED_MESSAGE, trialIsLive } from "@/modules/billing/trial-policy";
+import { PLAN_ENDED_MESSAGE, TRIAL_ENDED_MESSAGE, trialIsLive } from "@/modules/billing/trial-policy";
 
 export const LIVE_STATUSES = ["TRIAL", "ACTIVE", "PAST_DUE", "PAUSED", "PAYMENT_FAILED"] as const;
 export const BOOKABLE_STATUSES = ["TRIAL", "ACTIVE", "PAST_DUE"] as const;
@@ -161,8 +161,11 @@ export async function checkQuota(
     if (statusBookable && !snapshot.coverageEnded) {
       throw new AppError(ERROR_CODES.VALIDATION_ERROR, ORDER_LIMIT_MESSAGE);
     }
-    if (snapshot.status === "TRIAL" || snapshot.status === "EXPIRED") {
+    if (snapshot.status === "TRIAL") {
       throw new AppError(ERROR_CODES.VALIDATION_ERROR, TRIAL_ENDED_MESSAGE);
+    }
+    if (snapshot.status === "EXPIRED") {
+      throw new AppError(ERROR_CODES.VALIDATION_ERROR, PLAN_ENDED_MESSAGE);
     }
     throw new AppError(ERROR_CODES.VALIDATION_ERROR, SUBSCRIPTION_INACTIVE_MESSAGE);
   }

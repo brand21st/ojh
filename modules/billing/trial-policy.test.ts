@@ -5,6 +5,8 @@ import {
   TRIAL_COHORT_LEGACY,
   TRIAL_COHORT_ROLLING,
   remainingTrialDays,
+  billingBlockKind,
+  shouldBlockDashboardForBilling,
   trialBannerCopy,
   trialCohortForOrganization,
   trialEndForOrganization,
@@ -89,6 +91,7 @@ describe("trialBannerCopy", () => {
       trial: false,
       coverageEnded: true,
       trialEnd: LEGACY_TRIAL_END_UTC,
+      status: "TRIAL",
     });
     expect(copy?.message).toBe("Your free trial has ended. Upgrade now to continue using PostBus.");
     expect(copy?.ctaLabel).toBe("Upgrade Now");
@@ -103,5 +106,51 @@ describe("trialBannerCopy", () => {
       now: Date.parse("2026-11-14T06:00:00.000Z"),
     });
     expect(copy).toBeNull();
+  });
+
+  it("asks to upgrade when a paid one-time period has ended", () => {
+    const copy = trialBannerCopy({
+      trial: false,
+      coverageEnded: true,
+      status: "ACTIVE",
+    });
+    expect(copy?.ended).toBe(true);
+    expect(copy?.ctaLabel).toBe("Upgrade Now");
+    expect(copy?.message).toContain("plan");
+    expect(copy?.message.toLowerCase()).not.toContain("trial");
+  });
+
+  it("does not call a paid expiry a free trial even if a trial date is still on the record", () => {
+    expect(billingBlockKind({ status: "EXPIRED", trial: true })).toBe("plan");
+    const copy = trialBannerCopy({
+      trial: true,
+      coverageEnded: true,
+      trialEnd: LEGACY_TRIAL_END_UTC,
+      status: "EXPIRED",
+    });
+    expect(copy?.title.toLowerCase()).not.toContain("trial");
+    expect(copy?.message.toLowerCase()).not.toContain("trial");
+  });
+});
+
+describe("shouldBlockDashboardForBilling", () => {
+  it("blocks a paid one-time checkout after the period ends even while status is still ACTIVE", () => {
+    expect(
+      shouldBlockDashboardForBilling({
+        status: "ACTIVE",
+        trial: false,
+        coverageEnded: true,
+      })
+    ).toBe(true);
+  });
+
+  it("does not block a live paid plan", () => {
+    expect(
+      shouldBlockDashboardForBilling({
+        status: "ACTIVE",
+        trial: false,
+        coverageEnded: false,
+      })
+    ).toBe(false);
   });
 });

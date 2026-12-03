@@ -21,7 +21,7 @@ import { usePlanEntitlements } from "@/lib/hooks/use-plan-entitlements";
 import { PlanLock } from "@/components/billing/plan-lock";
 import { TrialEndedModal } from "@/components/billing/trial-ended-modal";
 import { TrialStatusBar } from "@/components/dashboard/trial-status-bar";
-import { trialBannerCopy } from "@/modules/billing/trial-policy";
+import { billingBlockKind, shouldBlockDashboardForBilling, trialBannerCopy } from "@/modules/billing/trial-policy";
 import {
   shouldMountDashboardChildren,
   shouldRedirectToLoginFromMe,
@@ -127,10 +127,11 @@ export function DashboardShell({
     setSeenTrialEnd(trialEndKey);
     setTrialElapsed(false);
   }
-  const trialExpired =
-    subscription?.status === "EXPIRED" ||
-    ((subscription?.status === "TRIAL" || Boolean(subscription?.trial)) &&
-      (Boolean(subscription?.coverageEnded) || trialElapsed));
+  const trialExpired = shouldBlockDashboardForBilling({
+    status: subscription?.status,
+    trial: Boolean(subscription?.trial) && !trialElapsed,
+    coverageEnded: Boolean(subscription?.coverageEnded) || trialElapsed,
+  });
   const trialCopy = trialBannerCopy({
     trial: Boolean(subscription?.trial) && !trialElapsed,
     coverageEnded: trialExpired,
@@ -255,7 +256,13 @@ export function DashboardShell({
       <MobileNav open={mobileOpen} onOpenChange={setMobileOpen} me={me.data} />
       <SidekickPanel enabled={sidekickEnabled} />
       <ProductTour userId={me.data?.user.id} />
-      <TrialEndedModal open={Boolean(trialExpired)} />
+      <TrialEndedModal
+        open={Boolean(trialExpired)}
+        kind={billingBlockKind({
+          status: subscription?.status,
+          trial: Boolean(subscription?.trial) && !trialElapsed,
+        })}
+      />
     </div>
   );
 }

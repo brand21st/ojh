@@ -99,6 +99,17 @@ function savedPlanFeatures(features: string[] | null | undefined) {
   return [...allowed];
 }
 
+export function featuresForLiveSubscription(input: {
+  coverageEnded: boolean;
+  trial: boolean;
+  status?: string | null;
+  features?: string[] | null;
+  slug?: string | null;
+}) {
+  if (input.coverageEnded || (input.status ?? "").toUpperCase() === "EXPIRED") return [];
+  return expandPlanFeatures(input.features, { trial: input.trial, slug: input.slug });
+}
+
 export function expandPlanFeatures(
   features: string[] | null | undefined,
   input?: { trial?: boolean; slug?: string | null }
@@ -232,8 +243,11 @@ export async function getOrganizationEntitlements(
   const mapped = plan ? mapPlan(plan) : null;
   const trial = live ? trialIsLive(live) : false;
   const coverageEnded = live ? subscriptionCoverageEnded(live) || live.status === "EXPIRED" : true;
-  const features = expandPlanFeatures(mapped?.features ?? [], {
+  const features = featuresForLiveSubscription({
+    coverageEnded,
     trial,
+    status: live?.status,
+    features: mapped?.features ?? [],
     slug: mapped?.slug,
   });
   return {

@@ -6,6 +6,7 @@ import {
   STARTER_FEATURES,
   automationToggleLock,
   expandPlanFeatures,
+  featuresForLiveSubscription,
   lockedFeatureForApi,
   lockedFeatureForPath,
   showsStarterOfficialIndiaPostLabel,
@@ -38,6 +39,18 @@ describe("plan entitlements", () => {
 
   it("unlocks every catalog feature during trial", () => {
     expect(expandPlanFeatures([], { trial: true, slug: "starter" })).toEqual(BUSINESS_FEATURES);
+  });
+
+  it("removes plan features once paid coverage has ended", () => {
+    expect(
+      featuresForLiveSubscription({
+        coverageEnded: true,
+        trial: false,
+        status: "ACTIVE",
+        slug: "pro",
+        features: PRO_FEATURES,
+      })
+    ).toEqual([]);
   });
 
   it("does not keep trial unlocks after the trial flag is false", () => {
