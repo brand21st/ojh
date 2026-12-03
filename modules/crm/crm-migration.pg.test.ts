@@ -39,12 +39,17 @@ async function makeOrg(key: string, createdDaysAgo: number, ownerSeenDaysAgo: nu
   return org.id;
 }
 
-async function subscribe(org: string, status: string, extra: { paid?: boolean; trialEndsInDays?: number; createdDaysAgo?: number } = {}) {
+async function subscribe(
+  org: string,
+  status: string,
+  extra: { paid?: boolean; trialEndsInDays?: number; createdDaysAgo?: number; periodEndedDaysAgo?: number } = {}
+) {
   await db.query(
-    `insert into public.subscriptions (organization_id, plan_id, status, amount_paise, razorpay_subscription_id, trial_end, created_at)
+    `insert into public.subscriptions (organization_id, plan_id, status, amount_paise, razorpay_subscription_id, trial_end, current_period_end, created_at)
      values ($1, $2, $3, $4, $5,
        case when $6::text is null then null else now() + ($6 || ' days')::interval end,
-       now() - ($7 || ' days')::interval)`,
+       case when $7::text is null then null else now() - ($7 || ' days')::interval end,
+       now() - ($8 || ' days')::interval)`,
     [
       org,
       ids.plan,
@@ -52,6 +57,7 @@ async function subscribe(org: string, status: string, extra: { paid?: boolean; t
       extra.paid ? 99900 : 0,
       extra.paid ? `sub_${org.slice(0, 8)}` : null,
       extra.trialEndsInDays === undefined ? null : String(extra.trialEndsInDays),
+      extra.periodEndedDaysAgo === undefined ? null : String(extra.periodEndedDaysAgo),
       String(extra.createdDaysAgo ?? 1),
     ]
   );
@@ -126,6 +132,8 @@ beforeAll(async () => {
   await db.exec(migration("20261202110000_crm_trial_reopens.sql"));
   await db.exec(migration("20261202120000_crm_period_start.sql"));
   await db.exec(migration("20261202120000_crm_period_start.sql"));
+  await db.exec(migration("20261203090000_crm_expired_at.sql"));
+  await db.exec(migration("20261203090000_crm_expired_at.sql"));
 
   ids.plan = (await one<{ id: string }>("insert into public.plans (name) values ('Growth') returning id")).id;
 
@@ -145,7 +153,7 @@ beforeAll(async () => {
   await subscribe(failed, "PAYMENT_FAILED", { paid: true });
 
   const gone = await makeOrg("churned", 120, null);
-  await subscribe(gone, "CANCELLED", { paid: true, createdDaysAgo: 100 });
+  await subscribe(gone, "CANCELLED", { paid: true, createdDaysAgo: 100, periodEndedDaysAgo: 20 });
 
   const expired = await makeOrg("trial_expired", 45, 40);
   await subscribe(expired, "EXPIRED", { trialEndsInDays: -30, createdDaysAgo: 45 });
@@ -184,6 +192,7 @@ type Flags = {
   shipments_30d: number;
   owner_email: string | null;
   current_period_start: string | null;
+  expired_at: string | null;
 };
 
 async function flags(key: string) {
@@ -226,11 +235,17 @@ describe("admin_crm_accounts lifecycle flags", () => {
 
   it("failed payment and churned accounts are flagged", async () => {
     expect(await flags("payment_failed")).toMatchObject({ is_payment_failed: true, is_paid: false });
-    expect(await flags("churned")).toMatchObject({ is_churned: true, is_trial_expired: false, ever_paid: true, is_paid: false, is_active: false });
+    const churned = await flags("churned");
+    expect(churned).toMatchObject({ is_churned: true, is_trial_expired: false, ever_paid: true, is_paid: false, is_active: false });
+    expect(churned.expired_at).toBeTruthy();
+    expect(new Date(churned.expired_at!).getTime()).toBeLessThan(Date.now());
   });
 
   it("expired trial that never paid is trial expired, not churned", async () => {
-    expect(await flags("trial_expired")).toMatchObject({ is_trial_expired: true, is_churned: false, ever_paid: false });
+    const row = await flags("trial_expired");
+    expect(row).toMatchObject({ is_trial_expired: true, is_churned: false, ever_paid: false });
+    expect(row.expired_at).toBeTruthy();
+    expect(new Date(row.expired_at!).getTime()).toBeLessThan(Date.now());
   });
 
   it("expired subscription with a captured payment is churned", async () => {
@@ -242,7 +257,7 @@ describe("admin_crm_accounts lifecycle flags", () => {
   });
 
   it("live paying account is neither churned nor trial expired", async () => {
-    expect(await flags("paid_busy")).toMatchObject({ is_churned: false, is_trial_expired: false, ever_paid: true });
+    expect(await flags("paid_busy")).toMatchObject({ is_churned: false, is_trial_expired: false, ever_paid: true, expired_at: null });
   });
 
   it("long trial still running is neither new nor trial ending", async () => {

@@ -73,6 +73,8 @@ export const CRM_REASON_LABEL: Record<CrmFollowupReason, string> = {
 };
 
 export const CRM_PAGE_SIZE = 25;
+export const CRM_ACCOUNT_SORTS = ["expired"] as const;
+export type CrmAccountSort = (typeof CRM_ACCOUNT_SORTS)[number];
 
 export function parseCrmAccountQuery(search: { get(name: string): string | null }) {
   const rawSegment = search.get("segment") ?? "all";
@@ -83,12 +85,18 @@ export function parseCrmAccountQuery(search: { get(name: string): string | null 
   const page = Number.isFinite(rawPage) ? Math.max(1, Math.floor(rawPage)) : 1;
   const q = (search.get("q") ?? "").replace(/[%*,()"\\]/g, " ").trim().slice(0, 80);
   const owner = search.get("owner") ?? "";
+  const rawSort = search.get("sort") ?? "";
+  const sort = (CRM_ACCOUNT_SORTS as readonly string[]).includes(rawSort) ? (rawSort as CrmAccountSort) : "";
+  const rawDir = (search.get("dir") ?? "").toLowerCase();
+  const dir = rawDir === "asc" || rawDir === "desc" ? rawDir : sort === "expired" ? "desc" : "";
   return {
     segment,
     stage,
     page,
     q,
     owner: owner === "me" || owner === "unassigned" ? owner : z.string().uuid().safeParse(owner).success ? owner : "",
+    sort,
+    dir,
   };
 }
 

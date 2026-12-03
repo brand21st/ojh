@@ -28,7 +28,7 @@ type Db = ReturnType<typeof createAdminClient>;
 type AnyQuery = any;
 
 const ACCOUNT_COLUMNS =
-  "organization_id, name, slug, account_status, created_at, owner_user_id, owner_name, owner_email, owner_whatsapp, owner_city, last_active_at, shipments_14d, shipments_30d, last_shipment_at, subscription_id, subscription_status, plan_name, billing_cycle, amount_paise, trial_end, current_period_end, owner_admin_id, pipeline_stage, priority, tags, last_contacted_at, next_followup_at, open_followups, is_new, is_active, is_paid, is_trial_ending, is_at_risk, is_payment_failed, is_churned, ever_paid, is_trial_expired, owner_india_post_contractual, current_period_start";
+  "organization_id, name, slug, account_status, created_at, owner_user_id, owner_name, owner_email, owner_whatsapp, owner_city, last_active_at, shipments_14d, shipments_30d, last_shipment_at, subscription_id, subscription_status, plan_name, billing_cycle, amount_paise, trial_end, current_period_end, owner_admin_id, pipeline_stage, priority, tags, last_contacted_at, next_followup_at, open_followups, is_new, is_active, is_paid, is_trial_ending, is_at_risk, is_payment_failed, is_churned, ever_paid, is_trial_expired, owner_india_post_contractual, current_period_start, expired_at";
 
 const FOLLOWUP_COLUMNS =
   "id, organization_id, lead_user_id, team, kind, reason, title, details, priority, status, due_at, assigned_to, outcome, auto_key, created_by, completed_by, completed_at, created_at, updated_at, organizations(name, slug)";
@@ -249,8 +249,10 @@ async function listAccounts(supabase: Db, ctx: AdminContext, search: URLSearchPa
   const { count, error: countError } = await build(true);
   checked({ data: null, error: countError }, "count accounts");
   const range = listPageRange(params.page, CRM_PAGE_SIZE, count ?? 0);
-  const order =
-    params.segment === "new" || params.segment === "all"
+  const sortExpired = params.sort === "expired" || (params.segment === "trial_expired" && !params.sort);
+  const order = sortExpired
+    ? { column: "expired_at", ascending: params.dir === "asc" }
+    : params.segment === "new" || params.segment === "all"
       ? { column: "created_at", ascending: false }
       : params.segment === "trial_ending"
         ? { column: "trial_end", ascending: true }

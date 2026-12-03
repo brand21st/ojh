@@ -28,7 +28,15 @@ const base: CrmAutoSource = {
 
 describe("parseCrmAccountQuery", () => {
   it("defaults to all accounts, page 1", () => {
-    expect(parseCrmAccountQuery(params({}))).toEqual({ segment: "all", stage: null, page: 1, q: "", owner: "" });
+    expect(parseCrmAccountQuery(params({}))).toEqual({
+      segment: "all",
+      stage: null,
+      page: 1,
+      q: "",
+      owner: "",
+      sort: "",
+      dir: "",
+    });
   });
 
   it("ignores unknown segments and stages and strips filter syntax from search", () => {
@@ -42,6 +50,12 @@ describe("parseCrmAccountQuery", () => {
   it("accepts known segment, me/unassigned owner, rejects junk owner", () => {
     expect(parseCrmAccountQuery(params({ segment: "paid", owner: "me" }))).toMatchObject({ segment: "paid", owner: "me" });
     expect(parseCrmAccountQuery(params({ owner: "drop table" })).owner).toBe("");
+  });
+
+  it("sorts by expired date, newest first unless dir is asc", () => {
+    expect(parseCrmAccountQuery(params({ sort: "expired" }))).toMatchObject({ sort: "expired", dir: "desc" });
+    expect(parseCrmAccountQuery(params({ sort: "expired", dir: "asc" }))).toMatchObject({ sort: "expired", dir: "asc" });
+    expect(parseCrmAccountQuery(params({ sort: "name" })).sort).toBe("");
   });
 });
 

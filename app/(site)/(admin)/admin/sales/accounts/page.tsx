@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Search } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, ChevronsUpDown, Search } from "lucide-react";
 import {
   STAGE_LABEL,
   SegmentFlags,
@@ -52,6 +52,8 @@ function AccountsList() {
   const [page, setPage] = useState(initial.page);
   const [q, setQ] = useState(initial.q);
   const [debounced, setDebounced] = useState(initial.q);
+  const [sort, setSort] = useState(initial.sort);
+  const [dir, setDir] = useState(initial.dir);
   const team = useCrmTeam();
   const base = useSalesBase();
 
@@ -66,6 +68,8 @@ function AccountsList() {
   if (owner) params.set("owner", owner);
   if (debounced) params.set("q", debounced);
   if (page > 1) params.set("page", String(page));
+  if (sort) params.set("sort", sort);
+  if (sort && dir) params.set("dir", dir);
   const queryString = params.toString();
 
   useEffect(() => {
@@ -83,6 +87,13 @@ function AccountsList() {
     setter(value);
     setPage(1);
   };
+  const expiredActive = sort === "expired" || (segment === "trial_expired" && sort !== "expired");
+  const expiredDir = sort === "expired" && dir === "asc" ? "asc" : "desc";
+  function toggleExpiredSort() {
+    setSort("expired");
+    setDir(expiredActive && expiredDir === "desc" ? "asc" : "desc");
+    setPage(1);
+  }
 
   return (
     <div className="space-y-5">
@@ -159,7 +170,27 @@ function AccountsList() {
                 <th className="px-3 py-2 font-medium">Last seen</th>
                 <th className="px-3 py-2 font-medium">Stage · owner</th>
                 <th className="px-3 py-2 font-medium">Next follow-up</th>
-                <th className="px-3 py-2 font-medium">Trial</th>
+                <th className="px-3 py-2 font-medium" aria-sort={expiredActive ? (expiredDir === "asc" ? "ascending" : "descending") : "none"}>
+                  <button
+                    type="button"
+                    onClick={toggleExpiredSort}
+                    className={cn(
+                      "-ml-1 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-medium hover:bg-card hover:text-ink",
+                      expiredActive ? "text-ink" : "text-muted"
+                    )}
+                  >
+                    Expired
+                    {expiredActive ? (
+                      expiredDir === "asc" ? (
+                        <ChevronUp className="size-3.5 shrink-0" aria-hidden />
+                      ) : (
+                        <ChevronDown className="size-3.5 shrink-0" aria-hidden />
+                      )
+                    ) : (
+                      <ChevronsUpDown className="size-3.5 shrink-0 opacity-50" aria-hidden />
+                    )}
+                  </button>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -223,11 +254,19 @@ function AccountsList() {
                         )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2">
-                        {row.is_trial_expired ? (
-                          <TrialReopenActions organizationId={row.organization_id} merchantName={row.name} compact />
+                        {row.expired_at ? (
+                          <>
+                            <p className="tabular-nums text-ink">{formatDate(row.expired_at)}</p>
+                            <p className="text-xs text-muted">{formatRelative(row.expired_at)}</p>
+                          </>
                         ) : (
                           <span className="text-muted">—</span>
                         )}
+                        {row.is_trial_expired ? (
+                          <div className="mt-1">
+                            <TrialReopenActions organizationId={row.organization_id} merchantName={row.name} compact />
+                          </div>
+                        ) : null}
                       </td>
                     </tr>
                   ))}

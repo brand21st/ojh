@@ -591,6 +591,7 @@ export type CrmAccountRow = {
   is_trial_expired: boolean;
   owner_india_post_contractual: boolean | null;
   current_period_start: string | null;
+  expired_at?: string | null;
 };
 
 export function SegmentFlags({ row }: { row: CrmAccountRow }) {
