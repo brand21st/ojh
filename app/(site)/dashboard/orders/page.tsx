@@ -94,7 +94,11 @@ import {
   orderNumber,
   orderStageMenu,
 } from "@/lib/dashboard/records";
-import { toggleRowSelection } from "@/lib/dashboard/row-selection";
+import {
+  applyHeaderSelectionChange,
+  toggleRowSelection,
+  visibleHeaderState,
+} from "@/lib/dashboard/row-selection";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { ApiError, api, bookingConflictDetails, isUnknownBookingConflict, toSearchParams } from "@/lib/hooks/use-api";
 import {
@@ -408,7 +412,10 @@ export default function OrdersPage() {
   });
 
   const list = asPaginated<OrderRecord>(query.data, ["orders", "items"]);
-  const visibleOrderIds = list.items.map((row) => row.id).join(",");
+  const visibleIds = list.items.map((row) => row.id);
+  const visibleOrderIds = visibleIds.join(",");
+  const listFetching = (query.isFetching && !query.isLoading) || Boolean(query.isPlaceholderData);
+  const pageSelectState = visibleHeaderState(selected, visibleIds);
   const errorStatuses = useQuery({
     queryKey: ["order-error-status", visibleOrderIds],
     enabled: list.items.length > 0,
@@ -1390,7 +1397,7 @@ export default function OrdersPage() {
         data={list.items}
         density="compact"
         paginationStyle="numbered"
-        fetching={(query.isFetching && !query.isLoading) || query.isPlaceholderData}
+        fetching={listFetching}
         loading={query.isLoading && !query.data}
         error={query.error instanceof Error ? query.error : null}
         emptyTitle={shopifyReady ? "No unfulfilled Shopify orders yet" : "No orders match these filters"}
@@ -1435,6 +1442,22 @@ export default function OrdersPage() {
         fitContainer
         mobileView={
           <div className="divide-y divide-border">
+            <div className="flex items-center gap-2.5 bg-surface-soft/70 px-3 py-2">
+              <Checkbox
+                aria-label="Select all visible orders"
+                checked={pageSelectState}
+                disabled={visibleIds.length === 0}
+                onCheckedChange={(value) => {
+                  setSelected((current) =>
+                    applyHeaderSelectionChange(current, visibleIds, value === true, listFetching)
+                  );
+                }}
+              />
+              <p className="text-sm font-medium text-ink">Select all</p>
+              <p className="text-xs text-muted">
+                {visibleIds.length === 1 ? "1 on this page" : `${visibleIds.length} on this page`}
+              </p>
+            </div>
             {list.items.map((row) => {
               const checked = selected.includes(row.id);
               return (
