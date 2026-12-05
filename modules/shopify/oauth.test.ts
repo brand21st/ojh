@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHmac } from "crypto";
 import { encryptSecret } from "@/lib/security/crypto";
 import {
   createShopifyOAuthState,
+  exchangeShopifyToken,
+  mergeShopifyScopes,
   normalizeShopDomain,
   oauthStateMatches,
   parseShopifyOAuthState,
@@ -125,11 +127,14 @@ describe("shopify credential helpers", () => {
       encrypted_client_secret: encryptSecret("org-secret"),
       requested_scopes: "read_orders,write_orders",
     };
-    expect(resolveShopifyAppCredentials(row)).toEqual({
-      clientId: "org-client-id",
-      clientSecret: "org-secret",
-      scopes: "read_orders,write_orders",
-    });
+    const creds = resolveShopifyAppCredentials(row);
+    expect(creds?.clientId).toBe("org-client-id");
+    expect(creds?.clientSecret).toBe("org-secret");
+    expect(creds?.scopes).toContain("read_orders");
+    expect(creds?.scopes).toContain("write_orders");
+    expect(creds?.scopes).toContain("read_merchant_managed_fulfillment_orders");
+    expect(creds?.scopes).toContain("read_third_party_fulfillment_orders");
+    expect(creds?.scopes).toContain("write_third_party_fulfillment_orders");
     expect(resolveShopifyWebhookSecrets(row)).toContain("org-secret");
     expect(shopifyAppConfiguredFor(row)).toBe(true);
   });
@@ -143,6 +148,12 @@ describe("shopify credential helpers", () => {
       clientId: "legacy-id",
       clientSecret: "legacy-secret",
     });
+  });
+
+  it("unions stored OAuth scopes with current OMS fulfillment-order scopes", () => {
+    expect(
+      mergeShopifyScopes("read_orders,write_orders", "read_orders,read_third_party_fulfillment_orders")
+    ).toBe("read_orders,write_orders,read_third_party_fulfillment_orders");
   });
 
   it("builds an install URL from passed credentials", () => {
@@ -176,5 +187,48 @@ describe("shopify oauth state", () => {
     expect(oauthStateMatches(state, createShopifyOAuthState("org-123"))).toBe(false);
     expect(oauthStateMatches(undefined, state)).toBe(false);
     expect(parseShopifyOAuthState("not-a-state")).toBeNull();
+  });
+});
+
+describe("shopify authorization code exchange", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("requests an expiring offline token and returns the refresh set", async () => {
+    const fetchSpy = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            access_token: "shpat_expiring",
+            refresh_token: "shpur_refresh",
+            expires_in: 3600,
+            refresh_token_expires_in: 7776000,
+            scope: "write_orders",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    const tokens = await exchangeShopifyToken("https://Demo.myshopify.com/", "auth-code", {
+      clientId: "cid",
+      clientSecret: "csecret",
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://demo.myshopify.com/admin/oauth/access_token",
+      expect.objectContaining({ method: "POST" })
+    );
+    const body = JSON.parse((fetchSpy.mock.calls[0][1] as RequestInit).body as string) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      client_id: "cid",
+      client_secret: "csecret",
+      code: "auth-code",
+      expiring: 1,
+    });
+    expect(tokens.accessToken).toBe("shpat_expiring");
+    expect(tokens.refreshToken).toBe("shpur_refresh");
+    expect(tokens.scope).toBe("write_orders");
+    expect(tokens.expiresAt).toBeTruthy();
+    expect(tokens.refreshExpiresAt).toBeTruthy();
   });
 });

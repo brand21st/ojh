@@ -180,6 +180,9 @@ export type ShopifyConnectionRow = ShopifyCredentialRow & {
   organization_id?: string;
   shop_domain?: string | null;
   encrypted_access_token?: string | null;
+  encrypted_refresh_token?: string | null;
+  token_expires_at?: string | null;
+  refresh_token_expires_at?: string | null;
   status?: string | null;
   last_sync_at?: string | null;
 };
@@ -1707,7 +1710,8 @@ export async function resolveShopifyAdminToken(row?: ShopifyConnectionRow | null
   }
   if (row?.encrypted_access_token) {
     try {
-      const token = decryptSecret(row.encrypted_access_token);
+      const { ensureShopifyConnectionOfflineToken } = await import("@/modules/shopify/connection-token");
+      const token = await ensureShopifyConnectionOfflineToken(row);
       if (token) return token;
     } catch {
       // Fall through to client credentials.

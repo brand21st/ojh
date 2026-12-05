@@ -36,6 +36,7 @@ import {
   parseShopifyOAuthState,
   resolveShopifyAppCredentials,
   shopifyAppConfiguredFor,
+  shopifyConnectionTokenPatch,
   shopifyInstallUrl,
   shopifyOAuthCookieOptions,
   shopifyWebhookUrl,
@@ -632,8 +633,7 @@ export async function handleIntegrationRoutes(
       const record = {
         organization_id: ctx.organizationId,
         shop_domain: shop,
-        encrypted_access_token: encryptSecret(tokens.access_token),
-        scopes: tokens.scope,
+        ...shopifyConnectionTokenPatch(tokens),
         status: "CONNECTED",
         installed_at: new Date().toISOString(),
         last_error: null,
