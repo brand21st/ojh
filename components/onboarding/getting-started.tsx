@@ -10,7 +10,14 @@ import { OnboardingStepRow } from "@/components/onboarding/step-row";
 import { OnboardingSupportCard } from "@/components/onboarding/support-card";
 import { requestTour } from "@/components/onboarding/tour-runner";
 import { TutorialSlot } from "@/components/onboarding/tutorial-slot";
-import { ContractSetupVideoCard, IndiaPostSetupVideoCard, WelcomeVideoCard } from "@/components/onboarding/welcome-video";
+import {
+  AddressSetupVideoCard,
+  AwbSetupVideoCard,
+  ContractSetupVideoCard,
+  IndiaPostSetupVideoCard,
+  ShopifySetupVideoCard,
+  WelcomeVideoCard,
+} from "@/components/onboarding/welcome-video";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -44,6 +51,15 @@ export function GettingStarted() {
   // The Customer ID / Contract ID tutorial stays until that step is done.
   const contractStatus = state.steps.find((step) => step.key === "contract_ids")?.status;
   const contractsDone = contractStatus === "completed" || contractStatus === "skipped";
+  // The barcode (AWB) tutorial stays until a usable series is saved or the step is skipped.
+  const awbStatus = state.steps.find((step) => step.key === "awb_series")?.status;
+  const awbDone = awbStatus === "completed" || awbStatus === "skipped";
+  // The address tutorial stays until the sender address (or a pickup office) is saved or the step is skipped.
+  const addressStatus = state.steps.find((step) => step.key === "sender_address")?.status;
+  const addressDone = addressStatus === "completed" || addressStatus === "skipped";
+  // The Shopify tutorial stays until the store is connected or the step is skipped.
+  const shopifyStatus = state.steps.find((step) => step.key === "shopify")?.status;
+  const shopifyDone = shopifyStatus === "completed" || shopifyStatus === "skipped";
 
   const byStep = new Map<string, NonNullable<typeof tutorials.data>["tutorials"]>();
   for (const t of tutorials.data?.tutorials ?? []) {
@@ -90,6 +106,9 @@ export function GettingStarted() {
           <WelcomeVideoCard />
           {indiaPostConnected ? null : <IndiaPostSetupVideoCard />}
           {contractsDone ? null : <ContractSetupVideoCard />}
+          {awbDone ? null : <AwbSetupVideoCard />}
+          {addressDone ? null : <AddressSetupVideoCard />}
+          {shopifyDone ? null : <ShopifySetupVideoCard />}
 
           <Card>
             <CardHeader>
