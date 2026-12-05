@@ -207,9 +207,13 @@ export function OnboardingSummaryCard({ base }: { base: string }) {
     refetchInterval: 5 * 60_000,
   });
   const data = query.data;
-  const top = data ? Math.max(1, data.funnel[0]?.count ?? 1) : 1;
+  // The welcome wizard is only shown to workspaces in the merchant onboarding rollout, so it is not a real
+  // step between signup and India Post: keep it out of the bars and show it as a note.
+  const funnel = data ? data.funnel.filter((stage) => stage.key !== "welcome_completed") : [];
+  const welcome = data?.funnel.find((stage) => stage.key === "welcome_completed");
+  const top = Math.max(1, funnel[0]?.count ?? 1);
   // The step that loses the most merchants is where sales help pays off most.
-  const biggestDrop = data ? biggestDropIndex(data.funnel) : -1;
+  const biggestDrop = biggestDropIndex(funnel);
 
   return (
     <Card>
@@ -246,9 +250,9 @@ export function OnboardingSummaryCard({ base }: { base: string }) {
           <div className="grid gap-6 md:grid-cols-2">
             <div className="space-y-1">
               <ol className="space-y-1" aria-label="Setup funnel">
-                {data.funnel.map((stage, index) => {
+                {funnel.map((stage, index) => {
                   const pct = Math.round((stage.count / top) * 100);
-                  const previous = index > 0 ? data.funnel[index - 1].count : null;
+                  const previous = index > 0 ? funnel[index - 1].count : null;
                   const lost = previous !== null ? Math.max(0, previous - stage.count) : 0;
                   const isDrop = index === biggestDrop;
                   return (
@@ -285,7 +289,12 @@ export function OnboardingSummaryCard({ base }: { base: string }) {
               </ol>
               {biggestDrop > 0 ? (
                 <p className="px-1.5 text-[11px] text-amber-800 dark:text-amber-300">
-                  Biggest drop: {data.funnel[biggestDrop - 1].label} → {data.funnel[biggestDrop].label}
+                  Biggest drop: {funnel[biggestDrop - 1].label} → {funnel[biggestDrop].label}
+                </p>
+              ) : null}
+              {welcome ? (
+                <p className="px-1.5 text-[11px] text-muted">
+                  Welcome wizard finished by {formatNumber(welcome.count)} (only shown to workspaces in the new onboarding).
                 </p>
               ) : null}
               <div className="flex flex-wrap gap-3 border-t border-border pt-2 text-xs text-muted">
