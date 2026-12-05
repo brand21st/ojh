@@ -11,6 +11,12 @@ export const INDIA_POST_SETUP_VIDEO_SRC = "/videos/postbus-india-post-setup.mp4"
 export const INDIA_POST_SETUP_VIDEO_POSTER = "/videos/postbus-india-post-setup-poster.webp";
 export const CONTRACT_SETUP_VIDEO_SRC = "/videos/postbus-contract-setup.mp4";
 export const CONTRACT_SETUP_VIDEO_POSTER = "/videos/postbus-contract-setup-poster.webp";
+export const AWB_SETUP_VIDEO_SRC = "/videos/postbus-awb-setup.mp4";
+export const AWB_SETUP_VIDEO_POSTER = "/videos/postbus-awb-setup-poster.webp";
+export const ADDRESS_SETUP_VIDEO_SRC = "/videos/postbus-address-setup.mp4";
+export const ADDRESS_SETUP_VIDEO_POSTER = "/videos/postbus-address-setup-poster.webp";
+export const SHOPIFY_SETUP_VIDEO_SRC = "/videos/postbus-shopify-setup.mp4";
+export const SHOPIFY_SETUP_VIDEO_POSTER = "/videos/postbus-shopify-setup-poster.webp";
 
 /**
  * A Getting Started video. English captions are burned into the videos, so they read with the
@@ -99,6 +105,48 @@ export function ContractSetupVideoCard() {
       poster={CONTRACT_SETUP_VIDEO_POSTER}
       label="How to add your India Post Customer ID and Contract ID tutorial video"
       tutorialId="contract_setup_video"
+    />
+  );
+}
+
+/** Tutorial 04 (80 s): add the barcode (AWB) range India Post allotted, and watch how many are left. */
+export function AwbSetupVideoCard() {
+  return (
+    <OnboardingVideoCard
+      title="Step 4: Add your barcode (AWB) series"
+      description="See where to enter the barcode range India Post gave you, how PostBus assigns a number to each shipment, and what to do when it runs low."
+      src={AWB_SETUP_VIDEO_SRC}
+      poster={AWB_SETUP_VIDEO_POSTER}
+      label="How to add your India Post barcode (AWB) series tutorial video"
+      tutorialId="awb_setup_video"
+    />
+  );
+}
+
+/** Tutorial 05 (75 s): sender address in Settings → Organization, pickup or drop-off office on the India Post page. */
+export function AddressSetupVideoCard() {
+  return (
+    <OnboardingVideoCard
+      title="Step 5: Set your sender and pickup address"
+      description="See where to add the sender address printed on your labels, how to choose your pickup or drop-off post office, and where undelivered parcels come back to."
+      src={ADDRESS_SETUP_VIDEO_SRC}
+      poster={ADDRESS_SETUP_VIDEO_POSTER}
+      label="How to set your sender and pickup address tutorial video"
+      tutorialId="address_setup_video"
+    />
+  );
+}
+
+/** Tutorial 06 (89 s): connect a Shopify store, let orders sync, book them and send tracking back to Shopify. */
+export function ShopifySetupVideoCard() {
+  return (
+    <OnboardingVideoCard
+      title="Step 6: Connect your Shopify store"
+      description="See how to add your Shopify app credentials, approve the connection, and book synced orders so tracking goes back to Shopify."
+      src={SHOPIFY_SETUP_VIDEO_SRC}
+      poster={SHOPIFY_SETUP_VIDEO_POSTER}
+      label="How to connect your Shopify store tutorial video"
+      tutorialId="shopify_setup_video"
     />
   );
 }
