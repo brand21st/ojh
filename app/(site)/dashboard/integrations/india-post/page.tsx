@@ -838,6 +838,7 @@ export default function IndiaPostPage() {
               variant={dirty ? "primary" : "secondary"}
               disabled={!dirty || save.isPending}
               onClick={() => save.mutate(form)}
+              data-tour="ip-save"
             >
               {save.isPending ? "Saving…" : "Save"}
             </Button>
@@ -850,6 +851,7 @@ export default function IndiaPostPage() {
       <div className={SECTION_GRID}>
       <Card
         id="india-post-connection"
+        data-tour="ip-connection"
         className={cn(
           CARD,
           "scroll-mt-24",
@@ -978,7 +980,7 @@ export default function IndiaPostPage() {
       </div>
 
       <div className={SECTION_GRID}>
-      <Card className={CARD}>
+      <Card className={CARD} data-tour="ip-pickup">
         <CardHeader className={CARD_HEADER}>
           <StepTitle step={3}>Pickup location</StepTitle>
           <CardDescription>
@@ -1175,7 +1177,7 @@ export default function IndiaPostPage() {
       </div>
 
       <div className={SECTION_GRID}>
-        <Card className={CARD}>
+        <Card className={CARD} data-tour="ip-barcode">
           <CardHeader className={CARD_HEADER}>
             <StepTitle step={5}>Barcode range</StepTitle>
             <CardDescription>

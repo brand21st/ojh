@@ -9,6 +9,7 @@ import { ArrowDownRight, ArrowUpRight, Package, Plug, RefreshCw, Truck } from "l
 import { toast } from "sonner";
 import { DataTable, type DataTableColumn } from "@/components/dashboard/data-table";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { OnboardingChecklistCard } from "@/components/onboarding/checklist-card";
 import { orderStatusBadgeValue, StatusBadge } from "@/components/dashboard/status-badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -204,6 +205,8 @@ export default function DashboardPage() {
           </Select>
         }
       />
+
+      <OnboardingChecklistCard />
 
       <Card className="overflow-hidden" data-tour="ready-to-ship">
         <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">

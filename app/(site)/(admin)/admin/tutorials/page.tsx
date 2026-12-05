@@ -8,6 +8,7 @@ import { DataTable, type DataTableColumn } from "@/components/dashboard/data-tab
 import { PageHeader } from "@/components/dashboard/page-header";
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { TutorialThumbnail } from "@/components/tutorials/thumbnail";
+import { TutorialLanguagesPanel } from "@/components/admin/tutorial-languages";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -526,7 +527,7 @@ export default function AdminTutorialsPage() {
       </Tabs>
 
       <Dialog open={Boolean(tutorialDialog)} onOpenChange={(open) => !open && closeTutorialDialog()}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{tutorialDialog === "edit" ? "Edit tutorial" : "Create tutorial"}</DialogTitle>
             <DialogDescription>
@@ -605,6 +606,7 @@ export default function AdminTutorialsPage() {
               </Field>
             </div>
           </div>
+          {tutorialDialog === "edit" && activeTutorial?.id ? <TutorialLanguagesPanel tutorialId={activeTutorial.id} /> : null}
           <DialogFooter>
             <Button variant="secondary" size="sm" onClick={closeTutorialDialog}>
               Cancel

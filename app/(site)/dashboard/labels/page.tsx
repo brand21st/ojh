@@ -906,35 +906,37 @@ function LabelsDashboard() {
           </div>
         </div>
       ) : null}
-      <DataTable
-        columns={columns}
-        data={rows}
-        loading={query.isLoading}
-        fetching={query.isFetching}
-        error={query.error instanceof Error ? query.error : null}
-        emptyTitle={filtersActive ? "No labels match these filters" : "No labels yet"}
-        emptyDescription={
-          filtersActive
-            ? "Try a different date, source, download status, search, or document status."
-            : "When a shipment is booked, the India Post barcode and packing slip appear on one row."
-        }
-        emptyAction={
-          filtersActive ? null : (
-            <div className="flex items-center gap-2 text-muted">
-              <Tag className="size-4" />
-              Connect India Post to generate labels.
-            </div>
-          )
-        }
-        page={list.page}
-        pageSize={list.pageSize}
-        total={list.total}
-        onPageChange={(nextPage) => replaceListState({ page: nextPage })}
-        selectable
-        selectedIds={selected}
-        onSelectionChange={setSelected}
-        getRowId={rowKey}
-      />
+      <div data-tour="labels-table">
+        <DataTable
+          columns={columns}
+          data={rows}
+          loading={query.isLoading}
+          fetching={query.isFetching}
+          error={query.error instanceof Error ? query.error : null}
+          emptyTitle={filtersActive ? "No labels match these filters" : "No labels yet"}
+          emptyDescription={
+            filtersActive
+              ? "Try a different date, source, download status, search, or document status."
+              : "When a shipment is booked, the India Post barcode and packing slip appear on one row."
+          }
+          emptyAction={
+            filtersActive ? null : (
+              <div className="flex items-center gap-2 text-muted">
+                <Tag className="size-4" />
+                Connect India Post to generate labels.
+              </div>
+            )
+          }
+          page={list.page}
+          pageSize={list.pageSize}
+          total={list.total}
+          onPageChange={(nextPage) => replaceListState({ page: nextPage })}
+          selectable
+          selectedIds={selected}
+          onSelectionChange={setSelected}
+          getRowId={rowKey}
+        />
+      </div>
     </div>
   );
 }

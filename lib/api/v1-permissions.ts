@@ -157,6 +157,13 @@ export function permissionForTenantRoute(
   // proposed and again when it is confirmed.
   if (root === "sidekick") return undefined;
 
+  // Onboarding checklist: every member reads it; welcome answers, skips and preferences are
+  // workspace settings. Client analytics events are reads with a side effect only on telemetry.
+  if (root === "onboarding") {
+    if (method === "GET" || key === "POST onboarding/events") return "orders.read";
+    return "settings.manage";
+  }
+
   if (root === "ai-credits") return "orders.read";
 
   // Any member can see the wallet; paying into it is an owner action like billing.
