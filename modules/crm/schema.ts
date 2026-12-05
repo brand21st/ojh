@@ -4,6 +4,7 @@ import { z } from "zod";
 export const CRM_SEGMENTS = [
   "all",
   "new",
+  "on_trial",
   "active",
   "paid",
   "trial_ending",
@@ -16,6 +17,7 @@ export type CrmSegment = (typeof CRM_SEGMENTS)[number];
 
 export const CRM_SEGMENT_COLUMN: Record<Exclude<CrmSegment, "all">, string> = {
   new: "is_new",
+  on_trial: "is_on_trial",
   active: "is_active",
   paid: "is_paid",
   trial_ending: "is_trial_ending",
@@ -28,6 +30,7 @@ export const CRM_SEGMENT_COLUMN: Record<Exclude<CrmSegment, "all">, string> = {
 export const CRM_SEGMENT_LABEL: Record<CrmSegment, string> = {
   all: "All accounts",
   new: "New signups",
+  on_trial: "On trial",
   active: "Active",
   paid: "Paid",
   trial_ending: "Trial ending",
@@ -159,7 +162,8 @@ export const updateFollowupSchema = z
 
 export const updateAccountSchema = z
   .object({
-    pipelineStage: z.enum(CRM_STAGES).optional(),
+    // null = automatic stage, derived from the lifecycle in admin_crm_accounts.
+    pipelineStage: z.enum(CRM_STAGES).nullable().optional(),
     priority: z.enum(CRM_PRIORITIES).optional(),
     ownerAdminId: optionalUuid,
     tags: z.array(z.string().trim().min(1).max(32)).max(12).optional(),
@@ -187,6 +191,87 @@ export const reopenTrialSchema = z.object({
 export const addStaffSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
 });
+
+/** Lifecycle fields of an admin_crm_accounts row, enough to describe where the merchant stands. */
+export type CrmLifecycleSource = {
+  is_new: boolean;
+  is_on_trial?: boolean | null;
+  is_paid: boolean;
+  is_trial_ending: boolean;
+  is_at_risk: boolean;
+  is_payment_failed: boolean;
+  is_churned: boolean;
+  is_trial_expired: boolean;
+  subscription_status: string | null;
+  trial_end: string | null;
+  expired_at?: string | null;
+};
+
+export type CrmLifecycleKey =
+  | "payment_failed"
+  | "at_risk"
+  | "paid"
+  | "trial_ending"
+  | "on_trial"
+  | "trial_expired"
+  | "churned"
+  | "paused"
+  | "no_plan";
+
+export type CrmLifecycle = {
+  key: CrmLifecycleKey;
+  label: string;
+  tone: "success" | "warning" | "error" | "info" | "neutral";
+  /** Joined in the last 14 days and still on a live plan. Shown as an extra marker, never on an ended account. */
+  isNew: boolean;
+};
+
+const LIFECYCLE: Record<CrmLifecycleKey, Omit<CrmLifecycle, "key" | "isNew">> = {
+  payment_failed: { label: "Payment failed", tone: "error" },
+  at_risk: { label: "Paid · at risk", tone: "warning" },
+  paid: { label: "Paid", tone: "success" },
+  trial_ending: { label: "Trial ending", tone: "warning" },
+  on_trial: { label: "On trial", tone: "info" },
+  trial_expired: { label: "Trial expired", tone: "neutral" },
+  churned: { label: "Churned", tone: "error" },
+  paused: { label: "Paused", tone: "neutral" },
+  no_plan: { label: "No plan", tone: "neutral" },
+};
+
+/** One primary status per account, most urgent first, so a row never reads "New" and "Trial expired" at once. */
+export function primaryLifecycle(row: CrmLifecycleSource): CrmLifecycle {
+  const ended = row.is_trial_expired || row.is_churned;
+  const key: CrmLifecycleKey = row.is_payment_failed
+    ? "payment_failed"
+    : row.is_at_risk
+      ? "at_risk"
+      : row.is_paid
+        ? "paid"
+        : row.is_trial_ending
+          ? "trial_ending"
+          : row.is_on_trial || (row.subscription_status === "TRIAL" && !ended)
+            ? "on_trial"
+            : row.is_trial_expired
+              ? "trial_expired"
+              : row.is_churned
+                ? "churned"
+                : row.subscription_status === "PAUSED"
+                  ? "paused"
+                  : "no_plan";
+  return { key, ...LIFECYCLE[key], isNew: row.is_new && !ended };
+}
+
+/**
+ * What the Plan cell says about the trial: still running (ends on a date) or already over.
+ * A TRIAL row whose end date passed is reported as ended, never as "Trial ends <past date>".
+ */
+export function trialStatus(row: CrmLifecycleSource, now = new Date()): { state: "running" | "ended"; at: string } | null {
+  if (row.is_trial_expired && row.expired_at) return { state: "ended", at: row.expired_at };
+  if (row.subscription_status !== "TRIAL" || !row.trial_end) return null;
+  const end = Date.parse(row.trial_end);
+  if (!Number.isFinite(end)) return null;
+  return { state: end <= now.getTime() ? "ended" : "running", at: row.trial_end };
+}
 
 /** Snapshot of an account used to decide which automatic follow-ups it needs. */
 export type CrmAutoSource = {
@@ -235,7 +320,12 @@ export function autoFollowupsFor(row: CrmAutoSource, now = new Date()): CrmAutoF
   const base = { organization_id: row.organization_id, assigned_to: row.owner_admin_id };
   const nowIso = now.toISOString();
 
-  if (row.is_new && !row.is_paid) {
+  // Belt and braces: never a welcome call for a trial that already ended, even if is_new is stale.
+  const trialOver =
+    row.subscription_status === "EXPIRED" ||
+    row.subscription_status === "CANCELLED" ||
+    (row.subscription_status === "TRIAL" && Boolean(row.trial_end) && Date.parse(row.trial_end!) <= now.getTime());
+  if (row.is_new && !row.is_paid && !trialOver) {
     out.push({
       ...base,
       auto_key: `new_signup:${row.organization_id}`,

@@ -6,7 +6,7 @@ const ORG = "a1b2c3d4-1111-4111-8111-111111111111";
 
 describe("buildSupportSummary", () => {
   const facts = emptyFacts();
-  facts.indiaPost = { status: "ERROR", hasCredentials: true, hasCustomerId: true, hasContractId: true, activeContracts: 0 };
+  facts.indiaPost = { status: "ERROR", hasCredentials: true, hasError: true, hasCustomerId: true, hasContractId: true, activeContracts: 0 };
   const steps = evaluateSteps(facts, {});
 
   const summary = buildSupportSummary({

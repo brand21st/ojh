@@ -190,10 +190,13 @@ export async function writeOnboardingAudit(
 
 const SCAN_LIMIT = 300;
 
-type OrgRow = { id: string; name: string; created_at: string };
+export type OrgRow = { id: string; name: string; created_at: string };
 
-async function scopedOrgs(admin: SupabaseClient, filters: WorkspaceFilters): Promise<OrgRow[]> {
-  const scope = onboardingScope();
+/** "flag" follows the ONBOARDING_V2 rollout; "all" covers every workspace (Sales & Support view). */
+export type OnboardingScanScope = "flag" | "all";
+
+async function scopedOrgs(admin: SupabaseClient, filters: WorkspaceFilters, scan: OnboardingScanScope = "flag"): Promise<OrgRow[]> {
+  const scope = scan === "all" ? "all" : onboardingScope();
   if (Array.isArray(scope) && scope.length === 0) return [];
   let query = admin.from("organizations").select("id, name, created_at").order("created_at", { ascending: false }).limit(SCAN_LIMIT);
   if (Array.isArray(scope)) query = query.in("id", scope);
@@ -204,7 +207,7 @@ async function scopedOrgs(admin: SupabaseClient, filters: WorkspaceFilters): Pro
   return (data ?? []) as OrgRow[];
 }
 
-async function buildRow(admin: SupabaseClient, org: OrgRow): Promise<AdminOnboardingRow> {
+export async function buildRow(admin: SupabaseClient, org: OrgRow): Promise<AdminOnboardingRow> {
   // Read-only: viewing the dashboard must not stamp activation or emit analytics for anyone.
   const loaded = await loadOnboarding(admin, org.id);
   const activatedAt = loaded.row?.activated_at ?? null;
@@ -224,7 +227,7 @@ async function buildRow(admin: SupabaseClient, org: OrgRow): Promise<AdminOnboar
   };
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
   async function worker() {
@@ -246,9 +249,10 @@ export async function loadAdminOnboarding(
   filters: WorkspaceFilters,
   page: number,
   pageSize: number,
-  now = new Date()
+  now = new Date(),
+  scan: OnboardingScanScope = "flag"
 ) {
-  const orgs = await scopedOrgs(admin, filters);
+  const orgs = await scopedOrgs(admin, filters, scan);
   const all = await mapLimit(orgs, 8, (org) => buildRow(admin, org));
   const stepCounts: Partial<Record<StepKey, number>> = {};
   for (const row of all) {

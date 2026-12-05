@@ -116,6 +116,10 @@ beforeAll(async () => {
       id uuid primary key default gen_random_uuid(), organization_id uuid not null references public.organizations(id),
       status text not null, amount_paise bigint not null default 0
     );
+    create table public.shipments (
+      id uuid primary key default gen_random_uuid(), organization_id uuid not null references public.organizations(id),
+      status text not null
+    );
     create table public.platform_admins (id uuid primary key default gen_random_uuid(), user_id uuid, email text);
     create function public.is_platform_admin() returns boolean language sql stable as $$ select false $$;
   `);
@@ -172,6 +176,27 @@ beforeAll(async () => {
 
   const freeActive = await makeOrg("free_trial_active", 30, 1);
   await subscribe(freeActive, "TRIAL", { trialEndsInDays: 10, createdDaysAgo: 30 });
+
+  // Trial ended yesterday but billing never flipped the row from TRIAL (seen on prod: 58 accounts).
+  const stale = await makeOrg("stale_trial", 8, 3);
+  await subscribe(stale, "TRIAL", { trialEndsInDays: -1, createdDaysAgo: 8 });
+
+  // Signed up today.
+  const today = await makeOrg("signed_up_today", 0, 0);
+  await subscribe(today, "TRIAL", { trialEndsInDays: 7, createdDaysAgo: 0 });
+
+  // Young trial that already booked a shipment.
+  const booked = await makeOrg("booked_trial", 5, 0);
+  await subscribe(booked, "TRIAL", { trialEndsInDays: 5, createdDaysAgo: 5 });
+  await db.query("insert into public.shipments (organization_id, status) values ($1, 'BOOKED')", [booked]);
+  await db.query("insert into public.shipments (organization_id, status) values ($1, 'DRAFT')", [stale]);
+
+  // Profiles written under the old not-null default 'new', before the lifecycle fix.
+  await db.query("insert into public.crm_account_profiles (organization_id, pipeline_stage) values ($1, 'new')", [stale]);
+  await db.query("insert into public.crm_account_profiles (organization_id, pipeline_stage) values ($1, 'contacted')", [expired]);
+
+  await db.exec(migration("20261205120000_crm_lifecycle_fix.sql"));
+  await db.exec(migration("20261205120000_crm_lifecycle_fix.sql"));
 });
 
 afterAll(async () => {
@@ -193,6 +218,11 @@ type Flags = {
   owner_email: string | null;
   current_period_start: string | null;
   expired_at: string | null;
+  subscription_status: string | null;
+  pipeline_stage: string;
+  stage_is_manual: boolean;
+  is_on_trial: boolean;
+  has_booked: boolean;
 };
 
 async function flags(key: string) {
@@ -265,6 +295,62 @@ describe("admin_crm_accounts lifecycle flags", () => {
   });
 });
 
+describe("lifecycle fix: ended trials are never New", () => {
+  it("a TRIAL row past its end date is an expired trial, not new, with an automatic 'lost' stage", async () => {
+    const row = await flags("stale_trial");
+    expect(row).toMatchObject({
+      is_new: false,
+      is_on_trial: false,
+      is_trial_expired: true,
+      is_churned: false,
+      subscription_status: "EXPIRED",
+      pipeline_stage: "lost",
+      stage_is_manual: false,
+      has_booked: false,
+    });
+    expect(new Date(row.expired_at!).getTime()).toBeLessThan(Date.now());
+  });
+
+  it("a live trial is new and on trial; a same-day signup has the automatic stage new", async () => {
+    expect(await flags("signed_up_today")).toMatchObject({
+      is_new: true,
+      is_on_trial: true,
+      is_trial_expired: false,
+      subscription_status: "TRIAL",
+      pipeline_stage: "new",
+      stage_is_manual: false,
+    });
+  });
+
+  it("automatic stages follow the lifecycle", async () => {
+    expect((await flags("booked_trial")).pipeline_stage).toBe("activated");
+    expect((await flags("booked_trial")).has_booked).toBe(true);
+    expect((await flags("free_trial_active")).pipeline_stage).toBe("onboarding");
+    // Two days in, nothing booked yet: being onboarded.
+    expect(await flags("fresh_trial")).toMatchObject({ is_new: true, is_on_trial: true, pipeline_stage: "onboarding" });
+    expect((await flags("paid_busy")).pipeline_stage).toBe("paying");
+    expect((await flags("paid_idle")).pipeline_stage).toBe("at_risk");
+    expect((await flags("payment_failed")).pipeline_stage).toBe("at_risk");
+    expect((await flags("churned")).pipeline_stage).toBe("churned");
+  });
+
+  it("a stage the team set wins; the old default 'new' became automatic", async () => {
+    expect(await flags("trial_expired")).toMatchObject({ pipeline_stage: "contacted", stage_is_manual: true });
+    const stored = await one<{ pipeline_stage: string | null }>(
+      "select pipeline_stage from public.crm_account_profiles where organization_id = $1",
+      [ids.stale_trial]
+    );
+    expect(stored.pipeline_stage).toBeNull();
+  });
+
+  it("no account is ever both new and ended", async () => {
+    const { count } = await one<{ count: number }>(
+      "select count(*)::int as count from public.admin_crm_accounts where is_new and (is_trial_expired or is_churned)"
+    );
+    expect(count).toBe(0);
+  });
+});
+
 describe("crm follow-ups", () => {
   it("rejects a follow-up with no account and no signup", async () => {
     await expect(db.query("insert into public.crm_followups (title) values ('orphan')")).rejects.toThrow();
@@ -294,7 +380,12 @@ describe("crm follow-ups", () => {
     const { count } = await one<{ count: number }>("select count(*)::int as count from public.crm_followups");
     expect(count).toBe(candidates);
     const reasons = (await db.query<{ reason: string }>("select reason from public.crm_followups order by reason")).rows.map((r) => r.reason);
-    expect(reasons).toEqual(["inactive_paid", "new_signup", "payment_failed", "trial_ending"]);
+    expect([...new Set(reasons)]).toEqual(["inactive_paid", "new_signup", "payment_failed", "trial_ending"]);
+    // The welcome call goes to live new trials only, never to the trial that already ended.
+    const welcomed = (
+      await db.query<{ organization_id: string }>("select organization_id from public.crm_followups where reason = 'new_signup'")
+    ).rows.map((r) => r.organization_id);
+    expect(welcomed).not.toContain(ids.stale_trial);
   });
 
   it("open follow-ups surface on the account row", async () => {
@@ -307,8 +398,9 @@ describe("crm follow-ups", () => {
   });
 
   it("account profile defaults and stage constraint", async () => {
+    // A profile row (e.g. owner assigned) without a stage keeps the automatic stage.
     await db.query("insert into public.crm_account_profiles (organization_id) values ($1)", [ids.paid_busy]);
-    expect((await one<{ pipeline_stage: string }>("select pipeline_stage from public.admin_crm_accounts where organization_id = $1", [ids.paid_busy])).pipeline_stage).toBe("new");
+    expect((await one<{ pipeline_stage: string }>("select pipeline_stage from public.admin_crm_accounts where organization_id = $1", [ids.paid_busy])).pipeline_stage).toBe("paying");
     await expect(
       db.query("update public.crm_account_profiles set pipeline_stage = 'vip' where organization_id = $1", [ids.paid_busy])
     ).rejects.toThrow();
@@ -391,6 +483,21 @@ describe("crm_reopen_trial", () => {
     );
     expect(after.status).toBe(before.status);
     expect((await one<{ n: number }>("select count(*)::int as n from public.crm_trial_reopens where organization_id = $1", [ids.paid_busy])).n).toBe(0);
+  });
+
+  it("reopens a trial whose end passed but was never flipped from TRIAL", async () => {
+    const { end } = await one<{ end: string }>("select public.crm_reopen_trial($1, 3, $2, 'sales_marketing')::text as end", [
+      ids.stale_trial,
+      await agent(),
+    ]);
+    expect(new Date(end).getTime()).toBeGreaterThan(Date.now());
+    expect(await flags("stale_trial")).toMatchObject({ is_trial_expired: false, is_on_trial: true, subscription_status: "TRIAL" });
+  });
+
+  it("refuses a trial that is still running", async () => {
+    await expect(db.query("select public.crm_reopen_trial($1, 7, $2, 'super')", [ids.fresh_trial, await agent()])).rejects.toThrow(
+      /NOT_EXPIRED_TRIAL/
+    );
   });
 
   it("refuses 5 days", async () => {

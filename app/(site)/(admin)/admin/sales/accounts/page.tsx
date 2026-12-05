@@ -8,11 +8,15 @@ import { ArrowLeft, ChevronDown, ChevronUp, ChevronsUpDown, Search } from "lucid
 import {
   STAGE_LABEL,
   SegmentFlags,
+  SetupCell,
+  StageLabel,
+  TrialLine,
   selectClass,
   teamName,
   useCrmTeam,
   useSalesBase,
   type CrmAccountRow,
+  type CrmOnboardingBrief,
 } from "@/components/admin/crm/crm-shared";
 import { TrialReopenActions } from "@/components/admin/crm/trial-reopen-card";
 import { PageHeader } from "@/components/dashboard/page-header";
@@ -40,6 +44,21 @@ function periodDaysLeft(end: string | null): string | null {
   if (days < 0) return "Ended";
   if (days === 0) return "Ends today";
   return days === 1 ? "1 day left" : `${days} days left`;
+}
+
+const STATUS_TEXT: Record<string, string> = {
+  TRIAL: "Trial",
+  ACTIVE: "Active",
+  PAST_DUE: "Past due",
+  PAYMENT_FAILED: "Payment failed",
+  PAUSED: "Paused",
+  CANCELLED: "Cancelled",
+  EXPIRED: "Expired",
+};
+
+function planStatusText(row: CrmAccountRow) {
+  if (!row.subscription_status) return "No subscription";
+  return STATUS_TEXT[row.subscription_status] ?? row.subscription_status;
 }
 
 function AccountsList() {
@@ -82,6 +101,15 @@ function AccountsList() {
     placeholderData: (previous) => previous,
   });
   const data = accounts.data;
+  // Setup progress loads after the table so the list itself stays fast.
+  const visibleIds = (data?.items ?? []).map((row) => row.organization_id).join(",");
+  const onboarding = useQuery({
+    queryKey: ["admin", "crm", "onboarding", visibleIds],
+    queryFn: () => api<{ items: CrmOnboardingBrief[] }>(`/api/admin/crm/onboarding?ids=${visibleIds}`),
+    enabled: Boolean(visibleIds),
+    staleTime: 60_000,
+  });
+  const setupById = new Map((onboarding.data?.items ?? []).map((item) => [item.organizationId, item]));
   const pageCount = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const reset = <T,>(setter: (value: T) => void) => (value: T) => {
     setter(value);
@@ -138,7 +166,7 @@ function AccountsList() {
           />
         </div>
         <select aria-label="Stage" className={selectClass} value={stage} onChange={(event) => reset(setStage)(event.target.value)}>
-          <option value="">Any stage</option>
+          <option value="">Any stage (auto or set)</option>
           {CRM_STAGES.map((item) => (
             <option key={item} value={item}>
               {STAGE_LABEL[item]}
@@ -159,13 +187,14 @@ function AccountsList() {
 
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[960px] text-sm">
+          <table className="w-full min-w-[1100px] text-sm">
             <thead className="bg-surface-soft text-left text-xs text-muted">
               <tr>
                 <th className="px-3 py-2 font-medium">Account</th>
                 <th className="px-3 py-2 font-medium">India Post</th>
                 <th className="px-3 py-2 font-medium">Plan</th>
                 <th className="px-3 py-2 font-medium">Lifecycle</th>
+                <th className="px-3 py-2 font-medium">Setup</th>
                 <th className="px-3 py-2 text-right font-medium">Shipments 14d / 30d</th>
                 <th className="px-3 py-2 font-medium">Last seen</th>
                 <th className="px-3 py-2 font-medium">Stage · owner</th>
@@ -197,7 +226,7 @@ function AccountsList() {
               {accounts.isLoading
                 ? [0, 1, 2, 3, 4].map((key) => (
                     <tr key={key}>
-                      <td colSpan={9} className="px-3 py-2">
+                      <td colSpan={10} className="px-3 py-2">
                         <Skeleton className="h-8 w-full" />
                       </td>
                     </tr>
@@ -220,12 +249,10 @@ function AccountsList() {
                       <td className="px-3 py-2 text-xs">
                         <p className="font-medium">{row.plan_name ?? "—"}</p>
                         <p className="text-muted">
-                          {row.subscription_status ?? "No subscription"}
+                          {planStatusText(row)}
                           {row.amount_paise ? ` · ${formatPaise(row.amount_paise)}/${row.billing_cycle === "yearly" ? "yr" : "mo"}` : ""}
                         </p>
-                        {row.trial_end && row.subscription_status === "TRIAL" ? (
-                          <p className="text-muted">Trial ends {formatDate(row.trial_end)}</p>
-                        ) : null}
+                        <TrialLine row={row} />
                         {row.is_paid && row.current_period_start ? (
                           <p className="text-muted">Paid {formatDate(row.current_period_start)}</p>
                         ) : null}
@@ -236,12 +263,17 @@ function AccountsList() {
                       <td className="px-3 py-2">
                         <SegmentFlags row={row} />
                       </td>
+                      <td className="px-3 py-2">
+                        {onboarding.isLoading ? <Skeleton className="h-8 w-32" /> : <SetupCell brief={setupById.get(row.organization_id)} />}
+                      </td>
                       <td className="px-3 py-2 text-right tabular-nums">
                         {formatNumber(row.shipments_14d)} / {formatNumber(row.shipments_30d)}
                       </td>
                       <td className="px-3 py-2 text-xs text-muted">{row.last_active_at ? formatRelative(row.last_active_at) : "Never"}</td>
                       <td className="px-3 py-2 text-xs">
-                        <p className="font-medium">{STAGE_LABEL[row.pipeline_stage] ?? row.pipeline_stage}</p>
+                        <p>
+                          <StageLabel row={row} />
+                        </p>
                         <p className="text-muted">{teamName(team.data?.team, row.owner_admin_id)}</p>
                       </td>
                       <td className="px-3 py-2 text-xs">
@@ -272,7 +304,7 @@ function AccountsList() {
                   ))}
               {data && data.items.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-3 py-10 text-center text-sm text-muted">
+                  <td colSpan={10} className="px-3 py-10 text-center text-sm text-muted">
                     No accounts match these filters.
                   </td>
                 </tr>

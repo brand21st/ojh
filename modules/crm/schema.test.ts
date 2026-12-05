@@ -103,7 +103,8 @@ describe("autoFollowupsFor", () => {
     const [first] = autoFollowupsFor({ ...base, is_new: true }, now);
     expect(first.reason).toBe("new_signup");
     expect(first.auto_key).toBe(`new_signup:${base.organization_id}`);
-    expect(autoFollowupsFor({ ...base, is_new: true }, new Date("2026-12-05T00:00:00Z"))[0].auto_key).toBe(first.auto_key);
+    // A later run while the trial is still live yields the same key (dedupe).
+    expect(autoFollowupsFor({ ...base, is_new: true }, new Date("2026-12-02T00:00:00Z"))[0].auto_key).toBe(first.auto_key);
   });
 
   it("no welcome call once the new account is paying", () => {

@@ -13,6 +13,7 @@ import {
   NewFollowupDialog,
   STAGE_LABEL,
   SegmentFlags,
+  StageLabel,
   selectClass,
   useCrmTeam,
   useSalesBase,
@@ -22,6 +23,7 @@ import {
 } from "@/components/admin/crm/crm-shared";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { TrialReopenCard, type TrialReopen } from "@/components/admin/crm/trial-reopen-card";
+import { AccountOnboardingCard } from "@/components/admin/crm/onboarding-card";
 import { useIsSuperAdmin } from "@/components/admin/admin-session";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,7 +33,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/hooks/use-api";
 import { indiaPostContractualLabel } from "@/lib/auth/register-schema";
 import { formatDate, formatNumber, formatPaise, formatRelative } from "@/lib/format";
-import { CRM_PRIORITIES, CRM_STAGES } from "@/modules/crm/schema";
+import { CRM_PRIORITIES, CRM_STAGES, trialStatus } from "@/modules/crm/schema";
 
 type AccountDetail = {
   account: CrmAccountRow & { summary: string | null };
@@ -94,6 +96,12 @@ export default function SalesAccountDetailPage() {
   const openFollowups = followups.filter((row) => row.status === "open");
   const closedFollowups = followups.filter((row) => row.status !== "open");
   const summary = summaryDraft ?? account.summary ?? "";
+  const trial = trialStatus(account);
+  const dateFact = trial
+    ? { label: trial.state === "ended" ? "Trial ended" : "Trial ends", value: formatDate(trial.at) }
+    : account.is_churned
+      ? { label: "Plan ended", value: formatDate(account.expired_at ?? null) || "—" }
+      : { label: "Renews", value: formatDate(account.current_period_end) || "—" };
 
   return (
     <div className="space-y-6">
@@ -151,10 +159,7 @@ export default function SalesAccountDetailPage() {
                 label="Subscription"
                 value={`${account.subscription_status ?? "None"}${account.amount_paise ? ` · ${formatPaise(account.amount_paise)}` : ""}`}
               />
-              <Fact
-                label={account.subscription_status === "TRIAL" ? "Trial ends" : "Renews"}
-                value={formatDate(account.subscription_status === "TRIAL" ? account.trial_end : account.current_period_end) || "—"}
-              />
+              <Fact label={dateFact.label} value={dateFact.value} />
               <Fact label="India Post contractual" value={indiaPostContractualLabel(account.owner_india_post_contractual)} />
               <Fact label="Workspace status" value={account.account_status} />
               <Fact label="Shipments 14d / 30d" value={`${formatNumber(account.shipments_14d)} / ${formatNumber(account.shipments_30d)}`} />
@@ -163,6 +168,8 @@ export default function SalesAccountDetailPage() {
               <Fact label="Last contacted" value={account.last_contacted_at ? formatRelative(account.last_contacted_at) : "Never"} />
             </CardContent>
           </Card>
+
+          <AccountOnboardingCard organizationId={account.organization_id} />
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
@@ -195,12 +202,20 @@ export default function SalesAccountDetailPage() {
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
               <label className="block space-y-1">
-                <span className="text-xs text-muted">Stage</span>
+                <span className="flex items-center justify-between text-xs text-muted">
+                  Stage
+                  <StageLabel row={account} />
+                </span>
                 <select
                   className={`${selectClass} w-full`}
-                  value={account.pipeline_stage}
-                  onChange={(event) => save.mutate({ pipelineStage: event.target.value })}
+                  value={account.stage_is_manual === false ? "" : account.pipeline_stage}
+                  onChange={(event) => save.mutate({ pipelineStage: event.target.value || null })}
                 >
+                  <option value="">
+                    {account.stage_is_manual === false
+                      ? `Automatic: ${STAGE_LABEL[account.pipeline_stage] ?? account.pipeline_stage}`
+                      : "Automatic (from plan and usage)"}
+                  </option>
                   {CRM_STAGES.map((stage) => (
                     <option key={stage} value={stage}>
                       {STAGE_LABEL[stage]}
