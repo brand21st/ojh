@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CRM_SEGMENT_COLUMN,
   autoFollowupsFor,
+  isStaleAutoFollowup,
   parseCrmAccountQuery,
   primaryLifecycle,
   trialStatus,
@@ -116,5 +117,26 @@ describe("segments and stage updates", () => {
   it("pipelineStage null means back to automatic", () => {
     expect(updateAccountSchema.parse({ pipelineStage: null })).toEqual({ pipelineStage: null });
     expect(() => updateAccountSchema.parse({ pipelineStage: "vip" })).toThrow();
+  });
+});
+
+describe("isStaleAutoFollowup", () => {
+  const live = { is_paid: false, is_trial_expired: false, is_churned: false };
+  it("keeps calls for live trials", () => {
+    expect(isStaleAutoFollowup("new_signup", live)).toBe(false);
+    expect(isStaleAutoFollowup("trial_ending", live)).toBe(false);
+  });
+  it("closes welcome and trial-ending calls once the trial is over", () => {
+    expect(isStaleAutoFollowup("new_signup", { ...live, is_trial_expired: true })).toBe(true);
+    expect(isStaleAutoFollowup("trial_ending", { ...live, is_churned: true })).toBe(true);
+  });
+  it("closes the trial-ending call once they pay, keeps the welcome call", () => {
+    expect(isStaleAutoFollowup("trial_ending", { ...live, is_paid: true })).toBe(true);
+    expect(isStaleAutoFollowup("new_signup", { ...live, is_paid: true })).toBe(false);
+  });
+  it("never touches other reasons or unknown accounts", () => {
+    expect(isStaleAutoFollowup("payment_failed", { ...live, is_trial_expired: true })).toBe(false);
+    expect(isStaleAutoFollowup("manual", { ...live, is_churned: true })).toBe(false);
+    expect(isStaleAutoFollowup("new_signup", undefined)).toBe(false);
   });
 });

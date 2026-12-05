@@ -131,14 +131,19 @@ export async function loadCrmOnboardingAccount(supabase: SupabaseClient, organiz
   };
 }
 
-// The summary scans every recent workspace (about a dozen count queries each). Cache it briefly so the
-// dashboard's one-minute refresh and several sales staff on the page do not multiply that load.
-let summaryCache: { at: number; value: Awaited<ReturnType<typeof buildSummary>> } | null = null;
-const SUMMARY_TTL_MS = 2 * 60_000;
+// The summary scans every recent workspace (about a dozen count queries each, ~10s cold for ~100 signups).
+// Stale-while-revalidate: fresh for 2 minutes; after that the last result is served at once and rebuilt in
+// the background (up to 30 minutes old). Concurrent callers share one scan. The cron warms it every 15 minutes.
+type Summary = Awaited<ReturnType<typeof buildSummary>>;
+let summaryCache: { at: number; value: Summary } | null = null;
+let summaryInFlight: Promise<Summary> | null = null;
+const SUMMARY_FRESH_MS = 2 * 60_000;
+const SUMMARY_STALE_MS = 30 * 60_000;
+const SUMMARY_CONCURRENCY = 12;
 
 async function buildSummary(supabase: SupabaseClient, now: Date) {
   const createdFrom = new Date(now.getTime() - CRM_ONBOARDING_SUMMARY_DAYS * 86_400_000).toISOString();
-  const result = await loadAdminOnboarding(supabase, { createdFrom }, 1, 1, now, "all");
+  const result = await loadAdminOnboarding(supabase, { createdFrom }, 1, 1, now, "all", SUMMARY_CONCURRENCY);
   const rows = result.all;
   const reached = (key: StepKey) => rows.filter((row) => row.steps.some((step) => step.key === key && step.status === "completed")).length;
   const funnel = [
@@ -161,14 +166,33 @@ async function buildSummary(supabase: SupabaseClient, now: Date) {
   };
 }
 
-export async function loadCrmOnboardingSummary(supabase: SupabaseClient, now = new Date()) {
-  if (summaryCache && now.getTime() - summaryCache.at < SUMMARY_TTL_MS) return summaryCache.value;
-  const value = await buildSummary(supabase, now);
-  summaryCache = { at: now.getTime(), value };
-  return value;
+function rebuildSummary(supabase: SupabaseClient, now: Date): Promise<Summary> {
+  if (!summaryInFlight) {
+    summaryInFlight = buildSummary(supabase, now)
+      .then((value) => {
+        summaryCache = { at: now.getTime(), value };
+        return value;
+      })
+      .finally(() => {
+        summaryInFlight = null;
+      });
+  }
+  return summaryInFlight;
+}
+
+export async function loadCrmOnboardingSummary(supabase: SupabaseClient, now = new Date(), options: { refresh?: boolean } = {}) {
+  const age = summaryCache ? now.getTime() - summaryCache.at : Infinity;
+  if (!options.refresh && summaryCache && age < SUMMARY_FRESH_MS) return summaryCache.value;
+  if (!options.refresh && summaryCache && age < SUMMARY_STALE_MS) {
+    // Serve the last result now; refresh behind it. A failed refresh keeps the old value.
+    void rebuildSummary(supabase, now).catch(() => undefined);
+    return summaryCache.value;
+  }
+  return rebuildSummary(supabase, now);
 }
 
 /** Test hook. */
 export function resetCrmOnboardingSummaryCache() {
   summaryCache = null;
+  summaryInFlight = null;
 }

@@ -195,8 +195,15 @@ beforeAll(async () => {
   await db.query("insert into public.crm_account_profiles (organization_id, pipeline_stage) values ($1, 'new')", [stale]);
   await db.query("insert into public.crm_account_profiles (organization_id, pipeline_stage) values ($1, 'contacted')", [expired]);
 
+  // Expired trial that shipped real parcels: a warm win-back lead.
+  const expiredBooked = await makeOrg("expired_booked", 20, 0);
+  await subscribe(expiredBooked, "EXPIRED", { trialEndsInDays: -3, createdDaysAgo: 20 });
+  await db.query("insert into public.shipments (organization_id, status) values ($1, 'DELIVERED')", [expiredBooked]);
+
   await db.exec(migration("20261205120000_crm_lifecycle_fix.sql"));
   await db.exec(migration("20261205120000_crm_lifecycle_fix.sql"));
+  await db.exec(migration("20261205140000_crm_expired_activated_stage.sql"));
+  await db.exec(migration("20261205140000_crm_expired_activated_stage.sql"));
 });
 
 afterAll(async () => {
@@ -332,6 +339,8 @@ describe("lifecycle fix: ended trials are never New", () => {
     expect((await flags("paid_idle")).pipeline_stage).toBe("at_risk");
     expect((await flags("payment_failed")).pipeline_stage).toBe("at_risk");
     expect((await flags("churned")).pipeline_stage).toBe("churned");
+    // Expired but already shipped: activated (win-back), still flagged as an expired trial.
+    expect(await flags("expired_booked")).toMatchObject({ pipeline_stage: "activated", is_trial_expired: true, has_booked: true });
   });
 
   it("a stage the team set wins; the old default 'new' became automatic", async () => {

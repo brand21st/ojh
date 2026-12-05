@@ -87,9 +87,13 @@ export default function SalesSupportPage() {
     refetchInterval: 60_000,
   });
   const autoRun = useMutation({
-    mutationFn: () => api<{ candidates: number; created: number }>("/api/admin/crm/auto-run", { method: "POST" }),
+    mutationFn: () => api<{ candidates: number; created: number; closed?: number }>("/api/admin/crm/auto-run", { method: "POST" }),
     onSuccess: async (result) => {
-      toast.success(result.created ? `Created ${result.created} follow-ups.` : "No new follow-ups needed.");
+      const parts = [
+        result.created ? `Created ${result.created} follow-ups` : null,
+        result.closed ? `closed ${result.closed} that no longer apply` : null,
+      ].filter(Boolean);
+      toast.success(parts.length ? `${parts.join(", ")}.` : "Follow-ups are up to date.");
       await queryClient.invalidateQueries({ queryKey: ["admin", "crm"] });
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : "Could not run the rules."),
