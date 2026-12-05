@@ -157,7 +157,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
           <h1 className="sr-only">{store.storeName}</h1>
           <section className={s.banner} aria-label="Store offer"><CoverHero slide={banner} preload onVisible={() => onCoverEvent?.("COVER_IMPRESSION", banner.id)} onCtaClick={() => onCoverEvent?.("COVER_CLICK", banner.id)} /></section>
         </>;
-        return <StoreIntro store={store} showcase={[...featured, ...best, ...store.products.items]} copy={hero.settings} onBrowseCategories={categoryTiles ? () => document.getElementById("shop-by-category")?.scrollIntoView({ behavior: "smooth" }) : undefined} />;
+        return <StoreIntro store={store} showcase={[...featured, ...best, ...store.products.items]} copy={hero.settings} onBrowseCategories={categoryTiles ? () => document.querySelector("[data-category-grid]")?.scrollIntoView({ behavior: "smooth" }) : undefined} />;
       }
       case "trust_badges":
         return <TrustBadgesSection items={(section as LayoutSection<"trust_badges">).settings.items} fallback={promiseList} />;
@@ -166,15 +166,15 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const { style, title, eyebrow } = grid.settings;
         const picked = grid.settings.categoryIds.length ? grid.settings.categoryIds.map((id) => store.categories.find((c) => c.id === id)).filter((c): c is StoreCategory => Boolean(c)) : store.categories;
         if (grid.settings.categoryIds.length ? !picked.length : !categoryTiles) return null;
-        const head = (style === "tiles" || style === "round") && !eyebrow ? <SectionHead id="cat-head" title={title} /> : (
+        const head = (style === "tiles" || style === "round") && !eyebrow ? <SectionHead id={`cat-head-${section.id}`} title={title} /> : (
           <div className={s.sectionHead}>
-            <div>{eyebrow ? <p className={s.eyebrow}>{eyebrow}</p> : null}{title ? <h2 id="cat-head">{title}</h2> : null}</div>
+            <div>{eyebrow ? <p className={s.eyebrow}>{eyebrow}</p> : null}{title ? <h2 id={`cat-head-${section.id}`}>{title}</h2> : null}</div>
             {style !== "tiles" && style !== "round" ? <ViewAllPill label="All products" onClick={scrollToCatalog} /> : null}
           </div>
         );
         const art = (c: StoreCategory, sizes: string) => c.imageUrl ? <StoreImage src={c.imageUrl} alt="" sizes={sizes} /> : <span aria-hidden>{c.name.trim().charAt(0).toUpperCase()}</span>;
         if (style === "rows") {
-          return <section className={s.section} id="shop-by-category" aria-labelledby={title ? "cat-head" : undefined} aria-label={title ? undefined : "Shop by category"}>
+          return <section className={s.section} id={`section-${section.id}`} data-category-grid="" aria-labelledby={title ? `cat-head-${section.id}` : undefined} aria-label={title ? undefined : "Shop by category"}>
             {head}
             {picked.slice(0, 4).map((c) => {
               const items = store.sectionProducts?.[`${section.id}:${c.id}`] ?? [];
@@ -192,7 +192,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
             })}
           </section>;
         }
-        return <section className={s.section} id="shop-by-category" aria-labelledby={title ? "cat-head" : undefined} aria-label={title ? undefined : "Shop by category"}>
+        return <section className={s.section} id={`section-${section.id}`} data-category-grid="" aria-labelledby={title ? `cat-head-${section.id}` : undefined} aria-label={title ? undefined : "Shop by category"}>
           {head}
           <div className={style === "mosaic" ? s.categoryMosaic : style === "photo" ? s.categoryPhotos : style === "round" ? s.categoryRound : s.categoryGrid}>{picked.slice(0, style === "mosaic" ? 5 : 12).map((c) => (
             <button type="button" key={c.id} className={style === "tiles" ? s.categoryTile : s.categoryCard} onClick={() => pickCategory(c.id)}>
@@ -315,7 +315,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
     </div>
     <StorefrontFooter footer={store.footer} />
     {layout?.tokens.mobileNav ? <MobileTabBar cartCount={cartCount} onHome={goHome} onShop={() => { if (detail) onHome?.(); requestAnimationFrame(scrollToCatalog); }}
-      onCategories={store.categories.length ? () => { if (detail) onHome?.(); requestAnimationFrame(() => (document.getElementById("shop-by-category") ?? document.getElementById("all-products"))?.scrollIntoView({ behavior: "smooth" })); } : undefined}
+      onCategories={store.categories.length ? () => { if (detail) onHome?.(); requestAnimationFrame(() => (document.querySelector("[data-category-grid]") ?? document.getElementById("all-products"))?.scrollIntoView({ behavior: "smooth" })); } : undefined}
       onCart={onOpenCart} /> : null}
     {layout?.whatsappButton.enabled && store.whatsappPhone ? <WhatsAppFloat phone={store.whatsappPhone} message={layout.whatsappButton.message} position={layout.whatsappButton.position} storeName={store.storeName} /> : null}
     <Dialog open={filtersOpen} onOpenChange={setFiltersOpen}><DialogContent className="max-w-sm rounded-lg"><DialogTitle>Filter products</DialogTitle>{filterFields}<button type="button" className="h-11 rounded-md bg-zinc-900 text-sm font-semibold text-white" onClick={() => setFiltersOpen(false)}>Show {store.products.total} products</button></DialogContent></Dialog>

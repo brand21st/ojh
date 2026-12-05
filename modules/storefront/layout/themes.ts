@@ -274,20 +274,31 @@ export function installTheme(
     return { ...base, themeId: theme.id, tokens, header: themedHeader(base, theme, sections), sections };
   }
 
-  const pool = [...base.sections];
-  const take = (type: SectionType) => {
-    const index = pool.findIndex((section) => section.type === type);
-    return index === -1 ? null : pool.splice(index, 1)[0];
-  };
-  const ordered: LayoutSection[] = theme.sections.map((type) => {
-    const existing = take(type);
-    return existing ? { ...existing, visible: true } : makeSection(type, type === "catalog" ? "catalog" : undefined);
+  const sections = normalizeSections(arrangeSections(base.sections, theme.sections).map((section) => withPresentation(section, theme)));
+  // The theme's own structure replaces any layout picked from the library.
+  return { ...base, themeId: theme.id, layoutId: "", tokens, header: themedHeader(base, theme, sections), sections };
+}
+
+/**
+ * Orders sections to match `plan` (a list of section types). Existing sections are reused by
+ * type, in their current order, so a plan asking for two category grids takes the merchant's
+ * first two. Missing types get a fresh section from `create`. Filled-in sections the plan does
+ * not use are kept, hidden, just before the catalog. The result is not normalized.
+ */
+export function arrangeSections<T extends SectionType>(
+  current: LayoutSection[],
+  plan: readonly T[],
+  create: (type: T, index: number) => LayoutSection = (type) => makeSection(type, type === "catalog" ? "catalog" : undefined)
+): LayoutSection[] {
+  const pool = [...current];
+  const ordered: LayoutSection[] = plan.map((type, index) => {
+    const at = pool.findIndex((section) => section.type === type);
+    return at === -1 ? create(type, index) : { ...pool.splice(at, 1)[0], visible: true };
   });
   const catalogIndex = ordered.findIndex((section) => section.type === "catalog");
   const kept = pool.filter(hasMerchantContent).map((section) => ({ ...section, visible: false }));
   ordered.splice(catalogIndex === -1 ? ordered.length : catalogIndex, 0, ...kept);
-  const sections = normalizeSections(ordered.map((section) => withPresentation(section, theme)));
-  return { ...base, themeId: theme.id, tokens, header: themedHeader(base, theme, sections), sections };
+  return ordered;
 }
 
 /** Applies a theme's presentation choices (layout styles only; never merchant text, products or dates). */
@@ -310,15 +321,18 @@ export function withPresentation(section: LayoutSection, theme: StoreThemeDefini
 export function themedHeader(base: StoreLayout, theme: StoreThemeDefinition, sections: LayoutSection[]): StoreLayout["header"] {
   const header = { ...base.header, announcement: { ...base.header.announcement } };
   if (theme.presentation?.announcement) header.announcement.style = theme.presentation.announcement;
-  if (theme.starterMenu && !header.menu.length) {
-    const visible = (type: SectionType) => sections.find((section) => section.type === type && section.visible);
-    const menu: StoreLayout["header"]["menu"] = [{ label: "Shop all", kind: "section", value: "catalog" }];
-    const categories = visible("category_grid");
-    if (categories) menu.push({ label: "Collections", kind: "section", value: categories.id });
-    const best = visible("best_sellers") ?? visible("featured_products");
-    if (best) menu.push({ label: best.type === "best_sellers" ? "Best sellers" : "New in", kind: "section", value: best.id });
-    menu.push({ label: "Shipping", kind: "policy", value: "shipping" });
-    header.menu = menu;
-  }
+  if (theme.starterMenu && !header.menu.length) header.menu = starterMenu(sections);
   return header;
+}
+
+/** A short header menu pointing at the page's own sections, for stores that have not written one. */
+export function starterMenu(sections: LayoutSection[]): StoreLayout["header"]["menu"] {
+  const visible = (type: SectionType) => sections.find((section) => section.type === type && section.visible);
+  const menu: StoreLayout["header"]["menu"] = [{ label: "Shop all", kind: "section", value: "catalog" }];
+  const categories = visible("category_grid");
+  if (categories) menu.push({ label: "Collections", kind: "section", value: categories.id });
+  const best = visible("best_sellers") ?? visible("featured_products");
+  if (best) menu.push({ label: best.type === "best_sellers" ? "Best sellers" : "New in", kind: "section", value: best.id });
+  menu.push({ label: "Shipping", kind: "policy", value: "shipping" });
+  return menu;
 }

@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState, type CSSProperties } from "react";
-import { useRouter } from "next/navigation";
+import { useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Eye, Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -10,33 +10,22 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 import { BUSINESS_CATEGORIES, installTheme, isRecommended, recommendThemes, type StoreThemeDefinition } from "@/modules/storefront/layout/themes";
 import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, type PreviewCategory } from "@/modules/storefront/preview";
-import type { LayoutTokens } from "@/modules/storefront/layout/schema";
 import type { Paginated, ProductRecord } from "@/types/api";
+import { LayoutGallery } from "./layout-gallery";
 import { StorefrontPreviewPane, type PreviewMode } from "./parts";
+import { cardStyle, FONT_STACK, RADIUS } from "./theme-tokens";
 import { useBuilderMutations, useCanEditStore, useStoreBuilder, useStorefront } from "./use-store-builder";
-
-const FONT_STACK: Record<LayoutTokens["font"], string> = {
-  geist: "var(--font-geist-sans), system-ui, sans-serif",
-  inter: "Inter, system-ui, sans-serif",
-  manrope: "Manrope, system-ui, sans-serif",
-  poppins: "Poppins, system-ui, sans-serif",
-  playfair: "'Playfair Display', Georgia, serif",
-  "dm-serif": "'DM Serif Display', Georgia, serif",
-};
-const RADIUS: Record<LayoutTokens["radius"], string> = { sharp: "2px", rounded: "8px", pill: "16px" };
 
 /** A small static mock of the theme: header, hero, product cards. Rendered with the theme tokens. */
 function ThemeThumbnail({ theme, storeName }: { theme: StoreThemeDefinition; storeName: string }) {
   const t = theme.tokens;
   const radius = RADIUS[t.radius];
-  const card: CSSProperties =
-    t.card === "elevated" ? { boxShadow: "0 6px 14px -8px rgb(0 0 0 / .35)", background: "#fff" }
-      : t.card === "plain" ? { background: "transparent" }
-        : { border: "1px solid rgb(0 0 0 / .1)", background: "#fff" };
+  const card = cardStyle(t.card);
   return (
     <div aria-hidden className="relative aspect-[4/3] w-full overflow-hidden" style={{ background: t.background, color: t.ink, fontFamily: FONT_STACK[t.font] }}>
       <div className={cn("flex items-center gap-1.5 px-3 py-2", t.header === "centered" && "justify-center", t.header !== "minimal" && "border-b border-black/5 bg-white/70")}>
@@ -71,6 +60,9 @@ export function ThemeMarketplace() {
   const [installing, setInstalling] = useState<StoreThemeDefinition | null>(null);
   const [keepBrandColors, setKeepBrandColors] = useState(false);
   const [applyLayout, setApplyLayout] = useState(true);
+  const searchParams = useSearchParams();
+  const tab = searchParams.get("tab") === "layouts" ? "layouts" : "themes";
+  const changeTab = (next: string) => router.replace(next === "layouts" ? "/dashboard/store-builder/themes?tab=layouts" : "/dashboard/store-builder/themes", { scroll: false });
   const categories = useQuery({ queryKey: ["product-categories"], enabled: Boolean(previewTheme), queryFn: () => api<PreviewCategory[]>("/api/v1/inventory/categories") });
   const products = useQuery({
     queryKey: ["products", "storefront-preview"],
@@ -84,6 +76,16 @@ export function ThemeMarketplace() {
   const draftThemeId = builder.data?.draft.layout.themeId;
   const liveThemeId = builder.data?.publishedLayout?.themeId ?? null;
   const storeName = storefront.data?.storeName ?? "Your store";
+  // A layout picked from the library wins over the theme's own section order unless the merchant opts in.
+  const hasPickedLayout = Boolean(builder.data?.draft.layout.layoutId);
+  function openPreview(theme: StoreThemeDefinition) {
+    setApplyLayout(!hasPickedLayout);
+    setPreviewTheme(theme);
+  }
+  function openInstall(theme: StoreThemeDefinition) {
+    setApplyLayout(!hasPickedLayout);
+    setInstalling(theme);
+  }
 
   const preview = useMemo(() => {
     if (!previewTheme || !storefront.data || !builder.data) return null;
@@ -140,6 +142,15 @@ export function ThemeMarketplace() {
         </div>
       </section>
 
+      <Tabs value={tab} onValueChange={changeTab}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList aria-label="Themes or layouts">
+            <TabsTrigger value="themes">Themes</TabsTrigger>
+            <TabsTrigger value="layouts">Layouts</TabsTrigger>
+          </TabsList>
+          <p className="text-xs text-muted">{tab === "themes" ? "A theme sets the look: colours, fonts, header and cards." : "A layout sets the structure: which sections your home page shows, and in what order."}</p>
+        </div>
+      <TabsContent value="themes" className="mt-4">
       <section aria-labelledby="theme-gallery">
         <h2 id="theme-gallery" className="sr-only">Themes</h2>
         {!builder.data ? (
@@ -152,7 +163,7 @@ export function ThemeMarketplace() {
               const live = liveThemeId === theme.id;
               return (
                 <li key={theme.id} className="group flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card transition-shadow hover:shadow-md">
-                  <button type="button" className="relative block w-full text-left focus-visible:outline-2 focus-visible:outline-brand" onClick={() => setPreviewTheme(theme)} aria-label={`Preview ${theme.name}`}>
+                  <button type="button" className="relative block w-full text-left focus-visible:outline-2 focus-visible:outline-brand" onClick={() => openPreview(theme)} aria-label={`Preview ${theme.name}`}>
                     <ThemeThumbnail theme={theme} storeName={storeName} />
                     <span className="absolute left-2 top-2 flex gap-1">
                       {recommended ? <span className="inline-flex items-center gap-1 rounded bg-brand px-1.5 py-0.5 text-[10px] font-semibold text-white"><Sparkles className="size-3" />Recommended</span> : null}
@@ -170,8 +181,8 @@ export function ThemeMarketplace() {
                       {theme.highlights.map((item) => <li key={item} className="rounded bg-surface-soft px-1.5 py-0.5 text-[10px] text-muted">{item}</li>)}
                     </ul>
                     <div className="mt-auto flex gap-2 pt-1">
-                      <Button type="button" size="xs" variant="secondary" className="flex-1" onClick={() => setPreviewTheme(theme)}><Eye />Preview</Button>
-                      {canWrite ? <Button type="button" size="xs" className="flex-1" onClick={() => setInstalling(theme)}>{inDraft ? <><Check />Reinstall</> : "Install"}</Button> : null}
+                      <Button type="button" size="xs" variant="secondary" className="flex-1" onClick={() => openPreview(theme)}><Eye />Preview</Button>
+                      {canWrite ? <Button type="button" size="xs" className="flex-1" onClick={() => openInstall(theme)}>{inDraft ? <><Check />Reinstall</> : "Install"}</Button> : null}
                     </div>
                   </div>
                 </li>
@@ -180,6 +191,11 @@ export function ThemeMarketplace() {
           </ul>
         )}
       </section>
+      </TabsContent>
+      <TabsContent value="layouts" className="mt-4">
+        <LayoutGallery />
+      </TabsContent>
+      </Tabs>
 
       <Dialog open={Boolean(previewTheme)} onOpenChange={(open) => !open && setPreviewTheme(null)}>
         <DialogContent className="max-h-[95vh] w-[min(1100px,96vw)] max-w-none overflow-y-auto">
@@ -188,7 +204,7 @@ export function ThemeMarketplace() {
             <DialogDescription>Your products, covers and footer in this theme. Nothing is saved until you install.</DialogDescription>
           </DialogHeader>
           <div className="flex flex-wrap items-center gap-4 text-xs">
-            <label className="flex items-center gap-2"><Switch checked={applyLayout} onCheckedChange={setApplyLayout} aria-label="Use the theme's section layout" />Use the theme’s section layout</label>
+            <label className="flex items-center gap-2"><Switch checked={applyLayout} onCheckedChange={setApplyLayout} aria-label="Also use the theme's layout" />Also use the theme’s layout</label>
             <label className="flex items-center gap-2"><Switch checked={keepBrandColors} onCheckedChange={setKeepBrandColors} aria-label="Keep my brand colours" />Keep my brand colours</label>
           </div>
           {preview && storefront.data ? (
@@ -213,8 +229,8 @@ export function ThemeMarketplace() {
           </DialogHeader>
           <div className="grid gap-3 text-sm">
             <label className="flex items-start justify-between gap-3">
-              <span><span className="font-medium">Use the theme’s section layout</span><span className="block text-xs text-muted">Reorders sections to match the theme. Sections you filled in that the theme doesn’t use are kept, hidden.</span></span>
-              <Switch checked={applyLayout} onCheckedChange={setApplyLayout} aria-label="Use the theme's section layout" />
+              <span><span className="font-medium">Also use the theme’s layout</span><span className="block text-xs text-muted">{hasPickedLayout ? "Replaces the layout you picked from the library. " : ""}Reorders sections to match the theme. Sections you filled in that the theme doesn’t use are kept, hidden.</span></span>
+              <Switch checked={applyLayout} onCheckedChange={setApplyLayout} aria-label="Also use the theme's layout" />
             </label>
             <label className="flex items-start justify-between gap-3">
               <span><span className="font-medium">Keep my brand colours</span><span className="block text-xs text-muted">Keeps your accent and secondary colour instead of the theme’s.</span></span>

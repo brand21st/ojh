@@ -11,6 +11,7 @@ import {
   storeLayoutSchema,
 } from "./schema";
 import { BUSINESS_CATEGORIES, BUSINESS_CATEGORY_IDS, STORE_THEMES, findTheme, installTheme, isRecommended, recommendThemes } from "./themes";
+import { applyLayoutPreset, findLayout, isLayoutRecommended, recommendLayouts, STORE_LAYOUTS } from "./layouts";
 import { videoEmbed } from "./video";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -184,5 +185,89 @@ describe("reference-style themes (Verdant, Aurum, Mono, Atelier)", () => {
     const layout = normalizeStoreLayout({ tokens: { header: "classic" }, header: { announcement: { enabled: true, text: "Hi" } }, sections: [{ id: "h", type: "hero", settings: { style: "covers" } }] });
     expect(layout?.tokens.mobileNav).toBe(false);
     expect(layout?.header.announcement.style).toBe("static");
+  });
+});
+
+describe("layout library", () => {
+  const filled = () =>
+    storeLayoutSchema.parse({
+      tokens: { accent: "#123456" },
+      header: { menu: [{ label: "Sale", kind: "url", value: "https://example.com" }] },
+      sections: [
+        makeSection("hero", "hero", { title: "Diwali drop", style: "covers" }),
+        makeSection("category_grid", "cats", { title: "Browse", categoryIds: [uuid(1)] }),
+        makeSection("testimonials", "reviews", { items: [{ name: "Asha", quote: "Great!", rating: 5, location: "" }] }),
+        makeSection("promo_banner", "promo", { body: "15% off", ctaHref: "#all-products" }),
+        makeSection("catalog", "catalog"),
+      ],
+    });
+
+  it("has unique ids, and every layout ends with a catalog and parses under every theme", () => {
+    expect(new Set(STORE_LAYOUTS.map((l) => l.id)).size).toBe(STORE_LAYOUTS.length);
+    for (const preset of STORE_LAYOUTS) {
+      expect(preset.blocks.at(-1)?.type).toBe("catalog");
+      for (const theme of STORE_THEMES) {
+        const layout = applyLayoutPreset(installTheme(null, theme), preset);
+        expect(storeLayoutSchema.safeParse(layout).success).toBe(true);
+        expect(layout.sections.filter((s) => s.type === "catalog")).toHaveLength(1);
+        expect(new Set(layout.sections.map((s) => s.id)).size).toBe(layout.sections.length);
+        expect(layout.tokens).toEqual(theme.tokens);
+      }
+    }
+  });
+
+  it("never touches tokens and records the layout id", () => {
+    const base = filled();
+    const next = applyLayoutPreset(base, findLayout("catalog-first")!);
+    expect(next.tokens).toEqual(base.tokens);
+    expect(next.themeId).toBe(base.themeId);
+    expect(next.layoutId).toBe("catalog-first");
+    expect(next.header.menu).toEqual(base.header.menu);
+  });
+
+  it("keeps filled-in sections it doesn't use (hidden) and reuses content by type", () => {
+    const next = applyLayoutPreset(filled(), findLayout("catalog-first")!);
+    expect(next.sections.filter((s) => s.visible).map((s) => s.type)).toEqual(["hero", "trust_badges", "catalog"]);
+    expect(next.sections.find((s) => s.id === "reviews")).toMatchObject({ visible: false });
+    expect(next.sections.find((s) => s.id === "promo")).toMatchObject({ visible: false });
+    expect((next.sections.find((s) => s.id === "hero")!.settings as { title: string }).title).toBe("Diwali drop");
+  });
+
+  it("applies styles to reused sections without overwriting their text, and titles fresh ones", () => {
+    const next = applyLayoutPreset(filled(), findLayout("category-explorer")!);
+    const grids = next.sections.filter((s) => s.type === "category_grid").map((s) => s.settings as { style: string; title: string; categoryIds: string[] });
+    expect(grids).toHaveLength(2);
+    expect(grids[0]).toMatchObject({ style: "round", title: "Browse", categoryIds: [uuid(1)] });
+    expect(grids[1]).toMatchObject({ style: "rows", title: "Top picks in every category", categoryIds: [] });
+  });
+
+  it("replaces built-in default titles but keeps the merchant's own", () => {
+    const base = storeLayoutSchema.parse({ sections: [makeSection("featured_products", "featured"), makeSection("best_sellers", "best", { title: "Our hits" }), makeSection("catalog", "catalog")] });
+    const next = applyLayoutPreset(base, findLayout("quick-reorder")!);
+    expect((next.sections.find((s) => s.id === "featured")!.settings as { title: string }).title).toBe("Featured picks");
+    expect((next.sections.find((s) => s.id === "best")!.settings as { title: string }).title).toBe("Our hits");
+    const lookbook = applyLayoutPreset(base, findLayout("lookbook")!);
+    expect((lookbook.sections.find((s) => s.id === "featured")!.settings as { title: string }).title).toBe("New arrivals");
+  });
+
+  it("theme install after a layout respects the 'use theme layout' switch", () => {
+    const withLayout = applyLayoutPreset(filled(), findLayout("lookbook")!);
+    const styleOnly = installTheme(withLayout, findTheme("mono"));
+    expect(styleOnly.layoutId).toBe("lookbook");
+    expect(styleOnly.sections.map((s) => s.type)).toEqual(withLayout.sections.map((s) => s.type));
+    expect(installTheme(withLayout, findTheme("mono"), { applyLayout: true }).layoutId).toBe("");
+  });
+
+  it("gives a new countdown an end date and switches the announcement to a ticker", () => {
+    const next = applyLayoutPreset(null, findLayout("offer-led")!);
+    const countdown = next.sections.find((s) => s.type === "countdown")!.settings as { endsAt: string | null };
+    expect(new Date(countdown.endsAt!).getTime()).toBeGreaterThan(Date.now());
+    expect(next.header.announcement.style).toBe("marquee");
+  });
+
+  it("recommends layouts for the business category first", () => {
+    expect(recommendLayouts("grocery")[0].recommendedFor).toContain("grocery");
+    expect(recommendLayouts(null)).toEqual(STORE_LAYOUTS);
+    expect(isLayoutRecommended(findLayout("minimal")!, "grocery")).toBe(false);
   });
 });
