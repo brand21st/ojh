@@ -3,13 +3,12 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Eye, Loader2, Sparkles } from "lucide-react";
+import { Eye, Loader2, RotateCcw, Rows3, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/hooks/use-api";
-import { cn } from "@/lib/utils";
 import { layoutTokensSchema, SECTION_LABELS, type LayoutTokens } from "@/modules/storefront/layout/schema";
 import {
   applyLayoutPreset,
@@ -22,6 +21,7 @@ import {
 } from "@/modules/storefront/layout/layouts";
 import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, type PreviewCategory } from "@/modules/storefront/preview";
 import type { Paginated, ProductRecord } from "@/types/api";
+import { DeviceStage, GalleryCard, PillFilter, StatusBadge } from "./gallery-ui";
 import { StorefrontPreviewPane, type PreviewMode } from "./parts";
 import { cardStyle, FONT_STACK, RADIUS } from "./theme-tokens";
 import { useBuilderMutations, useCanEditStore, useStoreBuilder, useStorefront } from "./use-store-builder";
@@ -131,7 +131,7 @@ function WireBlock({ block, tokens }: { block: LayoutBlock; tokens: LayoutTokens
 
 function LayoutWireframe({ layout, tokens, storeName }: { layout: StoreLayoutPreset; tokens: LayoutTokens; storeName: string }) {
   return (
-    <div aria-hidden className="relative aspect-[3/4] w-full overflow-hidden" style={{ background: tokens.background, color: tokens.ink, fontFamily: FONT_STACK[tokens.font] }}>
+    <div aria-hidden className="relative aspect-[4/5] w-full overflow-hidden" style={{ background: tokens.background, color: tokens.ink, fontFamily: FONT_STACK[tokens.font] }}>
       {layout.announcement === "marquee" ? <div className="h-2 w-full" style={{ background: tokens.ink }} /> : null}
       <div className="flex items-center gap-1 border-b border-black/5 bg-white/70 px-2.5 py-1">
         <span className="grid size-3 place-items-center text-[6px] font-bold text-white" style={{ background: tokens.accent, borderRadius: RADIUS[tokens.radius] }}>{storeName.charAt(0).toUpperCase()}</span>
@@ -168,7 +168,8 @@ export function LayoutGallery() {
   const draftLayoutId = builder.data?.draftUpdatedAt ? builder.data.draft.layout.layoutId : "";
   const liveLayoutId = builder.data?.publishedLayout?.layoutId ?? "";
   const storeName = storefront.data?.storeName ?? "Your store";
-  const layouts = useMemo(() => recommendLayouts(category).filter((layout) => goal === "all" || layout.goal === goal), [category, goal]);
+  const allLayouts = useMemo(() => recommendLayouts(category), [category]);
+  const layouts = useMemo(() => allLayouts.filter((layout) => goal === "all" || layout.goal === goal), [allLayouts, goal]);
 
   const preview = useMemo(() => {
     if (!previewing || !storefront.data || !builder.data) return null;
@@ -216,60 +217,57 @@ export function LayoutGallery() {
     return <div className="rounded-xl border border-border bg-card p-6 text-center text-sm">Could not load layouts. <Button size="xs" variant="ghost" onClick={() => void builder.refetch()}>Retry</Button></div>;
   }
 
+  const goalItems = [
+    { value: "all" as const, label: "All layouts", count: allLayouts.length },
+    ...GOALS.map((item) => ({ value: item, label: LAYOUT_GOAL_LABELS[item], count: allLayouts.filter((layout) => layout.goal === item).length })).filter((item) => item.count > 0),
+  ];
+
   return (
     <div className="space-y-4">
-      <div role="group" aria-label="Filter layouts by goal" className="flex flex-wrap gap-1.5">
-        {(["all", ...GOALS] as const).map((item) => (
-          <button
-            key={item}
-            type="button"
-            aria-pressed={goal === item}
-            onClick={() => setGoal(item)}
-            className={cn("rounded-full border px-3 py-1 text-xs font-medium transition-colors", goal === item ? "border-brand bg-brand text-white" : "border-border bg-card text-muted hover:text-ink")}
-          >
-            {item === "all" ? "All layouts" : LAYOUT_GOAL_LABELS[item]}
-          </button>
-        ))}
-      </div>
+      <PillFilter id="layout-goal" label="Filter layouts by goal" value={goal} onChange={setGoal} items={goalItems} />
 
       <section aria-labelledby="layout-gallery">
         <h2 id="layout-gallery" className="sr-only">Layouts</h2>
         {!builder.data ? (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="aspect-[3/5] w-full rounded-xl" />)}</div>
+          <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="aspect-[3/5] w-full rounded-2xl" />)}</div>
         ) : (
-          <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {layouts.map((layout) => {
+          <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            {layouts.map((layout, index) => {
               const recommended = isLayoutRecommended(layout, category);
               const inDraft = draftLayoutId === layout.id;
               const live = liveLayoutId === layout.id;
               return (
-                <li key={layout.id} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card transition-shadow hover:shadow-md">
-                  <button type="button" className="relative block w-full text-left focus-visible:outline-2 focus-visible:outline-brand" onClick={() => setPreviewing(layout)} aria-label={`Preview the ${layout.name} layout`}>
+                <GalleryCard key={layout.id} index={index} beam={inDraft && !live}>
+                  <DeviceStage
+                    label={`Preview the ${layout.name} layout`}
+                    onOpen={() => setPreviewing(layout)}
+                    badges={<>
+                      {live ? <StatusBadge tone="live">Live</StatusBadge> : null}
+                      {inDraft && !live ? <StatusBadge tone="draft">In your draft</StatusBadge> : null}
+                      {recommended ? <StatusBadge tone="recommended"><Sparkles className="size-3" aria-hidden />Recommended</StatusBadge> : null}
+                    </>}
+                  >
                     <LayoutWireframe layout={layout} tokens={tokens} storeName={storeName} />
-                    <span className="absolute left-2 top-2 flex gap-1">
-                      {recommended ? <span className="inline-flex items-center gap-1 rounded bg-brand px-1.5 py-0.5 text-[10px] font-semibold text-white"><Sparkles className="size-3" />Recommended</span> : null}
-                      {live ? <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">Live</span> : null}
-                      {inDraft && !live ? <span className="rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">In draft</span> : null}
-                    </span>
-                  </button>
-                  <div className="flex flex-1 flex-col gap-2 border-t border-border p-3">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h3 className="text-sm font-semibold">{layout.name}</h3>
-                      <span className="truncate text-[11px] text-muted">{layout.tagline}</span>
+                  </DeviceStage>
+                  <div className="flex flex-1 flex-col gap-2 p-4">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <h3 className="text-[15px] font-semibold tracking-tight text-ink">{layout.name}</h3>
+                      <span className="shrink-0 rounded-full bg-surface-soft px-2 py-0.5 text-[11px] font-medium text-muted">{LAYOUT_GOAL_LABELS[layout.goal]}</span>
                     </div>
-                    <p className="line-clamp-3 text-xs text-muted">{layout.description}</p>
-                    <p className="text-[10px] text-muted">{layout.blocks.length} sections · {LAYOUT_GOAL_LABELS[layout.goal]}</p>
-                    <div className="mt-auto flex gap-2 pt-1">
-                      <Button type="button" size="xs" variant="secondary" className="flex-1" onClick={() => setPreviewing(layout)}><Eye />Preview</Button>
-                      {canWrite ? <Button type="button" size="xs" className="flex-1" onClick={() => setApplying(layout)}>{inDraft ? <><Check />Reapply</> : "Apply"}</Button> : null}
-                    </div>
+                    <p className="text-xs font-medium text-ink/80">{layout.tagline}</p>
+                    <p className="line-clamp-3 text-[13px] leading-relaxed text-muted">{layout.description}</p>
+                    <p className="mt-auto pt-1 text-xs text-muted"><Rows3 aria-hidden className="mr-1 inline size-3.5 align-[-2px]" />{layout.blocks.length} sections</p>
                   </div>
-                </li>
+                  <div className="flex items-center gap-2 border-t border-border px-4 py-3">
+                    <Button type="button" size="sm" variant="ghost" className="flex-1" onClick={() => setPreviewing(layout)}><Eye />Preview</Button>
+                    {canWrite ? <Button type="button" size="sm" variant="secondary" className="flex-1" onClick={() => setApplying(layout)}>{inDraft ? <><RotateCcw />Reapply</> : "Apply"}</Button> : null}
+                  </div>
+                </GalleryCard>
               );
             })}
           </ul>
         )}
-        {builder.data && !layouts.length ? <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted">No layouts for this goal yet.</p> : null}
+        {builder.data && !layouts.length ? <p className="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted">No layouts for this goal. <button type="button" className="font-medium text-brand underline-offset-2 hover:underline" onClick={() => setGoal("all")}>Show all layouts</button></p> : null}
       </section>
 
       <Dialog open={Boolean(previewing)} onOpenChange={(open) => !open && setPreviewing(null)}>
@@ -298,12 +296,24 @@ export function LayoutGallery() {
               Your home page sections are rearranged in your draft. Your theme, colours and fonts stay the same, and customers keep seeing your current store until you publish. Nothing you wrote is deleted: sections this layout doesn’t use are kept, hidden.
             </DialogDescription>
           </DialogHeader>
-          {applying && toFill(applying).length ? (
-            <div className="rounded-lg bg-surface-soft p-3 text-xs">
-              <p className="font-medium">Fill these in afterwards so they show on your store:</p>
-              <ul className="mt-1 list-inside list-disc text-muted">{toFill(applying).map((type) => <li key={type}>{SECTION_LABELS[type].label}</li>)}</ul>
-            </div>
-          ) : null}
+          {applying ? (() => {
+            const fill = new Set(toFill(applying));
+            const order = applyLayoutPreset(builder.data?.draft.layout ?? null, applying).sections.filter((section) => section.visible);
+            return (
+              <div className="rounded-xl border border-border bg-surface-soft/60 p-3">
+                <p className="text-xs font-medium text-ink">Your home page, top to bottom</p>
+                <ol className="mt-2 grid gap-1">
+                  {order.map((section, index) => (
+                    <li key={section.id} className="flex items-center gap-2.5 rounded-lg bg-card px-2.5 py-1.5 text-[13px] ring-1 ring-border">
+                      <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-soft text-[11px] font-semibold tabular-nums text-muted">{index + 1}</span>
+                      <span className="min-w-0 flex-1 truncate">{SECTION_LABELS[section.type].label}</span>
+                      {fill.has(section.type) ? <span className="shrink-0 text-[11px] font-medium text-amber-700 dark:text-amber-400">Fill in after</span> : null}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            );
+          })() : null}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => setApplying(null)}>Cancel</Button>
             <Button type="button" disabled={saveDraft.isPending} onClick={() => applying && void apply(applying)}>
