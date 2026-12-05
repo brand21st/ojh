@@ -11,6 +11,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/hooks/use-api";
 import { useMe } from "@/lib/hooks/use-me";
+import { useOnboarding } from "@/lib/hooks/use-onboarding";
+import { GettingStarted } from "@/components/onboarding/getting-started";
+import { buttonVariants } from "@/components/ui/button";
+import Link from "next/link";
 
 const schema = z.object({
   name: z.string().min(2, "Enter a workspace name."),
@@ -19,15 +23,44 @@ const schema = z.object({
 type FormValues = z.infer<typeof schema>;
 
 export default function OnboardingPage() {
-  const router = useRouter();
   const me = useMe();
-  const [formError, setFormError] = useState<string | null>(null);
+  if (me.data?.organization) return <WorkspaceGettingStarted />;
+  return <CreateWorkspace />;
+}
+
+/**
+ * With a workspace: the smart onboarding Getting Started dashboard when it is enabled for this
+ * workspace, otherwise straight to the dashboard (the previous behaviour).
+ */
+function WorkspaceGettingStarted() {
+  const router = useRouter();
+  const { state, isLoading, error } = useOnboarding();
+  const disabled = !isLoading && (!state || Boolean(error));
 
   useEffect(() => {
-    if (me.data?.organization) {
-      router.replace("/dashboard");
-    }
-  }, [me.data?.organization, router]);
+    if (disabled) router.replace("/dashboard");
+  }, [disabled, router]);
+
+  if (!state) return <div className="min-h-screen bg-surface" aria-busy="true" />;
+
+  return (
+    <div className="min-h-screen bg-surface">
+      <header className="flex items-center justify-between border-b border-border bg-white px-4 py-3 sm:px-6 dark:bg-card">
+        <Logo href="/dashboard" />
+        <Link href="/dashboard" className={buttonVariants({ size: "sm", variant: "secondary" })}>
+          Go to dashboard
+        </Link>
+      </header>
+      <main id="main-content" className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
+        <GettingStarted />
+      </main>
+    </div>
+  );
+}
+
+function CreateWorkspace() {
+  const router = useRouter();
+  const [formError, setFormError] = useState<string | null>(null);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),

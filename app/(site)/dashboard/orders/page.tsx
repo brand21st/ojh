@@ -1392,133 +1392,135 @@ export default function OrdersPage() {
           }
         />
       ) : null}
-      <DataTable
-        columns={columns}
-        data={list.items}
-        density="compact"
-        paginationStyle="numbered"
-        fetching={listFetching}
-        loading={query.isLoading && !query.data}
-        error={query.error instanceof Error ? query.error : null}
-        emptyTitle={shopifyReady ? "No unfulfilled Shopify orders yet" : "No orders match these filters"}
-        emptyDescription={
-          shopifyReady
-            ? "Open orders from the connected store will show up here as soon as they are imported."
-            : "Adjust filters or add a manual order."
-        }
-        emptyAction={
-          shopifyReady ? (
-            <Button type="button" size="sm" onClick={() => syncShopify.mutate()} disabled={syncShopify.isPending}>
-              Sync Shopify
-            </Button>
-          ) : (
-            <Link href="/dashboard/orders/new" className={buttonVariants({ size: "sm" })}>
-              Add order
-            </Link>
-          )
-        }
-        page={page}
-        pageSize={pageSize}
-        total={list.total}
-        onPageChange={(next) => replaceListParams({ page: next })}
-        pageSizeOptions={PAGE_SIZE_OPTIONS}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          replaceListParams({ page: 1 });
-        }}
-        selectable
-        selectedIds={selected}
-        onSelectionChange={setSelected}
-        onRowClick={(row) => router.push(`/dashboard/orders/${row.id}`)}
-        onRowHover={(row) => router.prefetch(`/dashboard/orders/${row.id}`)}
-        getRowId={(row) => row.id}
-        getRowClassName={(row) => orderStatusRowClass(orderVisibleStatus(row))}
-        columnWidths={columnWidths}
-        onColumnWidthsChange={(widths) => {
-          setColumnWidths(widths);
-          saveTableLayout.mutate(widths);
-        }}
-        stackBelow="lg"
-        fitContainer
-        mobileView={
-          <div className="divide-y divide-border">
-            <div className="flex items-center gap-2.5 bg-surface-soft/70 px-3 py-2">
-              <Checkbox
-                aria-label="Select all visible orders"
-                checked={pageSelectState}
-                disabled={visibleIds.length === 0}
-                onCheckedChange={(value) => {
-                  setSelected((current) =>
-                    applyHeaderSelectionChange(current, visibleIds, value === true, listFetching)
-                  );
-                }}
-              />
-              <p className="text-sm font-medium text-ink">Select all</p>
-              <p className="text-xs text-muted">
-                {visibleIds.length === 1 ? "1 on this page" : `${visibleIds.length} on this page`}
-              </p>
-            </div>
-            {list.items.map((row) => {
-              const checked = selected.includes(row.id);
-              return (
-                <div
-                  key={row.id}
-                  className={cn("flex gap-2.5 px-3 py-2.5", orderStatusRowClass(orderVisibleStatus(row)))}
-                  onClick={() => router.push(`/dashboard/orders/${row.id}`)}
-                  onMouseEnter={() => router.prefetch(`/dashboard/orders/${row.id}`)}
-                >
-                  <div onClick={(event) => event.stopPropagation()}>
-                    <Checkbox
-                      checked={checked}
-                      aria-label={`Select ${orderNumber(row)}`}
-                      onCheckedChange={(value) => {
-                        setSelected((current) => toggleRowSelection(current, row.id, value === true));
-                      }}
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="font-medium text-ink">{orderNumber(row)}</p>
-                        <p className="truncate text-sm">{customerName(row)}</p>
-                        {customerPhone(row) ? (
-                          <p className="truncate text-xs text-muted">{customerPhone(row)}</p>
-                        ) : null}
+      <div data-tour="orders-table">
+        <DataTable
+          columns={columns}
+          data={list.items}
+          density="compact"
+          paginationStyle="numbered"
+          fetching={listFetching}
+          loading={query.isLoading && !query.data}
+          error={query.error instanceof Error ? query.error : null}
+          emptyTitle={shopifyReady ? "No unfulfilled Shopify orders yet" : "No orders match these filters"}
+          emptyDescription={
+            shopifyReady
+              ? "Open orders from the connected store will show up here as soon as they are imported."
+              : "Adjust filters or add a manual order."
+          }
+          emptyAction={
+            shopifyReady ? (
+              <Button type="button" size="sm" onClick={() => syncShopify.mutate()} disabled={syncShopify.isPending}>
+                Sync Shopify
+              </Button>
+            ) : (
+              <Link href="/dashboard/orders/new" className={buttonVariants({ size: "sm" })}>
+                Add order
+              </Link>
+            )
+          }
+          page={page}
+          pageSize={pageSize}
+          total={list.total}
+          onPageChange={(next) => replaceListParams({ page: next })}
+          pageSizeOptions={PAGE_SIZE_OPTIONS}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            replaceListParams({ page: 1 });
+          }}
+          selectable
+          selectedIds={selected}
+          onSelectionChange={setSelected}
+          onRowClick={(row) => router.push(`/dashboard/orders/${row.id}`)}
+          onRowHover={(row) => router.prefetch(`/dashboard/orders/${row.id}`)}
+          getRowId={(row) => row.id}
+          getRowClassName={(row) => orderStatusRowClass(orderVisibleStatus(row))}
+          columnWidths={columnWidths}
+          onColumnWidthsChange={(widths) => {
+            setColumnWidths(widths);
+            saveTableLayout.mutate(widths);
+          }}
+          stackBelow="lg"
+          fitContainer
+          mobileView={
+            <div className="divide-y divide-border">
+              <div className="flex items-center gap-2.5 bg-surface-soft/70 px-3 py-2">
+                <Checkbox
+                  aria-label="Select all visible orders"
+                  checked={pageSelectState}
+                  disabled={visibleIds.length === 0}
+                  onCheckedChange={(value) => {
+                    setSelected((current) =>
+                      applyHeaderSelectionChange(current, visibleIds, value === true, listFetching)
+                    );
+                  }}
+                />
+                <p className="text-sm font-medium text-ink">Select all</p>
+                <p className="text-xs text-muted">
+                  {visibleIds.length === 1 ? "1 on this page" : `${visibleIds.length} on this page`}
+                </p>
+              </div>
+              {list.items.map((row) => {
+                const checked = selected.includes(row.id);
+                return (
+                  <div
+                    key={row.id}
+                    className={cn("flex gap-2.5 px-3 py-2.5", orderStatusRowClass(orderVisibleStatus(row)))}
+                    onClick={() => router.push(`/dashboard/orders/${row.id}`)}
+                    onMouseEnter={() => router.prefetch(`/dashboard/orders/${row.id}`)}
+                  >
+                    <div onClick={(event) => event.stopPropagation()}>
+                      <Checkbox
+                        checked={checked}
+                        aria-label={`Select ${orderNumber(row)}`}
+                        onCheckedChange={(value) => {
+                          setSelected((current) => toggleRowSelection(current, row.id, value === true));
+                        }}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-medium text-ink">{orderNumber(row)}</p>
+                          <p className="truncate text-sm">{customerName(row)}</p>
+                          {customerPhone(row) ? (
+                            <p className="truncate text-xs text-muted">{customerPhone(row)}</p>
+                          ) : null}
+                        </div>
+                        <StatusBadge value={orderStatusBadgeValue(orderVisibleStatus(row))} />
                       </div>
-                      <StatusBadge value={orderStatusBadgeValue(orderVisibleStatus(row))} />
-                    </div>
-                    <div
-                      className="flex flex-wrap items-center gap-1.5"
-                      onClick={(event) => event.stopPropagation()}
-                      onPointerDown={(event) => event.stopPropagation()}
-                    >
-                      <StatusBadge value={row.source} />
-                      {visibleColumns.error ? (
-                        <BookingErrorCell
-                          order={row}
-                          checking={checkingIds.includes(row.id)}
-                          finalStatus={errorByOrder.get(row.id)}
-                          busy={retryBooking.isPending && retryBooking.variables?.id === row.id}
-                          aiAddressCheck={aiAddressCheck}
-                          onAction={(action) => onErrorAction(row, action)}
-                        />
-                      ) : null}
-                      <OrderDimensionBadge order={row} onEdit={() => openParcelEditor(row)} />
-                      <ShopifyPaymentConfirm order={row} />
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium tabular-nums">
-                        {formatCurrency(row.totalAmount ?? row.total_amount, row.currency)}
-                      </span>
-                      {rowActions(row)}
+                      <div
+                        className="flex flex-wrap items-center gap-1.5"
+                        onClick={(event) => event.stopPropagation()}
+                        onPointerDown={(event) => event.stopPropagation()}
+                      >
+                        <StatusBadge value={row.source} />
+                        {visibleColumns.error ? (
+                          <BookingErrorCell
+                            order={row}
+                            checking={checkingIds.includes(row.id)}
+                            finalStatus={errorByOrder.get(row.id)}
+                            busy={retryBooking.isPending && retryBooking.variables?.id === row.id}
+                            aiAddressCheck={aiAddressCheck}
+                            onAction={(action) => onErrorAction(row, action)}
+                          />
+                        ) : null}
+                        <OrderDimensionBadge order={row} onEdit={() => openParcelEditor(row)} />
+                        <ShopifyPaymentConfirm order={row} />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium tabular-nums">
+                          {formatCurrency(row.totalAmount ?? row.total_amount, row.currency)}
+                        </span>
+                        {rowActions(row)}
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        }
-      />
+                );
+              })}
+            </div>
+          }
+        />
+      </div>
       <Dialog
         open={barcodeWarningOpen}
         onOpenChange={(open) => {

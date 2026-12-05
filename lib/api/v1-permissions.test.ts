@@ -322,3 +322,22 @@ describe("permissionForTenantRoute", () => {
     expect(canAssignMemberRole("OPERATOR", "VIEWER")).toBe(false);
   });
 });
+
+describe("onboarding routes", () => {
+  it("lets every member read and only managers change onboarding", async () => {
+    const { hasPermission } = await import("@/lib/permissions/rbac");
+    expect(permissionForTenantRoute("GET", "onboarding", ["onboarding"])).toBe("orders.read");
+    expect(permissionForTenantRoute("GET", "onboarding/support-summary", ["onboarding", "support-summary"])).toBe("orders.read");
+    expect(permissionForTenantRoute("POST", "onboarding/events", ["onboarding", "events"])).toBe("orders.read");
+    expect(permissionForTenantRoute("POST", "onboarding/welcome", ["onboarding", "welcome"])).toBe("settings.manage");
+    expect(permissionForTenantRoute("PATCH", "onboarding/steps/awb_series", ["onboarding", "steps", "awb_series"])).toBe(
+      "settings.manage"
+    );
+    expect(permissionForTenantRoute("PATCH", "onboarding/preferences", ["onboarding", "preferences"])).toBe("settings.manage");
+    for (const role of ["OPERATOR", "PACKER", "VIEWER"] as const) {
+      expect(hasPermission(role, "settings.manage")).toBe(false);
+      expect(hasPermission(role, "orders.read")).toBe(true);
+    }
+    expect(hasPermission("OWNER", "settings.manage")).toBe(true);
+  });
+});
