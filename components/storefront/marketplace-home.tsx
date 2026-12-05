@@ -9,7 +9,7 @@ import { StoreImage } from "./store-image";
 import { StorefrontFooter } from "./storefront-footer";
 import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory } from "./store-types";
 import { defaultSections, type LayoutSection } from "@/modules/storefront/layout/schema";
-import { AnnouncementBar, CountdownSection, HeroSplit, HeroStatement, MobileTabBar, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat } from "./store-sections";
+import { AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat } from "./store-sections";
 import { formatStorePrice } from "@/modules/storefront/pricing";
 import s from "./marketplace.module.css";
 import { useStoreHref } from "./store-base";
@@ -18,6 +18,10 @@ const DEFAULT_SECTIONS = defaultSections();
 
 export type CatalogFilters = { sort: string; priceMin: string; priceMax: string; inStock: boolean };
 export const EMPTY_FILTERS: CatalogFilters = { sort: "newest", priceMin: "", priceMax: "", inStock: false };
+
+function scrollToFooter() {
+  document.querySelector("footer")?.scrollIntoView({ behavior: "smooth" });
+}
 
 function scrollToCatalog() {
   document.getElementById("all-products")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -142,6 +146,23 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
     switch (section.type) {
       case "hero": {
         const hero = section as LayoutSection<"hero">;
+        if (hero.settings.style === "profile") {
+          const stats = [
+            store.products.total ? { value: store.products.total, label: store.products.total === 1 ? "product" : "products" } : null,
+            store.categories.length ? { value: store.categories.length, label: store.categories.length === 1 ? "category" : "categories" } : null,
+          ].filter((stat): stat is { value: number; label: string } => Boolean(stat));
+          return <HeroProfile
+            name={store.storeName}
+            logoUrl={store.logoUrl ?? null}
+            stats={stats}
+            headline={hero.settings.title && hero.settings.title !== store.storeName ? hero.settings.title : ""}
+            bio={hero.settings.subtitle || store.seoDescription || store.footer?.brand?.tagline || ""}
+            ctaLabel={hero.settings.ctaLabel || "Shop now"}
+            onCta={scrollToCatalog}
+            contactHref={store.whatsappPhone ? `https://wa.me/91${store.whatsappPhone}?text=${encodeURIComponent(layout?.whatsappButton.message || `Hi ${store.storeName}`)}` : null}
+            onContact={scrollToFooter}
+          />;
+        }
         if (hero.settings.style === "split" || hero.settings.style === "statement") {
           const photo = banner?.imageUrl ?? [...featured, ...best, ...store.products.items].find((p) => p.imageUrls[0])?.imageUrls[0] ?? null;
           const props = {
@@ -204,8 +225,11 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         </section>;
       }
       case "featured_products": {
-        const title = (section as LayoutSection<"featured_products">).settings.title;
-        return featured.length ? <section className={s.section} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} /><Rail label={title || "Featured picks"}>{featured.map(card)}</Rail></section> : null;
+        const { title, display } = (section as LayoutSection<"featured_products">).settings;
+        if (!featured.length) return null;
+        return display === "grid"
+          ? <section id={`section-${section.id}`} className={`${s.section} ${s.productGridSection}`} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} aside={<button type="button" className={s.textButton} onClick={scrollToCatalog}>View all</button>} /><div className={s.grid}>{featured.slice(0, 6).map(card)}</div></section>
+          : <section className={s.section} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} /><Rail label={title || "Featured picks"}>{featured.map(card)}</Rail></section>;
       }
       case "collection": {
         const collection = section as LayoutSection<"collection">;
@@ -253,13 +277,23 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         return related.length ? <section className={s.section} aria-labelledby="upsell-head"><SectionHead id="upsell-head" title={title} /><Rail label={title || "You may also like"}>{related.map(card)}</Rail></section> : null;
       }
       case "best_sellers": {
-        const title = (section as LayoutSection<"best_sellers">).settings.title;
-        return best.length ? <section className={s.section} id="best-sellers" aria-labelledby="best-head"><SectionHead id="best-head" title={title} /><Rail label={title || "Best sellers"}>{best.map(card)}</Rail></section> : null;
+        const { title, display } = (section as LayoutSection<"best_sellers">).settings;
+        if (!best.length) return null;
+        return display === "grid"
+          ? <section className={`${s.section} ${s.productGridSection}`} id="best-sellers" aria-labelledby="best-head"><SectionHead id="best-head" title={title} aside={<button type="button" className={s.textButton} onClick={scrollToCatalog}>View all</button>} /><div className={s.grid}>{best.slice(0, 6).map(card)}</div></section>
+          : <section className={s.section} id="best-sellers" aria-labelledby="best-head"><SectionHead id="best-head" title={title} /><Rail label={title || "Best sellers"}>{best.map(card)}</Rail></section>;
       }
       case "testimonials":
         return <TestimonialsSection section={section as LayoutSection<"testimonials">} />;
       case "rich_text":
         return <RichTextSection section={section as LayoutSection<"rich_text">} />;
+      case "profile_tabs":
+        return <ProfileTabs
+          onHome={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          onShop={scrollToCatalog}
+          onCategories={categoryTiles ? () => document.querySelector("[data-category-grid]")?.scrollIntoView({ behavior: "smooth" }) : undefined}
+          onContact={scrollToFooter}
+        />;
       case "countdown":
         return <CountdownSection section={section as LayoutSection<"countdown">} storeHref={linkFor} />;
       default:

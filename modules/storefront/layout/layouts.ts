@@ -10,14 +10,16 @@ import { arrangeSections, BUSINESS_CATEGORY_IDS, starterMenu, type BusinessCateg
 type HeroStyle = LayoutSection<"hero">["settings"]["style"];
 type CategoryStyle = LayoutSection<"category_grid">["settings"]["style"];
 type VideoLayout = LayoutSection<"video_shopping">["settings"]["layout"];
+type ProductDisplay = LayoutSection<"featured_products">["settings"]["display"];
 
 export type LayoutBlock =
   | { type: "hero"; style: HeroStyle }
   | { type: "category_grid"; style: CategoryStyle; title?: string; eyebrow?: string }
   | { type: "video_shopping"; style: VideoLayout; title?: string }
-  | { type: Exclude<SectionType, "hero" | "category_grid" | "video_shopping">; title?: string };
+  | { type: "featured_products" | "best_sellers"; display?: ProductDisplay; title?: string }
+  | { type: Exclude<SectionType, "hero" | "category_grid" | "video_shopping" | "featured_products" | "best_sellers">; title?: string };
 
-export type LayoutGoal = "browse" | "brand" | "offer" | "video" | "single-product" | "repeat-buy";
+export type LayoutGoal = "browse" | "brand" | "offer" | "video" | "single-product" | "repeat-buy" | "social";
 
 export type StoreLayoutPreset = {
   id: string;
@@ -29,6 +31,8 @@ export type StoreLayoutPreset = {
   blocks: LayoutBlock[];
   /** Presentation of the announcement bar (its text stays the merchant's). */
   announcement?: "static" | "marquee";
+  /** Show or hide the category chip bar under the header (left as is when unset). */
+  categoryBar?: boolean;
   /** Seed a short header menu when the store has none. */
   starterMenu?: boolean;
   /** Sections that look best once the merchant fills them in; listed in the apply dialog. */
@@ -186,6 +190,24 @@ export const STORE_LAYOUTS: StoreLayoutPreset[] = [
     needsContent: ["rich_text", "testimonials"],
   },
   {
+    id: "profile",
+    name: "Profile",
+    tagline: "Feels like your Instagram",
+    description: "A social-profile header with your logo, counts and bio, story-style category circles, Home/Shop/Categories/Contact tabs, then new arrivals and trending products in a grid. For brands that sell through Instagram.",
+    goal: "social",
+    recommendedFor: ["jewellery", "fashion", "beauty", "ethnic", "handicrafts", "gifts"],
+    blocks: [
+      { type: "hero", style: "profile" },
+      { type: "category_grid", style: "round", title: "" },
+      { type: "profile_tabs" },
+      { type: "featured_products", display: "grid", title: "New arrivals" },
+      { type: "best_sellers", display: "grid", title: "Trending now" },
+      { type: "catalog" },
+    ],
+    categoryBar: false,
+    needsContent: [],
+  },
+  {
     id: "minimal",
     name: "Minimal",
     tagline: "Just the essentials",
@@ -204,6 +226,7 @@ export const LAYOUT_GOAL_LABELS: Record<LayoutGoal, string> = {
   video: "Video",
   "single-product": "Few products",
   "repeat-buy": "Repeat buyers",
+  social: "Social-first",
 };
 
 export function findLayout(id: string | null | undefined): StoreLayoutPreset | null {
@@ -227,13 +250,15 @@ export function isLayoutRecommended(layout: StoreLayoutPreset, category: string 
 /** Applies a block's presentation (styles only) to a section, plus the block's title where the merchant has not set one. */
 function styled(section: LayoutSection, block: LayoutBlock, fresh: boolean): LayoutSection {
   const settings = { ...(section.settings as Record<string, unknown>) };
+  if ("display" in block && block.display) settings.display = block.display;
   if ("style" in block) {
     if (block.type === "video_shopping") settings.layout = block.style;
     else settings.style = block.style;
   }
   // Retitle fresh sections, and reused ones still showing the built-in default; a merchant's own title stays.
   const defaultTitle = (SECTION_SETTINGS[block.type].parse({}) as { title?: string }).title;
-  if ("title" in block && block.title && (fresh || !settings.title || settings.title === defaultTitle)) settings.title = block.title;
+  // An empty block title hides the heading (e.g. story-style category circles).
+  if ("title" in block && block.title !== undefined && (fresh || !settings.title || settings.title === defaultTitle)) settings.title = block.title;
   if (block.type === "category_grid" && block.eyebrow && !settings.eyebrow) settings.eyebrow = block.eyebrow;
   // A countdown with no end date never shows; start new ones a week out.
   if (block.type === "countdown" && !settings.endsAt) settings.endsAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
@@ -265,6 +290,7 @@ export function applyLayoutPreset(current: StoreLayout | null, preset: StoreLayo
   const sections = normalizeSections(withStyles);
   const header = { ...base.header, announcement: { ...base.header.announcement } };
   if (preset.announcement) header.announcement.style = preset.announcement;
+  if (preset.categoryBar !== undefined) header.showCategoryBar = preset.categoryBar;
   if (preset.starterMenu && !header.menu.length) header.menu = starterMenu(sections);
   return { ...base, layoutId: preset.id, header, sections };
 }

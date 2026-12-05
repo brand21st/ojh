@@ -48,7 +48,12 @@ function WireBlock({ block, tokens }: { block: LayoutBlock; tokens: LayoutTokens
   switch (block.type) {
     case "hero":
       body =
-        block.style === "split" ? (
+        block.style === "profile" ? (
+          <div className="flex items-center gap-2 border-b border-black/5 pb-1.5">
+            <span className="size-9 shrink-0 rounded-full border-2 bg-white" style={{ borderColor: tokens.accent }} />
+            <div className="flex-1 space-y-1">{line("45%", 0.6)}<div className="flex gap-2">{line("18%", 0.35)}{line("18%", 0.35)}</div>{line("70%", 0.15)}<span className="block h-2 w-8" style={{ background: tokens.accent, borderRadius: radius }} /></div>
+          </div>
+        ) : block.style === "split" ? (
           <div className="grid h-12 grid-cols-2 gap-1"><div style={soft(30)} /><div className="flex flex-col justify-center gap-1 pl-1">{line("80%", 0.6)}{line("55%")}<span className="h-2 w-8" style={{ background: tokens.accent, borderRadius: radius }} /></div></div>
         ) : block.style === "statement" ? (
           <div className="flex h-12 flex-col justify-end gap-1 p-1.5" style={{ ...soft(35), background: `linear-gradient(180deg, #a1a1aa, ${tokens.ink})` }}><span className="h-2 w-4/5 rounded-sm bg-white/90" /><span className="h-2 w-3/5 rounded-sm bg-white/90" /></div>
@@ -57,6 +62,15 @@ function WireBlock({ block, tokens }: { block: LayoutBlock; tokens: LayoutTokens
         ) : (
           <div className="flex h-11 flex-col justify-end gap-1 p-1.5" style={{ background: `linear-gradient(135deg, ${tokens.accent}, ${tokens.secondary})`, borderRadius: radius }}><span className="h-1.5 w-1/2 rounded-sm bg-white/90" /><span className="h-1 w-1/3 rounded-sm bg-white/60" /></div>
         );
+      break;
+    case "profile_tabs":
+      body = <div className="grid grid-cols-4 border-y border-black/10">{[0, 1, 2, 3].map((i) => <span key={i} className="flex justify-center py-1" style={i === 0 ? { borderBottom: `1.5px solid ${tokens.ink}` } : undefined}><span className="size-1.5 rounded-sm" style={{ background: tokens.ink, opacity: i === 0 ? 0.7 : 0.25 }} /></span>)}</div>;
+      break;
+    case "featured_products":
+    case "best_sellers":
+      body = block.display === "grid"
+        ? <div className="space-y-1">{heading}<div className="grid grid-cols-3 gap-1">{[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="aspect-square" style={soft(10 + (i % 3) * 6)} />)}</div></div>
+        : <div className="space-y-1">{heading}{products(4)}</div>;
       break;
     case "trust_badges":
       body = <div className="grid grid-cols-3 gap-1">{[0, 1, 2].map((i) => <div key={i} className="flex items-center gap-0.5 rounded-sm bg-black/5 p-0.5"><span className="size-1.5 rounded-full" style={{ background: tokens.accent }} /><span className="h-0.5 flex-1 rounded-sm bg-black/20" /></div>)}</div>;

@@ -78,14 +78,17 @@ const videoSchema = z.object({
 });
 const trustItemSchema = z.object({ title: z.string().trim().min(1).max(40), body: text(80).default("") });
 
+/** rail: one swipeable row; grid: a few rows of product tiles. */
+const productDisplay = z.enum(["rail", "grid"]).catch("rail").default("rail");
+
 /** Settings per section type. Unknown keys are dropped; bad values fall back to defaults. */
 export const SECTION_SETTINGS = {
   hero: z.object({
     title: text(80).default(""),
     subtitle: text(200).default(""),
     ctaLabel: text(30).default(""),
-    /** covers: Cover Studio banner; intro: brand intro; split: image half + copy half; statement: oversized headline over a photo. */
-    style: z.enum(["covers", "intro", "split", "statement"]).catch("covers").default("covers"),
+    /** covers: Cover Studio banner; intro: brand intro; split: image half + copy half; statement: oversized headline over a photo; profile: social-profile card (round logo, counts, bio, buttons). */
+    style: z.enum(["covers", "intro", "split", "statement", "profile"]).catch("covers").default("covers"),
   }),
   trust_badges: z.object({ items: z.array(trustItemSchema).max(4).catch([]).default([]) }),
   category_grid: z.object({
@@ -95,7 +98,7 @@ export const SECTION_SETTINGS = {
     /** tiles: square tiles; round: circular photos in a swipeable row; mosaic: one large + smaller photo tiles; photo: photos with captions; rows: banner tile + products per category. */
     style: z.enum(["tiles", "round", "mosaic", "photo", "rows"]).catch("tiles").default("tiles"),
   }),
-  featured_products: z.object({ title: title("Featured picks") }),
+  featured_products: z.object({ title: title("Featured picks"), display: productDisplay }),
   collection: z.object({ title: title("Collection"), categoryId: z.string().uuid().nullable().catch(null).default(null), limit: z.number().int().min(2).max(12).catch(8).default(8) }),
   promo_banner: z.object({
     title: title("Limited time offer"),
@@ -113,7 +116,7 @@ export const SECTION_SETTINGS = {
   }),
   bundles: z.object({ title: title("Better together") }),
   upsell: z.object({ title: title("You may also like") }),
-  best_sellers: z.object({ title: title("Best sellers") }),
+  best_sellers: z.object({ title: title("Best sellers"), display: productDisplay }),
   testimonials: z.object({ title: title("What customers say"), items: z.array(testimonialSchema).max(12).catch([]).default([]) }),
   rich_text: z.object({ title: text(80).default(""), body: text(1500).default("") }),
   countdown: z.object({
@@ -124,13 +127,15 @@ export const SECTION_SETTINGS = {
     ctaLabel: text(30).default("Shop the drop"),
     ctaHref: href.default("#all-products"),
   }),
+  /** Profile-style tab row (Home, Shop, Categories, Contact) that jumps around the page. */
+  profile_tabs: z.object({}),
   catalog: z.object({ title: title("All products") }),
 } as const;
 
 export type SectionType = keyof typeof SECTION_SETTINGS;
 export const SECTION_TYPES = Object.keys(SECTION_SETTINGS) as SectionType[];
 /** Sections that may appear only once. The catalog is required so shoppers can always browse. */
-export const SINGLETON_SECTIONS: SectionType[] = ["hero", "trust_badges", "featured_products", "bundles", "upsell", "best_sellers", "catalog"];
+export const SINGLETON_SECTIONS: SectionType[] = ["hero", "trust_badges", "featured_products", "bundles", "upsell", "best_sellers", "profile_tabs", "catalog"];
 
 export const SECTION_LABELS: Record<SectionType, { label: string; description: string }> = {
   hero: { label: "Hero banner", description: "Your live covers, or a branded intro when there are none." },
@@ -146,6 +151,7 @@ export const SECTION_LABELS: Record<SectionType, { label: string; description: s
   testimonials: { label: "Testimonials", description: "Customer reviews and ratings." },
   rich_text: { label: "Text block", description: "A heading and a paragraph about your brand." },
   countdown: { label: "Countdown", description: "A limited-time drop with a live timer." },
+  profile_tabs: { label: "Profile tabs", description: "Home, Shop, Categories and Contact tabs, like a social profile." },
   catalog: { label: "Product grid", description: "All products with search, filters and sort." },
 };
 

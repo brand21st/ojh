@@ -399,6 +399,39 @@
 .viewAll:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 
 /* Split hero: photo half, copy half. */
+/* Profile hero (social-profile card) and its tab row */
+.profile { margin-top: 18px; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 18px; row-gap: 14px; align-items: center; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.profileAvatar { display: grid; place-items: center; width: 84px; height: 84px; overflow: hidden; border-radius: 999px; background: var(--page); border: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: 0 0 0 3px var(--page) inset; }
+.profileAvatar img { width: 100%; height: 100%; object-fit: cover; }
+.profileAvatar > span { font-size: 34px; font-weight: 800; color: var(--accent); }
+.profileHead { display: grid; gap: 8px; min-width: 0; }
+.profileHead h1 { font-size: 22px; line-height: 1.15; font-weight: 650; color: var(--ink); overflow-wrap: anywhere; }
+.profileStats { display: flex; gap: 22px; }
+.profileStats div { display: flex; flex-direction: column-reverse; }
+.profileStats dd { font-size: 16px; font-weight: 700; color: var(--ink); }
+.profileStats dt { font-size: 12px; color: var(--muted); }
+.profileBio { grid-column: 1 / -1; display: grid; gap: 4px; }
+.profileBio p { font-size: 14px; line-height: 1.5; color: var(--muted); max-width: 56ch; }
+.profileBio .profileHeadline { color: var(--ink); font-weight: 650; }
+.profileActions { margin-top: 10px; display: flex; gap: 8px; align-items: center; }
+.profileActions .primary { min-height: 40px; padding: 0 22px; border-radius: 8px; }
+.profileIcon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; border: 1px solid var(--line); background: white; color: var(--ink); }
+.profileIcon:hover { border-color: var(--ink); }
+.profileTabs { margin-top: 8px; display: grid; grid-template-columns: repeat(var(--tab-count, 4), minmax(0, 1fr)); border-block: 1px solid var(--line); }
+.profileTabs button { display: grid; justify-items: center; gap: 3px; padding: 10px 4px 9px; font-size: 11.5px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.profileTabs button[aria-current="page"] { color: var(--ink); font-weight: 650; border-bottom-color: var(--ink); }
+.profileTabs button:hover { color: var(--ink); }
+.productGridSection .grid { margin-top: 4px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container storefront (min-width: 600px) {
+  .profile { grid-template-columns: auto minmax(0, 1fr); column-gap: 36px; padding-top: 10px; }
+  .profileAvatar { width: 140px; height: 140px; grid-row: span 2; }
+  .profileAvatar > span { font-size: 52px; }
+  .profileHead h1 { font-size: 26px; }
+  .profileBio { grid-column: 2; }
+  .profileTabs button { grid-auto-flow: column; justify-content: center; gap: 6px; font-size: 13px; }
+  .productGridSection .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+}
+
 .heroSplit { margin-top: 10px; display: grid; overflow: hidden; border-radius: 14px; background: color-mix(in srgb, var(--ink) 4%, var(--page)); }
 .heroSplitMedia { position: relative; aspect-ratio: 4 / 3; background: color-mix(in srgb, var(--accent) 10%, var(--page)); }
 .heroSplitMedia img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
