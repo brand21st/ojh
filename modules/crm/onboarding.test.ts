@@ -136,13 +136,31 @@ describe("loadCrmOnboardingSummary", () => {
     expect(summary.needsNudge.map((r) => r.organizationId)).toEqual([id(2)]);
   });
 
-  it("is cached briefly", async () => {
+  it("serves fresh results from cache, stale ones at once while refreshing, and rebuilds when too old", async () => {
     const first = fakeAdmin([{ id: id(1), name: "A", created_at: "2026-12-04T00:00:00Z" }]);
     const second = fakeAdmin([]);
     await loadCrmOnboardingSummary(first.admin, NOW);
-    const cached = await loadCrmOnboardingSummary(second.admin, new Date(NOW.getTime() + 30_000));
-    expect(cached.metrics.workspaces).toBe(1);
-    const fresh = await loadCrmOnboardingSummary(second.admin, new Date(NOW.getTime() + 10 * 60_000));
-    expect(fresh.metrics.workspaces).toBe(0);
+    // Fresh (30s): cached, no scan.
+    expect((await loadCrmOnboardingSummary(second.admin, new Date(NOW.getTime() + 30_000))).metrics.workspaces).toBe(1);
+    // Stale (10 min): old value returned immediately, refresh runs behind it.
+    const stale = await loadCrmOnboardingSummary(second.admin, new Date(NOW.getTime() + 10 * 60_000));
+    expect(stale.metrics.workspaces).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((await loadCrmOnboardingSummary(second.admin, new Date(NOW.getTime() + 10 * 60_000 + 1000))).metrics.workspaces).toBe(0);
+    // Too old (40 min): waits for a rebuild.
+    const third = fakeAdmin([
+      { id: id(1), name: "A", created_at: "2026-12-04T00:00:00Z" },
+      { id: id(2), name: "B", created_at: "2026-12-04T00:00:00Z" },
+    ]);
+    expect((await loadCrmOnboardingSummary(third.admin, new Date(NOW.getTime() + 60 * 60_000))).metrics.workspaces).toBe(2);
   });
+
+  it("concurrent callers share one scan; refresh forces a rebuild", async () => {
+    const { admin, calls } = fakeAdmin([{ id: id(1), name: "A", created_at: "2026-12-04T00:00:00Z" }]);
+    await Promise.all([loadCrmOnboardingSummary(admin, NOW), loadCrmOnboardingSummary(admin, NOW)]);
+    expect(calls.filter((c) => c === "gte:created_at")).toHaveLength(1);
+    await loadCrmOnboardingSummary(admin, NOW, { refresh: true });
+    expect(calls.filter((c) => c === "gte:created_at")).toHaveLength(2);
+  });
+
 });

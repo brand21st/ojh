@@ -250,10 +250,11 @@ export async function loadAdminOnboarding(
   page: number,
   pageSize: number,
   now = new Date(),
-  scan: OnboardingScanScope = "flag"
+  scan: OnboardingScanScope = "flag",
+  concurrency = 8
 ) {
   const orgs = await scopedOrgs(admin, filters, scan);
-  const all = await mapLimit(orgs, 8, (org) => buildRow(admin, org));
+  const all = await mapLimit(orgs, concurrency, (org) => buildRow(admin, org));
   const stepCounts: Partial<Record<StepKey, number>> = {};
   for (const row of all) {
     for (const step of row.steps) {

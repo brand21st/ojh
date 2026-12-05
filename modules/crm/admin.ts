@@ -11,6 +11,9 @@ import {
   CRM_SEGMENT_COLUMN,
   CRM_STAGES,
   autoFollowupsFor,
+  isStaleAutoFollowup,
+  STALE_AUTO_FOLLOWUP_OUTCOME,
+  type CrmStaleCheck,
   createActivitySchema,
   createFollowupSchema,
   followupWindow,
@@ -618,5 +621,52 @@ export async function runAutoFollowups(supabase: Db, now = new Date()) {
     checked({ data: null, error: result.error }, "create follow-ups");
     created += result.data?.length ?? 0;
   }
-  return { candidates: rows.length, created };
+  const closed = await closeStaleAutoFollowups(supabase, now);
+  return { candidates: rows.length, created, closed };
+}
+
+const chunks = <T,>(items: T[], size: number) =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, index * size + size));
+
+/**
+ * Cancels open automatic welcome / trial-ending follow-ups whose account has moved on (trial over, or paid),
+ * so the queue only holds calls worth making. Manual follow-ups are left alone.
+ */
+export async function closeStaleAutoFollowups(supabase: Db, now = new Date()) {
+  const { data: open, error } = await supabase
+    .from("crm_followups")
+    .select("id, organization_id, reason")
+    .eq("status", "open")
+    .not("auto_key", "is", null)
+    .in("reason", ["new_signup", "trial_ending"])
+    .not("organization_id", "is", null)
+    .limit(2000);
+  checked({ data: null, error }, "load open follow-ups");
+  const rows = (open ?? []) as Array<{ id: string; organization_id: string; reason: string }>;
+  if (rows.length === 0) return 0;
+
+  const flags = new Map<string, CrmStaleCheck>();
+  for (const ids of chunks([...new Set(rows.map((row) => row.organization_id))], 100)) {
+    const result = await supabase
+      .from("admin_crm_accounts")
+      .select("organization_id, is_paid, is_trial_expired, is_churned")
+      .in("organization_id", ids);
+    checked({ data: null, error: result.error }, "load accounts for follow-ups");
+    for (const row of (result.data ?? []) as Array<CrmStaleCheck & { organization_id: string }>) flags.set(row.organization_id, row);
+  }
+
+  const stale = rows.filter((row) => isStaleAutoFollowup(row.reason, flags.get(row.organization_id))).map((row) => row.id);
+  const at = now.toISOString();
+  let closed = 0;
+  for (const ids of chunks(stale, 100)) {
+    const result = await supabase
+      .from("crm_followups")
+      .update({ status: "cancelled", outcome: STALE_AUTO_FOLLOWUP_OUTCOME, completed_at: at, completed_by: null, updated_at: at })
+      .in("id", ids)
+      .eq("status", "open")
+      .select("id");
+    checked({ data: null, error: result.error }, "close stale follow-ups");
+    closed += result.data?.length ?? 0;
+  }
+  return closed;
 }

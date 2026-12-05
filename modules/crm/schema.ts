@@ -273,6 +273,23 @@ export function trialStatus(row: CrmLifecycleSource, now = new Date()): { state:
   return { state: end <= now.getTime() ? "ended" : "running", at: row.trial_end };
 }
 
+/** Account flags that decide whether an open automatic follow-up still makes sense. */
+export type CrmStaleCheck = { is_paid: boolean; is_trial_expired: boolean; is_churned: boolean };
+
+/**
+ * An open automatic welcome call or trial-ending call is stale once the trial is over (expired or churned),
+ * and a trial-ending call is stale once the merchant pays. Manual follow-ups are never touched.
+ */
+export function isStaleAutoFollowup(reason: string, account: CrmStaleCheck | undefined): boolean {
+  if (!account) return false;
+  const ended = account.is_trial_expired || account.is_churned;
+  if (reason === "new_signup") return ended;
+  if (reason === "trial_ending") return ended || account.is_paid;
+  return false;
+}
+
+export const STALE_AUTO_FOLLOWUP_OUTCOME = "Closed automatically: the trial ended or the merchant paid.";
+
 /** Snapshot of an account used to decide which automatic follow-ups it needs. */
 export type CrmAutoSource = {
   organization_id: string;
