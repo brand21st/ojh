@@ -27,7 +27,10 @@ import {
   CRM_FOLLOWUP_REASONS,
   CRM_PRIORITIES,
   CRM_REASON_LABEL,
+  primaryLifecycle,
+  trialStatus,
   type CrmFollowupReason,
+  type CrmLifecycle,
 } from "@/modules/crm/schema";
 
 export type CrmTeamMember = { userId: string; email: string; name: string | null };
@@ -592,19 +595,125 @@ export type CrmAccountRow = {
   owner_india_post_contractual: boolean | null;
   current_period_start: string | null;
   expired_at?: string | null;
+  /** False = the stage shown is automatic (derived from the lifecycle), not set by the team. */
+  stage_is_manual?: boolean;
+  is_on_trial?: boolean;
+  has_booked?: boolean;
 };
 
+const LIFECYCLE_BADGE: Record<CrmLifecycle["tone"], "success" | "warning" | "error" | "outline" | "default"> = {
+  success: "success",
+  warning: "warning",
+  error: "error",
+  info: "default",
+  neutral: "outline",
+};
+
+/** One primary lifecycle badge, plus "New" only for a fresh account whose plan is still live. */
 export function SegmentFlags({ row }: { row: CrmAccountRow }) {
+  const lifecycle = primaryLifecycle(row);
+  const ended = row.is_trial_expired || row.is_churned;
   return (
-    <span className="flex flex-wrap gap-1">
-      {row.is_new ? <Badge variant="brand">New</Badge> : null}
-      {row.is_paid ? <Badge variant="success">Paid</Badge> : null}
-      {row.is_trial_ending ? <Badge variant="warning">Trial ending</Badge> : null}
-      {row.is_payment_failed ? <Badge variant="error">Payment failed</Badge> : null}
-      {row.is_at_risk ? <Badge variant="error">At risk</Badge> : null}
-      {row.is_churned ? <Badge variant="error">Churned</Badge> : null}
-      {row.is_trial_expired ? <Badge variant="outline">Trial expired</Badge> : null}
-      {!row.is_active && !row.is_churned && !row.is_trial_expired ? <Badge variant="outline">Inactive</Badge> : null}
+    <span className="flex flex-wrap items-center gap-1">
+      <Badge variant={LIFECYCLE_BADGE[lifecycle.tone]}>{lifecycle.label}</Badge>
+      {lifecycle.isNew ? <Badge variant="brand">New</Badge> : null}
+      {!row.is_active && !ended ? <span className="text-[11px] text-muted">Inactive</span> : null}
     </span>
+  );
+}
+
+/** Plan cell trial line: "Trial ends 9 Dec" while running, "Trial ended 3 Dec" (amber) once over. */
+export function TrialLine({ row }: { row: CrmAccountRow }) {
+  const trial = trialStatus(row);
+  if (!trial) return null;
+  return trial.state === "ended" ? (
+    <p className="font-medium text-amber-700">Trial ended {formatDate(trial.at)}</p>
+  ) : (
+    <p className="text-muted">Trial ends {formatDate(trial.at)}</p>
+  );
+}
+
+/** Stage with a hint whether the team set it or it follows the lifecycle automatically. */
+export function StageLabel({ row }: { row: Pick<CrmAccountRow, "pipeline_stage" | "stage_is_manual"> }) {
+  const label = STAGE_LABEL[row.pipeline_stage] ?? row.pipeline_stage;
+  if (row.stage_is_manual === false) {
+    return (
+      <span className="inline-flex items-center gap-1 text-muted" title="Automatic: follows the plan and usage until someone sets a stage">
+        {label}
+        <span className="rounded bg-surface-soft px-1 text-[10px] uppercase tracking-wide">auto</span>
+      </span>
+    );
+  }
+  return <span className="font-medium text-foreground">{label}</span>;
+}
+
+export type CrmOnboardingBrief = {
+  organizationId: string;
+  progress: number;
+  activated: boolean;
+  status: "activated" | "blocked" | "needs_assistance" | "stalled" | "in_progress";
+  currentStep: string | null;
+  completed: number;
+  total: number;
+  coreCompleted: number;
+  coreTotal: number;
+  lastStepChangeAt: string | null;
+};
+
+export const ONBOARDING_STATUS: Record<CrmOnboardingBrief["status"], { label: string; dot: string; text: string }> = {
+  activated: { label: "Activated", dot: "bg-emerald-500", text: "text-emerald-700" },
+  in_progress: { label: "In progress", dot: "bg-sky-500", text: "text-sky-700" },
+  stalled: { label: "Stalled 72h+", dot: "bg-amber-500", text: "text-amber-700" },
+  needs_assistance: { label: "Asked for help", dot: "bg-red-500", text: "text-red-700" },
+  blocked: { label: "Blocked", dot: "bg-red-500", text: "text-red-700" },
+};
+
+export const STEP_SHORT_LABEL: Record<string, string> = {
+  business_profile: "Business profile",
+  india_post_credentials: "India Post login",
+  contract_ids: "Contract IDs",
+  awb_series: "AWB series",
+  sender_address: "Sender address",
+  shopify: "Shopify",
+  first_booking: "First booking",
+  first_label: "First label",
+  team_invite: "Team invite",
+};
+
+export function ProgressBar({ value, className }: { value: number; className?: string }) {
+  const pct = Math.max(0, Math.min(100, Math.round(value)));
+  return (
+    <div
+      className={cn("h-1.5 w-full overflow-hidden rounded-full bg-surface-soft", className)}
+      role="progressbar"
+      aria-valuenow={pct}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
+      <div className={cn("h-full rounded-full", pct >= 100 ? "bg-emerald-500" : "bg-brand")} style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+/** Compact setup cell for the accounts table. */
+export function SetupCell({ brief }: { brief: CrmOnboardingBrief | undefined }) {
+  if (!brief) return <span className="text-xs text-muted">—</span>;
+  const status = ONBOARDING_STATUS[brief.status];
+  return (
+    <div className="min-w-[140px] space-y-1 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className={cn("inline-flex items-center gap-1.5 font-medium", status.text)}>
+          <span className={cn("size-1.5 rounded-full", status.dot)} aria-hidden />
+          {status.label}
+        </span>
+        <span className="tabular-nums text-muted">
+          {brief.coreCompleted}/{brief.coreTotal}
+        </span>
+      </div>
+      <ProgressBar value={brief.progress} />
+      {!brief.activated && brief.currentStep ? (
+        <p className="truncate text-muted">Next: {STEP_SHORT_LABEL[brief.currentStep] ?? brief.currentStep}</p>
+      ) : null}
+    </div>
   );
 }

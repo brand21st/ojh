@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import type { AdminContext } from "@/lib/api/admin-context";
 import type { createAdminClient } from "@/lib/supabase/admin";
+import { loadCrmOnboardingAccount, loadCrmOnboardingBatch, loadCrmOnboardingSummary } from "@/modules/crm/onboarding";
 import { listPageRange } from "@/lib/admin/account-list";
 import {
   CRM_FOLLOWUP_VIEWS,
@@ -28,7 +29,7 @@ type Db = ReturnType<typeof createAdminClient>;
 type AnyQuery = any;
 
 const ACCOUNT_COLUMNS =
-  "organization_id, name, slug, account_status, created_at, owner_user_id, owner_name, owner_email, owner_whatsapp, owner_city, last_active_at, shipments_14d, shipments_30d, last_shipment_at, subscription_id, subscription_status, plan_name, billing_cycle, amount_paise, trial_end, current_period_end, owner_admin_id, pipeline_stage, priority, tags, last_contacted_at, next_followup_at, open_followups, is_new, is_active, is_paid, is_trial_ending, is_at_risk, is_payment_failed, is_churned, ever_paid, is_trial_expired, owner_india_post_contractual, current_period_start, expired_at";
+  "organization_id, name, slug, account_status, created_at, owner_user_id, owner_name, owner_email, owner_whatsapp, owner_city, last_active_at, shipments_14d, shipments_30d, last_shipment_at, subscription_id, subscription_status, plan_name, billing_cycle, amount_paise, trial_end, current_period_end, owner_admin_id, pipeline_stage, priority, tags, last_contacted_at, next_followup_at, open_followups, is_new, is_active, is_paid, is_trial_ending, is_at_risk, is_payment_failed, is_churned, ever_paid, is_trial_expired, owner_india_post_contractual, current_period_start, expired_at, stage_is_manual, is_on_trial, has_booked";
 
 const FOLLOWUP_COLUMNS =
   "id, organization_id, lead_user_id, team, kind, reason, title, details, priority, status, due_at, assigned_to, outcome, auto_key, created_by, completed_by, completed_at, created_at, updated_at, organizations(name, slug)";
@@ -67,6 +68,13 @@ export async function handleAdminCrm(
     if (isUuid(id) && !sub && method === "GET") return loadAccount(supabase, id!);
     if (isUuid(id) && !sub && method === "PATCH") return updateAccount(request, supabase, ctx, id!);
     if (isUuid(id) && sub === "reopen-trial" && method === "POST") return reopenTrial(request, supabase, ctx, id!);
+    if (isUuid(id) && sub === "onboarding" && method === "GET") return loadCrmOnboardingAccount(supabase, id!);
+  }
+
+  // Setup progress for every merchant (independent of the ONBOARDING_V2 merchant-facing flag).
+  if (section === "onboarding" && method === "GET") {
+    if (id === "summary") return loadCrmOnboardingSummary(supabase);
+    if (!id) return loadCrmOnboardingBatch(supabase, url.searchParams.get("ids"));
   }
 
   if (section === "leads" && isUuid(id) && method === "GET") return loadLead(supabase, id!);
@@ -254,7 +262,7 @@ async function listAccounts(supabase: Db, ctx: AdminContext, search: URLSearchPa
     ? { column: "expired_at", ascending: params.dir === "asc" }
     : params.segment === "new" || params.segment === "all"
       ? { column: "created_at", ascending: false }
-      : params.segment === "trial_ending"
+      : params.segment === "trial_ending" || params.segment === "on_trial"
         ? { column: "trial_end", ascending: true }
         : { column: "last_shipment_at", ascending: false };
   const result = await build(false)
@@ -393,6 +401,11 @@ async function updateAccount(request: NextRequest, supabase: Db, ctx: AdminConte
     .select("pipeline_stage, owner_admin_id")
     .eq("organization_id", organizationId)
     .maybeSingle();
+  const { data: current } = await supabase
+    .from("admin_crm_accounts")
+    .select("pipeline_stage")
+    .eq("organization_id", organizationId)
+    .maybeSingle();
 
   const patch: Record<string, unknown> = { organization_id: organizationId, updated_at: new Date().toISOString() };
   if (body.pipelineStage !== undefined) patch.pipeline_stage = body.pipelineStage;
@@ -403,9 +416,13 @@ async function updateAccount(request: NextRequest, supabase: Db, ctx: AdminConte
   checked(await supabase.from("crm_account_profiles").upsert(patch, { onConflict: "organization_id" }), "save the account");
 
   const activity: Array<Record<string, unknown>> = [];
-  const prevStage = before?.pipeline_stage ?? "new";
-  if (body.pipelineStage && body.pipelineStage !== prevStage) {
-    activity.push({ organization_id: organizationId, kind: "stage_change", body: `Stage ${prevStage} → ${body.pipelineStage}`, created_by: ctx.userId });
+  // Without a stored stage the account shows the automatic one; log changes against what the team saw.
+  const prevManual = (before?.pipeline_stage as string | null | undefined) ?? null;
+  const prevShown = prevManual ?? `${(current?.pipeline_stage as string | undefined) ?? "new"} (auto)`;
+  if (body.pipelineStage && body.pipelineStage !== prevManual) {
+    activity.push({ organization_id: organizationId, kind: "stage_change", body: `Stage ${prevShown} → ${body.pipelineStage}`, created_by: ctx.userId });
+  } else if (body.pipelineStage === null && prevManual) {
+    activity.push({ organization_id: organizationId, kind: "stage_change", body: `Stage ${prevManual} → automatic`, created_by: ctx.userId });
   }
   if (body.ownerAdminId !== undefined && body.ownerAdminId !== (before?.owner_admin_id ?? null)) {
     const team = await loadTeam(supabase);

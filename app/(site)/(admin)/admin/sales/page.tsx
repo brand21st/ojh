@@ -17,6 +17,7 @@ import {
 } from "@/components/admin/crm/crm-shared";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { SalesStaffCard } from "@/components/admin/crm/staff-card";
+import { OnboardingSummaryCard } from "@/components/admin/crm/onboarding-card";
 import { useIsSuperAdmin } from "@/components/admin/admin-session";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -38,7 +39,8 @@ type Overview = {
 type FollowupPage = { total: number; page: number; pageSize: number; items: CrmFollowup[] };
 
 const SEGMENT_TILES: Array<{ id: CrmSegment; tone?: string; hint: string }> = [
-  { id: "new", hint: "Created in the last 14 days" },
+  { id: "new", hint: "Joined in 14 days, plan still live" },
+  { id: "on_trial", tone: "text-sky-700", hint: "Free trial running now" },
   { id: "active", hint: "Shipped in 14 days or seen in 7" },
   { id: "paid", hint: "Active paid subscription" },
   { id: "trial_ending", tone: "text-amber-700", hint: "Trial ends within 3 days" },
@@ -59,7 +61,7 @@ const VIEWS = [
 export default function SalesSupportPage() {
   const queryClient = useQueryClient();
   const [view, setView] = useState<(typeof VIEWS)[number]["id"]>("due");
-  const [assignee, setAssignee] = useState<"me" | "all" | "unassigned">("me");
+  const [assigneeChoice, setAssigneeChoice] = useState<"me" | "all" | "unassigned" | null>(null);
   const [team, setTeam] = useState<"" | "sales" | "support">("");
   const [page, setPage] = useState(1);
   const teamQuery = useCrmTeam();
@@ -72,6 +74,8 @@ export default function SalesSupportPage() {
     queryFn: () => api<Overview>("/api/admin/crm/overview"),
     refetchInterval: 60_000,
   });
+  // "Mine" is empty for someone with nothing assigned yet: show the whole queue until they pick a filter.
+  const assignee = assigneeChoice ?? (overview.data?.followups.mine === 0 ? "all" : "me");
   const followups = useQuery({
     queryKey: ["admin", "crm", "followups", view, assignee, team, page],
     queryFn: () => {
@@ -125,7 +129,7 @@ export default function SalesSupportPage() {
         </Card>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
         {SEGMENT_TILES.map((tile) => (
           <Link
             key={tile.id}
@@ -144,6 +148,8 @@ export default function SalesSupportPage() {
           </Link>
         ))}
       </div>
+
+      <OnboardingSummaryCard base={base} />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -183,7 +189,7 @@ export default function SalesSupportPage() {
                 className="h-8 rounded-md border border-border bg-card px-2 text-xs"
                 value={assignee}
                 onChange={(event) => {
-                  setAssignee(event.target.value as typeof assignee);
+                  setAssigneeChoice(event.target.value as typeof assignee);
                   setPage(1);
                 }}
               >
@@ -249,6 +255,7 @@ export default function SalesSupportPage() {
                   <span className="tabular-nums text-muted">{data ? formatNumber(data.stages[stage] ?? 0) : "–"}</span>
                 </Link>
               ))}
+              <p className="text-[11px] text-muted">Stages follow plan and usage automatically until someone sets one.</p>
               {data ? (
                 <p className="border-t border-border pt-2 text-xs text-muted">
                   Last 7 days: <b className="text-foreground">{data.signups7d}</b> new workspaces,{" "}
