@@ -1,6 +1,6 @@
 [package]
 name = "postbus-print-agent"
-version = "0.2.3"
+version = "0.2.4"
 description = "PostBus Print Agent"
 authors = ["PostBus"]
 edition = "2021"

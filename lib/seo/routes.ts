@@ -8,6 +8,7 @@ export const publicRoutes = [
   { path: "/india-post-customer-id", changeFrequency: "monthly", priority: 0.7 },
   { path: "/india-post-shipping-label", changeFrequency: "monthly", priority: 0.7 },
   { path: "/india-post-tracking", changeFrequency: "monthly", priority: 0.7 },
+  { path: "/print-agent", changeFrequency: "monthly", priority: 0.6 },
   { path: "/about", changeFrequency: "monthly", priority: 0.5 },
   { path: "/contact", changeFrequency: "monthly", priority: 0.5 },
   { path: "/privacy", changeFrequency: "yearly", priority: 0.2 },

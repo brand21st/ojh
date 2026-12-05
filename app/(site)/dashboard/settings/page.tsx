@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { PrintAgentDevices } from "@/components/dashboard/print-agent-devices";
+import { PrintAgentDownloadCard } from "@/components/dashboard/print-agent-download-card";
 import { RolesOverview } from "@/components/team/roles-overview";
 import { TeamMembersSection } from "@/components/team/team-members-section";
 import { PrintingSettings } from "@/components/dashboard/printing-settings";
@@ -91,6 +92,7 @@ function SettingsContent() {
           value="printing"
           className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(22rem,0.8fr)]"
         >
+          <PrintAgentDownloadCard />
           <PrintAgentDevices />
           <PrintingSettings />
         </TabsContent>

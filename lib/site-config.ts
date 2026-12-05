@@ -47,6 +47,7 @@ export const footerLinks = {
     { label: "India Post shipping", href: "/india-post-shipping" },
     { label: "Shopify integration", href: "/shopify-india-post" },
     { label: "WooCommerce integration", href: "/woocommerce-india-post" },
+    { label: "Print Agent download", href: "/print-agent" },
     { label: "Developers", href: "/developers" },
   ],
   company: [

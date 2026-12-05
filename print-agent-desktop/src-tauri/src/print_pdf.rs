@@ -110,6 +110,42 @@ pub fn print_label_pdf(
     Ok(last_job)
 }
 
+/// Test hook: runs the exact production path (resolve printer, render every PDF page,
+/// submit through the driver) but writes the spooled output to `output_file`.
+#[cfg(test)]
+pub fn print_label_pdf_to_file(
+    pdf_path: &std::path::Path,
+    printer_name: &str,
+    paper_size: &str,
+    copies: u32,
+    orientation: Option<&str>,
+    output_file: &std::path::Path,
+) -> Result<i32, String> {
+    let printers = list_installed_printers()?;
+    let printer = resolve_printer(&printers, printer_name, None)?;
+    let path = pdf_path.to_path_buf();
+    let pages = pdf_page_count(&path)?;
+    if pages == 0 {
+        return Err("The label PDF has no pages.".into());
+    }
+    let paper = paper_inches(paper_size)?;
+    let (width_in, height_in) = apply_orientation(paper.0, paper.1, orientation);
+    let mut last_job = 0;
+    for index in 0..pages {
+        let bitmap = render_pdf_page(&path, index)?;
+        last_job = submit_bitmap_to_driver_with_output(
+            &bitmap,
+            &printer.name,
+            width_in,
+            height_in,
+            copies.max(1),
+            orientation,
+            Some(output_file),
+        )?;
+    }
+    Ok(last_job)
+}
+
 fn pdf_page_count(pdf_path: &PathBuf) -> Result<u32, String> {
     use windows::core::HSTRING;
     use windows::Data::Pdf::PdfDocument;
@@ -256,21 +292,104 @@ fn win32_error(action: &str) -> String {
     }
 }
 
-fn paper_constants(width_in: f32, height_in: f32) -> (i16, i16, i16) {
-    let w = (width_in * 254.0).round() as i16;
-    let h = (height_in * 254.0).round() as i16;
-    let size = if (width_in - 8.27).abs() < 0.08 && (height_in - 11.69).abs() < 0.08 {
+/// Requested paper as portrait tenths of a millimetre (DEVMODE units). Orientation is applied
+/// separately through `dmOrientation`, so landscape A6 is still looked up as A6.
+pub fn portrait_tenths_mm(width_in: f32, height_in: f32) -> (i32, i32) {
+    let short = width_in.min(height_in);
+    let long = width_in.max(height_in);
+    ((short * 254.0).round() as i32, (long * 254.0).round() as i32)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaperChoice {
+    /// DEVMODE `dmPaperSize` value.
+    pub code: i16,
+    /// Portrait width and length in tenths of a millimetre.
+    pub width: i32,
+    pub length: i32,
+    /// True when the size is one of the driver's own paper forms (not a custom size).
+    pub driver_form: bool,
+    /// True when the paper is within 3 mm of the request.
+    pub exact: bool,
+}
+
+/// Picks the paper to ask the driver for.
+///
+/// `forms` is the driver's own paper list as (code, width, length) in tenths of a millimetre.
+/// Many drivers (thermal label printers, "Microsoft Print to PDF") ignore custom sizes and
+/// silently fall back to Letter, so a named driver form is preferred:
+/// 1. a form within 3 mm of the request,
+/// 2. otherwise the closest form within 8% on both sides (e.g. 4x6 on a driver that only has A6),
+/// 3. otherwise a standard DEVMODE code, or a custom size as the last resort.
+pub fn choose_paper(requested: (i32, i32), forms: &[(u16, i32, i32)]) -> PaperChoice {
+    let (want_w, want_h) = requested;
+    let mut best: Option<(i32, PaperChoice)> = None;
+    for &(code, a, b) in forms {
+        if code == 0 || a <= 0 || b <= 0 || code > i16::MAX as u16 {
+            continue;
+        }
+        let (w, h) = (a.min(b), a.max(b));
+        let dw = (w - want_w).abs();
+        let dh = (h - want_h).abs();
+        let exact = dw <= 30 && dh <= 30;
+        let near = dw * 100 <= want_w * 8 && dh * 100 <= want_h * 8;
+        if !exact && !near {
+            continue;
+        }
+        // Exact matches always win over near ones; then the smallest difference wins.
+        let score = if exact { dw + dh } else { 1_000_000 + dw + dh };
+        if best.map_or(true, |(current, _)| score < current) {
+            best = Some((
+                score,
+                PaperChoice { code: code as i16, width: w, length: h, driver_form: true, exact },
+            ));
+        }
+    }
+    if let Some((_, choice)) = best {
+        return choice;
+    }
+    let near = |w: i32, h: i32| (want_w - w).abs() <= 20 && (want_h - h).abs() <= 20;
+    let code = if near(2100, 2970) {
         9 // DMPAPER_A4
-    } else if (width_in - 5.83).abs() < 0.08 && (height_in - 8.27).abs() < 0.08 {
+    } else if near(1480, 2100) {
         11 // DMPAPER_A5
-    } else if (width_in - 4.13).abs() < 0.08 && (height_in - 5.83).abs() < 0.08 {
+    } else if near(1050, 1480) {
         70 // DMPAPER_A6
-    } else if (width_in - 11.69).abs() < 0.08 && (height_in - 16.54).abs() < 0.08 {
+    } else if near(2970, 4200) {
         8 // DMPAPER_A3
     } else {
         256 // DMPAPER_USER
     };
-    (size, w, h)
+    PaperChoice { code, width: want_w, length: want_h, driver_form: false, exact: code != 256 }
+}
+
+/// Reads the driver's paper list (codes + sizes) so `choose_paper` can pick a real form.
+#[cfg(windows)]
+fn driver_paper_forms(device: &[u16]) -> Vec<(u16, i32, i32)> {
+    use std::ptr;
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Storage::Xps::{DeviceCapabilitiesW, DC_PAPERS, DC_PAPERSIZE};
+    unsafe {
+        let count = DeviceCapabilitiesW(device.as_ptr(), ptr::null(), DC_PAPERS, ptr::null_mut(), ptr::null());
+        if count <= 0 {
+            return Vec::new();
+        }
+        let mut codes = vec![0u16; count as usize];
+        let mut sizes = vec![POINT { x: 0, y: 0 }; count as usize];
+        let got_codes =
+            DeviceCapabilitiesW(device.as_ptr(), ptr::null(), DC_PAPERS, codes.as_mut_ptr(), ptr::null());
+        let got_sizes = DeviceCapabilitiesW(
+            device.as_ptr(),
+            ptr::null(),
+            DC_PAPERSIZE,
+            sizes.as_mut_ptr().cast(),
+            ptr::null(),
+        );
+        if got_codes != count || got_sizes != count {
+            return Vec::new();
+        }
+        codes.into_iter().zip(sizes).map(|(code, size)| (code, size.x, size.y)).collect()
+    }
 }
 
 fn submit_bitmap_to_driver(
@@ -281,10 +400,24 @@ fn submit_bitmap_to_driver(
     copies: u32,
     orientation: Option<&str>,
 ) -> Result<i32, String> {
+    submit_bitmap_to_driver_with_output(bitmap, printer_name, width_in, height_in, copies, orientation, None)
+}
+
+/// Same as `submit_bitmap_to_driver`, but `output_file` redirects the spooled job to a file
+/// (used by the real-print tests so "Microsoft Print to PDF" writes without a Save dialog).
+fn submit_bitmap_to_driver_with_output(
+    bitmap: &PageBitmap,
+    printer_name: &str,
+    width_in: f32,
+    height_in: f32,
+    copies: u32,
+    orientation: Option<&str>,
+    output_file: Option<&std::path::Path>,
+) -> Result<i32, String> {
     use std::ptr;
     use windows_sys::Win32::Graphics::Gdi::{
         CreateDCW, DeleteDC, GetDeviceCaps, StretchDIBits, BITMAPINFO, DEVMODEW, DIB_RGB_COLORS, DM_IN_BUFFER,
-        DM_OUT_BUFFER, HORZRES, LOGPIXELSX, LOGPIXELSY, SRCCOPY, VERTRES,
+        DM_OUT_BUFFER, HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALWIDTH, SRCCOPY, VERTRES,
     };
     use windows_sys::Win32::Graphics::Printing::{
         ClosePrinter, DocumentPropertiesW, GetJobW, OpenPrinterW, JOB_INFO_1W,
@@ -310,7 +443,19 @@ fn submit_bitmap_to_driver(
     let landscape = orientation
         .unwrap_or("portrait")
         .eq_ignore_ascii_case("landscape");
-    let (paper_size, paper_w, paper_h) = paper_constants(width_in, height_in);
+    let requested = portrait_tenths_mm(width_in, height_in);
+    let paper = choose_paper(requested, &driver_paper_forms(&device));
+    crate::diagnostics::event(
+        "paper_choice",
+        serde_json::json!({
+            "printer": printer_name,
+            "requestedTenthsMm": [requested.0, requested.1],
+            "code": paper.code,
+            "chosenTenthsMm": [paper.width, paper.length],
+            "driverForm": paper.driver_form,
+            "exact": paper.exact,
+        }),
+    );
 
     unsafe {
         let mut printer_handle = ptr::null_mut();
@@ -344,15 +489,24 @@ fn submit_bitmap_to_driver(
             ClosePrinter(printer_handle);
             return Err(win32_error("Windows could not load the printer paper settings"));
         }
-        (*devmode).dmFields |= DM_ORIENTATION | DM_PAPERSIZE | DM_PAPERLENGTH | DM_PAPERWIDTH;
+        (*devmode).dmFields |= DM_ORIENTATION | DM_PAPERSIZE;
         (*devmode).Anonymous1.Anonymous1.dmOrientation = if landscape {
             DMORIENT_LANDSCAPE
         } else {
             DMORIENT_PORTRAIT
         };
-        (*devmode).Anonymous1.Anonymous1.dmPaperSize = paper_size;
-        (*devmode).Anonymous1.Anonymous1.dmPaperWidth = paper_w;
-        (*devmode).Anonymous1.Anonymous1.dmPaperLength = paper_h;
+        (*devmode).Anonymous1.Anonymous1.dmPaperSize = paper.code;
+        if paper.code == 256 {
+            // Custom size: only honoured by drivers that support DMPAPER_USER.
+            (*devmode).dmFields |= DM_PAPERLENGTH | DM_PAPERWIDTH;
+            (*devmode).Anonymous1.Anonymous1.dmPaperWidth = paper.width as i16;
+            (*devmode).Anonymous1.Anonymous1.dmPaperLength = paper.length as i16;
+        } else {
+            // A named form: clear custom width/length so the driver uses the form itself.
+            (*devmode).dmFields &= !(DM_PAPERLENGTH | DM_PAPERWIDTH);
+            (*devmode).Anonymous1.Anonymous1.dmPaperWidth = 0;
+            (*devmode).Anonymous1.Anonymous1.dmPaperLength = 0;
+        }
         if DocumentPropertiesW(
             ptr::null_mut(),
             printer_handle,
@@ -376,6 +530,10 @@ fn submit_bitmap_to_driver(
         let mut info: DOCINFOW = std::mem::zeroed();
         info.cbSize = std::mem::size_of::<DOCINFOW>() as i32;
         info.lpszDocName = document.as_ptr();
+        let output_wide = output_file.map(|path| wide(&path.display().to_string()));
+        if let Some(output) = output_wide.as_ref() {
+            info.lpszOutput = output.as_ptr();
+        }
         let job = StartDocW(dc, &info);
         if job <= 0 {
             DeleteDC(dc);
@@ -384,8 +542,25 @@ fn submit_bitmap_to_driver(
         }
         let area_w = GetDeviceCaps(dc, HORZRES as i32).max(1);
         let area_h = GetDeviceCaps(dc, VERTRES as i32).max(1);
-        let _dpi_x = GetDeviceCaps(dc, LOGPIXELSX as i32).max(96);
-        let _dpi_y = GetDeviceCaps(dc, LOGPIXELSY as i32).max(96);
+        let dpi_x = GetDeviceCaps(dc, LOGPIXELSX as i32).max(96);
+        let dpi_y = GetDeviceCaps(dc, LOGPIXELSY as i32).max(96);
+        let physical_w = GetDeviceCaps(dc, PHYSICALWIDTH as i32);
+        let physical_h = GetDeviceCaps(dc, PHYSICALHEIGHT as i32);
+        if physical_w > 0 && physical_h > 0 {
+            let actual_w = physical_w as f32 / dpi_x as f32;
+            let actual_h = physical_h as f32 / dpi_y as f32;
+            let off = |actual: f32, want: f32| (actual - want).abs() / want > 0.08;
+            if off(actual_w, width_in) || off(actual_h, height_in) {
+                crate::diagnostics::event(
+                    "paper_mismatch",
+                    serde_json::json!({
+                        "printer": printer_name,
+                        "requestedInches": [width_in, height_in],
+                        "driverInches": [actual_w, actual_h],
+                    }),
+                );
+            }
+        }
         let (dest_x, dest_y, dest_w, dest_h) = fit_dest_rect(bitmap.width, bitmap.height, area_w, area_h);
         let mut header: BITMAPINFO = std::mem::zeroed();
         header.bmiHeader.biSize = std::mem::size_of_val(&header.bmiHeader) as u32;
@@ -473,7 +648,65 @@ fn wide(value: &str) -> Vec<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_orientation, fit_dest_rect, is_print_error_retryable, paper_inches};
+    use super::{
+        apply_orientation, choose_paper, fit_dest_rect, is_print_error_retryable, paper_inches, portrait_tenths_mm,
+    };
+
+    // "Microsoft Print to PDF"-like list: Letter, A4, A5, A6 (tenths of a mm).
+    const PDF_FORMS: [(u16, i32, i32); 4] = [(1, 2159, 2794), (9, 2100, 2970), (11, 1480, 2100), (70, 1050, 1480)];
+
+    #[test]
+    fn landscape_a6_is_still_looked_up_as_a6() {
+        let (w, h) = apply_orientation(4.13, 5.83, Some("landscape"));
+        let choice = choose_paper(portrait_tenths_mm(w, h), &PDF_FORMS);
+        assert_eq!(choice.code, 70);
+        assert!(choice.exact && choice.driver_form);
+    }
+
+    #[test]
+    fn four_by_six_uses_the_driver_4x6_form_when_present() {
+        let mut forms = PDF_FORMS.to_vec();
+        forms.push((300, 1016, 1524)); // driver "4 x 6 in" form
+        forms.push((301, 1000, 1500)); // driver "100 x 150 mm" form
+        let choice = choose_paper(portrait_tenths_mm(4.0, 6.0), &forms);
+        assert_eq!(choice.code, 300);
+        assert!(choice.exact);
+    }
+
+    #[test]
+    fn four_by_six_accepts_100x150mm_as_exact() {
+        let forms = [(1u16, 2159, 2794), (301u16, 1000, 1500)];
+        let choice = choose_paper(portrait_tenths_mm(4.0, 6.0), &forms);
+        assert_eq!(choice.code, 301);
+        assert!(choice.exact);
+    }
+
+    #[test]
+    fn four_by_six_falls_back_to_closest_form_instead_of_letter() {
+        let choice = choose_paper(portrait_tenths_mm(4.0, 6.0), &PDF_FORMS);
+        assert_eq!(choice.code, 70, "A6 is within 8% of 4x6; Letter is not");
+        assert!(choice.driver_form && !choice.exact);
+    }
+
+    #[test]
+    fn landscape_forms_from_the_driver_are_normalised() {
+        let forms = [(9u16, 2970, 2100)];
+        assert_eq!(choose_paper(portrait_tenths_mm(8.27, 11.69), &forms).code, 9);
+    }
+
+    #[test]
+    fn no_driver_list_keeps_standard_codes_and_custom_last() {
+        assert_eq!(choose_paper(portrait_tenths_mm(4.13, 5.83), &[]).code, 70);
+        assert_eq!(choose_paper(portrait_tenths_mm(8.27, 11.69), &[]).code, 9);
+        let custom = choose_paper(portrait_tenths_mm(4.0, 6.0), &[]);
+        assert_eq!((custom.code, custom.width, custom.length), (256, 1016, 1524));
+    }
+
+    #[test]
+    fn far_away_forms_are_ignored() {
+        let forms = [(1u16, 2159, 2794)];
+        assert_eq!(choose_paper(portrait_tenths_mm(4.0, 6.0), &forms).code, 256);
+    }
 
     #[test]
     fn named_paper_sizes_include_a6_and_reject_unknown() {
@@ -507,4 +740,97 @@ mod tests {
         assert!(is_print_error_retryable("The selected printer is offline or unavailable."));
         assert!(is_print_error_retryable("Windows could not open the selected printer (Windows error 5)."));
     }
+
+    /// Real print through the Windows spooler to "Microsoft Print to PDF".
+    /// Run with: cargo test real_print -- --ignored --nocapture --test-threads=1
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn real_print_to_microsoft_print_to_pdf() {
+        let dir = std::env::temp_dir().join("postbus-real-print");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // POSTBUS_TEST_LABEL_PDF=<path> prints a real label PDF instead of the built-in test page.
+        let label = match std::env::var("POSTBUS_TEST_LABEL_PDF") {
+            Ok(path) if !path.trim().is_empty() => std::path::PathBuf::from(path),
+            _ => {
+                let generated = dir.join("label.pdf");
+                std::fs::write(&generated, crate::test_pdf::build_test_pdf()).unwrap();
+                generated
+            }
+        };
+        let cases: [(&str, u32, Option<&str>); 6] = [
+            ("4x6", 1, None),
+            ("A6", 1, None),
+            ("A5", 1, None),
+            ("A4", 1, None),
+            ("A6", 1, Some("landscape")),
+            ("4x6", 3, None),
+        ];
+        let mut failures = Vec::new();
+        for (paper, copies, orientation) in cases {
+            let name = format!("out-{paper}-{copies}-{}.pdf", orientation.unwrap_or("portrait"));
+            let out = dir.join(&name);
+            let started = std::time::Instant::now();
+            let result = super::print_label_pdf_to_file(
+                &label,
+                "Microsoft Print to PDF",
+                paper,
+                copies,
+                orientation,
+                &out,
+            );
+            // The spooler writes asynchronously; wait for the file to settle.
+            let mut size = 0;
+            for _ in 0..60 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let now = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+                if now > 0 && now == size {
+                    break;
+                }
+                size = now;
+            }
+            let bytes = std::fs::read(&out).unwrap_or_default();
+            let text = String::from_utf8_lossy(&bytes);
+            let pages = text.matches("/Type /Page
+").count() + text.matches("/Type /Page ").count()
+                + text.matches("/Type/Page/").count() + text.matches("/Type/Page>").count();
+            let media: Vec<&str> = text
+                .match_indices("/MediaBox")
+                .map(|(i, _)| &text[i..(i + 60).min(text.len())])
+                .collect();
+            println!(
+                "{name}: result={result:?} bytes={} pages~{pages} media={:?} in {:?}",
+                bytes.len(),
+                media.first(),
+                started.elapsed()
+            );
+            if result.is_err() || bytes.len() < 1000 || !bytes.starts_with(b"%PDF") {
+                failures.push(name.clone());
+            }
+            // Expected page size in points (portrait w, h). "Microsoft Print to PDF" has its own
+            // 4x6 form, so 4x6 must come out as 4x6, never as Letter.
+            let expected = match paper {
+                "A4" => (595.3, 841.9),
+                "A5" => (419.5, 595.3),
+                "4x6" => (288.0, 432.0),
+                _ => (297.6, 419.5),
+            };
+            let expected = if orientation == Some("landscape") { (expected.1, expected.0) } else { expected };
+            let media_ok = media.first().map_or(false, |m| {
+                let nums: Vec<f32> = m
+                    .trim_start_matches("/MediaBox")
+                    .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+                    .filter_map(|part| part.parse().ok())
+                    .collect();
+                nums.len() >= 4 && (nums[2] - expected.0).abs() < 2.0 && (nums[3] - expected.1).abs() < 2.0
+            });
+            if !media_ok {
+                failures.push(format!("{name} (page size, expected {expected:?})"));
+            }
+        }
+        println!("output folder: {}", dir.display());
+        assert!(failures.is_empty(), "failed cases: {failures:?}");
+    }
 }
+
