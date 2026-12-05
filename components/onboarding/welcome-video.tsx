@@ -9,6 +9,8 @@ export const WELCOME_VIDEO_SRC = "/videos/postbus-welcome.mp4";
 export const WELCOME_VIDEO_POSTER = "/videos/postbus-welcome-poster.webp";
 export const INDIA_POST_SETUP_VIDEO_SRC = "/videos/postbus-india-post-setup.mp4";
 export const INDIA_POST_SETUP_VIDEO_POSTER = "/videos/postbus-india-post-setup-poster.webp";
+export const CONTRACT_SETUP_VIDEO_SRC = "/videos/postbus-contract-setup.mp4";
+export const CONTRACT_SETUP_VIDEO_POSTER = "/videos/postbus-contract-setup-poster.webp";
 
 /**
  * A Getting Started video. English captions are burned into the videos, so they read with the
@@ -83,6 +85,20 @@ export function IndiaPostSetupVideoCard() {
       poster={INDIA_POST_SETUP_VIDEO_POSTER}
       label="How to connect your India Post account tutorial video"
       tutorialId="india_post_setup_video"
+    />
+  );
+}
+
+/** Tutorial 03 (74 s): where the Customer ID and each service's Contract ID go, and how they save. */
+export function ContractSetupVideoCard() {
+  return (
+    <OnboardingVideoCard
+      title="Step 3: Add your Customer ID and Contract ID"
+      description="See what each ID is, where to find it, and how to add a Contract ID for each service you ship."
+      src={CONTRACT_SETUP_VIDEO_SRC}
+      poster={CONTRACT_SETUP_VIDEO_POSTER}
+      label="How to add your India Post Customer ID and Contract ID tutorial video"
+      tutorialId="contract_setup_video"
     />
   );
 }
