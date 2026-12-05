@@ -16,6 +16,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -149,6 +156,19 @@ export function DueLabel({ dueAt, status }: { dueAt: string; status: string }) {
   );
 }
 
+const SNOOZE_OPTIONS = [
+  { days: 1, label: "Tomorrow" },
+  { days: 3, label: "In 3 days" },
+  { days: 7, label: "Next week" },
+] as const;
+
+/** Snoozed calls land at 11:00 local time, not at the exact minute someone clicked. */
+function snoozeUntil(days: number) {
+  const date = new Date(Date.now() + days * 86_400_000);
+  date.setHours(11, 0, 0, 0);
+  return date.toISOString();
+}
+
 function invalidateCrm(queryClient: ReturnType<typeof useQueryClient>) {
   return queryClient.invalidateQueries({ queryKey: ["admin", "crm"] });
 }
@@ -173,13 +193,20 @@ export function FollowupList({
     onError: (error) => toast.error(error instanceof Error ? error.message : "Could not update the follow-up."),
   });
 
-  if (!items.length) return <p className="px-3 py-6 text-center text-sm text-muted">No follow-ups here.</p>;
+  if (!items.length)
+    return (
+      <div className="flex flex-col items-center gap-1.5 px-3 py-10 text-center">
+        <Check className="size-5 text-emerald-600" aria-hidden />
+        <p className="text-sm font-medium text-ink">Nothing here</p>
+        <p className="text-xs text-muted">No follow-ups match this view.</p>
+      </div>
+    );
 
   return (
     <>
       <ul className="divide-y divide-border">
         {items.map((followup) => (
-          <li key={followup.id} className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center">
+          <li key={followup.id} className="flex flex-col gap-2 px-3 py-3 transition-colors hover:bg-surface-soft/60 sm:flex-row sm:items-center">
             <div className="flex min-w-0 flex-1 items-start gap-2.5">
               <span className="mt-0.5 rounded-md bg-surface-soft p-1.5 text-muted">
                 <KindIcon kind={followup.kind} />
@@ -203,31 +230,36 @@ export function FollowupList({
                 {followup.outcome ? <p className="mt-1 text-xs text-emerald-700">Outcome: {followup.outcome}</p> : null}
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2 pl-9 sm:pl-0">
+            <div className="flex shrink-0 items-center gap-1.5 pl-9 sm:pl-0">
               <PriorityBadge priority={followup.priority} />
               <DueLabel dueAt={followup.due_at} status={followup.status} />
               {followup.status === "open" ? (
                 <>
-                  <select
-                    aria-label="Snooze"
-                    className={cn(selectClass, "h-8 w-24 text-xs")}
-                    value=""
-                    onChange={(event) => {
-                      const days = Number(event.target.value);
-                      if (!days) return;
-                      update.mutate({
-                        id: followup.id,
-                        body: { dueAt: new Date(Date.now() + days * 86_400_000).toISOString() },
-                      });
-                    }}
-                  >
-                    <option value="">Snooze…</option>
-                    <option value="1">1 day</option>
-                    <option value="3">3 days</option>
-                    <option value="7">1 week</option>
-                  </select>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button size="icon-xs" variant="ghost" title="Snooze" aria-label="Snooze follow-up">
+                        <CalendarClock className="size-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuLabel className="text-xs text-muted">Snooze until</DropdownMenuLabel>
+                      {SNOOZE_OPTIONS.map((option) => (
+                        <DropdownMenuItem
+                          key={option.days}
+                          onSelect={() =>
+                            update.mutate(
+                              { id: followup.id, body: { dueAt: snoozeUntil(option.days) } },
+                              { onSuccess: () => toast.success(`Snoozed to ${option.label.toLowerCase()}.`) }
+                            )
+                          }
+                        >
+                          {option.label}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                   <Button
-                    size="sm"
+                    size="xs"
                     variant="secondary"
                     title="Mark done"
                     onClick={() => {
@@ -239,7 +271,7 @@ export function FollowupList({
                     Done
                   </Button>
                   <Button
-                    size="sm"
+                    size="icon-xs"
                     variant="ghost"
                     title="Cancel follow-up"
                     aria-label="Cancel follow-up"
@@ -253,7 +285,7 @@ export function FollowupList({
                 </>
               ) : (
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="ghost"
                   onClick={() => update.mutate({ id: followup.id, body: { status: "open" } })}
                 >

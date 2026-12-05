@@ -184,6 +184,20 @@ function hoursLabel(hours: number | null) {
   return `${Math.round(hours / 24)}d`;
 }
 
+/** Index of the funnel step with the largest loss from the step before it (-1 when nothing is lost). */
+export function biggestDropIndex(funnel: Array<{ count: number }>) {
+  let best = -1;
+  let bestLost = 0;
+  for (let index = 1; index < funnel.length; index += 1) {
+    const lost = funnel[index - 1].count - funnel[index].count;
+    if (lost > bestLost) {
+      bestLost = lost;
+      best = index;
+    }
+  }
+  return best;
+}
+
 /** Sales dashboard: setup funnel for recent signups and the merchants who need a nudge right now. */
 export function OnboardingSummaryCard({ base }: { base: string }) {
   const query = useQuery({
@@ -194,6 +208,8 @@ export function OnboardingSummaryCard({ base }: { base: string }) {
   });
   const data = query.data;
   const top = data ? Math.max(1, data.funnel[0]?.count ?? 1) : 1;
+  // The step that loses the most merchants is where sales help pays off most.
+  const biggestDrop = data ? biggestDropIndex(data.funnel) : -1;
 
   return (
     <Card>
@@ -208,32 +224,70 @@ export function OnboardingSummaryCard({ base }: { base: string }) {
       </CardHeader>
       <CardContent>
         {query.isLoading ? (
-          <div className="grid gap-6 md:grid-cols-2">
-            <Skeleton className="h-56 w-full" />
-            <Skeleton className="h-56 w-full" />
+          <div className="grid gap-6 md:grid-cols-2" aria-busy="true" aria-label="Loading onboarding">
+            <div className="space-y-2.5">
+              {Array.from({ length: 8 }, (_, key) => (
+                <div key={key} className="grid grid-cols-[7.5rem_1fr_4.5rem] items-center gap-2">
+                  <Skeleton className="h-3 w-20" />
+                  <Skeleton className="h-2 w-full" />
+                  <Skeleton className="ml-auto h-3 w-10" />
+                </div>
+              ))}
+            </div>
+            <div className="space-y-2">
+              {[0, 1, 2, 3].map((key) => (
+                <Skeleton key={key} className="h-12 w-full" />
+              ))}
+            </div>
           </div>
         ) : query.error || !data ? (
           <p className="text-sm text-red-700">{query.error instanceof Error ? query.error.message : "Could not load onboarding."}</p>
         ) : (
           <div className="grid gap-6 md:grid-cols-2">
-            <div className="space-y-1.5" aria-label="Setup funnel">
-              {data.funnel.map((stage) => {
-                const pct = Math.round((stage.count / top) * 100);
-                return (
-                  <div key={stage.key} className="grid grid-cols-[7.5rem_1fr_3.5rem] items-center gap-2 text-xs">
-                    <span className="truncate text-muted">{stage.label}</span>
-                    <div className="h-2 overflow-hidden rounded-full bg-surface-soft">
-                      <div
-                        className={cn("h-full rounded-full", stage.key === "activated" ? "bg-emerald-500" : "bg-brand/70")}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <span className="text-right tabular-nums">
-                      {formatNumber(stage.count)} <span className="text-muted">{pct}%</span>
-                    </span>
-                  </div>
-                );
-              })}
+            <div className="space-y-1">
+              <ol className="space-y-1" aria-label="Setup funnel">
+                {data.funnel.map((stage, index) => {
+                  const pct = Math.round((stage.count / top) * 100);
+                  const previous = index > 0 ? data.funnel[index - 1].count : null;
+                  const lost = previous !== null ? Math.max(0, previous - stage.count) : 0;
+                  const isDrop = index === biggestDrop;
+                  return (
+                    <li
+                      key={stage.key}
+                      className={cn(
+                        "grid grid-cols-[7.5rem_1fr_4.5rem] items-center gap-2 rounded-md px-1.5 py-1 text-xs",
+                        isDrop && "bg-amber-50 dark:bg-amber-500/10"
+                      )}
+                    >
+                      <span className={cn("truncate", isDrop ? "font-medium text-amber-800 dark:text-amber-300" : "text-muted")}>
+                        {stage.label}
+                      </span>
+                      <div className="h-2 overflow-hidden rounded-full bg-surface-soft">
+                        <div
+                          className={cn(
+                            "h-full rounded-full",
+                            stage.key === "activated" ? "bg-emerald-500" : isDrop ? "bg-amber-500" : "bg-brand/70"
+                          )}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <span className="text-right tabular-nums">
+                        {formatNumber(stage.count)} <span className="text-muted">{pct}%</span>
+                        {lost ? (
+                          <span className={cn("block text-[10px]", isDrop ? "font-medium text-amber-800 dark:text-amber-300" : "text-muted")}>
+                            −{formatNumber(lost)}
+                          </span>
+                        ) : null}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+              {biggestDrop > 0 ? (
+                <p className="px-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                  Biggest drop: {data.funnel[biggestDrop - 1].label} → {data.funnel[biggestDrop].label}
+                </p>
+              ) : null}
               <div className="flex flex-wrap gap-3 border-t border-border pt-2 text-xs text-muted">
                 <span>
                   <b className="text-red-600">{data.metrics.blocked}</b> blocked
@@ -262,7 +316,7 @@ export function OnboardingSummaryCard({ base }: { base: string }) {
                       <li key={row.organizationId}>
                         <Link
                           href={`${base}/accounts/${row.organizationId}`}
-                          className="flex items-center gap-3 px-3 py-2 text-sm hover:bg-surface-soft"
+                          className="flex items-center gap-3 px-3 py-2 text-sm transition-colors hover:bg-surface-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
                         >
                           <span className={cn("size-2 shrink-0 rounded-full", status.dot)} title={status.label} aria-hidden />
                           <span className="min-w-0 flex-1">
