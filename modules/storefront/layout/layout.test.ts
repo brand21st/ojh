@@ -250,6 +250,22 @@ describe("layout library", () => {
     expect((lookbook.sections.find((s) => s.id === "featured")!.settings as { title: string }).title).toBe("New arrivals");
   });
 
+  it("Profile layout builds the social-profile page and keeps older layouts on rails", () => {
+    const next = applyLayoutPreset(installTheme(null, findTheme("aurum")), findLayout("profile")!);
+    const visible = next.sections.filter((s) => s.visible);
+    expect(visible.map((s) => s.type)).toEqual(["hero", "category_grid", "profile_tabs", "featured_products", "best_sellers", "catalog"]);
+    expect(visible[0].settings).toMatchObject({ style: "profile" });
+    expect(visible[1].settings).toMatchObject({ style: "round", title: "" });
+    expect(visible[3].settings).toMatchObject({ display: "grid", title: "New arrivals" });
+    expect(visible[4].settings).toMatchObject({ display: "grid", title: "Trending now" });
+    expect(next.tokens).toEqual(findTheme("aurum").tokens);
+    expect(next.header.showCategoryBar).toBe(false);
+    expect(applyLayoutPreset(next, findLayout("gallery")!).header.showCategoryBar).toBe(false);
+    const old = normalizeSections([{ id: "f", type: "featured_products", settings: { title: "Picks" } }, { id: "t", type: "profile_tabs" }, { id: "t2", type: "profile_tabs" }]);
+    expect(old[0].settings).toMatchObject({ display: "rail" });
+    expect(old.filter((s) => s.type === "profile_tabs")).toHaveLength(1);
+  });
+
   it("theme install after a layout respects the 'use theme layout' switch", () => {
     const withLayout = applyLayoutPreset(filled(), findLayout("lookbook")!);
     const styleOnly = installTheme(withLayout, findTheme("mono"));

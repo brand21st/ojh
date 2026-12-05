@@ -90,8 +90,18 @@ export function SectionSettingsForm({
     <TextField id={`${key}-title`} label="Heading" value={String(settings.title ?? "")} max={80} placeholder={fallback} onChange={(title) => set({ title })} hint="Leave empty to hide the heading." />
   );
 
+  const displayField = (
+    <Choice id={`${key}-display`} label="Show as" value={String(settings.display ?? "rail")} onChange={(display) => set({ display })} options={[
+      { value: "rail", label: "One swipeable row" },
+      { value: "grid", label: "Grid (up to 6 products)" },
+    ]} />
+  );
+
   let body: React.ReactNode = null;
   switch (section.type) {
+    case "profile_tabs":
+      body = <p className="text-xs text-muted">Home, Shop, Categories and Contact tabs. Shop jumps to your products, Categories to your category section and Contact to your footer. Nothing to set up.</p>;
+      break;
     case "hero": {
       const s = section.settings as LayoutSection<"hero">["settings"];
       body = (
@@ -101,6 +111,7 @@ export function SectionSettingsForm({
             { value: "intro", label: "Branded intro with product photos" },
             { value: "split", label: "Split: photo and text side by side" },
             { value: "statement", label: "Statement: giant headline with photo" },
+            { value: "profile", label: "Profile: round logo, counts and bio, like Instagram" },
           ]} />
           <p className="text-xs text-muted">Covers come from Cover Studio and keep their own schedule. <Link className="text-brand underline" href="/dashboard/store-builder/marketing?tab=covers">Manage covers</Link></p>
           <TextField id={`${key}-ht`} label="Intro headline" value={s.title} max={80} placeholder="Your store name" onChange={(title) => set({ title })} />
@@ -164,6 +175,7 @@ export function SectionSettingsForm({
       body = (
         <>
           {titleField("Featured picks")}
+          {displayField}
           <ProductPicker id={`${key}-picker`} label="Featured products (first 10 shown)" ids={featuredIds} max={24} known={featuredKnown} onChange={onFeatured} highlightFirst={10} />
         </>
       );
@@ -240,7 +252,7 @@ export function SectionSettingsForm({
       body = <>{titleField("You may also like")}<p className="text-xs text-muted">Uses the upsell and cross-sell products you link on each product in Inventory.</p></>;
       break;
     case "best_sellers":
-      body = <>{titleField("Best sellers")}<p className="text-xs text-muted">Filled automatically from your orders.</p></>;
+      body = <>{titleField("Best sellers")}{displayField}<p className="text-xs text-muted">Filled automatically from your orders.</p></>;
       break;
     case "testimonials": {
       const s = section.settings as LayoutSection<"testimonials">["settings"];

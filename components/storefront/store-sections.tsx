@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { ArrowUpRight, House, LayoutGrid, MessageCircle, Play, Quote, ShieldCheck, ShoppingBag, Star, Store } from "lucide-react";
+import { ArrowUpRight, House, LayoutGrid, Mail, MessageCircle, Play, Quote, ShieldCheck, ShoppingBag, Star, Store } from "lucide-react";
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
 import s from "./marketplace.module.css";
@@ -179,6 +179,54 @@ export function HeroSplit({ title, subtitle, ctaLabel, imageUrl, onCta }: { titl
         <button type="button" className={s.primary} onClick={onCta}>{ctaLabel}</button>
       </div>
     </section>
+  );
+}
+
+/** Social-profile header: round logo, name, counts, a short bio and two buttons. */
+export function HeroProfile({ name, logoUrl, stats, headline, bio, ctaLabel, onCta, contactHref, onContact }: {
+  name: string; logoUrl: string | null; stats: Array<{ value: number; label: string }>; headline: string; bio: string;
+  ctaLabel: string; onCta: () => void; contactHref: string | null; onContact: () => void;
+}) {
+  return (
+    <section className={s.profile} aria-labelledby="hero-title">
+      <span className={s.profileAvatar}>
+        {logoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element -- store logo already optimized at upload.
+          <img src={logoUrl} alt="" fetchPriority="high" />
+        ) : <span aria-hidden>{name.trim().charAt(0).toUpperCase()}</span>}
+      </span>
+      <div className={s.profileHead}>
+        <h1 id="hero-title">{name}</h1>
+        {stats.length ? <dl className={s.profileStats}>{stats.map((stat) => <div key={stat.label}><dt>{stat.label}</dt><dd>{stat.value.toLocaleString("en-IN")}</dd></div>)}</dl> : null}
+      </div>
+      <div className={s.profileBio}>
+        {headline ? <p className={s.profileHeadline}>{headline}</p> : null}
+        {bio ? <p>{bio}</p> : null}
+        <div className={s.profileActions}>
+          <button type="button" className={s.primary} onClick={onCta}>{ctaLabel}</button>
+          {contactHref ? (
+            <a className={s.profileIcon} href={contactHref} target="_blank" rel="noopener noreferrer" aria-label={`Message ${name} on WhatsApp`}><MessageCircle size={17} aria-hidden /></a>
+          ) : (
+            <button type="button" className={s.profileIcon} onClick={onContact} aria-label={`Contact ${name}`}><Mail size={17} aria-hidden /></button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Profile-style tab row. Home is the current tab; the others jump to parts of the page. */
+export function ProfileTabs({ onHome, onShop, onCategories, onContact }: { onHome: () => void; onShop: () => void; onCategories?: () => void; onContact: () => void }) {
+  const tabs: Array<{ label: string; icon: ReactNode; onClick: () => void; current?: boolean }> = [
+    { label: "Home", icon: <House size={17} aria-hidden />, onClick: onHome, current: true },
+    { label: "Shop", icon: <Store size={17} aria-hidden />, onClick: onShop },
+    ...(onCategories ? [{ label: "Categories", icon: <LayoutGrid size={17} aria-hidden />, onClick: onCategories }] : []),
+    { label: "Contact", icon: <Mail size={17} aria-hidden />, onClick: onContact },
+  ];
+  return (
+    <nav className={s.profileTabs} aria-label="Store sections" style={{ "--tab-count": tabs.length } as CSSProperties}>
+      {tabs.map((tab) => <button key={tab.label} type="button" aria-current={tab.current ? "page" : undefined} onClick={tab.onClick}>{tab.icon}<span>{tab.label}</span></button>)}
+    </nav>
   );
 }
 
