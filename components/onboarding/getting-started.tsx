@@ -10,7 +10,7 @@ import { OnboardingStepRow } from "@/components/onboarding/step-row";
 import { OnboardingSupportCard } from "@/components/onboarding/support-card";
 import { requestTour } from "@/components/onboarding/tour-runner";
 import { TutorialSlot } from "@/components/onboarding/tutorial-slot";
-import { IndiaPostSetupVideoCard, WelcomeVideoCard } from "@/components/onboarding/welcome-video";
+import { ContractSetupVideoCard, IndiaPostSetupVideoCard, WelcomeVideoCard } from "@/components/onboarding/welcome-video";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -41,6 +41,9 @@ export function GettingStarted() {
     const status = state.steps.find((step) => step.key === key)?.status;
     return status === "completed" || status === "skipped";
   });
+  // The Customer ID / Contract ID tutorial stays until that step is done.
+  const contractStatus = state.steps.find((step) => step.key === "contract_ids")?.status;
+  const contractsDone = contractStatus === "completed" || contractStatus === "skipped";
 
   const byStep = new Map<string, NonNullable<typeof tutorials.data>["tutorials"]>();
   for (const t of tutorials.data?.tutorials ?? []) {
@@ -86,6 +89,7 @@ export function GettingStarted() {
         <div className="min-w-0 space-y-6">
           {state.activated ? null : <WelcomeVideoCard />}
           {indiaPostConnected ? null : <IndiaPostSetupVideoCard />}
+          {contractsDone ? null : <ContractSetupVideoCard />}
 
           <Card>
             <CardHeader>
