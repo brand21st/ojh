@@ -285,7 +285,7 @@ export function StoreCustomizer() {
                       <h3 id="sections-title" className="text-sm font-semibold">Home page sections</h3>
                       <span className="text-[11px] tabular-nums text-muted">{sections.length}/{MAX_SECTIONS}</span>
                     </div>
-                    <p className="mt-1 text-xs text-muted">Drag or use the arrows to reorder. Hidden sections stay saved.</p>
+                    <p className="mt-1 text-xs text-muted">Drag or use the arrows to reorder. Hidden sections stay saved. Or start from a <Link href="/dashboard/store-builder/themes?tab=layouts" className="font-medium text-brand underline-offset-2 hover:underline">ready-made layout</Link>.</p>
                     <ol className="mt-3 space-y-1">
                       {sections.map((section, index) => (
                         <li

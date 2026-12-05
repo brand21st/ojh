@@ -3,11 +3,12 @@ import { StoreApp } from "@/components/storefront/store-app";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { makeSection, storeLayoutSchema } from "@/modules/storefront/layout/schema";
 import { findTheme, installTheme } from "@/modules/storefront/layout/themes";
+import { applyLayoutPreset, findLayout } from "@/modules/storefront/layout/layouts";
 
 export const dynamic = "force-dynamic";
 
-/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content. */
-export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string }> }) {
+/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top. */
+export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string; layout?: string }> }) {
   if (process.env.NODE_ENV === "production") notFound();
   const params = await searchParams;
   const empty = params.empty === "1";
@@ -40,7 +41,9 @@ export default async function MarketplaceFixturePage({ searchParams }: { searchP
       makeSection("catalog", "catalog"),
     ],
   });
-  const installed = installTheme(sample, theme, { applyLayout: true });
+  const preset = findLayout(params.layout);
+  const themed = installTheme(sample, theme, { applyLayout: true });
+  const installed = preset ? applyLayoutPreset(themed, preset) : themed;
   const catStyle = ["tiles", "round", "mosaic", "photo", "rows"].includes(params.cats ?? "") ? params.cats : null;
   const layout = catStyle
     ? { ...installed, sections: installed.sections.map((s) => (s.type === "category_grid" ? { ...s, settings: { ...s.settings, style: catStyle } } : s)) as typeof installed.sections }
@@ -52,8 +55,9 @@ export default async function MarketplaceFixturePage({ searchParams }: { searchP
     ...layout,
     sections: layout.sections.map((s) =>
       s.type === "video_shopping"
-        ? { ...s, visible: true, settings: { ...s.settings, videos: (s.settings as { videos: Array<Record<string, unknown>> }).videos.map((v) => ({ ...v, productIds: videoIds })) } }
-        : { ...s, visible: true }
+        ? { ...s, visible: preset ? s.visible : true, settings: { ...s.settings, videos: (s.settings as { videos: Array<Record<string, unknown>> }).videos.map((v) => ({ ...v, productIds: videoIds })) } }
+        // With a layout preset, keep its hidden sections hidden so the page shows exactly that layout.
+        : { ...s, visible: preset ? s.visible : true }
     ),
   } as typeof layout;
   const store = {

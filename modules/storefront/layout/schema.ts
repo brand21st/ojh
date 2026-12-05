@@ -238,6 +238,8 @@ export type ProductPageConfig = z.infer<typeof productPageSchema>;
 export const storeLayoutSchema = z.object({
   version: z.literal(1).catch(1).default(1),
   themeId: z.string().trim().max(40).catch("classic").default("classic"),
+  /** Layout preset last applied from the Layouts library ("" when the structure came from a theme or the merchant). */
+  layoutId: z.string().trim().max(40).catch("").default(""),
   tokens: layoutTokensSchema.catch(layoutTokensSchema.parse({})).default(layoutTokensSchema.parse({})),
   header: layoutHeaderSchema.catch(layoutHeaderSchema.parse({})).default(layoutHeaderSchema.parse({})),
   sections: z.unknown().transform(normalizeSections),
