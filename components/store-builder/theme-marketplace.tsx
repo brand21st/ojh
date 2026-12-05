@@ -3,19 +3,20 @@
 import { useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Eye, Loader2, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Eye, Loader2, RotateCcw, Sparkles, Store } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
-import { BUSINESS_CATEGORIES, installTheme, isRecommended, recommendThemes, type StoreThemeDefinition } from "@/modules/storefront/layout/themes";
+import { BUSINESS_CATEGORIES, installTheme, isRecommended, recommendThemes, STORE_THEMES, type StoreThemeDefinition } from "@/modules/storefront/layout/themes";
+import { STORE_LAYOUTS } from "@/modules/storefront/layout/layouts";
 import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, type PreviewCategory } from "@/modules/storefront/preview";
 import type { Paginated, ProductRecord } from "@/types/api";
+import { DeviceStage, GalleryCard, galleryStyles, PillFilter, SegmentedTabs, StatusBadge, TokenSummary } from "./gallery-ui";
 import { LayoutGallery } from "./layout-gallery";
 import { StorefrontPreviewPane, type PreviewMode } from "./parts";
 import { cardStyle, FONT_STACK, RADIUS } from "./theme-tokens";
@@ -27,7 +28,7 @@ function ThemeThumbnail({ theme, storeName }: { theme: StoreThemeDefinition; sto
   const radius = RADIUS[t.radius];
   const card = cardStyle(t.card);
   return (
-    <div aria-hidden className="relative aspect-[4/3] w-full overflow-hidden" style={{ background: t.background, color: t.ink, fontFamily: FONT_STACK[t.font] }}>
+    <div aria-hidden className="relative aspect-[16/11] w-full overflow-hidden" style={{ background: t.background, color: t.ink, fontFamily: FONT_STACK[t.font] }}>
       <div className={cn("flex items-center gap-1.5 px-3 py-2", t.header === "centered" && "justify-center", t.header !== "minimal" && "border-b border-black/5 bg-white/70")}>
         <span className="grid size-4 place-items-center text-[8px] font-bold text-white" style={{ background: t.accent, borderRadius: radius }}>{storeName.charAt(0).toUpperCase()}</span>
         <span className="truncate text-[10px] font-bold" style={{ fontFamily: FONT_STACK[t.headingFont] }}>{storeName}</span>
@@ -60,6 +61,7 @@ export function ThemeMarketplace() {
   const [installing, setInstalling] = useState<StoreThemeDefinition | null>(null);
   const [keepBrandColors, setKeepBrandColors] = useState(false);
   const [applyLayout, setApplyLayout] = useState(true);
+  const [themeFilter, setThemeFilter] = useState<"all" | "recommended">("all");
   const searchParams = useSearchParams();
   const tab = searchParams.get("tab") === "layouts" ? "layouts" : "themes";
   const changeTab = (next: string) => router.replace(next === "layouts" ? "/dashboard/store-builder/themes?tab=layouts" : "/dashboard/store-builder/themes", { scroll: false });
@@ -118,74 +120,86 @@ export function ThemeMarketplace() {
     return <div className="rounded-xl border border-border bg-card p-6 text-center text-sm">Could not load themes. <Button size="xs" variant="ghost" onClick={() => void builder.refetch()}>Retry</Button></div>;
   }
 
+  const recommendedCount = themes.filter((theme) => isRecommended(theme, category)).length;
+  const shownThemes = themeFilter === "recommended" && recommendedCount ? themes.filter((theme) => isRecommended(theme, category)) : themes;
+  const categoryLabel = BUSINESS_CATEGORIES.find((item) => item.id === category)?.label ?? null;
+
   return (
     <div className="space-y-5">
-      <section aria-labelledby="biz-cat" className="rounded-xl border border-border bg-card p-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0">
-            <h2 id="biz-cat" className="text-sm font-semibold">What do you sell?</h2>
-            <p className="mt-0.5 text-xs text-muted">We recommend themes designed for your category. You can install any theme.</p>
-          </div>
-          <div className="w-full sm:w-72">
-            <Label htmlFor="business-category" className="sr-only">Business category</Label>
-            <select
-              id="business-category"
-              className="h-9 w-full rounded-md border border-border bg-card px-2 text-sm"
-              value={category ?? ""}
-              disabled={!canWrite || setCategory.isPending || !builder.data}
-              onChange={(event) => setCategory.mutate(event.target.value || null)}
-            >
-              <option value="">Choose your business category…</option>
-              {BUSINESS_CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-            </select>
-          </div>
-        </div>
-      </section>
-
       <Tabs value={tab} onValueChange={changeTab}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList aria-label="Themes or layouts">
-            <TabsTrigger value="themes">Themes</TabsTrigger>
-            <TabsTrigger value="layouts">Layouts</TabsTrigger>
-          </TabsList>
-          <p className="text-xs text-muted">{tab === "themes" ? "A theme sets the look: colours, fonts, header and cards." : "A layout sets the structure: which sections your home page shows, and in what order."}</p>
+        <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0 space-y-2">
+            <SegmentedTabs id="sb-gallery" value={tab} items={[{ value: "themes", label: "Themes", count: STORE_THEMES.length }, { value: "layouts", label: "Layouts", count: STORE_LAYOUTS.length }]} />
+            <p className="max-w-[68ch] text-[13px] text-muted">{tab === "themes" ? "Themes change the look: colours, fonts, header and cards. Your sections stay where they are unless you choose otherwise." : "Layouts change the structure: which sections your home page shows and in what order. Your colours and fonts stay the same."}</p>
+          </div>
+          <label className="flex shrink-0 flex-col gap-1 text-xs font-medium text-muted sm:w-64">
+            Recommend for
+            <span className="relative">
+              <Store aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" />
+              <select
+                id="business-category"
+                aria-label="Business category"
+                className="h-10 w-full appearance-none rounded-xl border border-border bg-card pl-8 pr-8 text-sm font-medium text-ink shadow-sm transition-colors hover:border-ink/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-60"
+                value={category ?? ""}
+                disabled={!canWrite || setCategory.isPending || !builder.data}
+                onChange={(event) => setCategory.mutate(event.target.value || null)}
+              >
+                <option value="">What do you sell?</option>
+                {BUSINESS_CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </select>
+              <ChevronDown aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" />
+            </span>
+          </label>
         </div>
-      <TabsContent value="themes" className="mt-4">
+
+      <TabsContent value="themes" className="mt-4 space-y-4">
+        {categoryLabel && recommendedCount ? (
+          <PillFilter id="theme-filter" label="Filter themes" value={themeFilter} onChange={setThemeFilter} items={[
+            { value: "all", label: "All themes", count: themes.length },
+            { value: "recommended", label: `For ${categoryLabel}`, count: recommendedCount },
+          ]} />
+        ) : null}
       <section aria-labelledby="theme-gallery">
         <h2 id="theme-gallery" className="sr-only">Themes</h2>
         {!builder.data ? (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="aspect-[4/5] w-full rounded-xl" />)}</div>
+          <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="aspect-[4/5] w-full rounded-2xl" />)}</div>
         ) : (
-          <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {themes.map((theme) => {
+          <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+            {shownThemes.map((theme, index) => {
               const recommended = isRecommended(theme, category);
-              const inDraft = draftThemeId === theme.id && builder.data?.draftUpdatedAt;
+              const inDraft = Boolean(draftThemeId === theme.id && builder.data?.draftUpdatedAt);
               const live = liveThemeId === theme.id;
               return (
-                <li key={theme.id} className="group flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card transition-shadow hover:shadow-md">
-                  <button type="button" className="relative block w-full text-left focus-visible:outline-2 focus-visible:outline-brand" onClick={() => openPreview(theme)} aria-label={`Preview ${theme.name}`}>
+                <GalleryCard key={theme.id} index={index} beam={inDraft && !live}>
+                  <DeviceStage
+                    label={`Preview ${theme.name}`}
+                    onOpen={() => openPreview(theme)}
+                    badges={<>
+                      {live ? <StatusBadge tone="live">Live</StatusBadge> : null}
+                      {inDraft && !live ? <StatusBadge tone="draft">In your draft</StatusBadge> : null}
+                      {recommended ? <StatusBadge tone="recommended"><Sparkles className="size-3" aria-hidden />Recommended</StatusBadge> : null}
+                    </>}
+                  >
                     <ThemeThumbnail theme={theme} storeName={storeName} />
-                    <span className="absolute left-2 top-2 flex gap-1">
-                      {recommended ? <span className="inline-flex items-center gap-1 rounded bg-brand px-1.5 py-0.5 text-[10px] font-semibold text-white"><Sparkles className="size-3" />Recommended</span> : null}
-                      {live ? <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">Live</span> : null}
-                      {inDraft && !live ? <span className="rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">In draft</span> : null}
-                    </span>
-                  </button>
-                  <div className="flex flex-1 flex-col gap-2 p-3">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h3 className="text-sm font-semibold">{theme.name}</h3>
-                      <span className="truncate text-[11px] text-muted">{theme.tagline}</span>
+                  </DeviceStage>
+                  <div className="flex flex-1 flex-col gap-3 p-4">
+                    <div className="space-y-1">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <h3 className="text-[15px] font-semibold tracking-tight text-ink">{theme.name}</h3>
+                        <span className="truncate text-xs text-muted">{theme.tagline}</span>
+                      </div>
+                      <p className="line-clamp-2 text-[13px] leading-relaxed text-muted">{theme.description}</p>
                     </div>
-                    <p className="line-clamp-2 text-xs text-muted">{theme.description}</p>
-                    <ul className="flex flex-wrap gap-1">
-                      {theme.highlights.map((item) => <li key={item} className="rounded bg-surface-soft px-1.5 py-0.5 text-[10px] text-muted">{item}</li>)}
+                    <TokenSummary tokens={theme.tokens} />
+                    <ul className="grid gap-1 text-xs text-ink/80">
+                      {theme.highlights.slice(0, 3).map((item) => <li key={item} className="flex items-center gap-1.5"><Check aria-hidden className="size-3.5 shrink-0 text-brand" />{item}</li>)}
                     </ul>
-                    <div className="mt-auto flex gap-2 pt-1">
-                      <Button type="button" size="xs" variant="secondary" className="flex-1" onClick={() => openPreview(theme)}><Eye />Preview</Button>
-                      {canWrite ? <Button type="button" size="xs" className="flex-1" onClick={() => openInstall(theme)}>{inDraft ? <><Check />Reinstall</> : "Install"}</Button> : null}
-                    </div>
                   </div>
-                </li>
+                  <div className="flex items-center gap-2 border-t border-border px-4 py-3">
+                    <Button type="button" size="sm" variant="ghost" className="flex-1" onClick={() => openPreview(theme)}><Eye />Preview</Button>
+                    {canWrite ? <Button type="button" size="sm" variant="secondary" className="flex-1" onClick={() => openInstall(theme)}>{inDraft ? <><RotateCcw />Reinstall</> : "Install"}</Button> : null}
+                  </div>
+                </GalleryCard>
               );
             })}
           </ul>
@@ -227,12 +241,12 @@ export function ThemeMarketplace() {
               The theme goes into your draft. Customers keep seeing your current store until you publish. Your products, covers, coupons, bundles, reviews and videos are never deleted.
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-3 text-sm">
-            <label className="flex items-start justify-between gap-3">
+          <div className="grid gap-2 text-sm">
+            <label className={galleryStyles.option}>
               <span><span className="font-medium">Also use the theme’s layout</span><span className="block text-xs text-muted">{hasPickedLayout ? "Replaces the layout you picked from the library. " : ""}Reorders sections to match the theme. Sections you filled in that the theme doesn’t use are kept, hidden.</span></span>
               <Switch checked={applyLayout} onCheckedChange={setApplyLayout} aria-label="Also use the theme's layout" />
             </label>
-            <label className="flex items-start justify-between gap-3">
+            <label className={galleryStyles.option}>
               <span><span className="font-medium">Keep my brand colours</span><span className="block text-xs text-muted">Keeps your accent and secondary colour instead of the theme’s.</span></span>
               <Switch checked={keepBrandColors} onCheckedChange={setKeepBrandColors} aria-label="Keep my brand colours" />
             </label>
