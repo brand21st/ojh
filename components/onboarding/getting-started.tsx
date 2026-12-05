@@ -84,7 +84,7 @@ export function GettingStarted() {
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-6">
-          {state.activated ? null : <WelcomeVideoCard />}
+          <WelcomeVideoCard />
           {indiaPostConnected ? null : <IndiaPostSetupVideoCard />}
 
           <Card>
