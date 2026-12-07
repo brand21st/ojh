@@ -151,3 +151,16 @@ jobs:
           releaseDraft: false
           includeUpdaterJson: true
           args: ${{ matrix.args }}
+
+      - name: Check signing and notarization (macOS)
+        if: matrix.name == 'macOS'
+        shell: bash
+        run: |
+          set -euxo pipefail
+          bundle=print-agent-desktop/src-tauri/target/universal-apple-darwin/release/bundle
+          app=$(ls -d "$bundle"/macos/*.app | head -1)
+          dmg=$(ls "$bundle"/dmg/*.dmg | head -1)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl -a -vv -t exec "$app"
+          xcrun stapler validate "$app"
+          spctl -a -vv -t open --context context:primary-signature "$dmg"
