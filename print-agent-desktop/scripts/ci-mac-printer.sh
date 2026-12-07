@@ -8,8 +8,10 @@ sudo mkdir -p "$out_dir"
 sudo chmod 777 "$out_dir"
 
 conf=/etc/cups/cups-files.conf
-grep -q '^FileDevice Yes' "$conf" || echo "FileDevice Yes" | sudo tee -a "$conf"
-grep -q '^Sandboxing Relaxed' "$conf" || echo "Sandboxing Relaxed" | sudo tee -a "$conf"
+# Leading newline: the stock file may not end with one, and the directive must be its own line.
+grep -q '^FileDevice Yes' "$conf" || printf '\nFileDevice Yes\n' | sudo tee -a "$conf"
+grep -q '^Sandboxing Relaxed' "$conf" || printf 'Sandboxing Relaxed\n' | sudo tee -a "$conf"
+sudo tail -5 "$conf"
 sudo launchctl kickstart -k system/org.cups.cupsd || {
   sudo launchctl stop org.cups.cupsd || true
   sudo launchctl start org.cups.cupsd || true
