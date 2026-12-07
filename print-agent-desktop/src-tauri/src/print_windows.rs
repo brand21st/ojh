@@ -633,8 +633,10 @@ mod tests {
         let label = dir.join("label.pdf");
         std::fs::write(&label, crate::test_pdf::build_test_pdf()).unwrap();
         let mut failures = Vec::new();
-        for (paper, copies, orientation) in [("4x6", 1, None), ("A4", 1, None), ("A6", 2, Some("landscape"))] {
-            let out = dir.join(format!("out-{paper}-{copies}.prn"));
+        let forms = super::driver_paper_forms(&super::wide(&printer));
+        println!("driver forms: {} (4x6 choice: {:?})", forms.len(), crate::print_pdf::choose_paper((1016, 1524), &forms));
+        for (paper, copies, orientation) in [("A4", 1, None), ("4x6", 1, None), ("A6", 2, Some("landscape")), ("4x6", 3, None)] {
+            let out = dir.join(format!("out-{paper}-{copies}-{}.prn", orientation.unwrap_or("portrait")));
             let result = super::print_label_pdf_to_file(&label, &printer, paper, copies, orientation, &out);
             let mut size = 0;
             for _ in 0..60 {
