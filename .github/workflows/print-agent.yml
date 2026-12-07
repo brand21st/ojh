@@ -1,0 +1,153 @@
+name: Print Agent
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "print-agent-desktop/**"
+      - ".github/workflows/print-agent.yml"
+    tags: ["print-agent-v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: print-agent-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: print-agent-desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: print-agent-desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: print-agent-desktop/src-tauri
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Unit tests
+        working-directory: print-agent-desktop/src-tauri
+        run: cargo test --lib
+
+      - name: Virtual printer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-Service -Name Spooler -StartupType Automatic -ErrorAction SilentlyContinue
+          Start-Service -Name Spooler
+          if (-not (Get-Printer -Name "Microsoft Print to PDF" -ErrorAction SilentlyContinue)) {
+            Enable-WindowsOptionalFeature -Online -FeatureName Printing-PrintToPDFServices-Features -All -NoRestart
+          }
+          Get-Printer | Format-Table Name, DriverName, PortName
+
+      - name: Virtual printer (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euxo pipefail
+          sudo mkdir -p /private/tmp/postbus-print
+          sudo chmod 777 /private/tmp/postbus-print
+          echo "FileDevice Yes" | sudo tee -a /etc/cups/cups-files.conf
+          echo "Sandboxing Relaxed" | sudo tee -a /etc/cups/cups-files.conf
+          sudo launchctl kickstart -k system/org.cups.cupsd || sudo launchctl stop org.cups.cupsd
+          sleep 3
+          GENERIC=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/PrintCore.framework/Versions/A/Resources/Generic.ppd
+          if [ -f "$GENERIC" ]; then
+            sudo lpadmin -p PostBusTest -E -v file:///private/tmp/postbus-print/out.prn -P "$GENERIC"
+          else
+            sudo lpadmin -p PostBusTest -E -v file:///private/tmp/postbus-print/out.prn -m raw
+          fi
+          sudo cupsenable PostBusTest
+          sudo cupsaccept PostBusTest
+          lpstat -t
+          lpoptions -p PostBusTest -l | head -20
+
+      - name: Real print test
+        working-directory: print-agent-desktop/src-tauri
+        env:
+          POSTBUS_TEST_QUEUE: PostBusTest
+          POSTBUS_TEST_OUTPUT_DIR: /private/tmp/postbus-print
+        run: cargo test --lib real_print -- --ignored --test-threads=1 --nocapture
+
+      - name: Printed output (macOS)
+        if: always() && runner.os == 'macOS'
+        run: |
+          ls -la /private/tmp/postbus-print || true
+          sudo tail -50 /var/log/cups/error_log || true
+
+  release:
+    name: Release (${{ matrix.name }})
+    if: startsWith(github.ref, 'refs/tags/print-agent-v')
+    needs: test
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            args: ""
+          - name: macOS
+            os: macos-latest
+            args: "--target universal-apple-darwin"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: print-agent-desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: print-agent-desktop/src-tauri
+
+      - run: npm ci
+        working-directory: print-agent-desktop
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          APPLE_CERTIFICATE: ${{ matrix.name == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ matrix.name == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ matrix.name == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ matrix.name == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ matrix.name == 'macOS' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.name == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          KEYCHAIN_PASSWORD: ${{ matrix.name == 'macOS' && secrets.KEYCHAIN_PASSWORD || '' }}
+        with:
+          projectPath: print-agent-desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: "PostBus Print Agent __VERSION__"
+          releaseBody: "Pre-release. Untick \"Set as a pre-release\" to send this version to merchants."
+          prerelease: true
+          releaseDraft: false
+          includeUpdaterJson: true
+          args: ${{ matrix.args }}
