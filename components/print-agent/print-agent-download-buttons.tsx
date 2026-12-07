@@ -16,19 +16,26 @@ import { cn } from "@/lib/utils";
 
 const noopSubscribe = () => () => {};
 
-/** Current downloads from postbus.in; starts from the server-rendered or bundled values. */
-export function usePrintAgentDownloads(initial?: PrintAgentDownloads): PrintAgentDownloads {
-  const { data } = useQuery({
+export function printAgentLatestQuery(initial?: PrintAgentDownloads) {
+  return {
     queryKey: ["print-agent-latest"],
     queryFn: async (): Promise<PrintAgentDownloads> => {
       const response = await fetch(PRINT_AGENT_LATEST_PATH);
       if (!response.ok) throw new Error(`Print Agent latest returned ${response.status}`);
       return (await response.json()) as PrintAgentDownloads;
     },
-    initialData: initial ?? bundledPrintAgentDownloads(),
+    // Server-rendered data is fresh; without it (Settings), show the bundled installer only as a
+    // placeholder so the latest promoted release is still fetched.
+    initialData: initial,
+    placeholderData: initial ? undefined : bundledPrintAgentDownloads(),
     staleTime: 10 * 60_000,
-  });
-  return data;
+  };
+}
+
+/** Current downloads from postbus.in; starts from the server-rendered or bundled values. */
+export function usePrintAgentDownloads(initial?: PrintAgentDownloads): PrintAgentDownloads {
+  const { data } = useQuery(printAgentLatestQuery(initial));
+  return data ?? bundledPrintAgentDownloads();
 }
 
 type Props = {

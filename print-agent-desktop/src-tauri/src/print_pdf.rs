@@ -129,6 +129,18 @@ pub fn choose_paper(requested: (i32, i32), forms: &[(u16, i32, i32)]) -> PaperCh
     PaperChoice { code, width: want_w, length: want_h, driver_form: false, exact: code != 256 }
 }
 
+/// The papers to try, in order, when opening the driver: the chosen paper, the same paper once
+/// more (a busy spooler or reconnecting network queue can fail once), and only for a custom size
+/// the closest driver form as a last resort.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn paper_attempts(paper: PaperChoice, requested: (i32, i32), forms: &[(u16, i32, i32)]) -> Vec<PaperChoice> {
+    let mut attempts = vec![paper, paper];
+    if !paper.driver_form {
+        attempts.extend(fallback_paper(requested, forms));
+    }
+    attempts
+}
+
 /// Second try when a driver refuses a custom paper size: the smallest driver form the label fits
 /// on (the page is scaled to fit), or the largest form when none is big enough.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -164,6 +176,19 @@ mod tests {
         let choice = fallback_paper((1016, 1524), &forms).unwrap();
         assert_eq!((choice.code, choice.width, choice.length), (1, 2159, 2794));
         assert!(choice.driver_form && !choice.exact);
+    }
+
+    #[test]
+    fn custom_size_is_retried_once_before_falling_back() {
+        // A brief driver failure must not turn a 4x6 label into a scaled print on Letter.
+        let forms = [(9, 2100, 2970), (1, 2159, 2794)];
+        let custom = choose_paper((1016, 1524), &forms);
+        let attempts = super::paper_attempts(custom, (1016, 1524), &forms);
+        let codes: Vec<i16> = attempts.iter().map(|choice| choice.code).collect();
+        assert_eq!(codes, vec![256, 256, 1]);
+        // A driver form is only tried as itself (and once more for a transient failure).
+        let a4 = choose_paper((2100, 2970), &forms);
+        assert_eq!(super::paper_attempts(a4, (2100, 2970), &forms), vec![a4, a4]);
     }
 
     #[test]

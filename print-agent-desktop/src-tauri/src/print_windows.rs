@@ -6,7 +6,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 
 use crate::print_pdf::{
-    apply_orientation, choose_paper, fallback_paper, fit_dest_rect, paper_inches, portrait_tenths_mm, PaperChoice, PrintResult,
+    apply_orientation, choose_paper, fit_dest_rect, paper_attempts, paper_inches, portrait_tenths_mm, PaperChoice, PrintResult,
 };
 use crate::printers::{list_installed_printers, resolve_printer};
 
@@ -407,21 +407,27 @@ fn submit_bitmap_to_driver_with_output(
         }
 
         let mut dc = CreateDCW(driver.as_ptr(), device.as_ptr(), ptr::null(), devmode);
-        if dc.is_null() && !paper.driver_form {
-            // Some drivers refuse custom sizes outright: retry once on the closest form they have.
-            if let Some(fallback) = fallback_paper(requested, &forms) {
+        // Retry the same paper once (transient failure), then, for a custom size that the driver
+        // refuses outright, the closest form it has.
+        for attempt in paper_attempts(paper, requested, &forms).into_iter().skip(1) {
+            if !dc.is_null() {
+                break;
+            }
+            if attempt == paper {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            } else {
                 crate::diagnostics::event(
                     "paper_fallback",
                     serde_json::json!({
                         "printer": printer_name,
                         "requestedTenthsMm": [requested.0, requested.1],
-                        "code": fallback.code,
-                        "chosenTenthsMm": [fallback.width, fallback.length],
+                        "code": attempt.code,
+                        "chosenTenthsMm": [attempt.width, attempt.length],
                     }),
                 );
-                if set_paper(&fallback) {
-                    dc = CreateDCW(driver.as_ptr(), device.as_ptr(), ptr::null(), devmode);
-                }
+            }
+            if set_paper(&attempt) {
+                dc = CreateDCW(driver.as_ptr(), device.as_ptr(), ptr::null(), devmode);
             }
         }
         if dc.is_null() {

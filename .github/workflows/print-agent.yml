@@ -102,6 +102,9 @@ jobs:
       contents: write
     strategy:
       fail-fast: true
+      # One at a time: each tauri-action run reads, merges and re-uploads latest.json, so parallel
+      # jobs can drop each other's platforms.
+      max-parallel: 1
       matrix:
         include:
           - name: Windows

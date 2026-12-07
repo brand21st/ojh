@@ -30,7 +30,9 @@ Add these in GitHub → repo Settings → Secrets and variables → Actions. Nev
    **pre-release** with the Windows installer, the universal Mac `.dmg`, updater bundles with
    `.sig` files and `latest.json`.
 4. Install the pre-release on a real PC and a real Mac, pair, and print one label each.
-5. On GitHub, edit the release and untick **Set as a pre-release**. Within about 10 minutes the
+5. Check the release's `latest.json` lists `windows-x86_64`, `darwin-aarch64` and
+   `darwin-x86_64`; without the Windows entry, Windows agents stay on the env-manifest version.
+6. On GitHub, edit the release and untick **Set as a pre-release**. Within about 20 minutes the
    download buttons on postbus.in and auto-update for installed agents switch to this version.
 
 Every push that touches `print-agent-desktop/` runs the same tests without releasing.
