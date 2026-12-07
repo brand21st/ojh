@@ -129,15 +129,51 @@ pub fn choose_paper(requested: (i32, i32), forms: &[(u16, i32, i32)]) -> PaperCh
     PaperChoice { code, width: want_w, length: want_h, driver_form: false, exact: code != 256 }
 }
 
+/// Second try when a driver refuses a custom paper size: the smallest driver form the label fits
+/// on (the page is scaled to fit), or the largest form when none is big enough.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn fallback_paper(requested: (i32, i32), forms: &[(u16, i32, i32)]) -> Option<PaperChoice> {
+    let (want_w, want_h) = requested;
+    let usable = forms
+        .iter()
+        .filter(|&&(code, a, b)| code != 0 && code <= i16::MAX as u16 && a > 0 && b > 0)
+        .map(|&(code, a, b)| (code, a.min(b), a.max(b)));
+    let fits = usable
+        .clone()
+        .filter(|&(_, w, h)| w >= want_w && h >= want_h)
+        .min_by_key(|&(_, w, h)| w as i64 * h as i64);
+    let (code, width, length) = fits.or_else(|| usable.max_by_key(|&(_, w, h)| w as i64 * h as i64))?;
+    Some(PaperChoice { code: code as i16, width, length, driver_form: true, exact: false })
+}
+
 
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_orientation, choose_paper, fit_dest_rect, is_print_error_retryable, paper_inches, portrait_tenths_mm,
+        apply_orientation, choose_paper, fallback_paper, fit_dest_rect, is_print_error_retryable, paper_inches,
+        portrait_tenths_mm,
     };
 
     // "Microsoft Print to PDF"-like list: Letter, A4, A5, A6 (tenths of a mm).
     const PDF_FORMS: [(u16, i32, i32); 4] = [(1, 2159, 2794), (9, 2100, 2970), (11, 1480, 2100), (70, 1050, 1480)];
+
+    #[test]
+    fn custom_size_refused_falls_back_to_smallest_form_that_fits() {
+        // A driver with only Letter and A4 that refuses custom sizes: 4x6 goes on Letter.
+        let forms = [(9, 2100, 2970), (1, 2159, 2794)];
+        let choice = fallback_paper((1016, 1524), &forms).unwrap();
+        assert_eq!((choice.code, choice.width, choice.length), (1, 2159, 2794));
+        assert!(choice.driver_form && !choice.exact);
+    }
+
+    #[test]
+    fn custom_size_refused_uses_largest_form_when_none_fits() {
+        // Only small label forms: an A4 request goes on the largest one and is scaled down.
+        let forms = [(120, 500, 300), (121, 1016, 1524), (0, 9999, 9999)];
+        let choice = fallback_paper((2100, 2970), &forms).unwrap();
+        assert_eq!((choice.code, choice.width, choice.length), (121, 1016, 1524));
+        assert!(fallback_paper((1016, 1524), &[]).is_none());
+    }
 
     #[test]
     fn landscape_a6_is_still_looked_up_as_a6() {

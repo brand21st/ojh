@@ -5,7 +5,9 @@ use std::fs;
 use std::io::Cursor;
 use std::path::PathBuf;
 
-use crate::print_pdf::{apply_orientation, choose_paper, fit_dest_rect, paper_inches, portrait_tenths_mm, PrintResult};
+use crate::print_pdf::{
+    apply_orientation, choose_paper, fallback_paper, fit_dest_rect, paper_inches, portrait_tenths_mm, PaperChoice, PrintResult,
+};
 use crate::printers::{list_installed_printers, resolve_printer};
 
 pub fn print_test_pdf(
@@ -323,7 +325,8 @@ fn submit_bitmap_to_driver_with_output(
         .unwrap_or("portrait")
         .eq_ignore_ascii_case("landscape");
     let requested = portrait_tenths_mm(width_in, height_in);
-    let paper = choose_paper(requested, &driver_paper_forms(&device));
+    let forms = driver_paper_forms(&device);
+    let paper = choose_paper(requested, &forms);
     crate::diagnostics::event(
         "paper_choice",
         serde_json::json!({
@@ -374,34 +377,53 @@ fn submit_bitmap_to_driver_with_output(
         } else {
             DMORIENT_PORTRAIT
         };
-        (*devmode).Anonymous1.Anonymous1.dmPaperSize = paper.code;
-        if paper.code == 256 {
-            // Custom size: only honoured by drivers that support DMPAPER_USER.
-            (*devmode).dmFields |= DM_PAPERLENGTH | DM_PAPERWIDTH;
-            (*devmode).Anonymous1.Anonymous1.dmPaperWidth = paper.width as i16;
-            (*devmode).Anonymous1.Anonymous1.dmPaperLength = paper.length as i16;
-        } else {
-            // A named form: clear custom width/length so the driver uses the form itself.
-            (*devmode).dmFields &= !(DM_PAPERLENGTH | DM_PAPERWIDTH);
-            (*devmode).Anonymous1.Anonymous1.dmPaperWidth = 0;
-            (*devmode).Anonymous1.Anonymous1.dmPaperLength = 0;
-        }
-        if DocumentPropertiesW(
-            ptr::null_mut(),
-            printer_handle,
-            device.as_ptr() as *mut u16,
-            devmode,
-            devmode,
-            DM_IN_BUFFER | DM_OUT_BUFFER,
-        ) < 0
-        {
+        let set_paper = |choice: &PaperChoice| {
+            (*devmode).Anonymous1.Anonymous1.dmPaperSize = choice.code;
+            if choice.code == 256 {
+                // Custom size: only honoured by drivers that support DMPAPER_USER.
+                (*devmode).dmFields |= DM_PAPERLENGTH | DM_PAPERWIDTH;
+                (*devmode).Anonymous1.Anonymous1.dmPaperWidth = choice.width as i16;
+                (*devmode).Anonymous1.Anonymous1.dmPaperLength = choice.length as i16;
+            } else {
+                // A named form: clear custom width/length so the driver uses the form itself.
+                (*devmode).dmFields &= !(DM_PAPERLENGTH | DM_PAPERWIDTH);
+                (*devmode).Anonymous1.Anonymous1.dmPaperWidth = 0;
+                (*devmode).Anonymous1.Anonymous1.dmPaperLength = 0;
+            }
+            DocumentPropertiesW(
+                ptr::null_mut(),
+                printer_handle,
+                device.as_ptr() as *mut u16,
+                devmode,
+                devmode,
+                DM_IN_BUFFER | DM_OUT_BUFFER,
+            ) >= 0
+        };
+        if !set_paper(&paper) {
             ClosePrinter(printer_handle);
             return Err(win32_error(
                 "The printer driver rejected the requested paper size",
             ));
         }
 
-        let dc = CreateDCW(driver.as_ptr(), device.as_ptr(), ptr::null(), devmode);
+        let mut dc = CreateDCW(driver.as_ptr(), device.as_ptr(), ptr::null(), devmode);
+        if dc.is_null() && !paper.driver_form {
+            // Some drivers refuse custom sizes outright: retry once on the closest form they have.
+            if let Some(fallback) = fallback_paper(requested, &forms) {
+                crate::diagnostics::event(
+                    "paper_fallback",
+                    serde_json::json!({
+                        "printer": printer_name,
+                        "requestedTenthsMm": [requested.0, requested.1],
+                        "code": fallback.code,
+                        "chosenTenthsMm": [fallback.width, fallback.length],
+                    }),
+                );
+                if set_paper(&fallback) {
+                    dc = CreateDCW(driver.as_ptr(), device.as_ptr(), ptr::null(), devmode);
+                }
+            }
+        }
         if dc.is_null() {
             ClosePrinter(printer_handle);
             return Err(win32_error("Windows could not open the selected printer driver"));
