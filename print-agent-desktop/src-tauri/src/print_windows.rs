@@ -618,4 +618,39 @@ mod tests {
         println!("output folder: {}", dir.display());
         assert!(failures.is_empty(), "failed cases: {failures:?}");
     }
+
+    /// Real print through the spooler to a classic (v3) driver queue, for CI runners where the
+    /// v4 "Microsoft Print to PDF" driver cannot open a device context (Windows Server, no
+    /// desktop session). POSTBUS_TEST_PRINTER names the queue (default PostBusTest).
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn real_print_to_test_queue() {
+        let printer = std::env::var("POSTBUS_TEST_PRINTER").unwrap_or_else(|_| "PostBusTest".into());
+        let dir = std::env::temp_dir().join("postbus-real-print-queue");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let label = dir.join("label.pdf");
+        std::fs::write(&label, crate::test_pdf::build_test_pdf()).unwrap();
+        let mut failures = Vec::new();
+        for (paper, copies, orientation) in [("4x6", 1, None), ("A4", 1, None), ("A6", 2, Some("landscape"))] {
+            let out = dir.join(format!("out-{paper}-{copies}.prn"));
+            let result = super::print_label_pdf_to_file(&label, &printer, paper, copies, orientation, &out);
+            let mut size = 0;
+            for _ in 0..60 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let now = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+                if now > 0 && now == size {
+                    break;
+                }
+                size = now;
+            }
+            let bytes = std::fs::read(&out).unwrap_or_default();
+            println!("{paper} x{copies} {orientation:?}: result={result:?} bytes={}", bytes.len());
+            if result.is_err() || bytes.is_empty() {
+                failures.push(format!("{paper} x{copies}"));
+            }
+        }
+        assert!(failures.is_empty(), "failed cases: {failures:?}");
+    }
 }

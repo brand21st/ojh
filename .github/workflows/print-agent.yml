@@ -62,9 +62,17 @@ jobs:
           }
           Restart-Service -Name Spooler -Force
           Start-Sleep -Seconds 3
+          # The v4 PDF driver cannot open a device context on a headless Server runner, so CI
+          # prints through a classic v3 driver queue instead (output goes to a file).
+          $driver = $null
+          foreach ($candidate in @("Microsoft PS Class Driver", "Generic / Text Only")) {
+            try { Add-PrinterDriver -Name $candidate -ErrorAction Stop; $driver = $candidate; break } catch { Write-Output "No driver ${candidate}: $_" }
+          }
+          if (-not $driver) { throw "No v3 printer driver available for the CI test queue" }
+          Add-Printer -Name PostBusTest -DriverName $driver -PortName "FILE:"
           $list = Get-Printer | Format-Table Name, DriverName, PortName -AutoSize | Out-String
           $os = (Get-CimInstance Win32_OperatingSystem).Caption
-          $msg = "OS: $os; PDF printer present before: $had`n$list" -replace "%", "%25" -replace "`r", "" -replace "`n", "%0A"
+          $msg = "OS: $os; PDF printer present before: $had; test driver: $driver`n$list" -replace "%", "%25" -replace "`r", "" -replace "`n", "%0A"
           Write-Output "::notice title=Windows printers::$msg"
 
       - name: Virtual printer (macOS)
@@ -74,8 +82,10 @@ jobs:
       - name: Real print test
         env:
           POSTBUS_TEST_QUEUE: PostBusTest
+          POSTBUS_TEST_PRINTER: PostBusTest
           POSTBUS_TEST_OUTPUT_DIR: /private/tmp/postbus-print
-        run: scripts/ci-run.sh cargo test --lib --manifest-path src-tauri/Cargo.toml real_print -- --ignored --test-threads=1 --nocapture
+          REAL_PRINT_TEST: ${{ runner.os == 'Windows' && 'real_print_to_test_queue' || 'real_print_to_cups_queue' }}
+        run: scripts/ci-run.sh cargo test --lib --manifest-path src-tauri/Cargo.toml "$REAL_PRINT_TEST" -- --ignored --test-threads=1 --nocapture
 
       - name: Printed output (macOS)
         if: always() && runner.os == 'macOS'
