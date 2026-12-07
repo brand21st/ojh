@@ -17,7 +17,7 @@ pub struct DeviceCredential {
 
 pub fn random_verifier() -> Result<String, String> {
     let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes).map_err(|_| "Windows could not generate a pairing secret.".to_string())?;
+    getrandom::getrandom(&mut bytes).map_err(|_| "This computer could not generate a pairing secret.".to_string())?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
@@ -74,19 +74,37 @@ pub fn delete_credential() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
-pub fn save_credential(_credential: &DeviceCredential) -> Result<(), String> {
-    Err("Credential storage is implemented for Windows only.".into())
+#[cfg(target_os = "macos")]
+fn keychain_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new("in.postbus.print-agent", "device-credential")
+        .map_err(|error| format!("The Mac keychain is not available ({error})."))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn save_credential(credential: &DeviceCredential) -> Result<(), String> {
+    let encoded = serde_json::to_string(credential).map_err(|error| error.to_string())?;
+    keychain_entry()?
+        .set_password(&encoded)
+        .map_err(|error| format!("The Mac keychain did not save the PostBus pairing ({error})."))
+}
+
+#[cfg(target_os = "macos")]
 pub fn load_credential() -> Result<Option<DeviceCredential>, String> {
-    Ok(None)
+    match keychain_entry()?.get_password() {
+        Ok(encoded) => serde_json::from_str(&encoded)
+            .map(Some)
+            .map_err(|_| "The saved PostBus pairing is damaged. Pair this Mac again.".to_string()),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(format!("The Mac keychain could not read the PostBus pairing ({error}).")),
+    }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn delete_credential() -> Result<(), String> {
-    Ok(())
+    match keychain_entry()?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(format!("The Mac keychain could not remove the PostBus pairing ({error}).")),
+    }
 }
 
 #[cfg(windows)]
@@ -122,7 +140,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_credential_manager_round_trip() {
+    fn system_credential_store_round_trip() {
         let credential = DeviceCredential {
             access_token: "pb_pdev_phase2_test".into(),
             refresh_token: "pb_pref_phase2_test".into(),

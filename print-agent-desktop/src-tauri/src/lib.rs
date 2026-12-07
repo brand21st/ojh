@@ -2,6 +2,10 @@ mod credentials;
 mod diagnostics;
 mod pairing;
 mod print_pdf;
+#[cfg(target_os = "macos")]
+mod print_macos;
+#[cfg(windows)]
+mod print_windows;
 mod printers;
 mod test_pdf;
 mod toast;
@@ -18,6 +22,7 @@ use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Listener, Manager};
+use tauri_plugin_autostart::{ManagerExt as AutostartExt, MacosLauncher};
 use tauri_plugin_notification::NotificationExt;
 use toast::toast_for_claimed_job;
 
@@ -28,6 +33,17 @@ struct Settings {
     selected_printer_local_id: Option<String>,
     #[serde(alias = "apiBaseUrl")]
     api_base_url: Option<String>,
+    /// Set once the agent has switched "start with the computer" on for the first time.
+    autostart_initialized: bool,
+}
+
+/// Returns true (and records it) only on the very first run, so later runs keep the user's choice.
+fn first_run_autostart(settings: &mut Settings) -> bool {
+    if settings.autostart_initialized {
+        return false;
+    }
+    settings.autostart_initialized = true;
+    true
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -192,6 +208,19 @@ struct ConnectionView {
     organization_name: Option<String>,
     device_name: Option<String>,
     message: Option<String>,
+}
+
+#[tauri::command]
+fn autostart_enabled(app: tauri::AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    let launcher = app.autolaunch();
+    let result = if enabled { launcher.enable() } else { launcher.disable() };
+    result.map_err(|error| error.to_string())?;
+    launcher.is_enabled().map_err(|error| error.to_string())
 }
 
 fn base_url(app: &tauri::AppHandle) -> Result<String, String> {
@@ -575,6 +604,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .manage(PairingSession {
             verifier: Mutex::new(None),
             code: Mutex::new(None),
@@ -593,7 +623,9 @@ pub fn run() {
             agent_connection,
             start_device_pairing,
             check_device_pairing,
-            disconnect_device
+            disconnect_device,
+            autostart_enabled,
+            set_autostart
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -604,6 +636,12 @@ pub fn run() {
                     "agent.startup",
                     serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }),
                 );
+            }
+            if let Ok(mut settings) = read_settings(&handle) {
+                if first_run_autostart(&mut settings) {
+                    let _ = handle.autolaunch().enable();
+                    let _ = write_settings(&handle, &settings);
+                }
             }
             let _ = handle.notification().request_permission();
             let notify_handle = handle.clone();
@@ -638,4 +676,17 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("PostBus Print Agent failed to start");
+}
+
+#[cfg(test)]
+mod autostart_tests {
+    use super::{first_run_autostart, Settings};
+
+    #[test]
+    fn autostart_is_switched_on_once_on_first_run() {
+        let mut settings = Settings::default();
+        assert!(first_run_autostart(&mut settings), "first run turns autostart on");
+        assert!(settings.autostart_initialized);
+        assert!(!first_run_autostart(&mut settings), "a later run leaves the user's choice alone");
+    }
 }

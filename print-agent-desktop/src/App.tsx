@@ -294,7 +294,7 @@ export function App() {
     setMessage("");
     try {
       const result = await invoke<PrintResult>("print_test_pdf", { printerName: selected, localId: selectedLocalId || null });
-      setMessage(`Submitted the test PDF to the Windows spooler for ${result.printerName}. This does not confirm that paper came out.`);
+      setMessage(`Sent the test page to ${result.printerName}. Check the printer to confirm the label came out.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -344,7 +344,7 @@ export function App() {
             </div>
             <dl className="status-grid">
               <div><dt>Agent connection</dt><dd>{connected ? "Connected" : "Disconnected"}</dd></div>
-              <div><dt>Windows print queue</dt><dd>{printStatus.printerName || selected || "None"}</dd></div>
+              <div><dt>Print queue</dt><dd>{printStatus.printerName || selected || "None"}</dd></div>
               <div><dt>Printer status</dt><dd>{printerState}</dd></div>
               <div><dt>Current print job</dt><dd>{jobLabel(printStatus.currentJob)}</dd></div>
               <div><dt>Last print attempt</dt><dd>{formatAttempt(printStatus.lastAttemptAt)} — {printStatus.lastResult || "none"}</dd></div>
@@ -369,7 +369,7 @@ export function App() {
         <section className="card">
           <h2>Installed printers</h2>
           <p className="muted">
-            Names come from Windows. A printer is marked USB only when its port says USB. Install the manufacturer driver if a printer does not appear.
+            Names come from your computer. A printer is marked USB only when its connection says USB. Install the manufacturer driver if a printer does not appear.
           </p>
           <div className="row">
             <button type="button" onClick={() => void load()} disabled={busy}>Refresh printers</button>
@@ -388,7 +388,7 @@ export function App() {
                   <input type="radio" checked={printer.localId === selectedLocalId || (!selectedLocalId && printer.name === selected)} readOnly aria-label={`Select ${printer.name}`} />
                   <span>
                     <strong>{printer.name}</strong>
-                    <span className="muted">{printer.isDefault ? "Windows default" : printer.port || "Installed printer"}</span>
+                    <span className="muted">{printer.isDefault ? "Default printer" : printer.port || "Installed printer"}</span>
                   </span>
                   <span className="badges">
                     <span className={printer.connectionType === "USB" ? "badge usb" : "badge"}>{printer.connectionType}</span>
@@ -399,10 +399,11 @@ export function App() {
             </div>
           )}
         </section>
+        <StartupCard />
         <section className="card">
           <h2>Test print</h2>
           <p className="muted">
-            Prints a local 4×6 inch PDF through the selected Windows printer driver. Nothing is uploaded and no customer label is sent.
+            Prints a local 4×6 inch test page through the selected printer driver. Nothing is uploaded and no customer label is sent.
           </p>
           <div className="row">
             <button type="button" className="primary" disabled={!selected || busy} onClick={() => void printTest()}>
@@ -417,5 +418,41 @@ export function App() {
         </section>
       </main>
     </div>
+  );
+}
+
+function StartupCard() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    invoke<boolean>("autostart_enabled")
+      .then(setEnabled)
+      .catch(() => setEnabled(null));
+  }, []);
+
+  async function toggle(next: boolean) {
+    setError("");
+    try {
+      setEnabled(await invoke<boolean>("set_autostart", { enabled: next }));
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Start with this computer</h2>
+      <label className="row">
+        <input
+          type="checkbox"
+          checked={enabled ?? false}
+          disabled={enabled === null}
+          onChange={(event) => void toggle(event.target.checked)}
+        />
+        <span>Open PostBus Print Agent automatically when the computer starts, so labels keep printing.</span>
+      </label>
+      {error ? <p className="message error">{error}</p> : null}
+    </section>
   );
 }

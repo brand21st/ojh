@@ -2,7 +2,7 @@ pub fn toast_for_claimed_job(printer: Option<&str>) -> (&'static str, String) {
     let title = "PostBus print job";
     let body = match printer.map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => format!("Sending to {name}"),
-        None => "Sending a shipping label to Windows".into(),
+        None => "Sending a shipping label to your printer".into(),
     };
     (title, body)
 }
@@ -21,8 +21,8 @@ mod tests {
     #[test]
     fn falls_back_when_the_queue_is_blank() {
         let (_, body) = toast_for_claimed_job(Some("  "));
-        assert_eq!(body, "Sending a shipping label to Windows");
+        assert_eq!(body, "Sending a shipping label to your printer");
         let (_, empty) = toast_for_claimed_job(None);
-        assert_eq!(empty, "Sending a shipping label to Windows");
+        assert_eq!(empty, "Sending a shipping label to your printer");
     }
 }

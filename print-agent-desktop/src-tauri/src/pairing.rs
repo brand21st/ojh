@@ -65,7 +65,7 @@ pub fn start_pairing(base: &str, verifier: &str, device_name: &str) -> Result<St
         json!({
             "verifier": verifier,
             "deviceName": device_name,
-            "platform": "windows",
+            "platform": platform_name(),
             "osVersion": os_label(),
             "agentVersion": env!("CARGO_PKG_VERSION")
         }),
@@ -208,12 +208,43 @@ pub fn complete_job(base: &str, job_id: &str, status: &str, error_message: Optio
     })
 }
 
+#[cfg(windows)]
 pub fn computer_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into())
 }
 
-fn os_label() -> String {
+#[cfg(target_os = "macos")]
+pub fn computer_name() -> String {
+    command_output("scutil", &["--get", "ComputerName"]).unwrap_or_else(|| "Mac".into())
+}
+
+/// Platform sent to PostBus when pairing ("windows" or "macos").
+pub fn platform_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "windows"
+    }
+}
+
+#[cfg(windows)]
+pub fn os_label() -> String {
     "Windows".into()
+}
+
+#[cfg(target_os = "macos")]
+pub fn os_label() -> String {
+    match command_output("sw_vers", &["-productVersion"]) {
+        Some(version) => format!("macOS {version}"),
+        None => "macOS".into(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn command_output(program: &str, args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new(program).args(args).output().ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !text.is_empty()).then_some(text)
 }
 
 fn http_error(error: ureq::Error) -> String {
@@ -299,6 +330,18 @@ fn post_raw(base: &str, path: &str, bearer: Option<&str>, body: serde_json::Valu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn platform_name_matches_target() {
+        let expected = if cfg!(target_os = "macos") { "macos" } else { "windows" };
+        assert_eq!(super::platform_name(), expected);
+        let label = super::os_label();
+        if cfg!(target_os = "macos") {
+            assert!(label.starts_with("macOS"), "{label}");
+        } else {
+            assert_eq!(label, "Windows");
+        }
+    }
+
     use super::api_base;
 
     #[test]
