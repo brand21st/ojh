@@ -56,11 +56,16 @@ jobs:
         shell: pwsh
         run: |
           Set-Service -Name Spooler -StartupType Automatic -ErrorAction SilentlyContinue
-          Start-Service -Name Spooler
-          if (-not (Get-Printer -Name "Microsoft Print to PDF" -ErrorAction SilentlyContinue)) {
+          $had = [bool](Get-Printer -Name "Microsoft Print to PDF" -ErrorAction SilentlyContinue)
+          if (-not $had) {
             Enable-WindowsOptionalFeature -Online -FeatureName Printing-PrintToPDFServices-Features -All -NoRestart
           }
-          Get-Printer | Format-Table Name, DriverName, PortName
+          Restart-Service -Name Spooler -Force
+          Start-Sleep -Seconds 3
+          $list = Get-Printer | Format-Table Name, DriverName, PortName -AutoSize | Out-String
+          $os = (Get-CimInstance Win32_OperatingSystem).Caption
+          $msg = "OS: $os; PDF printer present before: $had`n$list" -replace "%", "%25" -replace "`r", "" -replace "`n", "%0A"
+          Write-Output "::notice title=Windows printers::$msg"
 
       - name: Virtual printer (macOS)
         if: runner.os == 'macOS'
