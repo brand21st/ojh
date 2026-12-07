@@ -42,6 +42,11 @@ pub fn classify_port(port: &str) -> ConnectionType {
         || port.contains("WSD")
         || port.contains("TCP")
         || port.starts_with("HTTP")
+        || port.starts_with("IPP")
+        || port.starts_with("DNSSD")
+        || port.starts_with("SOCKET")
+        || port.starts_with("LPD")
+        || port.starts_with("SMB")
     {
         return ConnectionType::NETWORK;
     }
@@ -86,6 +91,54 @@ pub fn normalize(name: &str, port: &str, status_bits: u32, attributes: u32) -> O
     })
 }
 
+/// Builds the printer list from CUPS command output (run with `LC_ALL=C`):
+/// `lpstat -e` (queue names), `lpstat -d` (default), `lpstat -v` (device URIs) and
+/// `lpstat -p` (enabled/disabled). The CUPS queue name is what `lp -d` takes.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn parse_lpstat(destinations: &str, default: &str, devices: &str, status: &str) -> Vec<PrinterInfo> {
+    let default_name = default
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("system default destination:"))
+        .map(str::trim)
+        .unwrap_or("");
+    let mut printers: Vec<PrinterInfo> = destinations
+        .lines()
+        .map(str::trim)
+        // `lpstat -e` also lists instances as "queue/instance"; they print to the same queue.
+        .filter(|queue| !queue.is_empty() && !queue.contains('/'))
+        .map(|queue| {
+            let port = devices
+                .lines()
+                .find_map(|line| {
+                    let rest = line.trim().strip_prefix("device for ")?;
+                    let (name, uri) = rest.split_once(':')?;
+                    (name.trim() == queue).then(|| uri.trim().to_string())
+                })
+                .unwrap_or_default();
+            let state = status.lines().find(|line| {
+                let mut words = line.split_whitespace();
+                words.next() == Some("printer") && words.next() == Some(queue)
+            });
+            let status = match state {
+                Some(line) if line.contains("disabled") => PrinterStatus::Offline,
+                Some(line) if line.contains("is idle") || line.contains("now printing") => PrinterStatus::Ready,
+                _ => PrinterStatus::UNKNOWN,
+            };
+            PrinterInfo {
+                local_id: local_id(queue, &port),
+                name: queue.to_string(),
+                connection_type: classify_port(&port),
+                status,
+                is_default: queue == default_name,
+                supports_pdf: None,
+                port,
+            }
+        })
+        .collect();
+    printers.dedup_by(|a, b| a.name == b.name);
+    printers
+}
+
 #[derive(Debug)]
 pub enum EnumProbe {
     Empty,
@@ -117,7 +170,7 @@ pub fn resolve_printer<'a>(
     }
     let matches: Vec<&'a PrinterInfo> = printers.iter().filter(|printer| printer.name == name).collect();
     if matches.is_empty() {
-        return Err("That printer is not installed in Windows.".into());
+        return Err("That printer is not installed on this computer.".into());
     }
     let chosen = if let Some(local_id) = preferred_local_id.map(str::trim).filter(|value| !value.is_empty()) {
         matches
@@ -132,7 +185,7 @@ pub fn resolve_printer<'a>(
     };
     let Some(printer) = chosen else {
         return Err(
-            "Multiple Windows printers share that name. Select the printer again in the Print Agent.".into(),
+            "Multiple printers share that name. Select the printer again in the Print Agent.".into(),
         );
     };
     if printer.status == PrinterStatus::Offline {
@@ -232,9 +285,24 @@ pub fn list_installed_printers() -> Result<Vec<PrinterInfo>, String> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn list_installed_printers() -> Result<Vec<PrinterInfo>, String> {
-    Err("Printer discovery is implemented for Windows only.".into())
+    let destinations = crate::print_macos::cups_output("lpstat", &["-e"])
+        .map_err(|error| format!("This Mac could not list installed printers ({error})."))?;
+    if destinations.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let default = crate::print_macos::cups_output("lpstat", &["-d"]).unwrap_or_default();
+    let devices = crate::print_macos::cups_output("lpstat", &["-v"]).unwrap_or_default();
+    let status = crate::print_macos::cups_output("lpstat", &["-p"]).unwrap_or_default();
+    let mut printers = parse_lpstat(&destinations, &default, &devices, &status);
+    printers.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+    Ok(printers)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn list_installed_printers() -> Result<Vec<PrinterInfo>, String> {
+    Err("Printer discovery is not available on this system.".into())
 }
 
 #[cfg(windows)]
@@ -314,7 +382,8 @@ mod tests {
         let missing = resolve_printer(&printers, "Missing", None).unwrap_err();
         assert!(missing.contains("not installed"));
         let collision = resolve_printer(&printers, "Zebra", None).unwrap_err();
-        assert!(collision.contains("Multiple Windows printers"));
+        assert!(collision.contains("Multiple printers share that name"));
+        assert!(!missing.contains("Windows") && !collision.contains("Windows"));
         let offline = normalize("Zebra", "USB001", 0x80, 0).unwrap();
         assert!(resolve_printer(&[offline], "Zebra", None)
             .unwrap_err()
@@ -347,6 +416,48 @@ mod tests {
                 ConnectionType::USB | ConnectionType::NETWORK | ConnectionType::UNKNOWN
             ));
         }
+    }
+
+    const LPSTAT_E: &str = "HP_LaserJet\nTVS_LP46\n";
+    const LPSTAT_D: &str = "system default destination: TVS_LP46\n";
+    const LPSTAT_V: &str = "device for HP_LaserJet: ipp://192.168.1.20/ipp/print\ndevice for TVS_LP46: usb://TVS/LP46?serial=A1\n";
+    const LPSTAT_P: &str = "printer HP_LaserJet disabled since Mon Dec  7 10:00:00 2026 -\n\treason unknown\nprinter TVS_LP46 is idle.  enabled since Mon Dec  7 10:00:00 2026\n";
+
+    #[test]
+    fn queue_name_is_used_for_lp_and_local_id() {
+        let printers = super::parse_lpstat(LPSTAT_E, LPSTAT_D, LPSTAT_V, LPSTAT_P);
+        assert_eq!(printers.len(), 2);
+        assert_eq!(printers[0].name, "HP_LaserJet");
+        assert_eq!(printers[0].port, "ipp://192.168.1.20/ipp/print");
+        assert_eq!(printers[0].local_id, super::local_id("HP_LaserJet", "ipp://192.168.1.20/ipp/print"));
+        assert_eq!(printers[0].connection_type, ConnectionType::NETWORK);
+        assert_eq!(printers[1].name, "TVS_LP46");
+        assert_eq!(printers[1].local_id, super::local_id("TVS_LP46", "usb://TVS/LP46?serial=A1"));
+        assert_eq!(printers[1].connection_type, ConnectionType::USB);
+    }
+
+    #[test]
+    fn default_printer_is_marked() {
+        let printers = super::parse_lpstat(LPSTAT_E, LPSTAT_D, LPSTAT_V, LPSTAT_P);
+        let defaults: Vec<&str> = printers.iter().filter(|p| p.is_default).map(|p| p.name.as_str()).collect();
+        assert_eq!(defaults, vec!["TVS_LP46"]);
+        let none = super::parse_lpstat(LPSTAT_E, "no system default destination\n", LPSTAT_V, LPSTAT_P);
+        assert!(none.iter().all(|p| !p.is_default));
+    }
+
+    #[test]
+    fn disabled_printer_is_offline_and_retryable() {
+        let printers = super::parse_lpstat(LPSTAT_E, LPSTAT_D, LPSTAT_V, LPSTAT_P);
+        assert_eq!(printers[0].status, PrinterStatus::Offline);
+        assert_eq!(printers[1].status, PrinterStatus::Ready);
+        let error = resolve_printer(&printers, "HP_LaserJet", None).unwrap_err();
+        assert!(error.contains("offline"));
+        assert!(crate::print_pdf::is_print_error_retryable(&error));
+    }
+
+    #[test]
+    fn empty_cups_setup_lists_no_printers() {
+        assert!(super::parse_lpstat("", "no system default destination\n", "", "").is_empty());
     }
 
     #[test]

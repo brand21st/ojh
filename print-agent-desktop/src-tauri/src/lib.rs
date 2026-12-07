@@ -2,7 +2,7 @@ mod credentials;
 mod diagnostics;
 mod pairing;
 mod print_pdf;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 mod print_macos;
 #[cfg(windows)]
 mod print_windows;
