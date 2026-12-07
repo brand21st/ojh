@@ -14,13 +14,14 @@ import { FinalCta } from "@/components/landing/final-cta";
 import { PrintAgentDownloadButtons } from "@/components/print-agent/print-agent-download-buttons";
 import { Container } from "@/components/ui/container";
 import { SectionHeading } from "@/components/ui/section-heading";
-import { PRINT_AGENT_RELEASE } from "@/lib/print-agent/download";
+import { printAgentRequirementsLine } from "@/lib/print-agent/download";
 import { marketingMetadata } from "@/lib/seo/metadata";
+import { getLatestPrintAgentRelease, resolvePrintAgentDownloads } from "@/modules/print-agent/releases";
 
 export const metadata: Metadata = marketingMetadata({
   title: "PostBus Print Agent — Automatic India Post Label Printing",
   description:
-    "Download the PostBus Print Agent for Windows. India Post shipping labels print automatically on your packing computer's label printer as soon as orders are booked.",
+    "Download the PostBus Print Agent for Windows and Mac. India Post shipping labels print automatically on your packing computer's label printer as soon as orders are booked.",
   path: "/print-agent",
 });
 
@@ -50,7 +51,7 @@ const features = [
     icon: Printer,
     title: "Works with your printers",
     description:
-      "Any printer installed in Windows: USB, network or Wi‑Fi, including thermal label printers like TVS, TSC and Zebra with their driver.",
+      "Any printer installed on your Windows PC or Mac: USB, network or Wi‑Fi, including thermal label printers like TVS, TSC and Zebra with their driver.",
   },
   {
     icon: CheckCircle2,
@@ -66,9 +67,9 @@ const features = [
   },
   {
     icon: BellRing,
-    title: "Runs quietly in the tray",
+    title: "Runs quietly in the background",
     description:
-      "A small notification tells you each time a label goes to the printer, and the status window shows any problem.",
+      "It sits in the tray on Windows and the menu bar on Mac. A small notification tells you each time a label goes to the printer, and the status window shows any problem.",
   },
   {
     icon: ShieldCheck,
@@ -78,7 +79,8 @@ const features = [
   },
 ] as const;
 
-const faqs = [
+function faqs(macAvailable: boolean) {
+  return [
   {
     q: "Windows says “Windows protected your PC”. Is it safe?",
     a: "Yes. Windows shows this for new apps it has not seen often. Click More info, then Run anyway to install the PostBus Print Agent.",
@@ -89,16 +91,19 @@ const faqs = [
   },
   {
     q: "Is there a Mac version?",
-    a: "The Mac version is on its way. Until then, Mac users can print labels from the Labels page in PostBus.",
+    a: macAvailable
+      ? "Yes — download for Mac above. Open the .dmg and drag PostBus Print Agent to Applications."
+      : "The Mac version is on its way. Until then, Mac users can print labels from the Labels page in PostBus.",
   },
   {
     q: "Can I use more than one packing computer?",
     a: "Yes. Install the agent on each computer and pair them all. Choose which computer prints in Settings → Printing.",
   },
-] as const;
+  ];
+}
 
-export default function PrintAgentPage() {
-  const { version, windows } = PRINT_AGENT_RELEASE;
+export default async function PrintAgentPage() {
+  const downloads = resolvePrintAgentDownloads(await getLatestPrintAgentRelease());
   return (
     <>
       <section className="border-b border-border bg-white py-16 sm:py-20">
@@ -111,10 +116,8 @@ export default function PrintAgentPage() {
             description="Install the PostBus Print Agent on your packing computer. Every India Post label you book prints straight to your label printer — no PDFs to open, no clicks."
             className="max-w-3xl"
           />
-          <PrintAgentDownloadButtons size="lg" className="mt-8" />
-          <p className="mt-4 text-sm text-muted">
-            Version {version} · {windows.sizeLabel} · {windows.requirements}
-          </p>
+          <PrintAgentDownloadButtons size="lg" className="mt-8" initial={downloads} />
+          <p className="mt-4 text-sm text-muted">{printAgentRequirementsLine(downloads)}</p>
         </Container>
       </section>
 
@@ -162,7 +165,7 @@ export default function PrintAgentPage() {
         <Container>
           <SectionHeading align="left" eyebrow="Questions" title="Good to know" className="max-w-2xl" />
           <dl className="mt-10 grid gap-5 md:grid-cols-2">
-            {faqs.map((item) => (
+            {faqs(downloads.mac !== null).map((item) => (
               <div key={item.q} className="rounded-[24px] border border-border bg-white p-6">
                 <dt className="font-semibold text-ink">{item.q}</dt>
                 <dd className="mt-2 text-sm leading-relaxed text-muted">{item.a}</dd>

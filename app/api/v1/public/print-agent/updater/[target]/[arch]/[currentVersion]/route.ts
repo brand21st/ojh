@@ -17,7 +17,7 @@ export const GET = apiRouteWithContext<RouteParams>(async (request: NextRequest,
   }
 
   const { target, arch, currentVersion } = await context.params;
-  const update = resolvePrintAgentUpdate(target, arch, decodeURIComponent(currentVersion));
+  const update = await resolvePrintAgentUpdate(target, arch, decodeURIComponent(currentVersion));
   if (!update) {
     return new Response(null, { status: 204 });
   }

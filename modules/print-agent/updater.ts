@@ -1,3 +1,5 @@
+import { getLatestPrintAgentRelease, type PrintAgentUpdaterPlatform } from "@/modules/print-agent/releases";
+
 export type PrintAgentUpdateManifest = {
   version: string;
   url: string;
@@ -46,16 +48,39 @@ export function readPrintAgentUpdateManifest(): PrintAgentUpdateManifest | null 
   };
 }
 
-export function resolvePrintAgentUpdate(
+function updaterPlatform(target: string, arch: string): PrintAgentUpdaterPlatform | null {
+  if (target === "windows" && arch === "x86_64") return "windows-x86_64";
+  if (target === "darwin" && arch === "aarch64") return "darwin-aarch64";
+  if (target === "darwin" && arch === "x86_64") return "darwin-x86_64";
+  return null;
+}
+
+/**
+ * The update for an installed agent: the newest promoted GitHub release's `latest.json` entry,
+ * or the Windows env manifest (`PRINT_AGENT_UPDATE_*`), whichever is newer.
+ */
+export async function resolvePrintAgentUpdate(
   target: string,
   arch: string,
   currentVersion: string
-): PrintAgentUpdateManifest | null {
-  if (target !== "windows" || arch !== "x86_64") return null;
+): Promise<PrintAgentUpdateManifest | null> {
+  const platform = updaterPlatform(target, arch);
+  if (!platform) return null;
 
-  const manifest = readPrintAgentUpdateManifest();
-  if (!manifest) return null;
-  if (!isVersionNewer(manifest.version, currentVersion)) return null;
+  const fromEnv = platform === "windows-x86_64" ? readPrintAgentUpdateManifest() : null;
+  const release = await getLatestPrintAgentRelease();
+  const entry = release?.updaters[platform];
+  const fromRelease: PrintAgentUpdateManifest | null =
+    release && entry
+      ? { version: release.version, url: entry.url, signature: entry.signature, pubDate: release.publishedAt || undefined }
+      : null;
 
-  return manifest;
+  const best =
+    fromEnv && fromRelease
+      ? isVersionNewer(fromEnv.version, fromRelease.version)
+        ? fromEnv
+        : fromRelease
+      : (fromRelease ?? fromEnv);
+  if (!best || !isVersionNewer(best.version, currentVersion)) return null;
+  return best;
 }

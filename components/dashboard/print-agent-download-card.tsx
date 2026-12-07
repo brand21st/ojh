@@ -3,12 +3,15 @@
 import Link from "next/link";
 import { Printer } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { PrintAgentDownloadButtons } from "@/components/print-agent/print-agent-download-buttons";
-import { PRINT_AGENT_RELEASE } from "@/lib/print-agent/download";
+import {
+  PrintAgentDownloadButtons,
+  usePrintAgentDownloads,
+} from "@/components/print-agent/print-agent-download-buttons";
+import { printAgentRequirementsLine } from "@/lib/print-agent/download";
 
 /** Settings → Printing: install the desktop agent on the packing computer. */
 export function PrintAgentDownloadCard() {
-  const { version, windows } = PRINT_AGENT_RELEASE;
+  const downloads = usePrintAgentDownloads();
   return (
     <Card className="xl:col-span-2">
       <CardHeader className="flex flex-row items-start gap-3 space-y-0">
@@ -26,8 +29,8 @@ export function PrintAgentDownloadCard() {
       <CardContent className="space-y-3">
         <PrintAgentDownloadButtons />
         <p className="text-xs text-muted-foreground">
-          Version {version} · {windows.sizeLabel} · {windows.requirements}. If Windows shows
-          &ldquo;Windows protected your PC&rdquo;, choose <strong>More info → Run anyway</strong>.{" "}
+          {printAgentRequirementsLine(downloads)}. If Windows shows &ldquo;Windows protected your
+          PC&rdquo;, choose <strong>More info → Run anyway</strong>.{" "}
           <Link href="/print-agent" className="font-medium text-brand hover:underline">
             Setup guide
           </Link>

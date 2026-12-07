@@ -1,58 +1,79 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Apple, Download, MonitorDown } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import {
+  bundledPrintAgentDownloads,
   detectPrintAgentPlatform,
-  PRINT_AGENT_RELEASE,
+  PRINT_AGENT_LATEST_PATH,
+  printAgentDownloadPath,
+  type PrintAgentDownloads,
   type PrintAgentPlatform,
 } from "@/lib/print-agent/download";
 import { cn } from "@/lib/utils";
 
+const noopSubscribe = () => () => {};
+
+/** Current downloads from postbus.in; starts from the server-rendered or bundled values. */
+export function usePrintAgentDownloads(initial?: PrintAgentDownloads): PrintAgentDownloads {
+  const { data } = useQuery({
+    queryKey: ["print-agent-latest"],
+    queryFn: async (): Promise<PrintAgentDownloads> => {
+      const response = await fetch(PRINT_AGENT_LATEST_PATH);
+      if (!response.ok) throw new Error(`Print Agent latest returned ${response.status}`);
+      return (await response.json()) as PrintAgentDownloads;
+    },
+    initialData: initial ?? bundledPrintAgentDownloads(),
+    staleTime: 10 * 60_000,
+  });
+  return data;
+}
+
 type Props = {
   size?: "default" | "lg";
   className?: string;
+  /** Server-rendered downloads (landing page); the Settings card relies on the fetch. */
+  initial?: PrintAgentDownloads;
 };
 
-const noopSubscribe = () => () => {};
-
 /** Windows and Mac download buttons. The visitor's own OS is the primary button. */
-export function PrintAgentDownloadButtons({ size = "default", className }: Props) {
+export function PrintAgentDownloadButtons({ size = "default", className, initial }: Props) {
   const platform = useSyncExternalStore<PrintAgentPlatform>(
     noopSubscribe,
     () => detectPrintAgentPlatform(navigator.userAgent),
     () => "other"
   );
-
-  const { windows, mac } = PRINT_AGENT_RELEASE;
-  const windowsPrimary = platform !== "mac" || !mac;
+  const { windows, mac } = usePrintAgentDownloads(initial);
+  const macPrimary = platform === "mac" && !!mac;
 
   return (
     <div className={cn("flex flex-col gap-3 sm:flex-row sm:flex-wrap", className)}>
-      <a
-        href={windows.url}
-        download={windows.fileName}
-        className={cn(
-          buttonVariants({ variant: windowsPrimary ? "primary" : "secondary", size }),
-          "inline-flex items-center justify-center gap-2"
-        )}
-      >
-        <MonitorDown className="size-4" aria-hidden />
-        Download for Windows
-        <Download className="size-3.5 opacity-70" aria-hidden />
-      </a>
+      {windows ? (
+        <a
+          href={printAgentDownloadPath("windows")}
+          className={cn(
+            buttonVariants({ variant: macPrimary ? "secondary" : "primary", size }),
+            "inline-flex items-center justify-center gap-2"
+          )}
+        >
+          <MonitorDown className="size-4" aria-hidden />
+          Download for Windows
+          <Download className="size-3.5 opacity-70" aria-hidden />
+        </a>
+      ) : null}
       {mac ? (
         <a
-          href={mac.url}
-          download={mac.fileName}
+          href={printAgentDownloadPath("mac")}
           className={cn(
-            buttonVariants({ variant: windowsPrimary ? "secondary" : "primary", size }),
+            buttonVariants({ variant: macPrimary ? "primary" : "secondary", size }),
             "inline-flex items-center justify-center gap-2"
           )}
         >
           <Apple className="size-4" aria-hidden />
           Download for Mac
+          <Download className="size-3.5 opacity-70" aria-hidden />
         </a>
       ) : (
         <span
