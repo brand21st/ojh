@@ -23,6 +23,7 @@ jobs:
         os: [windows-latest, macos-latest]
     defaults:
       run:
+        shell: bash
         working-directory: print-agent-desktop
     steps:
       - uses: actions/checkout@v4
@@ -41,12 +42,14 @@ jobs:
         with:
           workspaces: print-agent-desktop/src-tauri
 
-      - run: npm ci
-      - run: npm run build
+      - name: Install
+        run: scripts/ci-run.sh npm ci
+
+      - name: Build frontend
+        run: scripts/ci-run.sh npm run build
 
       - name: Unit tests
-        working-directory: print-agent-desktop/src-tauri
-        run: cargo test --lib
+        run: scripts/ci-run.sh cargo test --lib --manifest-path src-tauri/Cargo.toml
 
       - name: Virtual printer (Windows)
         if: runner.os == 'Windows'
@@ -61,31 +64,13 @@ jobs:
 
       - name: Virtual printer (macOS)
         if: runner.os == 'macOS'
-        run: |
-          set -euxo pipefail
-          sudo mkdir -p /private/tmp/postbus-print
-          sudo chmod 777 /private/tmp/postbus-print
-          echo "FileDevice Yes" | sudo tee -a /etc/cups/cups-files.conf
-          echo "Sandboxing Relaxed" | sudo tee -a /etc/cups/cups-files.conf
-          sudo launchctl kickstart -k system/org.cups.cupsd || sudo launchctl stop org.cups.cupsd
-          sleep 3
-          GENERIC=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/PrintCore.framework/Versions/A/Resources/Generic.ppd
-          if [ -f "$GENERIC" ]; then
-            sudo lpadmin -p PostBusTest -E -v file:///private/tmp/postbus-print/out.prn -P "$GENERIC"
-          else
-            sudo lpadmin -p PostBusTest -E -v file:///private/tmp/postbus-print/out.prn -m raw
-          fi
-          sudo cupsenable PostBusTest
-          sudo cupsaccept PostBusTest
-          lpstat -t
-          lpoptions -p PostBusTest -l | head -20
+        run: scripts/ci-run.sh scripts/ci-mac-printer.sh
 
       - name: Real print test
-        working-directory: print-agent-desktop/src-tauri
         env:
           POSTBUS_TEST_QUEUE: PostBusTest
           POSTBUS_TEST_OUTPUT_DIR: /private/tmp/postbus-print
-        run: cargo test --lib real_print -- --ignored --test-threads=1 --nocapture
+        run: scripts/ci-run.sh cargo test --lib --manifest-path src-tauri/Cargo.toml real_print -- --ignored --test-threads=1 --nocapture
 
       - name: Printed output (macOS)
         if: always() && runner.os == 'macOS'
