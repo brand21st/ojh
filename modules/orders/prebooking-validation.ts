@@ -379,6 +379,7 @@ export async function lookupDestinationOffices(search: SearchPostOffices, pincod
   if (cached && Date.now() - cached.at < PIN_CACHE_MS) return { ok: true as const, offices: cached.offices };
   try {
     const offices = await search(pin);
+    if (!offices.length) return { ok: false as const, offices: [] as IndiaPostOffice[] };
     pinOfficeCache.set(pin, { at: Date.now(), offices });
     return { ok: true as const, offices };
   } catch {
@@ -473,15 +474,14 @@ export async function assessPrebookingAddress(
 
   const pin = collapse(current.pincode);
   const pinReady = /^[1-9][0-9]{5}$/.test(pin);
+  let pinLookupDown = false;
   if (status !== "INVALID" && pinReady && options?.searchPostOffices) {
     const lookup = await lookupDestinationOffices(options.searchPostOffices, pin);
     if (!lookup.ok) {
-      status = "VALIDATION_UNAVAILABLE";
-      issues.push({
-        code: "pin_unavailable",
-        field: "pincode",
-        message: "India Post PIN verification is temporarily unavailable. Retry the address check.",
-        blocking: true,
+      pinLookupDown = true;
+      logInfo("prebooking.pin_lookup_unavailable", {
+        addressId: address.id ?? null,
+        pincode: pin,
       });
     } else {
       const offices = assessDestinationOffices(collapse(current.state), collapse(current.city), lookup.offices);
@@ -513,8 +513,8 @@ export async function assessPrebookingAddress(
   });
   const wantAi =
     Boolean(options?.allowAi) &&
+    !pinLookupDown &&
     status !== "INVALID" &&
-    status !== "VALIDATION_UNAVAILABLE" &&
     (lineLengthBroken || classified.needsAi || (!autoCorrected && Boolean(formatting)));
   if (wantAi) {
     try {
@@ -722,15 +722,6 @@ export async function gateAddressForBooking(
     searchPostOffices: input.searchPostOffices,
     allowAi: input.allowAi ?? false,
   });
-  const status = String(address.address_validation_status ?? "").toUpperCase();
-  if (status === "VALIDATION_UNAVAILABLE") {
-    return {
-      ok: false as const,
-      retryable: true,
-      message: shippingAddressBookingBlock(address) || "India Post PIN verification is temporarily unavailable.",
-      address,
-    };
-  }
   const block = shippingAddressBookingBlock(address);
   if (block) return { ok: false as const, retryable: false, message: block, address };
   return { ok: true as const, retryable: false, message: null, address };

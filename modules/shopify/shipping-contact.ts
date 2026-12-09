@@ -648,9 +648,20 @@ export function validationPatchPendingPinCheck(
   };
 }
 
+const HARD_PHONE_OR_PIN = new Set([
+  "missing_phone",
+  "invalid_phone",
+  "missing_pincode",
+  "invalid_pincode",
+  "pin_not_found",
+  "pin_state_mismatch",
+  "INVALID_PINCODE",
+]);
+
 /**
  * Fail closed: only an explicitly READY status that still matches the live fields
- * may proceed to India Post booking.
+ * may proceed to India Post booking. A previous PIN-directory outage does not block
+ * when the live phone and PIN format are already valid.
  */
 export function shippingAddressBookingBlock(address?: StoredShippingFields | null) {
   if (!address) {
@@ -662,7 +673,20 @@ export function shippingAddressBookingBlock(address?: StoredShippingFields | nul
       return "Shipping address has not been validated. Revalidate or edit it before India Post booking.";
     }
     if (stored === "VALIDATION_UNAVAILABLE") {
-      return "India Post PIN verification is temporarily unavailable. Retry the address check before booking.";
+      const live = classifyStoredShippingAddress(address);
+      const storedErrors = Array.isArray(address.address_validation_errors) ? address.address_validation_errors : [];
+      const hardPinOrPhone = storedErrors.some((issue) => {
+        if (!issue || typeof issue !== "object") return false;
+        return HARD_PHONE_OR_PIN.has(String((issue as { code?: unknown }).code ?? ""));
+      });
+      if (live.status === "READY" && !hardPinOrPhone) return null;
+      if (live.status !== "READY") return bookingBlockMessage(live.status, live.issues);
+      return bookingBlockMessage(
+        stored,
+        storedErrors.filter(
+          (issue) => issue && typeof issue === "object" && HARD_PHONE_OR_PIN.has(String((issue as { code?: unknown }).code ?? ""))
+        )
+      );
     }
     if (stored === "NEEDS_REVIEW" && formattingReviewOnly(address.address_validation_errors)) {
       const live = classifyStoredShippingAddress(address);
