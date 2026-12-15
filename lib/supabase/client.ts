@@ -5,6 +5,7 @@ import {
   expireLegacyDomainCookiesInBrowser,
   supabaseAuthCookieOptions,
 } from "@/lib/supabase/auth-cookies";
+import { supabaseFetch } from "@/lib/supabase/fetch-timeout";
 
 export function createClient() {
   if (!env.supabaseUrl || !env.supabaseAnonKey) {
@@ -17,5 +18,6 @@ export function createClient() {
     cookieOptions: supabaseAuthCookieOptions({
       secure: typeof window !== "undefined" && window.location.protocol === "https:",
     }),
+    global: { fetch: supabaseFetch },
   });
 }

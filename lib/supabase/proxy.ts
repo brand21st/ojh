@@ -7,6 +7,7 @@ import {
 } from "@/lib/admin/access";
 import { classifyAuthSession, shouldRedirectToLogin } from "@/lib/auth/session/classify";
 import { env } from "@/lib/env";
+import { supabaseFetch } from "@/lib/supabase/fetch-timeout";
 import { logInfo } from "@/lib/logger";
 import {
   accessTokenNeedsServerRefresh,
@@ -84,6 +85,7 @@ export async function updateSession(request: NextRequest, options?: SessionOptio
 
   const supabase = createServerClient(env.supabaseUrl, env.supabaseAnonKey, {
     cookieOptions,
+    global: { fetch: supabaseFetch },
     cookies: {
       getAll() {
         return request.cookies.getAll();

@@ -1,4 +1,5 @@
 import { createServerClient } from "@supabase/ssr";
+import { supabaseFetch } from "@/lib/supabase/fetch-timeout";
 import { NextResponse, type NextRequest } from "next/server";
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
@@ -57,6 +58,7 @@ export async function GET(request: NextRequest) {
   const storageKey = authStorageKeyFromSupabaseUrl(env.supabaseUrl);
   const supabase = createServerClient(env.supabaseUrl, env.supabaseAnonKey, {
     cookieOptions: supabaseAuthCookieOptions({ secure }),
+    global: { fetch: supabaseFetch },
     cookies: {
       getAll() {
         return request.cookies.getAll();

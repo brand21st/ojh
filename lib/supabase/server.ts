@@ -3,6 +3,7 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { env } from "@/lib/env";
 import { supabaseAuthCookieOptions } from "@/lib/supabase/auth-cookies";
+import { supabaseFetch } from "@/lib/supabase/fetch-timeout";
 
 async function createServerSupabaseUncached() {
   if (!env.supabaseUrl || !env.supabaseAnonKey) {
@@ -14,6 +15,7 @@ async function createServerSupabaseUncached() {
 
   return createServerClient(env.supabaseUrl, env.supabaseAnonKey, {
     cookieOptions,
+    global: { fetch: supabaseFetch },
     cookies: {
       getAll() {
         return cookieStore.getAll();

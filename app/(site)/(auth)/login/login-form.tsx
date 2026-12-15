@@ -29,6 +29,7 @@ import {
 
 const SAVED_LOGIN_KEY = "postbus.login.saved-email";
 const ADMIN_PROBE_TIMEOUT_MS = 5000;
+const SIGN_IN_TIMEOUT_MS = 15_000;
 
 const schema = z.object({
   email: z.string().trim().toLowerCase().pipe(z.email("Enter a valid email address.")),
@@ -149,10 +150,18 @@ function PasswordFields({ next }: { next: string }) {
     setFormError(null);
     try {
       const supabase = createClient();
-      const { error } = await supabase.auth.signInWithPassword({
-        email: values.email,
-        password: values.password,
-      });
+      const { error } = await Promise.race([
+        supabase.auth.signInWithPassword({
+          email: values.email,
+          password: values.password,
+        }),
+        new Promise<{ error: { message: string } }>((resolve) => {
+          window.setTimeout(
+            () => resolve({ error: { message: "failed to fetch" } }),
+            SIGN_IN_TIMEOUT_MS
+          );
+        }),
+      ]);
       if (error) {
         setFormError(friendlyAuthError(error.message));
         return;

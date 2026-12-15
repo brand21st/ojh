@@ -55,5 +55,13 @@ describe("classifyAuthSession", () => {
         hasAuthCookie: true,
       })
     ).toBe("AUTH_TRANSIENT_FAILURE");
+    expect(
+      classifyAuthSession({
+        user: null,
+        error: { status: 522 },
+        hasAuthCookie: true,
+      })
+    ).toBe("AUTH_TRANSIENT_FAILURE");
+    expect(shouldRedirectToLogin("AUTH_TRANSIENT_FAILURE")).toBe(false);
   });
 });

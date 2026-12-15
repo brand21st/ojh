@@ -42,7 +42,14 @@ export function classifyAuthSession(input: {
   if (code === "over_request_rate_limit" || status === 429) return "AUTH_RATE_LIMITED";
   if (code === "refresh_token_already_used") return "AUTH_TRANSIENT_FAILURE";
   if (INVALID_CODES.has(code)) return "AUTH_SESSION_INVALID";
-  if (name === "AuthRetryableFetchError" || status === 500 || status === 502 || status === 503 || status === 504) {
+  if (
+    name === "AuthRetryableFetchError" ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    status === 522
+  ) {
     return "AUTH_TRANSIENT_FAILURE";
   }
   if (name === "AuthSessionMissingError") {
