@@ -5,7 +5,6 @@ import { siteEntityGraph, serializeJsonLd } from "@/lib/seo/json-ld";
 import { absoluteUrl } from "@/lib/seo/metadata";
 import { siteConfig } from "@/lib/site-config";
 import { Providers } from "@/components/providers";
-import { WhatsappSupportButton } from "@/components/layout/whatsapp-support-button";
 import "../globals.css";
 
 const geistSans = Geist({
@@ -90,7 +89,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         />
         <Providers>
           {children}
-          <WhatsappSupportButton />
         </Providers>
       </body>
     </html>
