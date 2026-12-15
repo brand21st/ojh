@@ -1212,16 +1212,16 @@ export default function NewOrderPage() {
             />
             <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 md:grid-cols-5">
               <Field label="Weight (g)" error={form.formState.errors.shipment?.weightGrams?.message}>
-                <Input className="h-8" type="number" min={1} {...form.register("shipment.weightGrams")} />
+                <Input className="h-8" type="number" {...form.register("shipment.weightGrams")} />
               </Field>
               <Field label="Length (cm)" error={form.formState.errors.shipment?.lengthCm?.message}>
-                <Input className="h-8" type="number" min={0} max={150} step="0.1" {...form.register("shipment.lengthCm")} />
+                <Input className="h-8" type="number" max={150} step="0.1" {...form.register("shipment.lengthCm")} />
               </Field>
               <Field label="Width (cm)" error={form.formState.errors.shipment?.widthCm?.message}>
-                <Input className="h-8" type="number" min={0} max={150} step="0.1" {...form.register("shipment.widthCm")} />
+                <Input className="h-8" type="number" max={150} step="0.1" {...form.register("shipment.widthCm")} />
               </Field>
               <Field label="Height (cm)" error={form.formState.errors.shipment?.heightCm?.message}>
-                <Input className="h-8" type="number" min={0} max={150} step="0.1" {...form.register("shipment.heightCm")} />
+                <Input className="h-8" type="number" max={150} step="0.1" {...form.register("shipment.heightCm")} />
               </Field>
               <Field
                 label="Service"
