@@ -1848,20 +1848,22 @@ export function shopifyFulfillmentPayload(input: {
     lines.push({ id: lineItemId, quantity });
     grouped.set(fulfillmentOrderId, lines);
   }
-  const allocated: Array<{
+  type LineItemsByFulfillmentOrder = {
     fulfillmentOrderId: string;
     fulfillmentOrderLineItems?: Array<{ id: string; quantity: number }>;
-  }> = [...grouped.entries()].map(([fulfillmentOrderId, fulfillmentOrderLineItems]) => ({
-    fulfillmentOrderId,
-    fulfillmentOrderLineItems,
-  }));
-  const lineItemsByFulfillmentOrder = allocated.length
-    ? allocated
-    : (input.fulfillmentOrders ?? [])
-        .filter((order) => canCreateShopifyFulfillment(order.status))
-        .map((order) => shopifyFulfillmentOrderGid(order.id))
-        .filter((id): id is string => Boolean(id))
-        .map((fulfillmentOrderId) => ({ fulfillmentOrderId }));
+  };
+  const allocated: LineItemsByFulfillmentOrder[] = [...grouped.entries()].map(
+    ([fulfillmentOrderId, fulfillmentOrderLineItems]) => ({
+      fulfillmentOrderId,
+      fulfillmentOrderLineItems,
+    })
+  );
+  const remainingOrders: LineItemsByFulfillmentOrder[] = (input.fulfillmentOrders ?? [])
+    .filter((order) => canCreateShopifyFulfillment(order.status))
+    .map((order) => shopifyFulfillmentOrderGid(order.id))
+    .filter((id): id is string => Boolean(id))
+    .map((fulfillmentOrderId) => ({ fulfillmentOrderId }));
+  const lineItemsByFulfillmentOrder = allocated.length ? allocated : remainingOrders;
 
   return {
     fulfillment: {
@@ -1878,7 +1880,7 @@ function restShopifyFulfillmentBody(payload: ReturnType<typeof shopifyFulfillmen
       line_items_by_fulfillment_order: payload.fulfillment.lineItemsByFulfillmentOrder
         .map((row) => {
           const fulfillment_order_id = shopifyNumericId(row.fulfillmentOrderId);
-          const lines = row.fulfillmentOrderLineItems?.map((line) => ({
+          const lines = (row.fulfillmentOrderLineItems ?? []).map((line) => ({
             id: shopifyNumericId(line.id),
             quantity: line.quantity,
           }));
