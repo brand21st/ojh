@@ -1848,7 +1848,10 @@ export function shopifyFulfillmentPayload(input: {
     lines.push({ id: lineItemId, quantity });
     grouped.set(fulfillmentOrderId, lines);
   }
-  const allocated = [...grouped.entries()].map(([fulfillmentOrderId, fulfillmentOrderLineItems]) => ({
+  const allocated: Array<{
+    fulfillmentOrderId: string;
+    fulfillmentOrderLineItems?: Array<{ id: string; quantity: number }>;
+  }> = [...grouped.entries()].map(([fulfillmentOrderId, fulfillmentOrderLineItems]) => ({
     fulfillmentOrderId,
     fulfillmentOrderLineItems,
   }));
