@@ -641,6 +641,41 @@ describe("shopify order mapping", () => {
     expect(payload.fulfillment.trackingInfo?.url).not.toContain("localhost");
   });
 
+  it("normalizes numeric fulfillment-order line ids to GraphQL GIDs", () => {
+    const payload = shopifyFulfillmentPayload({
+      allocations: [
+        {
+          fulfillmentOrderId: "11",
+          fulfillmentOrderLineItemId: "101",
+          quantity: 1,
+        },
+      ],
+      trackingNumber: "CL556974704IN",
+    });
+    expect(payload.fulfillment.lineItemsByFulfillmentOrder).toEqual([
+      {
+        fulfillmentOrderId: "gid://shopify/FulfillmentOrder/11",
+        fulfillmentOrderLineItems: [{ id: "gid://shopify/FulfillmentOrderLineItem/101", quantity: 1 }],
+      },
+    ]);
+  });
+
+  it("fulfills remaining items on open fulfillment orders when allocations are missing", () => {
+    const payload = shopifyFulfillmentPayload({
+      allocations: [],
+      fulfillmentOrders: [
+        { id: 11, status: "open" },
+        { id: 12, status: "closed" },
+        { id: "gid://shopify/FulfillmentOrder/13", status: "IN_PROGRESS" },
+      ],
+      trackingNumber: "CL556974704IN",
+    });
+    expect(payload.fulfillment.lineItemsByFulfillmentOrder).toEqual([
+      { fulfillmentOrderId: "gid://shopify/FulfillmentOrder/11" },
+      { fulfillmentOrderId: "gid://shopify/FulfillmentOrder/13" },
+    ]);
+  });
+
   it("does not invent Shopify tracking info when the AWB is empty", () => {
     expect(shopifyTrackingInfo("")).toBeNull();
     expect(shopifyTrackingInfo("   ")).toBeNull();
@@ -1765,19 +1800,24 @@ describe("shopify product shipping hydrate", () => {
 describe("fulfillShopifyShipment tracking", () => {
   const postbusUrl = "https://www.postbus.in/track?tracking=EM123456789IN";
 
-  function shipmentClient(tracking: { barcode?: string | null; tracking_number?: string | null }) {
+  function shipmentClient(
+    tracking: { barcode?: string | null; tracking_number?: string | null },
+    allocations?: unknown[]
+  ) {
     return {
       from: vi.fn((table: string) => {
         if (table === "shopify_shipment_allocations") {
-          return query([
-            {
-              shopify_fulfillment_order_id: "gid://shopify/FulfillmentOrder/11",
-              shopify_fulfillment_order_line_item_id: "gid://shopify/FulfillmentOrderLineItem/101",
-              quantity: 1,
-              status: "BOOKED",
-              article_id: "EM123456789IN",
-            },
-          ]);
+          return query(
+            allocations ?? [
+              {
+                shopify_fulfillment_order_id: "gid://shopify/FulfillmentOrder/11",
+                shopify_fulfillment_order_line_item_id: "gid://shopify/FulfillmentOrderLineItem/101",
+                quantity: 1,
+                status: "BOOKED",
+                article_id: "EM123456789IN",
+              },
+            ]
+          );
         }
         if (table === "shipments") {
           return query({
@@ -1876,6 +1916,65 @@ describe("fulfillShopifyShipment tracking", () => {
     }
     return { data: {} };
   }
+
+  it("creates a GraphQL fulfillment from open fulfillment orders when allocations are missing", async () => {
+    const calls: Array<{ query: string; variables: Record<string, unknown> }> = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { query?: string; variables?: Record<string, unknown> };
+      calls.push({ query: body.query ?? "", variables: body.variables ?? {} });
+      return new Response(JSON.stringify(graphqlResponse(body.query ?? "", body.variables ?? {}, "create")), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    try {
+      const result = await fulfillShopifyShipment(shipmentClient({ barcode: "EM123456789IN" }, []) as never, {
+        organizationId: "org-1",
+        shipmentId: "shp-1",
+      });
+      expect(result).toEqual({ skipped: false, fulfilled: true });
+      const createCall = calls.find((call) => call.query.includes("fulfillmentCreate"));
+      expect(createCall?.variables.fulfillment).toMatchObject({
+        lineItemsByFulfillmentOrder: [{ fulfillmentOrderId: "gid://shopify/FulfillmentOrder/11" }],
+        notifyCustomer: true,
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("does not mark Shopify fulfilled locally when no open fulfillment order remains", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { query?: string };
+      const query = body.query ?? "";
+      let json: unknown = { data: {} };
+      if (query.includes("ShopifyOrderFulfillmentOrders")) {
+        json = {
+          data: {
+            order: {
+              tags: [],
+              displayFulfillmentStatus: "UNFULFILLED",
+              fulfillmentOrders: { nodes: [{ id: "gid://shopify/FulfillmentOrder/11", status: "CLOSED" }] },
+            },
+          },
+        };
+      }
+      if (query.includes("ShopifyOrderFulfillments")) {
+        json = { data: { order: { id: "gid://shopify/Order/1042", fulfillments: [] } } };
+      }
+      return new Response(JSON.stringify(json), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    try {
+      const result = await fulfillShopifyShipment(shipmentClient({ barcode: "EM123456789IN" }, []) as never, {
+        organizationId: "org-1",
+        shipmentId: "shp-1",
+      });
+      expect(result.fulfilled).not.toBe(true);
+      expect(result).toMatchObject({ skipped: true, reason: "no_open_fulfillment_orders" });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 
   it("creates a Shopify fulfillment with the India Post AWB and PostBus URL", async () => {
     const calls: Array<{ query: string; variables: Record<string, unknown> }> = [];
