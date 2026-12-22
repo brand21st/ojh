@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { splitIndiaPostBookingResult } from "@/modules/india-post/booking-apply";
 import {
   canRetryCeptPostAfterUnknown,
@@ -12,6 +12,9 @@ import { resolveIndiaPostOrigin } from "@/modules/india-post/origin";
 import { markShipmentBookingFailed } from "@/modules/india-post/booking-run";
 import { metadataWithFirstBarcodeProof } from "@/modules/india-post/booking-provenance";
 import { formatBarcode } from "@/modules/india-post/barcode";
+import { allocateNextBarcode } from "@/modules/india-post/allocate-barcode";
+import { FIRST_BARCODE_NO_RETRY_CODES } from "@/modules/india-post/booking-recovery";
+import { evaluateBookingRetryEligibility } from "@/modules/india-post/booking-retry-eligibility";
 import { bookingFailureShipmentUpdate } from "@/modules/india-post/booking-failure-state";
 import { classifyProviderError } from "@/lib/jobs/retry";
 
@@ -193,8 +196,8 @@ function memoryDb(rows: Record<string, unknown>[]) {
         return {
           select: () => ({
             eq: (key: string, value: unknown) => ({
-              in: async (_idsKey: string, ids: string[]) => ({
-                data: store.filter((row) => row[key] === value && ids.includes(String(row.id))),
+              in: async (idsKey: string, ids: string[]) => ({
+                data: store.filter((row) => row[key] === value && ids.includes(String(row[idsKey]))),
               }),
               maybeSingle: async () => ({ data: store.find((row) => row[key] === value) ?? null }),
             }),
@@ -554,7 +557,10 @@ describe("runIndiaPostBooking idempotency", () => {
   it("does not POST when the DB booking lock RPC is unavailable", async () => {
     bookShipmentMock.mockReset();
     const { supabase } = memoryDb([baseShipment()]);
-    delete (supabase as { rpc?: unknown }).rpc;
+    (supabase as { rpc: unknown }).rpc = async (name: string) => ({
+      data: null,
+      error: { code: "PGRST202", message: `Could not find the function ${name}` },
+    });
     await expect(
       runIndiaPostBooking(supabase as never, { organizationId: "org-1", shipmentIds: ["ship-1"] })
     ).rejects.toMatchObject({ code: "PRE_POST_TRANSIENT", bookingPhase: "PRE_POST", ceptNotCalled: true });
@@ -1118,5 +1124,70 @@ describe("booking reliability phase 0", () => {
     ).rejects.toMatchObject({ code: "BOOKING_CLAIM_LOST", ceptNotCalled: true });
     expect(bookShipmentMock).not.toHaveBeenCalled();
     expect(store[0]?.status).toBe("BOOKING");
+  });
+});
+
+describe("booking an order that has more than one shipment", () => {
+  const book = (supabase: unknown, shipmentIds: string[]) =>
+    runIndiaPostBooking(supabase as never, { organizationId: "org-1", shipmentIds });
+  const status = (store: Record<string, unknown>[], id: string) => store.find((row) => row.id === id);
+
+  beforeEach(() => {
+    bookShipmentMock.mockReset().mockResolvedValue(ceptSuccess());
+    vi.mocked(allocateNextBarcode).mockClear();
+  });
+
+  it.each([
+    ["booked", { status: "BOOKED", booked_at: ISSUED, barcode: BARCODE_2, tracking_number: BARCODE_2 }],
+    ["being booked", { status: "BOOKING", barcode: BARCODE_2 }],
+    ["failed after it may have been sent", { status: "FAILED", barcode: BARCODE_2, last_error_code: "CEPT_UNKNOWN" }],
+  ])("does not send or use a barcode when another shipment is %s", async (_label, sibling) => {
+    const { supabase, store } = memoryDb([baseShipment({ id: "ship-old", ...sibling }), baseShipment()]);
+    const outcome = await book(supabase, ["ship-1"]);
+    expect(outcome.failedIds).toEqual(["ship-1"]);
+    expect(bookShipmentMock).not.toHaveBeenCalled();
+    expect(allocateNextBarcode).not.toHaveBeenCalled();
+    expect(status(store, "ship-1")).toMatchObject({ status: "FAILED", last_error_code: "ORDER_ALREADY_BOOKED", barcode: null });
+    expect(String(status(store, "ship-1")?.last_error)).toContain(BARCODE_2);
+    expect(status(store, "ship-old")?.status).toBe(sibling.status);
+  });
+
+  it.each([
+    ["an unused draft", { status: "DRAFT" }],
+    ["a cancelled booking", { status: "CANCELLED", booked_at: ISSUED, barcode: BARCODE_2 }],
+    ["a failure that was never sent", { status: "FAILED", barcode: BARCODE_2, last_error_code: "PRE_POST_TRANSIENT" }],
+  ])("books when the other shipment is %s", async (_label, sibling) => {
+    const { supabase } = memoryDb([baseShipment({ id: "ship-old", ...sibling }), baseShipment()]);
+    expect((await book(supabase, ["ship-1"])).bookedIds).toEqual(["ship-1"]);
+  });
+
+  it("sends one article when both shipments are in the same batch", async () => {
+    const { supabase, store } = memoryDb([baseShipment(), baseShipment({ id: "ship-2" })]);
+    const outcome = await book(supabase, ["ship-1", "ship-2"]);
+    expect(outcome.bookedIds).toEqual(["ship-1"]);
+    expect(outcome.failedIds).toEqual(["ship-2"]);
+    expect(allocateNextBarcode).toHaveBeenCalledTimes(1);
+    expect(status(store, "ship-2")?.last_error_code).toBe("ORDER_ALREADY_BOOKED");
+  });
+
+  it("stops when another job claims the order's other shipment at the same moment", async () => {
+    const { supabase, store } = memoryDb([baseShipment()]);
+    const rpc = supabase.rpc;
+    (supabase as { rpc: unknown }).rpc = async (name: string) =>
+      name === "claim_order_shipment_booking"
+        ? { data: { claimed: false, sibling: { id: "ship-2", status: "BOOKING", barcode: BARCODE_2 } }, error: null }
+        : rpc(name);
+    const outcome = await book(supabase, ["ship-1"]);
+    expect(outcome.failedIds).toEqual(["ship-1"]);
+    expect(bookShipmentMock).not.toHaveBeenCalled();
+    expect(store[0]).toMatchObject({ status: "FAILED", last_error_code: "ORDER_ALREADY_BOOKED" });
+  });
+
+  it("leaves the duplicate Failed instead of retrying it every minute", () => {
+    expect(FIRST_BARCODE_NO_RETRY_CODES).toContain("ORDER_ALREADY_BOOKED");
+    // After the other shipment is cancelled the merchant can book this one again.
+    expect(
+      evaluateBookingRetryEligibility({ shipment: { id: "ship-1", status: "FAILED", last_error_code: "ORDER_ALREADY_BOOKED" } })
+    ).toMatchObject({ eligible: true });
   });
 });

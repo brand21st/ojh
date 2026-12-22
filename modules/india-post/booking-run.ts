@@ -36,6 +36,13 @@ import { DEFAULT_INDIA_POST_SERVICE } from "@/types/domain";
 import { shopifyPendingBookingBlocked } from "@/lib/dashboard/records";
 import { markShopifyAllocationsBooked } from "@/modules/shopify/allocations";
 import { confirmHistoryForBookedShipment } from "@/modules/autopack/history";
+import {
+  loadBlockingShipments,
+  ORDER_ALREADY_BOOKED,
+  siblingBookedMessage,
+  type SiblingShipment,
+} from "@/modules/india-post/sibling-booking";
+import { databaseFunctionMissing } from "@/modules/shipments/create-once";
 import { revalidateShopifyBooking } from "@/modules/shopify/booking-guard";
 import { indiaPostBookingLockTtlSeconds, withIndiaPostBookingLock } from "@/modules/india-post/booking-lock";
 import { indiaPostBookingTimeoutMs } from "@/modules/india-post/http";
@@ -277,11 +284,27 @@ async function reloadShipmentForSubmit(supabase: Admin, shipmentId: string, orga
   }
 }
 
+type ClaimedShipment = { id: string; barcode: string | null; status: string; booked_at: string | null };
+
+/** `sibling` is set when another shipment of the order is, or may be, at India Post. */
 async function claimShipmentForBooking(
   supabase: Admin,
   input: { organizationId: string; shipmentId: string; barcode?: string | null }
-) {
+): Promise<{ claimed: ClaimedShipment | null; sibling?: SiblingShipment }> {
   const barcode = shipmentBarcode(input.barcode) || null;
+  // Checks the order's other shipments and claims this one under a per-order lock.
+  const locked = await supabase.rpc("claim_order_shipment_booking", {
+    p_organization_id: input.organizationId,
+    p_shipment_id: input.shipmentId,
+    p_barcode: barcode,
+  });
+  if (locked.error && !databaseFunctionMissing(locked.error)) throw locked.error;
+  const result = locked.data as { claimed?: boolean; shipment?: ClaimedShipment; sibling?: SiblingShipment } | null;
+  if (!locked.error && result) {
+    return { claimed: (result.claimed && result.shipment) || null, sibling: result.sibling };
+  }
+
+  // The migration is not applied yet: claim this row alone.
   const patch: Record<string, unknown> = { status: "BOOKING" };
   if (barcode) patch.barcode = barcode;
   const { data, error } = await supabase
@@ -294,7 +317,7 @@ async function claimShipmentForBooking(
     .select("id, barcode, status, booked_at")
     .maybeSingle();
   if (error) throw error;
-  return data as { id: string; barcode: string | null; status: string; booked_at: string | null } | null;
+  return { claimed: data as ClaimedShipment | null };
 }
 
 export function assertShipmentsClassified(input: {
@@ -573,8 +596,38 @@ async function runIndiaPostBookingAttempt(
   }> = [];
   const reviewIds: string[] = [];
   const claimLostIds: string[] = [];
+  const blockingByOrder = await loadBlockingShipments(supabase, {
+    organizationId: input.organizationId,
+    orderIds: pending.map((row) => String(row.order_id ?? "")),
+  }).catch((error) => {
+    throw tagPrePostBookingError(stampCaughtError(error, { code: "PRE_POST_TRANSIENT" }));
+  });
+  const failAsAlreadyBooked = async (shipmentId: string, sibling: SiblingShipment) => {
+    await markShipmentBookingFailed(
+      supabase,
+      shipmentId,
+      siblingBookedMessage(sibling),
+      ORDER_ALREADY_BOOKED,
+      input.organizationId
+    );
+    failedIds.push(shipmentId);
+    logInfo("booking.order_already_booked", {
+      organizationId: input.organizationId,
+      shipmentId,
+      siblingId: sibling.id,
+      jobId: input.jobId,
+    });
+  };
 
   for (const shipment of pending) {
+    const orderId = String(shipment.order_id ?? "");
+    const sibling =
+      blockingByOrder.get(orderId)?.find((row) => row.id !== shipment.id) ??
+      prepared.find((item) => String(item.shipment.order_id ?? "") === orderId)?.shipment;
+    if (sibling) {
+      await failAsAlreadyBooked(shipment.id, sibling);
+      continue;
+    }
     const requestedService = (shipment.service_code as string) || DEFAULT_INDIA_POST_SERVICE;
     const loadedBarcode = shipmentBarcode(shipment.barcode);
     const provenFirstBarcode = Boolean(loadedBarcode) && trustedFirstBarcodeProof(shipment);
@@ -798,7 +851,7 @@ async function runIndiaPostBookingAttempt(
       allocatedThisRun = true;
     }
 
-    const claimed = await claimShipmentForBooking(supabase, {
+    const { claimed, sibling: claimedSibling } = await claimShipmentForBooking(supabase, {
       organizationId: input.organizationId,
       shipmentId: shipment.id,
       barcode,
@@ -810,6 +863,10 @@ async function runIndiaPostBookingAttempt(
       barcodeRef: barcodeLogRef(barcode),
       claimed: Boolean(claimed),
     });
+    if (claimedSibling) {
+      await failAsAlreadyBooked(shipment.id, claimedSibling);
+      continue;
+    }
     if (!claimed) {
       logInfo("booking.guard", {
         organizationId: input.organizationId,

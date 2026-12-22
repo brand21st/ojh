@@ -17,7 +17,7 @@ export const BOOKING_RECOVERY_BATCH = 20;
 export const FIRST_BARCODE_RECOVERY_BATCH = 100;
 /**
  * Failures a blind retry cannot fix: bad order data, a lapsed plan, a missing contract, a used-up
- * barcode series, or an order Shopify will not let us fulfil. Temporary faults in those same steps
+ * barcode series, an order Shopify will not let us fulfil, or one booked on another shipment. Temporary faults in those same steps
  * are saved as PRE_POST_TRANSIENT, so they still retry.
  * The merchant's own edit, Book or Force book re-queues these rows, so the cron leaves them Failed.
  */
@@ -26,6 +26,7 @@ export const FIRST_BARCODE_NO_RETRY_CODES = [
   "INVALID_CONTRACT",
   "INVALID_BARCODE",
   "SHOPIFY_FULFILLMENT_BLOCKED",
+  "ORDER_ALREADY_BOOKED",
 ] as const;
 const ORPHAN_MIN_AGE_MS = 2 * 60 * 1000;
 
