@@ -13,6 +13,8 @@ describe("Shopify app v1 route allowlist", () => {
     ["GET", "labels/l-1/download"],
     ["POST", "labels/bulk-download"],
     ["POST", "manifests"],
+    ["GET", "manifests/m-1/export"],
+    ["GET", "manifests/m-1/india-post-excel"],
     ["GET", "tracking"],
     ["POST", "integrations/india-post/verify"],
     ["PATCH", "integrations/india-post/parcel-defaults"],
@@ -36,6 +38,9 @@ describe("Shopify app v1 route allowlist", () => {
     ["GET", "shipments/../api-keys"],
     ["PATCH", "integrations/india-post/parcel-defaults/x"],
     ["POST", "integrations/shopify/sync"],
+    ["POST", "manifests/m-1/email"],
+    ["POST", "manifests/m-1/handover"],
+    ["GET", "manifests/m-1/export/extra"],
   ])("blocks %s %s", (method, path) => {
     expect(isShopifyAppRouteAllowed(method, path)).toBe(false);
   });

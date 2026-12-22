@@ -124,3 +124,21 @@ export type AutomationSettings = {
 };
 
 export type IndiaPostOffice = { officeId?: string; id?: string; officeName?: string; name?: string; pincode?: string };
+
+export type ManifestSummary = {
+  id: string;
+  name: string | null;
+  number: string | null;
+  status: string;
+  date: string | null;
+  officeName: string | null;
+  shipmentCount: number;
+};
+
+export type ManifestList = {
+  items: ManifestSummary[];
+  page: number;
+  pageSize: number;
+  total: number;
+  summary: { openDrafts: number; awaitingManifest: number; unscannedAfterHandover: number };
+};
