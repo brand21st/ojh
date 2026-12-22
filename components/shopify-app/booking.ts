@@ -1,5 +1,6 @@
 import { SERVICE_OPTIONS, isShipmentActive, positiveNumber } from "@/components/shopify-app/format";
 import type { IndiaPostSettings, OrderDetail } from "@/components/shopify-app/types";
+import { barcodeStockForService, barcodesLeft } from "@/modules/india-post/barcode";
 
 export type ParcelForm = {
   serviceCode: string;
@@ -9,12 +10,23 @@ export type ParcelForm = {
   heightCm: string;
 };
 
-/** Services the merchant can actually book: those with an active India Post contract. */
-export function bookableServices(settings: IndiaPostSettings) {
+/** Services with an active India Post contract. */
+export function contractedServices(settings: IndiaPostSettings) {
   const contracted = new Set(
     settings.contracts.filter((contract) => contract.isActive !== false && contract.contractId).map((c) => c.serviceCode)
   );
   return SERVICE_OPTIONS.filter((option) => contracted.has(option.code));
+}
+
+/** Barcodes still unused in the series this service books from (0 when there is no series). */
+export function serviceBarcodesLeft(settings: IndiaPostSettings, serviceCode: string) {
+  const stock = barcodeStockForService(settings.barcodeRanges, serviceCode);
+  return stock ? (barcodesLeft(stock) ?? 0) : 0;
+}
+
+/** Services the merchant can actually book: a contract plus a barcode series with barcodes left. */
+export function bookableServices(settings: IndiaPostSettings) {
+  return contractedServices(settings).filter((option) => serviceBarcodesLeft(settings, option.code) > 0);
 }
 
 function lineItemsWeight(order: OrderDetail) {
@@ -70,8 +82,19 @@ export function bookingBlocker(order: OrderDetail, settings: IndiaPostSettings) 
   if (String(settings.status).toUpperCase() !== "CONNECTED") {
     return { message: "Connect your India Post account before booking.", href: "/shopify/settings" };
   }
-  if (bookableServices(settings).length === 0) {
+  const contracted = contractedServices(settings);
+  if (contracted.length === 0) {
     return { message: "Add an India Post contract ID in Settings before booking.", href: "/shopify/settings#contract" };
+  }
+  if (bookableServices(settings).length === 0) {
+    const labels = contracted.map((option) => option.label).join(" or ");
+    const usedUp = contracted.some((option) => barcodeStockForService(settings.barcodeRanges, option.code));
+    return {
+      message: usedUp
+        ? `The barcode series for ${labels} is used up. Add the new series India Post allotted in Settings.`
+        : `Add the barcode series India Post allotted for ${labels} in Settings before booking.`,
+      href: "/shopify/settings#contract",
+    };
   }
   const status = String(order.status).toUpperCase();
   if (status === "CANCELLED") return { message: "This order was cancelled in Shopify.", href: null };
