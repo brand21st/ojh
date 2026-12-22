@@ -34,6 +34,7 @@ const ROUTES: ReadonlyArray<readonly [method: string, pattern: string]> = [
   ["POST", "labels/bulk-download"],
   ["GET", "manifests"],
   ["POST", "manifests"],
+  ["GET", `manifests/${ID}/(export|india-post-excel)`],
   // Tracking + exceptions
   ["GET", "tracking"],
   ["GET", "ndr-rto"],

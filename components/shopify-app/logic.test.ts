@@ -3,6 +3,7 @@ import { addressProblem } from "@/components/shopify-app/address-modal";
 import { bookableServices, bookingBlocker, bookingDefaults, parcelPayload } from "@/components/shopify-app/booking";
 import { bulkBookingPending, bulkIssueLines } from "@/components/shopify-app/bulk-book-modal";
 import {
+  downloadFileName,
   formatWeight,
   isShipmentActive,
   orderStatusBadge,
@@ -206,5 +207,15 @@ describe("address edit", () => {
     expect(addressProblem({ ...base, pincode: "57001" })).toBe("PIN code must be 6 digits.");
     expect(addressProblem({ ...base, phone: "12345" })).toBe("Enter a 10-digit Indian mobile number.");
     expect(addressProblem({ ...base, city: "" })).toBe("Enter the city.");
+  });
+});
+
+describe("file downloads", () => {
+  it("takes the file name from Content-Disposition, falling back when it is missing", () => {
+    expect(downloadFileName('attachment; filename="manifest_MN-1_india_post.xlsx"', "manifest.xlsx")).toBe(
+      "manifest_MN-1_india_post.xlsx"
+    );
+    expect(downloadFileName("inline; filename=MN-1.pdf", "manifest.pdf")).toBe("MN-1.pdf");
+    expect(downloadFileName(null, "manifest.pdf")).toBe("manifest.pdf");
   });
 });
