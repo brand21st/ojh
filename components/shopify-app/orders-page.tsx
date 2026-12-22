@@ -103,32 +103,32 @@ export function ShopifyOrdersPage() {
 
       <s-section padding="none" accessibilityLabel="Orders">
         <s-table
-          paginate
+          paginate={total > 0}
           hasNextPage={hasNext}
           hasPreviousPage={page > 1}
           onNextPage={() => setPage((value) => value + 1)}
           onPreviousPage={() => setPage((value) => Math.max(1, value - 1))}
           loading={orders.isFetching}
         >
-          <s-stack slot="filters" direction="inline" gap="small-200" alignItems="center">
-            <s-button-group>
+          {/* A button group can't show a selected state (Polaris hides a primary button in the
+              secondary-actions slot), so the view is a select, as Polaris recommends for views. */}
+          <s-grid slot="filters" gap="small-200" gridTemplateColumns="12rem 1fr" alignItems="end">
+            <s-select
+              label="Show"
+              value={tab}
+              onChange={(event) => {
+                setTab(event.currentTarget.value as OrdersTab);
+                resetView();
+              }}
+            >
               {TABS.map((item) => (
-                <s-button
-                  key={item.id}
-                  slot="secondary-actions"
-                  variant={tab === item.id ? "primary" : "secondary"}
-                  onClick={() => {
-                    setTab(item.id);
-                    resetView();
-                  }}
-                >
+                <s-option key={item.id} value={item.id}>
                   {item.label}
-                </s-button>
+                </s-option>
               ))}
-            </s-button-group>
+            </s-select>
             <s-search-field
-              label="Search orders"
-              labelAccessibilityVisibility="exclusive"
+              label="Search"
               placeholder="Search by order number, customer or phone"
               value={searchInput}
               onInput={(event) => {
@@ -136,7 +136,7 @@ export function ShopifyOrdersPage() {
                 resetView();
               }}
             />
-          </s-stack>
+          </s-grid>
 
           <s-table-header-row>
             <s-table-header>
@@ -201,7 +201,7 @@ export function ShopifyOrdersPage() {
         <EmptyState heading={tab === "to-book" && !search ? "No orders waiting to ship" : "No orders found"}>
           {tab === "to-book" && !search
             ? "New Shopify orders appear here automatically. Orders from the last 60 days are imported when you first open PostBus."
-            : "Try another search or tab."}
+            : "Try another search, or choose a different view under Show."}
         </EmptyState>
       ) : null}
 
