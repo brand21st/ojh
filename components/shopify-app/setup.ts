@@ -1,3 +1,4 @@
+import { bookableServices } from "@/components/shopify-app/booking";
 import type { IndiaPostSettings } from "@/components/shopify-app/types";
 
 export type SetupStep = {
@@ -12,7 +13,8 @@ export type SetupStep = {
 /** Onboarding checklist for Home, derived from India Post settings and how many shipments are booked. */
 export function setupChecklist(settings: IndiaPostSettings, bookedCount: number): SetupStep[] {
   const connected = String(settings.status).toUpperCase() === "CONNECTED";
-  const hasContract = settings.contracts.some((contract) => contract.isActive !== false && contract.contractId);
+  // A contract books nothing until its barcode series is saved too.
+  const hasContract = bookableServices(settings).length > 0;
   const hasParcel = Boolean(
     settings.defaultWeightGrams && settings.defaultLengthCm && settings.defaultWidthCm && settings.defaultHeightCm
   );
@@ -27,8 +29,8 @@ export function setupChecklist(settings: IndiaPostSettings, bookedCount: number)
     },
     {
       id: "contract",
-      label: "Add your India Post contract",
-      help: "Speed Post or Business Parcel contract ID from India Post.",
+      label: "Add your contract and barcode series",
+      help: "The Speed Post or Business Parcel contract ID and the barcode series India Post allotted for it.",
       action: "Add contract",
       href: "/shopify/settings#contract",
       done: hasContract,

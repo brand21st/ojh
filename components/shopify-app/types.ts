@@ -1,3 +1,5 @@
+import type { BarcodeStock } from "@/modules/india-post/barcode";
+
 /** Client-side shapes of the PostBus v1 responses the embedded app reads (only the fields it uses). */
 
 export type ShipmentSummary = {
@@ -74,6 +76,8 @@ export type IndiaPostSettings = {
   lastVerifiedAt?: string | null;
   lastError?: string | null;
   contracts: ContractSummary[];
+  /** Allotted barcode series: one per service, plus COD (EZ) and an older shared series with no service. */
+  barcodeRanges?: BarcodeStock[];
   defaultServiceCode: string;
   defaultLengthCm: number | null;
   defaultWidthCm: number | null;

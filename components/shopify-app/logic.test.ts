@@ -20,6 +20,9 @@ function settings(overrides: Partial<IndiaPostSettings> = {}): IndiaPostSettings
     environment: "PRODUCTION",
     hasPassword: true,
     contracts: [{ serviceCode: "SP_INLAND_PARCEL", contractId: "40012345", isDefault: true, isActive: true }],
+    barcodeRanges: [
+      { prefix: "EY", suffix: "IN", startNumber: 12345678, endNumber: 12346677, nextNumber: 12345700, serviceCode: "SP_INLAND_PARCEL" },
+    ],
     defaultServiceCode: "SP_INLAND_PARCEL",
     defaultLengthCm: 20,
     defaultWidthCm: 15,
@@ -90,6 +93,11 @@ describe("setup checklist", () => {
     const ready = setupChecklist(settings(), 3);
     expect(ready.every((step) => step.done)).toBe(true);
   });
+
+  it("keeps the contract step open until the contract has a barcode series", () => {
+    const noSeries = setupChecklist(settings({ barcodeRanges: [] }), 0);
+    expect(noSeries.find((step) => step.id === "contract")?.done).toBe(false);
+  });
 });
 
 describe("booking form", () => {
@@ -111,6 +119,22 @@ describe("booking form", () => {
     expect(bookingDefaults(pinned, settings()).serviceCode).toBe("SP_INLAND_PARCEL");
   });
 
+  it("only offers services whose barcode series still has barcodes", () => {
+    const both = settings({
+      contracts: [
+        { serviceCode: "SP_INLAND_PARCEL", contractId: "40012345", isActive: true },
+        { serviceCode: "BUSINESS_PARCEL", contractId: "40067890", isActive: true },
+      ],
+    });
+    expect(bookableServices(both).map((option) => option.code)).toEqual(["SP_INLAND_PARCEL"]);
+    const usedUp = settings({
+      barcodeRanges: [
+        { prefix: "EY", startNumber: 1, endNumber: 10, nextNumber: 11, serviceCode: "SP_INLAND_PARCEL" },
+      ],
+    });
+    expect(bookableServices(usedUp)).toEqual([]);
+  });
+
   it("validates the parcel before calling India Post", () => {
     const form = bookingDefaults(order(), settings());
     expect(parcelPayload(form)).toEqual({
@@ -128,6 +152,11 @@ describe("booking form", () => {
     expect(bookingBlocker(order(), settings())).toBeNull();
     expect(bookingBlocker(order(), settings({ status: "NOT_CONNECTED" }))?.href).toBe("/shopify/settings");
     expect(bookingBlocker(order(), settings({ contracts: [] }))?.href).toBe("/shopify/settings#contract");
+    const noSeries = bookingBlocker(order(), settings({ barcodeRanges: [] }));
+    expect(noSeries).toEqual({
+      message: "Add the barcode series India Post allotted for Speed Post Parcel in Settings before booking.",
+      href: "/shopify/settings#contract",
+    });
     expect(bookingBlocker(order({ shipment: { id: "s", status: "BOOKED" } }), settings())?.message).toContain("already");
     expect(bookingBlocker(order({ shipment: { id: "s", status: "FAILED" } }), settings())).toBeNull();
     expect(bookingBlocker(order({ shipping_address: { pincode: "5700" } }), settings())?.message).toContain("PIN code");

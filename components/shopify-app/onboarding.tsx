@@ -66,7 +66,7 @@ export function ShopifyOnboarding() {
       )}
       <s-section heading="Get ready to ship">
         <s-paragraph>
-          Your Shopify store is connected. Add your India Post bulk customer ID and contract in Settings to start
+          Your Shopify store is connected. Add your India Post bulk customer ID, contract and barcode series in Settings to start
           booking orders from here.
         </s-paragraph>
         <s-unordered-list>
