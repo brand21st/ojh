@@ -12,6 +12,11 @@ import {
   importShopifyWebhookOrder,
   type ShopifyRemoteOrder,
 } from "@/modules/shopify/orders";
+import {
+  claimShopifyWebhook,
+  completeShopifyWebhook,
+  releaseShopifyWebhook,
+} from "@/modules/shopify/webhook-claim";
 import { parseWooWebhookPath } from "@/modules/woocommerce/webhooks";
 
 export function isInboundWebhookPath(path: string) {
@@ -93,14 +98,16 @@ export async function handleInboundWebhook(request: NextRequest, path: string) {
     const shopDomain = normalizeShopDomain(shop);
     const { createAdminClient, hasAdminClient } = await import("@/lib/supabase/admin");
     const admin = hasAdminClient() ? createAdminClient() : null;
-    const { data: shopRows } = admin
+    const { data: shopRows, error: shopError } = admin
       ? await admin
           .from("shopify_connections")
           .select(
             "id, organization_id, shop_domain, status, client_id, encrypted_client_secret, encrypted_previous_client_secret, encrypted_api_key, encrypted_api_secret"
           )
           .ilike("shop_domain", shopDomain)
-      : { data: null };
+      : { data: null, error: null };
+    // Without this a failed lookup looks like an unknown store, and the delivery is accepted and lost.
+    if (shopError) throw new Error(shopError.message);
     const connection = pickShopifyConnectionForShop(shopRows, shopDomain);
     const webhookSecrets = resolveShopifyWebhookSecrets(connection);
     if (!verifyWebhookHmac(raw, hmacHeader, webhookSecrets)) {
@@ -112,81 +119,67 @@ export async function handleInboundWebhook(request: NextRequest, path: string) {
     if (!connection) {
       return { accepted: true, unmatched: true };
     }
-    const { data: existing } = await admin
-      .from("idempotency_keys")
-      .select("id")
-      .eq("organization_id", connection.organization_id)
-      .eq("key", `shopify:${eventId}`)
-      .maybeSingle();
-    if (existing) return { duplicate: true };
-    await admin.from("idempotency_keys").insert({
-      organization_id: connection.organization_id,
-      key: `shopify:${eventId}`,
-      request_hash: hashSecret(raw),
-    });
-    await admin
-      .from("shopify_connections")
-      .update({ last_webhook_at: new Date().toISOString() })
-      .eq("id", connection.id);
-    if (topic === "app/uninstalled") {
+    const claim = { organizationId: connection.organization_id, key: `shopify:${eventId}` };
+    if (!(await claimShopifyWebhook(admin, { ...claim, requestHash: hashSecret(raw) }))) return { duplicate: true };
+    try {
       await admin
         .from("shopify_connections")
-        .update({ status: "DISCONNECTED", encrypted_access_token: null })
+        .update({ last_webhook_at: new Date().toISOString() })
         .eq("id", connection.id);
-    } else if (topic === "fulfillment_orders/progress_reported") {
-      try {
-        await importShopifyProgressReported(admin, {
-          organizationId: connection.organization_id,
-          payload: JSON.parse(raw) as unknown,
-        });
-      } catch (error) {
-        logError("shopify.webhook_progress_failed", {
-          topic,
-          shop,
-          message: error instanceof Error ? error.message : "progress import failed",
-        });
-        throw error;
-      }
-    } else if (topic.startsWith("products/") || topic === "inventory_levels/update") {
-      const { handleShopifyProductWebhook } = await import("@/modules/products/store-sync");
-      try {
+      if (topic === "app/uninstalled") {
+        await admin
+          .from("shopify_connections")
+          .update({ status: "DISCONNECTED", encrypted_access_token: null })
+          .eq("id", connection.id);
+      } else if (topic === "fulfillment_orders/progress_reported") {
+        try {
+          await importShopifyProgressReported(admin, {
+            organizationId: connection.organization_id,
+            payload: JSON.parse(raw) as unknown,
+          });
+        } catch (error) {
+          logError("shopify.webhook_progress_failed", {
+            topic,
+            shop,
+            message: error instanceof Error ? error.message : "progress import failed",
+          });
+          throw error;
+        }
+      } else if (topic.startsWith("products/") || topic === "inventory_levels/update") {
+        const { handleShopifyProductWebhook } = await import("@/modules/products/store-sync");
         await handleShopifyProductWebhook(admin, {
           organizationId: connection.organization_id,
           topic,
           payload: JSON.parse(raw) as Record<string, unknown>,
         });
-      } catch (error) {
-        // Let Shopify retry: drop the idempotency key so the redelivery is processed.
-        await admin
-          .from("idempotency_keys")
-          .delete()
-          .eq("organization_id", connection.organization_id)
-          .eq("key", `shopify:${eventId}`);
-        throw error;
-      }
-    } else if (topic.startsWith("orders/")) {
-      try {
-        const remote = JSON.parse(raw) as ShopifyRemoteOrder;
-        await importShopifyWebhookOrder(admin, {
+      } else if (topic.startsWith("orders/")) {
+        try {
+          const remote = JSON.parse(raw) as ShopifyRemoteOrder;
+          await importShopifyWebhookOrder(admin, {
+            organizationId: connection.organization_id,
+            shopDomain,
+            topic,
+            remote,
+          });
+        } catch (error) {
+          logError("shopify.webhook_order_import_failed", {
+            topic,
+            shop,
+            message: error instanceof Error ? error.message : "import failed",
+          });
+          throw error;
+        }
+      } else if (await isAutoShopifySyncEnabled(admin, connection.organization_id)) {
+        await enqueueShopifyOrderSync(admin, {
           organizationId: connection.organization_id,
-          shopDomain,
-          topic,
-          remote,
+          force: false,
         });
-      } catch (error) {
-        logError("shopify.webhook_order_import_failed", {
-          topic,
-          shop,
-          message: error instanceof Error ? error.message : "import failed",
-        });
-        throw error;
       }
-    } else if (await isAutoShopifySyncEnabled(admin, connection.organization_id)) {
-      await enqueueShopifyOrderSync(admin, {
-        organizationId: connection.organization_id,
-        force: false,
-      });
+    } catch (error) {
+      await releaseShopifyWebhook(admin, claim);
+      throw error;
     }
+    await completeShopifyWebhook(admin, claim);
     return { accepted: true };
   }
 

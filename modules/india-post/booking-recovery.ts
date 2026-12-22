@@ -1,9 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logError, logInfo } from "@/lib/logger";
-import { enqueueShipmentBookingJob } from "@/modules/jobs/shipment-booking-job";
+import { enqueueShipmentBookingJob, loadActiveShipmentBookingJob } from "@/modules/jobs/shipment-booking-job";
 import { readCeptForceResubmitConsumedAt, readCeptSubmitIntentAt } from "@/modules/india-post/booking-intent";
 import { shipmentBarcode } from "@/modules/india-post/booking-idempotency";
+import { loadBulkArticleResult } from "@/modules/india-post/bulk-membership";
 import {
+  bulkMembershipRetryDecision,
   evaluateBookingRetryEligibility,
   PARKED_RETRY_MS,
   shipmentMayAllocateFirstBarcode,
@@ -59,7 +61,8 @@ type OrphanRow = {
 
 /**
  * Requeue shipments that are still QUEUED, have no barcode, no submit intent,
- * and no booking job. Never touches RECOVERY_REQUIRED or rows that may have been posted.
+ * and no active booking job. A job that ran out of attempts leaves the shipment Failed, so Queued
+ * with only finished jobs means the enqueue was lost. Never touches RECOVERY_REQUIRED or rows that may have been posted.
  */
 export async function runBookingAutoRecovery(supabase: SupabaseClient): Promise<BookingRecoveryResult> {
   if (!bookingAutoRecoveryEnabled()) return { enabled: false, recovered: 0, skipped: 0 };
@@ -101,22 +104,25 @@ async function recoverSafeOrphans(supabase: SupabaseClient): Promise<BookingReco
       skipped += 1;
       continue;
     }
-    const { data: job, error: jobError } = await supabase
-      .from("background_jobs")
-      .select("id")
-      .eq("organization_id", row.organization_id)
-      .eq("job_type", "shipment-booking")
-      .eq("entity_type", "shipment")
-      .eq("entity_id", row.id)
-      .limit(1)
-      .maybeSingle();
-    if (jobError) {
+    try {
+      // Finished jobs do not count: nearly every stranded row has one. Active ones are indexed.
+      const active = await loadActiveShipmentBookingJob(supabase, {
+        organizationId: row.organization_id,
+        entityId: row.id,
+      });
+      const owned =
+        active?.id ||
+        bulkMembershipRetryDecision(row.id, await loadBulkArticleResult(supabase, row.organization_id, row.id));
+      if (owned) {
+        skipped += 1;
+        continue;
+      }
+    } catch (lookupError) {
       skipped += 1;
-      logError("booking.recovery_lookup_failed", { shipmentId: row.id, message: jobError.message });
-      continue;
-    }
-    if (job?.id) {
-      skipped += 1;
+      logError("booking.recovery_lookup_failed", {
+        shipmentId: row.id,
+        message: lookupError instanceof Error ? lookupError.message : "lookup failed",
+      });
       continue;
     }
     try {
@@ -209,6 +215,24 @@ async function enqueueFirstBarcodeRecovery(supabase: SupabaseClient) {
         shipmentId: row.id,
       });
     } catch (enqueueError) {
+      // No job will run, so do not leave the shipment showing Queued.
+      const { error: restoreError } = await supabase
+        .from("shipments")
+        .update({
+          status: row.status,
+          last_error: row.last_error ?? null,
+          last_error_code: row.last_error_code ?? null,
+        })
+        .eq("id", row.id)
+        .eq("organization_id", row.organization_id)
+        .eq("status", "QUEUED")
+        .is("booked_at", null)
+        .is("barcode", null)
+        .is("tracking_number", null)
+        .is("provider_ref", null);
+      if (restoreError) {
+        logError("booking.first_barcode_restore_failed", { shipmentId: row.id, message: restoreError.message });
+      }
       logError("booking.first_barcode_requeue_failed", {
         shipmentId: row.id,
         message: enqueueError instanceof Error ? enqueueError.message : "enqueue failed",

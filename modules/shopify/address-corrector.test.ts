@@ -275,6 +275,33 @@ describe("shopify address corrector", () => {
     expect(enqueueShipmentBookingJob).toHaveBeenCalledTimes(1);
   });
 
+  it("puts the shipment back to Failed, still retryable, when its booking job cannot be created", async () => {
+    enqueueShipmentBookingJob.mockRejectedValueOnce(new Error("canceling statement due to statement timeout"));
+    const { client, updates } = supabaseFor({
+      shipments: [
+        {
+          id: "shp-1",
+          status: "FAILED",
+          last_error_code: "VALIDATION_ERROR",
+          last_error: "The city does not match the post offices for the provided PIN code.",
+        },
+      ],
+    });
+    const result = await correctShopifyShippingAddress(client as never, {
+      organizationId: "org-1",
+      orderId: "ord-1",
+      addressId: "addr-1",
+      sourceUpdatedAt: "2026-11-02T10:00:00Z",
+      allowRequeue: true,
+      bookingIntent: { enqueueBooking: true, enrollInQueue: false },
+    });
+    expect(result.outcome).toBe("failed");
+    expect(updates.filter((item) => item.table === "shipments").at(-1)?.payload).toMatchObject({
+      status: "FAILED",
+      last_error_code: "PRE_POST_TRANSIENT",
+    });
+  });
+
   it("does not requeue a payment failure", () => {
     expect(
       shouldRequeueCorrectedShopifyShipment({

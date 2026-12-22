@@ -380,14 +380,32 @@ async function requeueFailedAddressShipment(
     .eq("organization_id", input.organizationId)
     .is("booked_at", null)
     .is("barcode", null);
-  await enqueueShipmentBookingJob(supabase, {
-    organizationId: input.organizationId,
-    jobType: "shipment-booking",
-    entityType: "shipment",
-    entityId: shipmentId,
-    shipmentIds: [shipmentId],
-    userId: input.userId,
-  });
+  try {
+    await enqueueShipmentBookingJob(supabase, {
+      organizationId: input.organizationId,
+      jobType: "shipment-booking",
+      entityType: "shipment",
+      entityId: shipmentId,
+      shipmentIds: [shipmentId],
+      userId: input.userId,
+    });
+  } catch (error) {
+    // The address is fixed but no job will run. PRE_POST_TRANSIENT lets booking recovery retry it;
+    // the old address error would keep it Failed.
+    await supabase
+      .from("shipments")
+      .update({
+        status: "FAILED",
+        last_error: "The address was corrected, but booking could not start. PostBus will try again.",
+        last_error_code: "PRE_POST_TRANSIENT",
+      })
+      .eq("id", shipmentId)
+      .eq("organization_id", input.organizationId)
+      .eq("status", "QUEUED")
+      .is("booked_at", null)
+      .is("barcode", null);
+    throw error;
+  }
   logCorrection("requeued", {
     organizationId: input.organizationId,
     orderId: input.orderId,
