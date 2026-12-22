@@ -44,9 +44,9 @@ export async function buildShopifyBootstrap(
     {
       id: "india-post",
       label: "Connect India Post account",
-      status: "upcoming",
+      status: indiaConfigured ? "complete" : "current",
     },
-    { id: "shipping", label: "Configure shipping settings", status: "upcoming" },
+    { id: "shipping", label: "Configure shipping settings", status: indiaConfigured ? "current" : "upcoming" },
     { id: "ready", label: "Ready for shipping", status: "upcoming" },
   ];
 
