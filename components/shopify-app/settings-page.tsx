@@ -383,7 +383,6 @@ function ServiceCard({
           <s-text-field
             label="Prefix"
             placeholder={serviceCode === "BUSINESS_PARCEL" ? "CL" : "EY"}
-            maxLength={2}
             readOnly={cod}
             disabled={disabled}
             value={series.prefix}
