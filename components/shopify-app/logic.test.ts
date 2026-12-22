@@ -11,6 +11,7 @@ import {
   positiveNumber,
   shipmentStatusBadge,
 } from "@/components/shopify-app/format";
+import { canCloseManifest } from "@/components/shopify-app/manifests-page";
 import { isBookable, ordersQuery } from "@/components/shopify-app/orders-page";
 import { setupChecklist } from "@/components/shopify-app/setup";
 import type { IndiaPostSettings, OrderDetail } from "@/components/shopify-app/types";
@@ -217,5 +218,14 @@ describe("file downloads", () => {
     );
     expect(downloadFileName("inline; filename=MN-1.pdf", "manifest.pdf")).toBe("MN-1.pdf");
     expect(downloadFileName(null, "manifest.pdf")).toBe("manifest.pdf");
+  });
+});
+
+describe("manifests", () => {
+  it("only offers Close on a draft that has parcels", () => {
+    expect(canCloseManifest({ status: "DRAFT", shipmentCount: 3 })).toBe(true);
+    expect(canCloseManifest({ status: "DRAFT", shipmentCount: 0 })).toBe(false);
+    expect(canCloseManifest({ status: "CLOSED", shipmentCount: 3 })).toBe(false);
+    expect(canCloseManifest({ status: "HANDED_OVER", shipmentCount: 3 })).toBe(false);
   });
 });
