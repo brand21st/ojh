@@ -27,7 +27,11 @@ import {
   type ShopifyConnectionSource,
 } from "@/modules/shopify/token-source";
 import { fetchAppOrder, fetchAppOrdersPage, unfulfilledOrdersSearch } from "@/modules/shopify/graphql/orders";
-import { evaluateShopifyOrderEligibility, shopifyLineItemGid } from "@/modules/shopify/eligibility";
+import {
+  evaluateShopifyOrderEligibility,
+  shopifyFulfillmentOrderLineItemGid,
+  shopifyLineItemGid,
+} from "@/modules/shopify/eligibility";
 import { loadShipmentFulfillmentAllocations } from "@/modules/shopify/allocations";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
 import {
@@ -665,8 +669,12 @@ export function nextShopifyStageTags(
 }
 
 export function canReportShopifyFulfillmentProgress(status?: string | null) {
-  const value = (status || "open").toLowerCase();
+  const value = (status || "open").toLowerCase().replace(/[\s-]/g, "_");
   return value === "open" || value === "in_progress";
+}
+
+export function canCreateShopifyFulfillment(status?: string | null) {
+  return canReportShopifyFulfillmentProgress(status);
 }
 
 export function parseShopifyProgressReported(payload: unknown) {
@@ -1833,17 +1841,29 @@ export function shopifyFulfillmentPayload(input: {
   const grouped = new Map<string, Array<{ id: string; quantity: number }>>();
   for (const row of input.allocations ?? []) {
     const fulfillmentOrderId = shopifyFulfillmentOrderGid(row.fulfillmentOrderId);
-    const lineItemId = String(row.fulfillmentOrderLineItemId || "").trim();
+    const lineItemId = shopifyFulfillmentOrderLineItemGid(row.fulfillmentOrderLineItemId);
     const quantity = Number(row.quantity) || 0;
     if (!fulfillmentOrderId || !lineItemId || quantity <= 0) continue;
     const lines = grouped.get(fulfillmentOrderId) ?? [];
     lines.push({ id: lineItemId, quantity });
     grouped.set(fulfillmentOrderId, lines);
   }
-  const lineItemsByFulfillmentOrder = [...grouped.entries()].map(([fulfillmentOrderId, fulfillmentOrderLineItems]) => ({
-    fulfillmentOrderId,
-    fulfillmentOrderLineItems,
-  }));
+  type LineItemsByFulfillmentOrder = {
+    fulfillmentOrderId: string;
+    fulfillmentOrderLineItems?: Array<{ id: string; quantity: number }>;
+  };
+  const allocated: LineItemsByFulfillmentOrder[] = [...grouped.entries()].map(
+    ([fulfillmentOrderId, fulfillmentOrderLineItems]) => ({
+      fulfillmentOrderId,
+      fulfillmentOrderLineItems,
+    })
+  );
+  const remainingOrders: LineItemsByFulfillmentOrder[] = (input.fulfillmentOrders ?? [])
+    .filter((order) => canCreateShopifyFulfillment(order.status))
+    .map((order) => shopifyFulfillmentOrderGid(order.id))
+    .filter((id): id is string => Boolean(id))
+    .map((fulfillmentOrderId) => ({ fulfillmentOrderId }));
+  const lineItemsByFulfillmentOrder = allocated.length ? allocated : remainingOrders;
 
   return {
     fulfillment: {
@@ -1858,14 +1878,18 @@ function restShopifyFulfillmentBody(payload: ReturnType<typeof shopifyFulfillmen
   return {
     fulfillment: {
       line_items_by_fulfillment_order: payload.fulfillment.lineItemsByFulfillmentOrder
-        .map((row) => ({
-          fulfillment_order_id: shopifyNumericId(row.fulfillmentOrderId),
-          fulfillment_order_line_items: row.fulfillmentOrderLineItems.map((line) => ({
+        .map((row) => {
+          const fulfillment_order_id = shopifyNumericId(row.fulfillmentOrderId);
+          const lines = (row.fulfillmentOrderLineItems ?? []).map((line) => ({
             id: shopifyNumericId(line.id),
             quantity: line.quantity,
-          })),
-        }))
-        .filter((row): row is { fulfillment_order_id: number; fulfillment_order_line_items: Array<{ id: number | null; quantity: number }> } => row.fulfillment_order_id != null),
+          }));
+          return {
+            fulfillment_order_id,
+            ...(lines?.length ? { fulfillment_order_line_items: lines } : {}),
+          };
+        })
+        .filter((row): row is { fulfillment_order_id: number; fulfillment_order_line_items?: Array<{ id: number | null; quantity: number }> } => row.fulfillment_order_id != null),
       tracking_info: payload.fulfillment.trackingInfo,
       notify_customer: payload.fulfillment.notifyCustomer,
     },
@@ -1883,6 +1907,7 @@ async function latestShopifyFulfillmentGid(shop: string, token: string, sourceOr
     if (latest?.id) return latest.id;
   }
 
+  if (isGraphqlOnlyShop(shop)) return null;
   const listRes = await shopifyRequest(
     shop,
     token,
@@ -1924,7 +1949,7 @@ async function updateExistingShopifyTracking(
   }
 
   const numericId = shopifyNumericId(fulfillmentId);
-  if (!numericId) return false;
+  if (!numericId || isGraphqlOnlyShop(shop)) return false;
   const updateRes = await shopifyRequest(shop, token, `/fulfillments/${numericId}/update_tracking.json`, {
     method: "POST",
     body: JSON.stringify({
@@ -1962,6 +1987,15 @@ async function loadShopifyOrderFulfillmentContext(
       fulfillmentOrders: (result.json.data.order.fulfillmentOrders?.nodes ?? [])
         .filter((node): node is { id: string; status: string | null } => Boolean(node?.id))
         .map((node) => ({ id: node.id, status: node.status ?? "" })),
+    };
+  }
+
+  if (isGraphqlOnlyShop(shop)) {
+    return {
+      tags: [] as string[],
+      displayFulfillmentStatus: null as string | null,
+      fulfillmentOrders: [] as ShopifyFulfillmentOrderNode[],
+      reason: result.json.errors?.[0]?.message ?? "fulfillment_orders_graphql",
     };
   }
 
@@ -2359,6 +2393,7 @@ export async function fulfillShopifyShipment(
       fulfillmentOrderLineItemId: String(row.shopify_fulfillment_order_line_item_id),
       quantity: Number(row.quantity) || 0,
     })),
+    fulfillmentOrders: context.fulfillmentOrders,
     trackingNumber: tracking,
   });
   if (!payload.fulfillment.trackingInfo) return { skipped: true, reason: "no_barcode" };
@@ -2376,8 +2411,13 @@ export async function fulfillShopifyShipment(
   }
 
   if (!payload.fulfillment.lineItemsByFulfillmentOrder.length) {
+    const displayStatus = String(context.displayFulfillmentStatus ?? "").toUpperCase();
+    const alreadyFulfilled = displayStatus === "FULFILLED" || displayStatus === "SHIPPED";
     const updated = await updateExistingShopifyTracking(shop, token, sourceOrderId, tracking);
-    return finishShopifyFulfillment(updated, "no_open_fulfillment_orders");
+    if (updated || alreadyFulfilled) {
+      return finishShopifyFulfillment(updated, "no_open_fulfillment_orders");
+    }
+    return { skipped: true, reason: "no_open_fulfillment_orders" };
   }
 
   const createResult = await shopifyGraphql<{
@@ -2406,7 +2446,11 @@ export async function fulfillShopifyShipment(
 
   if (!createResult.ok || userErrors.length) {
     const restBody = restShopifyFulfillmentBody(payload);
-    if (restBody.fulfillment.line_items_by_fulfillment_order.length && restBody.fulfillment.tracking_info) {
+    if (
+      !isGraphqlOnlyShop(shop) &&
+      restBody.fulfillment.line_items_by_fulfillment_order.length &&
+      restBody.fulfillment.tracking_info
+    ) {
       const createRes = await shopifyRequest(shop, token, "/fulfillments.json", {
         method: "POST",
         body: JSON.stringify(restBody),
