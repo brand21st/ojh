@@ -34,6 +34,12 @@ export function ordersQuery(tab: OrdersTab, search: string, page: number) {
   return `orders?${params.toString()}`;
 }
 
+/** Reads ?show= so Home's stats can open the matching view. Unknown values fall back to "To book". */
+export function ordersTabFromSearch(search: string): OrdersTab {
+  const show = new URLSearchParams(search).get("show");
+  return TABS.some((tab) => tab.id === show) ? (show as OrdersTab) : "to-book";
+}
+
 export function isBookable(order: OrderListItem) {
   const status = String(order.status).toUpperCase();
   return !["CANCELLED", "DELIVERED"].includes(status) && !isShipmentActive(order.shipment?.status);
@@ -57,6 +63,12 @@ export function ShopifyOrdersPage() {
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkOpen, setBulkOpen] = useState(false);
+
+  // Read the view after mount so the server render and first client render match.
+  useEffect(() => {
+    const fromUrl = ordersTabFromSearch(window.location.search);
+    if (fromUrl !== "to-book") setTab(fromUrl);
+  }, []);
 
   const orders = useQuery({
     queryKey: ["orders", tab, search, page],
