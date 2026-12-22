@@ -15,6 +15,7 @@ describe("Shopify app v1 route allowlist", () => {
     ["POST", "manifests"],
     ["GET", "manifests/m-1/export"],
     ["GET", "manifests/m-1/india-post-excel"],
+    ["POST", "manifests/m-1/close"],
     ["GET", "tracking"],
     ["POST", "integrations/india-post/verify"],
     ["PATCH", "integrations/india-post/parcel-defaults"],
@@ -40,6 +41,8 @@ describe("Shopify app v1 route allowlist", () => {
     ["POST", "integrations/shopify/sync"],
     ["POST", "manifests/m-1/email"],
     ["POST", "manifests/m-1/handover"],
+    ["POST", "manifests/m-1/reopen"],
+    ["GET", "manifests/m-1/close"],
     ["GET", "manifests/m-1/export/extra"],
   ])("blocks %s %s", (method, path) => {
     expect(isShopifyAppRouteAllowed(method, path)).toBe(false);
