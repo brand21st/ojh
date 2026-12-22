@@ -12,13 +12,15 @@ import {
   importShopifyWebhookOrder,
   type ShopifyRemoteOrder,
 } from "@/modules/shopify/orders";
+import { parseWooWebhookPath } from "@/modules/woocommerce/webhooks";
 
 export function isInboundWebhookPath(path: string) {
   return Boolean(
     parseIndiaPostWebhookPath(path) ||
       parseWatiWebhookPath(path) ||
       path === "webhooks/shopify" ||
-      path === "integrations/vachat/webhooks"
+      path === "integrations/vachat/webhooks" ||
+      Boolean(parseWooWebhookPath(path))
   );
 }
 
@@ -53,6 +55,32 @@ export async function handleInboundWebhook(request: NextRequest, path: string) {
     return acceptWatiWebhook(createWebhookInboxClient(), {
       connectionId: watiWebhook.connectionId,
       rawBody: raw,
+    });
+  }
+
+  const wooWebhook = parseWooWebhookPath(path);
+  if (wooWebhook && method === "POST") {
+    const { createAdminClient, hasAdminClient } = await import("@/lib/supabase/admin");
+    const { sharedRateLimit } = await import("@/lib/security/shared-rate-limit");
+    if (!hasAdminClient()) {
+      throw new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "Webhook inbox is not configured.");
+    }
+    const ip = request.headers.get("x-forwarded-for") ?? "local";
+    const limited = await sharedRateLimit(`woo-webhook:${ip}`, 120, 60_000);
+    if (!limited.ok) throw new AppError(ERROR_CODES.RATE_LIMITED, "Too many requests. Try again shortly.");
+    const admin = createAdminClient();
+    if (wooWebhook.kind === "auth") {
+      const { acceptWooAuthCallback } = await import("@/modules/woocommerce/routes");
+      return acceptWooAuthCallback(request, admin);
+    }
+    const raw = await request.text();
+    const { acceptWooWebhook } = await import("@/modules/woocommerce/webhooks");
+    return acceptWooWebhook(admin, {
+      connectionId: wooWebhook.connectionId,
+      rawBody: raw,
+      signature: request.headers.get("x-wc-webhook-signature"),
+      topic: request.headers.get("x-wc-webhook-topic") || "",
+      deliveryId: request.headers.get("x-wc-webhook-delivery-id"),
     });
   }
 
@@ -117,6 +145,23 @@ export async function handleInboundWebhook(request: NextRequest, path: string) {
           shop,
           message: error instanceof Error ? error.message : "progress import failed",
         });
+        throw error;
+      }
+    } else if (topic.startsWith("products/") || topic === "inventory_levels/update") {
+      const { handleShopifyProductWebhook } = await import("@/modules/products/store-sync");
+      try {
+        await handleShopifyProductWebhook(admin, {
+          organizationId: connection.organization_id,
+          topic,
+          payload: JSON.parse(raw) as Record<string, unknown>,
+        });
+      } catch (error) {
+        // Let Shopify retry: drop the idempotency key so the redelivery is processed.
+        await admin
+          .from("idempotency_keys")
+          .delete()
+          .eq("organization_id", connection.organization_id)
+          .eq("key", `shopify:${eventId}`);
         throw error;
       }
     } else if (topic.startsWith("orders/")) {

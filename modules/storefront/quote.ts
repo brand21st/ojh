@@ -1,21 +1,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createHash } from "node:crypto";
+import { applyStoreCoupon, recordCouponEvent } from "./coupons/service";
+import { resolveStoreCart } from "./resolve-cart";
+import type { BundleSelection } from "./bundle-pricing";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { roundMoney } from "@/modules/orders/payment";
 import { catalogCodAdvancePaid } from "@/modules/products/payment";
-import { loadCatalogProducts } from "@/modules/products/service";
 
 export type StoreQuoteItem = { productId: string; quantity: number };
 export type StorePaymentPreference = "PREPAID" | "COD";
 
-function catalogOnHand(product: { inventory_balances?: unknown }) {
-  const value = product.inventory_balances;
-  if (!value) return 0;
-  if (Array.isArray(value)) return Number(value[0]?.on_hand ?? 0);
-  if (typeof value === "object" && value && "on_hand" in value) {
-    return Number((value as { on_hand?: number }).on_hand ?? 0);
-  }
-  return 0;
-}
 
 export function quoteCatalogPayment(input: {
   preference: StorePaymentPreference;
@@ -62,48 +56,88 @@ export function quoteCatalogPayment(input: {
   };
 }
 
+export type StoreCouponRequest = { code?: string | null; skipAuto?: boolean; phone?: string | null; trackApply?: boolean };
+
+export type QuotedCoupon = {
+  code: string;
+  label: string;
+  automatic: boolean;
+  applied: boolean;
+  discount: number;
+  subtotal: number;
+  message: string | null;
+  couponId: string;
+};
+
+/**
+ * Applies a typed or auto-apply coupon to a resolved cart. Returns the lines to charge plus a
+ * quote version that also covers the coupon, so a discount change forces the customer to re-review.
+ */
+export async function priceStoreCart(
+  supabase: SupabaseClient,
+  organizationId: string,
+  resolved: Awaited<ReturnType<typeof resolveStoreCart>>,
+  preference: StorePaymentPreference,
+  request: StoreCouponRequest = {}
+) {
+  const wantsCode = Boolean(request.code?.trim());
+  const applied = wantsCode || !request.skipAuto
+    ? await applyStoreCoupon(supabase, organizationId, resolved.lines, { code: request.code, preference, phone: request.phone })
+    : null;
+  let lines = resolved.lines;
+  let coupon: QuotedCoupon | null = null;
+  let couponError: string | null = null;
+  if (applied && applied.coupon === null) {
+    couponError = applied.error;
+  } else if (applied && applied.coupon) {
+    const evaluation = applied.evaluation;
+    if (evaluation.ok) lines = evaluation.lines;
+    // A failing auto-apply coupon stays quiet unless it is close (e.g. a minimum order hint).
+    const message = evaluation.ok ? null : evaluation.message;
+    if (!evaluation.ok && !applied.automatic) couponError = message;
+    if (evaluation.ok || !applied.automatic || evaluation.reason === "MIN_ORDER" || evaluation.reason === "NEEDS_MORE_ITEMS") {
+      coupon = {
+        code: applied.coupon.code,
+        label: applied.coupon.summary,
+        automatic: applied.automatic,
+        applied: evaluation.ok,
+        discount: evaluation.ok ? evaluation.discount : 0,
+        subtotal: evaluation.ok ? evaluation.subtotal : roundMoney(resolved.lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0)),
+        message,
+        couponId: applied.coupon.id,
+      };
+    }
+  }
+  const quoteVersion = coupon?.applied
+    ? createHash("sha256").update(JSON.stringify({ base: resolved.quoteVersion, code: coupon.code, discount: coupon.discount, lines })).digest("hex")
+    : resolved.quoteVersion;
+  return { lines, coupon, couponError, quoteVersion };
+}
+
 export async function quotePublicStorePayment(
   supabase: SupabaseClient,
   organizationId: string,
   items: StoreQuoteItem[],
-  preference: StorePaymentPreference
+  preference: StorePaymentPreference,
+  bundles: BundleSelection[] = [],
+  couponRequest: StoreCouponRequest = {}
 ) {
-  if (!items.length) {
-    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Add at least one product.");
+  const resolved = await resolveStoreCart(supabase, organizationId, items, bundles);
+  const priced = await priceStoreCart(supabase, organizationId, resolved, preference, couponRequest);
+  const payment = quoteCatalogPayment({ preference, lines: priced.lines.map((line) => ({ ...line, prepaidEnabled: line.prepaidEnabled !== false, codEnabled: line.codEnabled !== false })) });
+  if (priced.coupon?.applied && couponRequest.code && couponRequest.trackApply) {
+    await recordCouponEvent(supabase, organizationId, priced.coupon.couponId, "COUPON_APPLIED");
   }
-  const catalog = await loadCatalogProducts(
-    supabase,
-    organizationId,
-    items.map((item) => item.productId)
-  );
-  const byId = new Map(catalog.map((row) => [String(row.id), row]));
-  const lines = items.map((item) => {
-    const product = byId.get(item.productId) as
-      | {
-          id: string;
-          name: string;
-          price: number | string;
-          active: boolean;
-          store_visible?: boolean;
-          prepaid_enabled?: boolean;
-          cod_enabled?: boolean;
-          cod_advance_percent?: number | string | null;
-          inventory_balances?: unknown;
-        }
-      | undefined;
-    if (!product || !product.active || product.store_visible === false) {
-      throw new AppError(ERROR_CODES.VALIDATION_ERROR, "A product in your cart is no longer available.");
-    }
-    if (catalogOnHand(product) < item.quantity) {
-      throw new AppError(ERROR_CODES.VALIDATION_ERROR, `${product.name} is out of stock.`);
-    }
-    return {
-      unitPrice: Number(product.price ?? 0),
-      quantity: item.quantity,
-      prepaidEnabled: product.prepaid_enabled !== false,
-      codEnabled: product.cod_enabled !== false,
-      codAdvancePercent: product.cod_advance_percent ?? 0,
-    };
-  });
-  return quoteCatalogPayment({ preference, lines });
+  const { couponId: _couponId, ...coupon } = priced.coupon ?? { couponId: "" };
+  void _couponId;
+  return {
+    ...payment,
+    subtotal: priced.coupon?.applied ? priced.coupon.subtotal : payment.total,
+    discount: priced.coupon?.applied ? priced.coupon.discount : 0,
+    coupon: priced.coupon ? (coupon as Omit<QuotedCoupon, "couponId">) : null,
+    couponError: priced.couponError,
+    quoteVersion: priced.quoteVersion,
+    bundles: resolved.bundles,
+    items: resolved.lines.map((line) => ({ productId: line.productId, name: line.title, quantity: line.quantity, unitPrice: line.unitPrice })),
+  };
 }

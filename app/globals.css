@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* dark: follows the app theme (next-themes sets .dark on <html>), not the OS setting. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --background: #ffffff;
   --foreground: #18181b;
@@ -231,6 +234,19 @@ body {
   animation: pulse-soft 2.4s ease-in-out infinite;
 }
 
+@keyframes studio-shimmer {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+.animate-studio-shimmer {
+  animation: studio-shimmer 1.4s ease-in-out infinite;
+}
+
 .animate-dash-flow {
   animation: dash-flow 1.2s linear infinite;
 }
@@ -347,6 +363,30 @@ body {
   }
 }
 
+@keyframes default-save {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes default-star {
+  0% {
+    transform: scale(0.55) rotate(-18deg);
+  }
+  55% {
+    transform: scale(1.28) rotate(10deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
 @keyframes order-verified-card {
   from {
     opacity: 0;
@@ -437,6 +477,43 @@ body {
 
 .order-verified-copy {
   animation: order-verified-copy 0.45s 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Navigation drawer (Radix Dialog sets data-state on open/close). */
+@keyframes drawer-in {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes drawer-out {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
+
+@keyframes drawer-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes drawer-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.drawer-panel[data-state="open"] {
+  animation: drawer-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.drawer-panel[data-state="closed"] {
+  animation: drawer-out 0.16s ease-in;
+}
+
+.drawer-overlay[data-state="open"] {
+  animation: drawer-fade-in 0.2s ease-out;
+}
+
+.drawer-overlay[data-state="closed"] {
+  animation: drawer-fade-out 0.16s ease-in;
 }
 
 @media (prefers-reduced-motion: reduce) {

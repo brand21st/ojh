@@ -3,9 +3,14 @@ import { NextRequest } from "next/server";
 
 const signUp = vi.fn();
 const eq = vi.fn();
+const enqueueAbandonedSignup = vi.fn();
 
 vi.mock("@/lib/security/rate-limit", () => ({
   rateLimit: () => ({ ok: true, remaining: 7 }),
+}));
+
+vi.mock("@/modules/vachat/abandoned-signup", () => ({
+  enqueueAbandonedSignup: (...args: unknown[]) => enqueueAbandonedSignup(...args),
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -26,6 +31,7 @@ const validBody = {
   whatsapp: "9876543210",
   pincode: "560001",
   city: "Bengaluru",
+  indiaPostContractualCustomer: "yes",
 };
 
 function post(body: unknown) {
@@ -42,6 +48,8 @@ describe("POST /api/v1/auth/register", () => {
   beforeEach(() => {
     signUp.mockReset();
     eq.mockReset();
+    enqueueAbandonedSignup.mockReset();
+    enqueueAbandonedSignup.mockResolvedValue({ queued: true });
     eq.mockResolvedValue({ error: null });
   });
 
@@ -83,12 +91,15 @@ describe("POST /api/v1/auth/register", () => {
             whatsapp_number: "+919876543210",
             pincode: "560001",
             city: "Bengaluru",
+            india_post_contractual_customer: true,
           },
           emailRedirectTo: expect.stringMatching(/\/auth\/callback\?next=%2Fdashboard$/),
         }),
       })
     );
     expect(eq).toHaveBeenCalledWith("id", "user-1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(enqueueAbandonedSignup).not.toHaveBeenCalled();
   });
 
   it("skips profile update when email confirmation is required", async () => {
@@ -100,5 +111,20 @@ describe("POST /api/v1/auth/register", () => {
     const json = await (await post(validBody)).json();
     expect(json.data.needsEmailConfirmation).toBe(true);
     expect(eq).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(enqueueAbandonedSignup).toHaveBeenCalledWith("user-1"));
+  });
+
+  it("reports an existing confirmed email instead of promising a confirmation mail", async () => {
+    signUp.mockResolvedValue({
+      data: { user: { id: "obfuscated", identities: [] }, session: null },
+      error: null,
+    });
+
+    const response = await post(validBody);
+    const json = await response.json();
+    expect(response.status).toBe(409);
+    expect(JSON.stringify(json)).toMatch(/already exists/);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(enqueueAbandonedSignup).not.toHaveBeenCalled();
   });
 });

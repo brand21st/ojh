@@ -1,15 +1,22 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { findAutoApplyCoupon, publicCouponSummary } from "@/modules/storefront/coupons/service";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { orIlike } from "@/lib/api/filters";
 import { mapProductImageUrls } from "@/modules/products/images";
 import { discountPercent } from "@/modules/storefront/pricing";
 import { mapCategory } from "@/modules/products/categories";
 import { listProductRecommendations } from "@/modules/products/recommendations";
+import { eligibleCovers } from "@/modules/storefront/cover-model";
 import { getStorefrontSettings } from "@/modules/storefront/service";
 import type { PublicLinkRef } from "@/modules/customer-order-links/public";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { policyBodyForSlug, STORE_POLICY_SLUGS, STORE_POLICY_TITLES, type StorePolicySlug } from "@/modules/storefront/footer";
 import { loadOrganizationPolicies } from "@/modules/vachat/policies";
+import { env } from "@/lib/env";
+import { listStoreBundles } from "./bundles";
+import { allocateBundlePrices } from "./bundle-pricing";
+import { storefrontOnlinePaymentProvider } from "@/modules/merchant-payments/checkout";
+import { layoutCategoryRowIds, layoutCollectionCategoryIds, layoutProductIds, type LayoutSection, type StoreLayout } from "./layout/schema";
 
 export function publicStoreClient() {
   if (!hasAdminClient()) {
@@ -47,6 +54,22 @@ function firstBalance(value: unknown) {
   return 0;
 }
 
+const NAMED_ENTITIES: Record<string, string> = { quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " ", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", ndash: "–", mdash: "—", hellip: "…" };
+
+/** Decode HTML entities left in text pasted from Shopify or other HTML sources. React re-escapes on render. */
+export function decodeTextEntities(value: string) {
+  if (!value.includes("&")) return value;
+  return value
+    .replace(/&#(\d+);/g, (match, code: string) => safeCodePoint(Number(code)) ?? match)
+    .replace(/&#x([0-9a-f]+);/gi, (match, code: string) => safeCodePoint(parseInt(code, 16)) ?? match)
+    .replace(/&([a-z]+);/gi, (match, name: string) => (name.toLowerCase() === "amp" ? match : NAMED_ENTITIES[name.toLowerCase()] ?? match))
+    .replace(/&amp;/gi, "&");
+}
+
+function safeCodePoint(code: number) {
+  return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : null;
+}
+
 export function mapPublicProduct(row: Record<string, unknown>) {
   const price = Number(row.price ?? 0);
   const compareAt = row.compare_at_price == null ? null : Number(row.compare_at_price);
@@ -54,10 +77,10 @@ export function mapPublicProduct(row: Record<string, unknown>) {
   const onHand = firstBalance(row.inventory_balances);
   return {
     id: String(row.id),
-    name: String(row.name),
+    name: decodeTextEntities(String(row.name)),
     sku: String(row.sku ?? ""),
     slug: String(row.public_slug ?? ""),
-    description: (row.description as string | null) ?? null,
+    description: typeof row.description === "string" ? decodeTextEntities(row.description) : null,
     price,
     compareAtPrice: compareAt != null && compareAt > price ? compareAt : null,
     discountPercent: discountPercent(price, compareAt),
@@ -114,16 +137,42 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
     ? await listPublicProducts(supabase, organizationId, { page: 1, pageSize: 12 })
     : { items: [], page: 1, pageSize: 12, total: 0 };
   const featured = settings.published
-    ? await loadRelatedPublicProducts(supabase, organizationId, settings.featuredProductIds)
+    ? await loadPublicProductsByIds(supabase, organizationId, settings.featuredProductIds)
     : [];
+  const layout = settings.published ? settings.publishedLayout : null;
+  const marketplace = env.storefrontMarketplaceEnabled || Boolean(layout);
+  const sectionProducts = layout
+    ? await loadLayoutSectionProducts(supabase, organizationId, layout, (categories ?? []).map((row) => String(row.id)))
+    : {};
+  const autoCoupon = settings.published ? await findAutoApplyCoupon(supabase, organizationId) : null;
+  const bundleRows = settings.published && marketplace ? await listStoreBundles(supabase, organizationId, true) : [];
+  const bundleProducts = await loadPublicProductsByIds(supabase, organizationId, bundleRows.flatMap((bundle) => bundle.items.map((item) => item.productId)), 800);
+  const bundles = bundleRows.flatMap((bundle) => {
+    const components = bundle.items.map((item) => ({ ...item, product: bundleProducts.find((product) => product.id === item.productId) }));
+    if (components.length < 2 || components.length > 8 || components.some((item) => !item.product || !item.product.inStock || item.product.onHand < item.quantity)) return [];
+    try {
+      const pricing = allocateBundlePrices(components.map((item) => ({ ...item, price: item.product!.price })), bundle.pricingMode, bundle.priceValue);
+      return [{ ...bundle, ...pricing, components: components.map((item) => ({ product: item.product!, quantity: item.quantity })) }];
+    } catch { return []; }
+  });
   return {
+    marketplace,
+    layout,
+    sectionProducts,
+    whatsappPhone: layout?.whatsappButton.enabled ? settings.whatsappPhone : null,
+    theme: settings.theme,
+    tracking: settings.published && marketplace ? settings.tracking : undefined,
+    bundles,
     published: settings.published,
     storeName: settings.storeName,
     logoUrl: settings.logoUrl,
     accentColor: settings.accentColor,
     seoTitle: settings.seoTitle,
     seoDescription: settings.seoDescription,
-    slides: settings.published ? settings.slides.filter((slide) => slide.enabled && slide.imageUrl) : [],
+    slides: settings.published
+      ? eligibleCovers(settings.slides.filter((slide) => slide.status !== "ARCHIVED"))
+      : [],
+    coverAutoplay: settings.coverAutoplay === true,
     categories: settings.published
       ? (categories ?? []).map((row) => mapCategory(row as Record<string, unknown>))
       : [],
@@ -131,24 +180,86 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
     products: { ...catalog, featured },
     workspace: settings.workspace,
     footer: settings.published ? settings.footerPreview ?? null : null,
+    /** The store's auto-apply coupon, shown as a banner and applied at checkout. */
+    promo: autoCoupon ? publicCouponSummary(autoCoupon) : null,
+    ...(await (async () => {
+      // Which of the merchant's own gateways takes online payment (Razorpay or Cashfree), if any.
+      const provider = settings.published ? await storefrontOnlinePaymentProvider(supabase, organizationId) : null;
+      return { onlinePayment: Boolean(provider), onlinePaymentProvider: provider };
+    })()),
   };
+}
+
+/** Products for collection and video sections, keyed by section id, in one round trip per kind. */
+export async function loadLayoutSectionProducts(supabase: SupabaseClient, organizationId: string, layout: StoreLayout, activeCategoryIds: string[] = []) {
+  const result: Record<string, ReturnType<typeof mapPublicProduct>[]> = {};
+  const collections = layout.sections
+    .filter((section): section is LayoutSection<"collection"> => section.visible && section.type === "collection")
+    .filter((section) => Boolean(section.settings.categoryId));
+  const videoIds = layoutProductIds(layout);
+  const rowCategories = layoutCategoryRowIds(layout, activeCategoryIds);
+  const categoryIds = [...new Set([...layoutCollectionCategoryIds(layout), ...Object.values(rowCategories).flat()])];
+  const { data: members } = categoryIds.length
+    ? await supabase
+        .from("product_category_members")
+        .select("product_id, category_id")
+        .eq("organization_id", organizationId)
+        .in("category_id", categoryIds)
+        .limit(600)
+    : { data: [] as Array<{ product_id: string; category_id: string }> };
+  const byCategory = new Map<string, string[]>();
+  for (const row of members ?? []) {
+    const list = byCategory.get(String(row.category_id)) ?? [];
+    list.push(String(row.product_id));
+    byCategory.set(String(row.category_id), list);
+  }
+  const wanted = [...new Set([
+    ...videoIds,
+    ...collections.flatMap((section) => (byCategory.get(section.settings.categoryId!) ?? []).slice(0, 40)),
+    ...Object.values(rowCategories).flat().flatMap((id) => (byCategory.get(id) ?? []).slice(0, 24)),
+  ])];
+  const products = await loadPublicProductsByIds(supabase, organizationId, wanted, 300);
+  const byId = new Map(products.map((product) => [product.id, product]));
+  for (const section of collections) {
+    result[section.id] = (byCategory.get(section.settings.categoryId!) ?? [])
+      .map((id) => byId.get(id))
+      .filter((product): product is ReturnType<typeof mapPublicProduct> => Boolean(product))
+      .slice(0, section.settings.limit);
+  }
+  // Category rows: keyed "<sectionId>:<categoryId>", up to 8 in-stock-first products each.
+  for (const [sectionId, ids] of Object.entries(rowCategories)) {
+    for (const categoryId of ids) {
+      const items = (byCategory.get(categoryId) ?? []).map((id) => byId.get(id)).filter((product): product is ReturnType<typeof mapPublicProduct> => Boolean(product));
+      result[`${sectionId}:${categoryId}`] = [...items].sort((a, b) => Number(b.inStock) - Number(a.inStock)).slice(0, 8);
+    }
+  }
+  for (const section of layout.sections) {
+    if (!section.visible || section.type !== "video_shopping") continue;
+    const ids = (section as LayoutSection<"video_shopping">).settings.videos.flatMap((video) => video.productIds);
+    result[section.id] = [...new Set(ids)].map((id) => byId.get(id)).filter((product): product is ReturnType<typeof mapPublicProduct> => Boolean(product));
+  }
+  return result;
 }
 
 export async function listPublicProducts(
   supabase: SupabaseClient,
   organizationId: string,
-  query: { page: number; pageSize: number; q?: string; categoryId?: string }
+  query: { page: number; pageSize: number; q?: string; categoryId?: string; sort?: string; priceMin?: number; priceMax?: number; inStock?: string }
 ) {
   const from = (query.page - 1) * query.pageSize;
   const to = from + query.pageSize - 1;
   let builder = supabase
     .from("products")
-    .select(PUBLIC_PRODUCT_SELECT, { count: "exact" })
+    .select(query.inStock === "true" ? PUBLIC_PRODUCT_SELECT.replace("inventory_balances(", "inventory_balances!inner(") : PUBLIC_PRODUCT_SELECT, { count: "exact" })
     .eq("organization_id", organizationId)
     .eq("active", true)
     .eq("store_visible", true)
-    .order("created_at", { ascending: false })
+    .order(query.sort === "priceAsc" || query.sort === "priceDesc" ? "price" : query.sort === "name" ? "name" : "created_at", { ascending: query.sort === "priceAsc" || query.sort === "name" })
+    .order("id")
     .range(from, to);
+  if (query.priceMin !== undefined) builder = builder.gte("price", query.priceMin);
+  if (query.priceMax !== undefined) builder = builder.lte("price", query.priceMax);
+  if (query.inStock === "true") builder = builder.gt("inventory_balances.on_hand", 0);
   if (query.q) {
     const filter = orIlike(["name", "sku"], query.q);
     const { data: matchingCategories } = await supabase
@@ -183,7 +294,7 @@ export async function listPublicProducts(
   }
   const { data, error, count } = await builder;
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
-  const items = (data ?? []).map((row) => mapPublicProduct(row as Record<string, unknown>));
+  const items = (data ?? []).map((row) => mapPublicProduct(row as unknown as Record<string, unknown>));
   const recs = await listProductRecommendations(
     supabase,
     organizationId,
@@ -209,8 +320,8 @@ export async function listPublicProducts(
   ];
   const bestSellerIds = await publicBestSellerIds(supabase, organizationId);
   const [related, bestSellerProducts] = await Promise.all([
-    loadRelatedPublicProducts(supabase, organizationId, relatedIds),
-    loadRelatedPublicProducts(supabase, organizationId, bestSellerIds),
+    loadPublicProductsByIds(supabase, organizationId, relatedIds),
+    loadPublicProductsByIds(supabase, organizationId, bestSellerIds),
   ]);
   const bestSellerSet = new Set(bestSellerIds);
   return {
@@ -229,8 +340,8 @@ export async function listPublicProducts(
   };
 }
 
-async function loadRelatedPublicProducts(supabase: SupabaseClient, organizationId: string, ids: string[]) {
-  const unique = [...new Set(ids)].slice(0, 24);
+export async function loadPublicProductsByIds(supabase: SupabaseClient, organizationId: string, ids: string[], limit = 24) {
+  const unique = [...new Set(ids)].slice(0, limit);
   if (!unique.length) return [] as ReturnType<typeof mapPublicProduct>[];
   const { data } = await supabase
     .from("products")
@@ -239,7 +350,11 @@ async function loadRelatedPublicProducts(supabase: SupabaseClient, organizationI
     .eq("active", true)
     .eq("store_visible", true)
     .in("id", unique);
-  return (data ?? []).map((row) => mapPublicProduct(row as Record<string, unknown>));
+  // `.in()` returns rows in table order; keep the merchant's featured order.
+  const rank = new Map(unique.map((id, index) => [id, index]));
+  return (data ?? [])
+    .map((row) => mapPublicProduct(row as Record<string, unknown>))
+    .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
 }
 
 export async function getPublicProduct(supabase: SupabaseClient, organizationId: string, id: string) {
@@ -275,7 +390,7 @@ export async function getPublicProductBySlug(
 ) {
   const { data, error } = await supabase
     .from("products")
-    .select(PUBLIC_PRODUCT_SELECT)
+    .select("id")
     .eq("organization_id", organizationId)
     .eq("public_slug", slug)
     .eq("active", true)
@@ -283,7 +398,7 @@ export async function getPublicProductBySlug(
     .maybeSingle();
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
   if (!data) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Product not found.");
-  return mapPublicProduct(data as Record<string, unknown>);
+  return getPublicProduct(supabase, organizationId, String(data.id));
 }
 
 export function isStorePolicySlug(value: string): value is StorePolicySlug {

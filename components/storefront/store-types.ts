@@ -1,4 +1,6 @@
 import type { StoreFooter } from "@/modules/storefront/footer";
+import type { StoreTheme, StoreTrackingConfig } from "@/modules/storefront/config";
+import type { StoreLayout } from "@/modules/storefront/layout/schema";
 
 export type { StoreFooter };
 export type StoreProduct = {
@@ -37,13 +39,31 @@ export type StoreCategory = {
 export type StoreSlide = {
   id: string;
   imageUrl: string;
+  mobileImageUrl?: string | null;
   title: string | null;
   subtitle: string | null;
+  hook?: string | null;
   ctaLabel: string | null;
   ctaHref?: string | null;
+  offerBadge?: string | null;
+  textPosition?: "left" | "center" | "right";
+  overlayStrength?: number;
+  textColor?: string;
+  desktopFocal?: { x: number; y: number };
+  mobileFocal?: { x: number; y: number };
 };
 
 export type StorePayload = {
+  marketplace?: boolean;
+  /** Store Builder layout (published, or the draft inside the dashboard preview). Null = classic home order. */
+  layout?: StoreLayout | null;
+  /** Products for collection / video sections, keyed by section id. */
+  sectionProducts?: Record<string, StoreProduct[]>;
+  /** Merchant WhatsApp (10 digits) when the floating chat button is on. */
+  whatsappPhone?: string | null;
+  theme?: StoreTheme;
+  tracking?: StoreTrackingConfig;
+  bundles?: StoreBundle[];
   published: boolean;
   storeName: string;
   logoUrl: string | null;
@@ -51,8 +71,11 @@ export type StorePayload = {
   seoTitle?: string | null;
   seoDescription?: string | null;
   slides: StoreSlide[];
+  coverAutoplay?: boolean;
   categories: StoreCategory[];
   featuredProductIds: string[];
+  /** Auto-apply coupon banner; absent on older payloads and in the dashboard preview. */
+  promo?: { code: string; label: string; description: string | null; autoApply: boolean; prepaidOnly: boolean; endsAt: string | null } | null;
   products: {
     items: StoreProduct[];
     page: number;
@@ -64,9 +87,20 @@ export type StorePayload = {
   };
   workspace: string;
   footer?: StoreFooter | null;
+  /** Checkout can take payment through the merchant's own gateway account. */
+  onlinePayment?: boolean;
+  /** Which of the merchant's gateways checkout uses. */
+  onlinePaymentProvider?: "RAZORPAY" | "CASHFREE" | null;
 };
 
 export type CartLine = {
   product: StoreProduct;
   quantity: number;
+  bundle?: StoreBundle;
+};
+
+export type StoreBundle = {
+  id: string; name: string; pricingMode: "FIXED" | "PERCENT"; priceValue: number;
+  total: number; subtotal: number; savings: number;
+  components: Array<{ product: StoreProduct; quantity: number }>;
 };

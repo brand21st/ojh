@@ -11,39 +11,91 @@ import {
   ClipboardList,
   Radio,
   Workflow,
+  MessageCircle,
   Plug,
   CreditCard,
   Settings,
   LifeBuoy,
+  Calculator,
+  Store,
+  PackageCheck,
+  Users,
+  Wallet,
 } from "lucide-react";
+import type { Permission } from "@/types/domain";
 import { YoutubeIcon } from "@/components/icons/youtube-icon";
+
+export type NavChildItem = {
+  label: string;
+  href: string;
+};
 
 export type NavItem = {
   label: string;
   href: string;
   icon: ComponentType<{ className?: string }>;
   tour?: string;
+  children?: NavChildItem[];
+  /** Hidden from members without this permission (role plus their feature switches). */
+  permission?: Permission;
 };
 
 export const sidebarNav: NavItem[] = [
-  { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Analytics", href: "/dashboard/analytics", icon: BarChart3 },
-  { label: "Orders", href: "/dashboard/orders", icon: ShoppingBag, tour: "nav-orders" },
-  { label: "Inventory", href: "/dashboard/inventory", icon: Package },
-  { label: "Shipments", href: "/dashboard/shipments", icon: Truck, tour: "nav-shipments" },
-  { label: "NDR & RTO", href: "/dashboard/ndr-rto", icon: PackageX },
-  { label: "Labels", href: "/dashboard/labels", icon: Tag, tour: "nav-labels" },
-  { label: "Invoices", href: "/dashboard/invoices", icon: Receipt },
-  { label: "Manifest", href: "/dashboard/manifests", icon: ClipboardList },
-  { label: "Tracking", href: "/dashboard/tracking", icon: Radio },
-  { label: "Automation", href: "/dashboard/automation", icon: Workflow },
-  { label: "Integrations", href: "/dashboard/integrations", icon: Plug, tour: "nav-integrations" },
-  { label: "Billing", href: "/dashboard/billing", icon: CreditCard },
+  { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, permission: "orders.read" },
+  { label: "Analytics", href: "/dashboard/analytics", icon: BarChart3, permission: "orders.read" },
+  {
+    label: "Orders",
+    href: "/dashboard/orders",
+    icon: ShoppingBag,
+    tour: "nav-orders",
+    permission: "orders.read",
+    children: [{ label: "Bulk Excel Booking", href: "/dashboard/orders/bulk-excel" }],
+  },
+  { label: "Inventory", href: "/dashboard/inventory", icon: Package, permission: "products.read" },
+  { label: "Store Builder", href: "/dashboard/store-builder", icon: Store, permission: "products.write" },
+  { label: "Shipments", href: "/dashboard/shipments", icon: Truck, tour: "nav-shipments", permission: "shipments.read" },
+  { label: "NDR & RTO", href: "/dashboard/ndr-rto", icon: PackageX, permission: "shipments.read" },
+  {
+    label: "Labels",
+    href: "/dashboard/labels",
+    icon: Tag,
+    tour: "nav-labels",
+    permission: "labels.read",
+    children: [{ label: "Multi print", href: "/dashboard/labels/multi-print" }],
+  },
+  {
+    label: "Packing",
+    href: "/dashboard/packing",
+    icon: PackageCheck,
+    permission: "packing.scan",
+    children: [{ label: "Videos", href: "/dashboard/packing/videos" }],
+  },
+  { label: "Invoices", href: "/dashboard/invoices", icon: Receipt, permission: "orders.read" },
+  { label: "Manifest", href: "/dashboard/manifests", icon: ClipboardList, permission: "manifests.read" },
+  { label: "Tracking", href: "/dashboard/tracking", icon: Radio, permission: "tracking.read" },
+  { label: "Automation", href: "/dashboard/automation", icon: Workflow, permission: "automation.manage" },
+  { label: "Support Center", href: "/dashboard/support", icon: MessageCircle, permission: "support.read" },
+  { label: "Integrations", href: "/dashboard/integrations", icon: Plug, tour: "nav-integrations", permission: "integrations.manage" },
+  { label: "Team", href: "/dashboard/team", icon: Users, permission: "team.read" },
+  { label: "Billing", href: "/dashboard/billing", icon: CreditCard, permission: "org.billing" },
   { label: "Settings", href: "/dashboard/settings", icon: Settings },
 ];
 
+export const aiAccountantNav: NavItem = {
+  label: "AI Accountant",
+  href: "/dashboard/ai-accountant",
+  icon: Calculator,
+};
+
+/** Shown after Billing only while the server-side WALLET_ENABLED flag is on. */
+export const walletNav: NavItem = {
+  label: "Wallet",
+  href: "/dashboard/wallet",
+  icon: Wallet,
+};
+
 export const tutorialsNav: NavItem = {
-  label: "YouTube Tutorials",
+  label: "Tutorials",
   href: "/dashboard/tutorials",
   icon: YoutubeIcon,
 };
@@ -81,7 +133,7 @@ export function breadcrumbs(pathname: string): Breadcrumb[] {
       continue;
     }
     if (segment === "tutorials") {
-      crumbs.push({ label: "YouTube Tutorials", href });
+      crumbs.push({ label: "Tutorials", href });
       continue;
     }
     if (isResourceIdSegment(segment)) {
@@ -92,9 +144,21 @@ export function breadcrumbs(pathname: string): Breadcrumb[] {
       label:
         segment === "new"
           ? "New"
-          : segment === "customer-links"
+            : segment === "customer-links"
             ? "Customer order link"
-            : segment.replace(/-/g, " "),
+            : segment === "bulk-excel"
+              ? "Bulk Excel Booking"
+            : segment === "support"
+              ? "Support Center"
+              : segment === "developer"
+                ? "Developer API"
+              : segment === "google-sheets"
+                ? "Google Sheets"
+              : segment === "ai-accountant"
+                ? "AI Accountant"
+              : segment === "store-builder"
+                ? "Store Builder"
+              : segment.replace(/-/g, " "),
       href,
     });
   }

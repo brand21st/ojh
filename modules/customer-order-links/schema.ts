@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { bundleSelectionSchema } from "@/modules/storefront/bundle-pricing";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
 import { CUSTOMER_ORDER_LINK_STATUSES } from "@/types/domain";
 
@@ -114,6 +115,12 @@ export const customerOrderLinkListQuery = z.object({
 });
 
 export const submitCustomerOrderLinkSchema = z.object({
+  bundles: bundleSelectionSchema.optional(),
+  couponCode: z.string().trim().max(40).optional().nullable(),
+  skipAutoCoupon: z.boolean().optional(),
+  // Save this delivery address for faster checkout next time (storefront fast checkout).
+  saveAddress: z.boolean().optional(),
+  quoteVersion: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   customerName: z.string().trim().min(2, "Name is required."),
   phone: z
     .string()
@@ -126,6 +133,10 @@ export const submitCustomerOrderLinkSchema = z.object({
   state: z.string().trim().min(2, "State is required."),
   pincode: z.string().trim().regex(/^\d{6}$/, "Enter a 6-digit PIN code."),
   paymentPreference: z.enum(["PREPAID", "COD"]).optional(),
+  /** Pay the amount due now through the merchant's own payment gateway (Razorpay or Cashfree). */
+  payOnline: z.boolean().optional(),
+  /** Storefront page to come back to after a redirect-style gateway checkout. Sanitised server-side. */
+  returnUrl: z.string().trim().max(500).optional(),
   clientRequestId: z.string().uuid().optional(),
   items: z
     .array(

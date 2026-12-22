@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import posthog from "posthog-js";
+import { trackPurchase } from "@/lib/analytics/posthog";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/hooks/use-api";
@@ -28,7 +28,7 @@ declare global {
   }
 }
 
-function loadCheckoutScript() {
+export function loadCheckoutScript() {
   return new Promise<void>((resolve, reject) => {
     if (window.Razorpay) {
       resolve();
@@ -98,7 +98,7 @@ export function AiCreditsCheckoutButton({
                   razorpaySignature: response.razorpay_signature,
                 }),
               });
-              posthog.capture("purchase_completed", { amount: data.amountPaise / 100 });
+              trackPurchase("ai-credits", data.amountPaise, { packSize: data.packSize });
               toast.success(`${data.packSize.toLocaleString("en-IN")} AI credits added.`);
               await client.invalidateQueries({ queryKey: ["ai-credits"] });
               await client.invalidateQueries({ queryKey: ["billing"] });

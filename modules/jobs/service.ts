@@ -17,7 +17,9 @@ export async function createBackgroundJob(
     progress?: Record<string, unknown>;
   }
 ) {
-  if (input.jobType === "shipment-booking" && input.entityId) {
+  // Only per-shipment booking jobs go through the one-active-job-per-shipment RPC.
+  // A multi-article job is keyed on its bulk batch and must not be merged with a shipment's job.
+  if (input.jobType === "shipment-booking" && input.entityId && (input.entityType ?? "shipment") === "shipment") {
     return enqueueShipmentBookingJob(supabase, input);
   }
 
@@ -46,14 +48,20 @@ export async function createBackgroundJob(
   }
 
   try {
-    await enqueueJob(input.jobType, {
-      organizationId: input.organizationId,
-      jobId: data.id,
-      entityType: input.entityType,
-      entityId: input.entityId,
-      shipmentIds: input.shipmentIds,
-      userId: input.userId,
-    });
+    await enqueueJob(
+      input.jobType,
+      {
+        organizationId: input.organizationId,
+        jobId: data.id,
+        entityType: input.entityType,
+        entityId: input.entityId,
+        shipmentIds: input.shipmentIds,
+        userId: input.userId,
+      },
+      input.jobType === "manifest-email" || input.jobType === "manifest-whatsapp"
+        ? { jobId: `${input.jobType}:${data.id}` }
+        : undefined
+    );
   } catch (queueError) {
     logError("queue.enqueue_failed", {
       jobId: data.id,

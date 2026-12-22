@@ -4,6 +4,8 @@ import { logError } from "@/lib/logger";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import {
   AI_CREDITS_BILLING_CYCLE,
+  AI_CREDIT_LEDGER_PAGE_SIZE,
+  AI_CREDIT_LEDGER_PAGE_SIZE_MAX,
   AI_CREDIT_REASON_EXTRACTION,
   DEFAULT_AI_CREDIT_PACK_PAISE,
   DEFAULT_AI_CREDIT_PACK_SIZE,
@@ -13,6 +15,16 @@ import { loadAiCreditCatalog, publicAiCreditPackage } from "@/modules/ai-credits
 import { quoteAiCredits } from "@/modules/ai-credits/quote";
 import { getRazorpayConfig } from "@/modules/razorpay/config";
 import { createRazorpayOrder } from "@/modules/razorpay/client";
+import {
+  chargeWalletAi,
+  featureForReason,
+  reserveWalletAi,
+  settleWalletAi,
+  walletBillsAi,
+  walletCreditEquivalent,
+  type AiFeature,
+  type AiUsage,
+} from "@/modules/wallet/ai-billing";
 
 export {
   AI_CREDITS_BILLING_CYCLE,
@@ -30,6 +42,8 @@ export type AiCreditsSnapshot = {
   packPaise: number;
   packages: ReturnType<typeof publicAiCreditPackage>[];
   custom: { min: number; max: number };
+  /** True once this organization pays for AI from its wallet; remaining is then the balance in credit terms. */
+  walletBilled?: boolean;
 };
 
 export type AiCreditPackConfig = {
@@ -61,6 +75,7 @@ export async function getAiCreditPackConfig(): Promise<AiCreditPackConfig> {
 }
 
 export async function getAiCreditsRemaining(supabase: SupabaseClient, organizationId: string) {
+  if (await walletBillsAi(organizationId)) return walletCreditEquivalent(organizationId);
   const { data, error } = await supabase
     .from("organizations")
     .select("ai_credits_balance")
@@ -89,10 +104,10 @@ export async function getAiCreditsSnapshot(
   if (wallet.error) {
     logError("ai_credits.balance_load_failed", { message: wallet.error.message, organizationId });
   }
-  const remaining = Math.max(
-    0,
-    Math.floor(asNumber(wallet.data?.ai_credits_balance, DEFAULT_AI_CREDIT_START))
-  );
+  const walletBilled = await walletBillsAi(organizationId);
+  const remaining = walletBilled
+    ? await walletCreditEquivalent(organizationId)
+    : Math.max(0, Math.floor(asNumber(wallet.data?.ai_credits_balance, DEFAULT_AI_CREDIT_START)));
   const purchased = Math.max(0, Math.floor(asNumber(wallet.data?.ai_credits_purchased, 0)));
   const used = Math.max(0, Math.floor(asNumber(wallet.data?.ai_credits_used, 0)));
   const featured =
@@ -108,21 +123,48 @@ export async function getAiCreditsSnapshot(
     packPaise: featured?.pricePaise ?? DEFAULT_AI_CREDIT_PACK_PAISE,
     packages: catalog.packages.filter((item) => item.isActive !== false).map(publicAiCreditPackage),
     custom: catalog.custom,
+    walletBilled,
   };
 }
 
-export async function listAiCreditLedger(supabase: SupabaseClient, organizationId: string) {
-  const { data, error } = await supabase
+export type AiCreditLedgerPage = {
+  entries: Array<{
+    id: string;
+    date: string;
+    type: string;
+    reasonCode: string;
+    description: string;
+    credits: number;
+    amountPaise: number | null;
+    status: string;
+  }>;
+  page: number;
+  pageSize: number;
+  total: number;
+};
+
+export async function listAiCreditLedger(
+  supabase: SupabaseClient,
+  organizationId: string,
+  options: { page?: number; pageSize?: number } = {}
+): Promise<AiCreditLedgerPage> {
+  const pageSize = Math.min(
+    AI_CREDIT_LEDGER_PAGE_SIZE_MAX,
+    Math.max(1, Math.trunc(Number(options.pageSize) || AI_CREDIT_LEDGER_PAGE_SIZE))
+  );
+  const page = Math.max(1, Math.trunc(Number(options.page) || 1));
+  const from = (page - 1) * pageSize;
+  const { data, error, count } = await supabase
     .from("ai_credit_ledger")
-    .select("id, type, reason_code, delta, balance_after, status, payment_id, created_at, metadata")
+    .select("id, type, reason_code, delta, balance_after, status, payment_id, created_at, metadata", { count: "exact" })
     .eq("organization_id", organizationId)
     .order("created_at", { ascending: false })
-    .limit(100);
+    .range(from, from + pageSize - 1);
   if (error) {
     logError("ai_credits.ledger_load_failed", { message: error.message, organizationId });
-    return [];
+    return { entries: [], page, pageSize, total: 0 };
   }
-  return (data ?? []).map((row) => {
+  const entries = (data ?? []).map((row) => {
     const metadata = (row.metadata ?? {}) as Record<string, unknown>;
     const amountPaise = asNumber(metadata.amount_paise, NaN);
     return {
@@ -136,11 +178,15 @@ export async function listAiCreditLedger(supabase: SupabaseClient, organizationI
       status: String(row.status ?? "POSTED"),
     };
   });
+  return { entries, page, pageSize, total: count ?? entries.length };
 }
 
 function ledgerDescription(type: string, reason: string) {
   if (type === "PURCHASE" || reason === "PURCHASE") return "AI Credits";
   if (reason === "AI_ADDRESS_EXTRACTION") return "AI Extraction";
+  if (reason === "AI_PRODUCT_COPY") return "AI Product copy";
+  if (reason === "AI_IMAGE_STUDIO") return "AI Image studio";
+  if (reason === "AI_PROMPT_ENHANCE") return "AI Prompt enhance";
   if (type === "REFUND" || reason === "REFUND") return "Refund";
   if (type === "BONUS" || reason === "BONUS") return "Bonus";
   return reason.replaceAll("_", " ");
@@ -149,8 +195,27 @@ function ledgerDescription(type: string, reason: string) {
 export async function consumeAiCredit(
   supabase: AiCreditsDb,
   organizationId: string,
-  input?: { reason?: string; idempotencyKey?: string | null; qty?: number }
+  input?: {
+    reason?: string;
+    idempotencyKey?: string | null;
+    qty?: number;
+    /** Wallet billing: which feature, model and token usage to price. Ignored on legacy credits. */
+    feature?: AiFeature;
+    model?: string | null;
+    usage?: AiUsage;
+  }
 ) {
+  if (await walletBillsAi(organizationId)) {
+    const charge = await chargeWalletAi({
+      organizationId,
+      feature: featureForReason(input?.reason, input?.feature),
+      model: input?.model,
+      idempotencyKey: input?.idempotencyKey,
+      usage: input?.usage,
+    });
+    // null tells callers the operation was not paid for, so they drop the AI result.
+    return charge.charged ? walletCreditEquivalent(organizationId) : null;
+  }
   const { data, error } = await supabase.rpc("consume_ai_credit", {
     p_org: organizationId,
     p_reason: input?.reason ?? AI_CREDIT_REASON_EXTRACTION,
@@ -170,6 +235,95 @@ export async function consumeAiCredit(
     void trackUsage(organizationId, "ai_credits.consumed", Math.max(1, Math.floor(input?.qty ?? 1)));
   }
   return Math.max(0, Math.floor(asNumber(parsed.remaining, 0)));
+}
+
+export type CreditReservationResult = {
+  remaining: number;
+  reserved: boolean;
+  duplicate: boolean;
+  status: string;
+};
+
+export async function reserveAiCredits(
+  supabase: AiCreditsDb,
+  organizationId: string,
+  input: { qty: number; reason: string; idempotencyKey: string; feature?: AiFeature; model?: string | null; units?: number }
+): Promise<CreditReservationResult> {
+  if (await walletBillsAi(organizationId)) {
+    const held = await reserveWalletAi({
+      organizationId,
+      feature: featureForReason(input.reason, input.feature),
+      model: input.model,
+      idempotencyKey: input.idempotencyKey,
+      units: input.units ?? 1,
+    });
+    if (held.status === "ERROR") throw new AppError(ERROR_CODES.PROVIDER_ERROR, "Could not reserve wallet balance.");
+    return {
+      remaining: await walletCreditEquivalent(organizationId),
+      reserved: held.held,
+      duplicate: held.duplicate,
+      status: held.held ? "RESERVED" : held.duplicate ? "DUPLICATE" : "INSUFFICIENT",
+    };
+  }
+  const { data, error } = await supabase.rpc("reserve_ai_credits", {
+    p_org: organizationId,
+    p_qty: Math.max(1, Math.floor(input.qty)),
+    p_reason: input.reason,
+    p_idempotency_key: input.idempotencyKey,
+  });
+  if (error) {
+    logError("ai_credits.reserve_failed", { message: error.message, organizationId });
+    throw new AppError(ERROR_CODES.PROVIDER_ERROR, "Could not reserve AI credits.");
+  }
+  const parsed = parseRpcObject(data);
+  return {
+    remaining: Math.max(0, Math.floor(asNumber(parsed?.remaining, 0))),
+    reserved: Boolean(parsed?.reserved),
+    duplicate: Boolean(parsed?.duplicate),
+    status: String(parsed?.status ?? "UNKNOWN"),
+  };
+}
+
+export async function finalizeAiCreditReservation(
+  supabase: AiCreditsDb,
+  organizationId: string,
+  idempotencyKey: string,
+  usage?: AiUsage
+) {
+  if (await walletBillsAi(organizationId)) {
+    const settled = await settleWalletAi({ organizationId, idempotencyKey, success: true, usage });
+    // NOT_FOUND: the job was held on legacy credits before this organization moved.
+    if (settled.status !== "NOT_FOUND") return { ok: settled.status !== "ERROR", status: settled.status };
+  }
+  const { data, error } = await supabase.rpc("finalize_ai_credit_reservation", {
+    p_org: organizationId,
+    p_idempotency_key: idempotencyKey,
+  });
+  if (error) {
+    logError("ai_credits.finalize_failed", { message: error.message, organizationId });
+    return null;
+  }
+  return parseRpcObject(data);
+}
+
+export async function releaseAiCreditReservation(
+  supabase: AiCreditsDb,
+  organizationId: string,
+  idempotencyKey: string
+) {
+  if (await walletBillsAi(organizationId)) {
+    const settled = await settleWalletAi({ organizationId, idempotencyKey, success: false, reason: "job_failed" });
+    if (settled.status !== "NOT_FOUND") return { ok: settled.status !== "ERROR", status: settled.status };
+  }
+  const { data, error } = await supabase.rpc("release_ai_credit_reservation", {
+    p_org: organizationId,
+    p_idempotency_key: idempotencyKey,
+  });
+  if (error) {
+    logError("ai_credits.release_failed", { message: error.message, organizationId });
+    return null;
+  }
+  return parseRpcObject(data);
 }
 
 export function shouldGrantAiCredits(previousStatus: string | null | undefined, billingCycle: string | null | undefined) {
@@ -353,6 +507,10 @@ export async function startAiCreditsCheckout(
     credits?: unknown;
   }
 ) {
+  if (await walletBillsAi(input.organizationId)) {
+    // Credits bought now would never be spent: this workspace pays for AI from its wallet.
+    throw new AppError(ERROR_CODES.CONFLICT, "AI features now use your wallet balance. Recharge your wallet instead.");
+  }
   const razorpay = await getRazorpayConfig();
   if (!razorpay.keyId || !razorpay.keySecret) {
     throw new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "Billing is not configured yet.");

@@ -21,6 +21,17 @@ vi.mock("@/lib/logger", () => ({
   logInfo: vi.fn(),
 }));
 
+vi.mock("@/lib/supabase/admin", () => ({
+  hasAdminClient: () => false,
+  createAdminClient: () => {
+    throw new Error("admin unused");
+  },
+}));
+
+vi.mock("@/modules/india-post/tracking-sync", () => ({
+  enqueueDueTrackingSyncJobs: vi.fn(async () => ({ enqueued: 0, considered: 0 })),
+}));
+
 import { POST } from "@/app/api/cron/jobs/route";
 
 describe("POST /api/cron/jobs types", () => {
@@ -44,5 +55,15 @@ describe("POST /api/cron/jobs types", () => {
     );
     expect(response.status).toBe(200);
     expect(drainDueJobs).toHaveBeenCalledWith(20, ["label-generation"]);
+  });
+
+  it("claims tracking without also claiming the WooCommerce backlog on that pass", async () => {
+    const response = await POST(
+      new NextRequest(
+        "http://localhost/api/cron/jobs?types=tracking-sync,shopify-sync,woocommerce-sync,woocommerce-tracking"
+      )
+    );
+    expect(response.status).toBe(200);
+    expect(drainDueJobs).toHaveBeenCalledWith(20, ["tracking-sync", "shopify-sync"]);
   });
 });

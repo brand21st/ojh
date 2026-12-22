@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyProviderError } from "@/lib/jobs/retry";
+import { classifyProviderError, isDatabaseInfraError } from "@/lib/jobs/retry";
 
 describe("classifyProviderError", () => {
   it("retries timeouts and 429/5xx", () => {
@@ -45,6 +45,70 @@ describe("classifyProviderError", () => {
   it("retries 429 and 5xx but not generic 4xx", () => {
     expect(classifyProviderError({ status: 429, message: "rate" }).retryable).toBe(true);
     expect(classifyProviderError({ status: 500, message: "boom" }).retryable).toBe(true);
+    for (const status of [500, 502, 503, 504]) {
+      const afterPost = classifyProviderError({
+        code: "CEPT_UNKNOWN",
+        status,
+        bookingPhase: "POST_SUBMIT",
+        message: "after post",
+      });
+      expect(afterPost.retryable).toBe(false);
+      expect(afterPost.code).toBe("CEPT_UNKNOWN");
+    }
     expect(classifyProviderError({ status: 422, message: "unprocessable" }).retryable).toBe(false);
+  });
+
+  it("treats a read-only code TypeError as the original timeout", () => {
+    const crashed = classifyProviderError({
+      name: "TypeError",
+      message: "Cannot set property code of #<DOMException> which has only a getter",
+    });
+    expect(crashed.retryable).toBe(true);
+    expect(crashed.code).toBe("ETIMEDOUT");
+    expect(crashed.message).not.toMatch(/only a getter/);
+
+    const afterPost = classifyProviderError({
+      message: "Cannot set property code of #<DOMException> which has only a getter",
+      bookingPhase: "POST_SUBMIT",
+      submitted: true,
+    });
+    expect(afterPost).toMatchObject({ retryable: false, code: "CEPT_UNKNOWN" });
+
+    const beforePost = classifyProviderError({
+      message: "Cannot set property code of #<DOMException> which has only a getter",
+      bookingPhase: "PRE_POST",
+      submitted: false,
+    });
+    expect(beforePost).toMatchObject({ retryable: true, code: "PRE_POST_TRANSIENT" });
+  });
+
+  it("retries Node fetch failures instead of treating them as validation", () => {
+    const failed = classifyProviderError({ name: "TypeError", message: "fetch failed" });
+    expect(failed.retryable).toBe(true);
+    expect(failed.code).toBe("ECONNRESET");
+    expect(failed.message).not.toMatch(/fetch failed/i);
+  });
+});
+
+describe("isDatabaseInfraError", () => {
+  it("recognises PostBus schema and connection failures", () => {
+    expect(
+      isDatabaseInfraError({
+        code: "VALIDATION_ERROR",
+        message: "Could not find the 'address_validation_fingerprint' column of 'addresses' in the schema cache",
+      })
+    ).toBe(true);
+    expect(isDatabaseInfraError({ code: "PGRST205", message: "table not found" })).toBe(true);
+    expect(isDatabaseInfraError({ code: "42703", message: "column addresses.foo does not exist" })).toBe(true);
+  });
+
+  it("leaves merchant data errors alone", () => {
+    expect(isDatabaseInfraError({ code: "VALIDATION_ERROR", message: "Parcel weight is missing." })).toBe(false);
+    expect(isDatabaseInfraError({ code: "INVALID_PINCODE", message: "PIN 441904 not found" })).toBe(false);
+  });
+
+  it("a tagged pre-submit database failure is retried", () => {
+    const tagged = { code: "PRE_POST_TRANSIENT", bookingPhase: "PRE_POST", message: "Address check could not run." };
+    expect(classifyProviderError(tagged)).toMatchObject({ retryable: true, code: "PRE_POST_TRANSIENT" });
   });
 });

@@ -1,3 +1,4 @@
+import { wrapIndiaPostAddressLines } from "@/modules/india-post/address-lines";
 import { indiaPostBookingArticleType, indiaPostMobile, indiaPostShapeOfArticle } from "@/modules/india-post/endpoints";
 import { INDIA_POST_BULK_REFERENCE_MAX, indiaPostRequiresOtp } from "@/modules/india-post/spec";
 import type { DraftArticle, DraftParty } from "@/modules/india-post/article-types";
@@ -5,11 +6,6 @@ import { toIndiaPostPhysicalWeightGrams } from "@/modules/india-post/weight";
 
 function text(value?: string | null) {
   return (value ?? "").trim();
-}
-
-function optionalStreet(value?: string | null) {
-  const street = text(value);
-  return street.length >= 3 ? street : undefined;
 }
 
 function party(input: {
@@ -23,20 +19,27 @@ function party(input: {
   pincode?: string | null;
   mobile?: string | null;
   email?: string | null;
+  altContact?: string | null;
+  kyc?: string | null;
+  taxReference?: string | null;
 }): DraftParty {
   const name = text(input.name);
   const company = text(input.company) || name;
+  const street = wrapIndiaPostAddressLines(input.line1, input.line2, input.line3, input.city);
   return {
     name,
     company,
-    line1: text(input.line1),
-    line2: optionalStreet(input.line2),
-    line3: optionalStreet(input.line3),
+    line1: street.line1,
+    line2: street.line2,
+    line3: street.line3,
     city: text(input.city),
     state: text(input.state) || undefined,
     pincode: text(input.pincode),
     mobile: indiaPostMobile(input.mobile) || text(input.mobile),
     email: text(input.email) || undefined,
+    altContact: text(input.altContact) || undefined,
+    kyc: text(input.kyc) || undefined,
+    taxReference: text(input.taxReference) || undefined,
   };
 }
 
@@ -66,6 +69,7 @@ export function mapShipmentToArticle(input: {
   receiverCompany?: string | null;
   receiverLine1: string;
   receiverLine2?: string | null;
+  receiverLine3?: string | null;
   receiverCity: string;
   receiverState?: string | null;
   receiverPin: string;
@@ -115,6 +119,7 @@ export function mapShipmentToArticle(input: {
       company: input.receiverCompany,
       line1: input.receiverLine1,
       line2: input.receiverLine2,
+      line3: input.receiverLine3,
       city: input.receiverCity,
       state: input.receiverState,
       pincode: input.receiverPin,
@@ -178,6 +183,7 @@ export function mapExcelRowToArticle(input: {
     shape: row.shape_of_article.trim().toUpperCase() || indiaPostShapeOfArticle(input.serviceCode, weight),
     priorityFlag: flag(row.priority_flag) ? "TRUE" : row.priority_flag.trim() ? "FALSE" : "",
     deliveryInstruction: row.delivery_instruction.trim().toUpperCase(),
+    deliverySlot: (row.delivery_slot ?? "").trim(),
     instructionRts: row.instruction_rts.trim().toUpperCase(),
     sender: party({
       name: row.sender_name,
@@ -190,6 +196,9 @@ export function mapExcelRowToArticle(input: {
       pincode: row.sender_pincode,
       mobile: row.sender_mobile_no,
       email: row.sender_emailid,
+      altContact: row.sender_alt_contact,
+      kyc: row.sender_kyc,
+      taxReference: row.sender_tax_reference,
     }),
     receiver: party({
       name: row.receiver_name,
@@ -202,6 +211,9 @@ export function mapExcelRowToArticle(input: {
       pincode: row.receiver_pincode,
       mobile: row.receiver_mobile_no,
       email: row.receiver_emailid,
+      altContact: row.receiver_alt_contact,
+      kyc: row.receiver_kyc,
+      taxReference: row.receiver_tax_reference,
     }),
     pickup: pickupFlag ? input.pickup ?? null : null,
     alt: altFlag ? input.alt ?? null : null,

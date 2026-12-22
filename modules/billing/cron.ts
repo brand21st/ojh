@@ -9,13 +9,20 @@ export async function runBillingSweep(supabase: SupabaseClient) {
   const now = new Date();
   const { data: expiring } = await supabase
     .from("subscriptions")
-    .select("id, organization_id, status, cancel_at_period_end, current_period_end, razorpay_subscription_id")
+    .select("id, organization_id, status, cancel_at_period_end, current_period_end, trial_end, trial_manual_override, razorpay_subscription_id")
     .in("status", ["TRIAL", "ACTIVE", "PAST_DUE", "PAYMENT_FAILED"])
     .lte("current_period_end", now.toISOString());
 
   let expired = 0;
   for (const row of expiring ?? []) {
-    const shouldExpire = row.cancel_at_period_end || row.status === "TRIAL" || row.status === "PAYMENT_FAILED";
+    const trialEnd = row.trial_end ? new Date(row.trial_end).getTime() : NaN;
+    if (row.trial_manual_override && Number.isFinite(trialEnd) && trialEnd > now.getTime()) {
+      continue;
+    }
+    // One-time checkout buys a single period; only Razorpay recurring subscriptions renew themselves.
+    const oneTimePeriod = !row.razorpay_subscription_id;
+    const shouldExpire =
+      row.cancel_at_period_end || oneTimePeriod || row.status === "TRIAL" || row.status === "PAYMENT_FAILED";
     if (!shouldExpire) continue;
     await supabase.from("subscriptions").update({ status: "EXPIRED" }).eq("id", row.id);
     await writeSubscriptionHistory(supabase, {
@@ -27,6 +34,8 @@ export async function runBillingSweep(supabase: SupabaseClient) {
       actor: "SYSTEM",
     });
     expired += 1;
+    const { scheduleSheetsCrmEvent } = await import("@/modules/sheets-crm/enqueue");
+    scheduleSheetsCrmEvent({ eventType: "subscription.updated", organizationId: row.organization_id });
   }
 
   const soon = new Date(Date.now() + 3 * 86400000).toISOString();

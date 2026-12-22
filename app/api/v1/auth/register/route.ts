@@ -1,8 +1,11 @@
 import { NextRequest } from "next/server";
+import { bindSignupReferral } from "@/modules/affiliates/service";
+import { scheduleSheetsCrmEvent } from "@/modules/sheets-crm/enqueue";
 import { registerAccountSchema } from "@/lib/auth/register-schema";
 import { authCallbackUrl } from "@/lib/auth/urls";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { fail, ok } from "@/lib/api/response";
+import { logError } from "@/lib/logger";
 import { rateLimit } from "@/lib/security/rate-limit";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -27,6 +30,7 @@ export async function POST(request: NextRequest) {
           whatsapp_number: values.whatsapp,
           pincode: values.pincode,
           city: values.city,
+          india_post_contractual_customer: values.indiaPostContractualCustomer,
         },
         emailRedirectTo: authCallbackUrl("/dashboard"),
       },
@@ -40,6 +44,30 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // With email confirmation on, Supabase hides an existing confirmed account: no error, no
+    // session, and a placeholder user with zero identities. No email goes out, so say so here
+    // instead of telling the merchant to wait for a confirmation that will never arrive.
+    if (data.user && !data.session && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      throw new AppError(
+        ERROR_CODES.CONFLICT,
+        "An account with this email already exists. Sign in or reset your password."
+      );
+    }
+
+    if (data.user?.id) {
+      await bindSignupReferral(data.user.id);
+      scheduleSheetsCrmEvent({ eventType: "customer.signup.completed", customerId: data.user.id });
+    }
+    if (data.user?.id && !data.session) {
+      void import("@/modules/vachat/abandoned-signup")
+        .then(({ enqueueAbandonedSignup }) => enqueueAbandonedSignup(data.user!.id))
+        .catch((scheduleError) => {
+          logError("vachat.abandoned_signup.schedule_failed", {
+            userId: data.user?.id,
+            message: scheduleError instanceof Error ? scheduleError.message : "schedule",
+          });
+        });
+    }
     if (data.user?.id && data.session) {
       const { error: profileError } = await supabase
         .from("profiles")
@@ -48,6 +76,7 @@ export async function POST(request: NextRequest) {
           whatsapp_number: values.whatsapp,
           pincode: values.pincode,
           city: values.city,
+          india_post_contractual_customer: values.indiaPostContractualCustomer,
         })
         .eq("id", data.user.id);
       if (profileError) {

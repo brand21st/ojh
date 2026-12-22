@@ -1,30 +1,41 @@
 "use client";
 
-import { type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { Menu, X } from "lucide-react";
 import { AdminSidebar } from "@/components/admin/sidebar";
 import { AdminAccountMenu } from "@/components/admin/account-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, ApiError } from "@/lib/hooks/use-api";
+import { ApiError, isConfirmedSessionLoss, isTransientApiAuthError } from "@/lib/hooks/use-api";
+import { useAdminSession } from "@/components/admin/admin-session";
+import { staffPathForAdminPath } from "@/lib/admin/staff-access";
 import { useEffect } from "react";
+import { useIdentifyAnalyticsUser } from "@/lib/analytics/use-identify-user";
 
 export function AdminShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const query = useQuery({
-    queryKey: ["admin", "session"],
-    queryFn: () => api<{ totals?: Record<string, number> }>("/api/admin/overview"),
-    retry: false,
-  });
+  const [navOpen, setNavOpen] = useState(false);
+  useIdentifyAnalyticsUser();
+  const query = useAdminSession();
+  const isStaff = query.data?.role === "sales_marketing";
+
+  const features = query.data?.features;
 
   useEffect(() => {
-    if (query.error instanceof ApiError && query.error.status === 401) {
+    if (isConfirmedSessionLoss(query.error)) {
       router.replace(`/login?next=${encodeURIComponent(pathname)}`);
     }
   }, [pathname, query.error, router]);
 
-  if (query.isLoading) {
+  // Sales & Marketing staff never use /admin: send them to the matching page in the /sales area.
+  useEffect(() => {
+    if (!isStaff) return;
+    router.replace(staffPathForAdminPath(pathname, window.location.search));
+  }, [isStaff, pathname, router]);
+
+  if (query.isLoading || isStaff) {
     return (
       <div className="flex min-h-screen bg-surface">
         <div className="hidden w-[240px] border-r border-border bg-card p-4 md:block">
@@ -33,6 +44,23 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <div className="flex-1 p-8">
           <Skeleton className="h-10 w-64" />
         </div>
+      </div>
+    );
+  }
+
+  if (isTransientApiAuthError(query.error)) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-surface px-6">
+        <p className="text-sm text-muted">Connection issue. Retrying your session without signing you out…</p>
+        {query.isFetching ? null : (
+          <button
+            type="button"
+            className="rounded-md border border-border px-3 py-1 text-sm text-ink"
+            onClick={() => void query.refetch()}
+          >
+            Retry
+          </button>
+        )}
       </div>
     );
   }
@@ -51,15 +79,48 @@ export function AdminShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen bg-surface">
       <div className="hidden md:block">
-        <AdminSidebar />
+        <AdminSidebar features={features} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 items-center justify-between border-b border-border bg-card px-4 md:hidden">
-          <span className="font-semibold text-ink">PostBus Admin</span>
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-card px-3 md:hidden">
+          <button
+            type="button"
+            onClick={() => setNavOpen(true)}
+            aria-label="Open navigation"
+            data-admin-nav-trigger
+            className="flex size-10 items-center justify-center rounded-lg text-foreground hover:bg-surface-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          >
+            <Menu className="size-5" />
+          </button>
+          <span className="min-w-0 flex-1 truncate font-semibold text-ink">PostBus Admin</span>
           <AdminAccountMenu compact />
         </header>
-        <main className="flex-1 px-4 py-6 lg:px-8 lg:py-8">{children}</main>
+        <main className="min-w-0 flex-1 px-4 py-5 sm:px-5 lg:px-6 lg:py-6 xl:px-8">
+          {children}
+        </main>
       </div>
+      <DialogPrimitive.Root open={navOpen} onOpenChange={setNavOpen}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="drawer-overlay fixed inset-0 z-50 bg-black/40 md:hidden" />
+          <DialogPrimitive.Content
+            aria-describedby={undefined}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              document.querySelector<HTMLElement>("[data-admin-nav-trigger]")?.focus();
+            }}
+            className="drawer-panel fixed inset-y-0 left-0 z-50 w-[260px] max-w-[85vw] shadow-[0_12px_40px_rgb(9_9_11/0.18)] focus:outline-none md:hidden"
+          >
+            <DialogPrimitive.Title className="sr-only">Admin navigation</DialogPrimitive.Title>
+            <DialogPrimitive.Close
+              aria-label="Close menu"
+              className="absolute right-2 top-2.5 z-10 flex size-10 items-center justify-center rounded-lg text-muted hover:bg-surface-soft hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              <X className="size-5" />
+            </DialogPrimitive.Close>
+            <AdminSidebar onNavigate={() => setNavOpen(false)} className="w-full" features={features} />
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
     </div>
   );
 }

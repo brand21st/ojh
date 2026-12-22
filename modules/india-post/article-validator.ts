@@ -15,7 +15,7 @@ import {
 } from "@/modules/india-post/spec";
 import { INDIA_POST_WEIGHT_MAX_G, INDIA_POST_WEIGHT_MIN_G, toIndiaPostPhysicalWeightGrams } from "@/modules/india-post/weight";
 
-const PIN = /^\d{6}$/;
+const PIN = /^[1-9][0-9]{5}$/;
 const OFFICE = /^\d{8}$/;
 const CUSTOMER = /^\d{10}$/;
 const CONTRACT = /^\d{8}$/;
@@ -47,6 +47,48 @@ export function indiaPostDimensionLimits(serviceCode: string, weightGrams = 0): 
     return indiaPostSpeedPostKind(serviceCode, weightGrams) === "DOC" ? docLimits() : parcelLimits();
   }
   return parcelLimits();
+}
+
+/**
+ * One rule set for every box source (saved pack size, custom size, AutoPack history,
+ * Shopify measurement). Returns the first India Post limit the box breaks, or null.
+ */
+export function parcelBoxIssue(
+  serviceCode: string,
+  box: { lengthCm: number; widthCm: number; heightCm: number },
+  weightGrams = 0
+): string | null {
+  const limits = indiaPostDimensionLimits(serviceCode, weightGrams);
+  const values = [Number(box.lengthCm), Number(box.widthCm), Number(box.heightCm)];
+  if (values.some((value) => !Number.isFinite(value) || value <= 0)) {
+    return "Length, breadth and height are required.";
+  }
+  const [length, width, height] = values;
+  if (length < limits.length[0] || length > limits.length[1]) {
+    return `Length must be between ${limits.length[0]} and ${limits.length[1]} cm.`;
+  }
+  if (width < limits.width[0] || width > limits.width[1]) {
+    return `Breadth must be between ${limits.width[0]} and ${limits.width[1]} cm.`;
+  }
+  if (height < limits.height[0] || height > limits.height[1]) {
+    return `Height must be between ${limits.height[0]} and ${limits.height[1]} cm.`;
+  }
+  if (weightGrams > limits.weightMax) {
+    return `Weight must be at most ${limits.weightMax} grams for this service.`;
+  }
+  return null;
+}
+
+/** Booking failed because the box is missing or outside India Post limits. The merchant can edit size. */
+export function isParcelDimensionBookingError(message?: string | null) {
+  const text = String(message ?? "");
+  if (!text.trim()) return false;
+  return (
+    /length, breadth and height are required/i.test(text) ||
+    /Length must be between/i.test(text) ||
+    /Breadth(?:\/diameter)? must be between/i.test(text) ||
+    /Height must be between/i.test(text)
+  );
 }
 
 export function isParcelArticle(serviceCode: string, weightGrams: number) {

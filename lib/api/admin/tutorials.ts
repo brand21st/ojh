@@ -70,6 +70,12 @@ export async function handleAdminTutorials(
   const tutorialId = slugs[1];
   if (!tutorialId) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Not found.");
 
+  // Language versions and onboarding step links (smart onboarding). 404 until ONBOARDING_V2 is on,
+  // so the existing tutorials admin keeps working before the migration is applied.
+  if (slugs[2] === "localizations" || slugs[2] === "step-key") {
+    return handleTutorialLocalizations(request, supabase, ctx, tutorialId, slugs, method);
+  }
+
   if (method === "GET" && slugs.length === 2) {
     return getAdminTutorial(supabase, tutorialId);
   }
@@ -188,5 +194,51 @@ async function handleCategories(
     return { ok: true };
   }
 
+  throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Not found.");
+}
+
+async function handleTutorialLocalizations(
+  request: NextRequest,
+  supabase: ReturnType<typeof createAdminClient>,
+  ctx: AdminContext,
+  tutorialId: string,
+  slugs: string[],
+  method: string
+) {
+  const { onboardingFlagOn } = await import("@/modules/onboarding/flag");
+  if (!onboardingFlagOn()) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Not found.");
+  const loc = await import("@/modules/tutorials/localization-admin");
+  const audit = (action: string, metadata: Record<string, unknown>) =>
+    writeBillingAudit(supabase, {
+      actorId: ctx.userId,
+      actorType: "SUPER_ADMIN",
+      action,
+      targetType: "tutorial",
+      targetId: tutorialId,
+      ip: ip(request),
+      metadata,
+    });
+
+  if (slugs[2] === "step-key" && method === "PATCH" && slugs.length === 3) {
+    const body = loc.stepKeyBodySchema.parse(await request.json());
+    const result = await loc.setTutorialStepKey(supabase, tutorialId, body.stepKey);
+    await audit("tutorial.step_linked", { stepKey: body.stepKey });
+    return result;
+  }
+  if (method === "GET" && slugs.length === 3) return loc.getTutorialLocalizations(supabase, tutorialId);
+  if (slugs.length === 4) {
+    const language = loc.requireLanguage(slugs[3]);
+    if (method === "PUT") {
+      const body = loc.localizationBodySchema.parse(await request.json());
+      const result = await loc.upsertTutorialLocalization(supabase, tutorialId, language, body);
+      await audit("tutorial.localization_saved", { language, status: body.status });
+      return result;
+    }
+    if (method === "DELETE") {
+      const result = await loc.deleteTutorialLocalization(supabase, tutorialId, language);
+      await audit("tutorial.localization_deleted", { language });
+      return result;
+    }
+  }
   throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Not found.");
 }

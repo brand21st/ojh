@@ -4,6 +4,8 @@ import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { isUniqueViolation, processRazorpayEvent, razorpayWebhookEventId } from "@/modules/billing/webhooks";
 import { getRazorpayWebhookSecret } from "@/modules/razorpay/config";
 import { verifyWebhookSignature } from "@/modules/razorpay/signature";
+import { claimBillingWebhook } from "@/modules/billing/webhook-claim";
+import { affiliateEnabled } from "@/modules/affiliates/policy";
 
 export const dynamic = "force-dynamic";
 
@@ -46,7 +48,9 @@ export async function POST(request: NextRequest) {
     .select("id")
     .maybeSingle();
 
-  if (error) {
+  let recordId = inserted?.id;
+  let lease: string | undefined;
+  if (error && !(affiliateEnabled() && isUniqueViolation(error))) {
     if (isUniqueViolation(error)) {
       return NextResponse.json({ success: true, duplicate: true });
     }
@@ -54,23 +58,43 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, message: "Could not store webhook." }, { status: 500 });
   }
 
-  try {
-    await processRazorpayEvent(supabase, payload, id);
-    if (inserted?.id) {
-      await supabase
-        .from("razorpay_webhook_events")
-        .update({ status: "processed", processed_at: new Date().toISOString() })
-        .eq("id", inserted.id);
+  if (affiliateEnabled()) {
+    try {
+      const claim = await claimBillingWebhook(supabase, id);
+      if (claim.state === "complete") return NextResponse.json({ success: true, duplicate: true });
+      if (claim.state === "busy") return NextResponse.json({ success: false, message: "Webhook is being processed." }, { status: 503 });
+      recordId = claim.id;
+      lease = claim.lease;
+    } catch {
+      return NextResponse.json({ success: false, message: "Webhook processing is temporarily unavailable." }, { status: 503 });
     }
-    return NextResponse.json({ success: true });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Webhook processing failed.";
-    logError("razorpay.webhook_failed", { message, event: payload.event, eventId: id });
-    if (inserted?.id) {
-      await supabase
+  }
+
+  try {
+    const result = await processRazorpayEvent(supabase, payload, id);
+    if (recordId) {
+      let completion = supabase
         .from("razorpay_webhook_events")
-        .update({ status: "failed", error: message })
-        .eq("id", inserted.id);
+        .update({
+          status: result && "ignored" in result && result.ignored ? "ignored" : "processed",
+          processed_at: new Date().toISOString(),
+        })
+        .eq("id", recordId);
+      if (lease) completion = completion.eq("processing_lease", lease);
+      const { error: completionError } = await completion;
+      if (completionError) throw new Error("Webhook completion could not be recorded.");
+    }
+    return NextResponse.json({ success: true, ignored: Boolean(result && "ignored" in result && result.ignored) });
+  } catch {
+    const message = "Webhook processing failed.";
+    logError("razorpay.webhook_failed", { message, event: payload.event, eventId: id });
+    if (recordId) {
+      let failure = supabase
+        .from("razorpay_webhook_events")
+        .update({ status: "failed", error: message, ...(lease ? { processing_until: null } : {}) })
+        .eq("id", recordId);
+      if (lease) failure = failure.eq("processing_lease", lease);
+      await failure;
     }
     return NextResponse.json({ success: false, message }, { status: 500 });
   }

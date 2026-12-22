@@ -3,6 +3,7 @@ import type {
   FulfillmentStatus,
   IntegrationStatus,
   MemberRole,
+  Permission,
   OrderSource,
   OrderStatus,
   PaymentStatus,
@@ -16,6 +17,9 @@ export type MeUser = {
   fullName: string | null;
   avatarUrl: string | null;
   whatsappNumber?: string | null;
+  indiaPostContractualCustomer?: boolean | null;
+  indiaPostOnboardingDismissedAt?: string | null;
+  indiaPostBookingGuideHiddenAt?: string | null;
 };
 
 export type MeOrganization = {
@@ -31,6 +35,7 @@ export type MeMembership = {
   name: string;
   slug?: string | null;
   role?: MemberRole;
+  status?: string | null;
 };
 
 export type MeSubscription = {
@@ -38,15 +43,25 @@ export type MeSubscription = {
   planName?: string | null;
   status?: string | null;
   features?: string[];
+  trial?: boolean;
+  trialEnd?: string | null;
+  trialCohort?: string | null;
+  coverageEnded?: boolean;
 };
 
 export type MeResponse = {
   user: MeUser;
   organization: MeOrganization | null;
   role?: MemberRole | null;
+  /** Effective permissions: role, plus this member's feature switches. */
+  permissions?: Permission[];
+  member?: { status: string; team: string | null; title: string | null } | null;
   organizations?: MeMembership[];
   memberships?: MeMembership[];
   subscription?: MeSubscription | null;
+  merchantApi?: { enabled: boolean };
+  wallet?: { enabled: boolean; lowBalance?: boolean; frozen?: boolean };
+  addons?: Array<{ slug: string; accessMode: "FULL" | "READ_ONLY" | "NONE"; status: string }>;
 };
 
 export type OrderListCounts = {
@@ -97,12 +112,32 @@ export type DashboardPipeline = {
 
 export type AnalyticsRange = "today" | "month" | "year";
 
+export type AnalyticsFocusId = AnalyticsRange | "yesterday" | "custom";
+
+export type AnalyticsFocus = {
+  id: AnalyticsFocusId;
+  label: string;
+  from: string;
+  to: string;
+  period: AnalyticsPeriodKpi;
+  sources: AnalyticsSourceShare[];
+  series: AnalyticsSeriesPoint[];
+};
+
 export type AnalyticsPeriodKpi = {
   shipments: number;
   revenue: number;
   orders: number;
   codOrders: number;
   codAmount: number;
+  prepaidOrders: number;
+  prepaidAmount: number;
+  indiaPostBooked: number;
+  indiaPostBookedAmount: number;
+  indiaPostCodBooked: number;
+  indiaPostCodAmount: number;
+  indiaPostPrepaidBooked: number;
+  indiaPostPrepaidAmount: number;
 };
 
 export type AnalyticsSeriesPoint = {
@@ -113,6 +148,9 @@ export type AnalyticsSeriesPoint = {
   orders: number;
   cod: number;
   prepaid: number;
+  indiaPostBooked: number;
+  indiaPostCodAmount: number;
+  indiaPostPrepaidAmount: number;
 };
 
 export type AnalyticsSourceShare = {
@@ -133,6 +171,7 @@ export type DashboardAnalytics = {
   topSource: AnalyticsSourceShare | null;
   sources: Record<AnalyticsRange, AnalyticsSourceShare[]>;
   series: Record<AnalyticsRange, AnalyticsSeriesPoint[]>;
+  focus?: AnalyticsFocus;
 };
 
 export type CustomerSummary = {
@@ -148,10 +187,25 @@ export type AddressSummary = {
   phone?: string | null;
   line1?: string | null;
   line2?: string | null;
+  line3?: string | null;
   city?: string | null;
   state?: string | null;
   pincode?: string | null;
   country?: string | null;
+  address_validation_status?: string | null;
+  address_validation_fingerprint?: string | null;
+  address_review_required?: boolean | null;
+  address_validation_errors?: Array<{ message?: string } | string> | null;
+  address_normalization_source?: string | null;
+  original_shipping?: {
+    name?: string;
+    phone?: string;
+    address1?: string;
+    address2?: string;
+    city?: string;
+    province?: string;
+    zip?: string;
+  } | null;
 };
 
 export type ProductRecord = {
@@ -162,6 +216,9 @@ export type ProductRecord = {
   publicSlug?: string | null;
   price: number;
   weightGrams: number;
+  lengthCm?: number | null;
+  widthCm?: number | null;
+  heightCm?: number | null;
   active: boolean;
   prepaidEnabled: boolean;
   codEnabled: boolean;
@@ -238,6 +295,56 @@ export type InventoryAnalytics = {
   }>;
 };
 
+export type InventoryOverviewPeriod = {
+  orders: number;
+  units: number;
+  orderValue: number;
+  collected: number;
+  codDue: number;
+  prepaidDue: number;
+  returned: number;
+  cancelled: number;
+  refunded: number;
+};
+
+export type InventoryOverview = {
+  range: "today" | "7d" | "30d" | "90d";
+  from: string;
+  to: string;
+  /** False until the inventory_overview migration is applied; comparisons and trend are then unavailable. */
+  complete: boolean;
+  catalog: {
+    totalProducts: number;
+    activeProducts: number;
+    stockUnits: number;
+    stockValue: number;
+    outOfStock: number;
+    lowStock: number;
+  };
+  current: InventoryOverviewPeriod;
+  previous: InventoryOverviewPeriod | null;
+  series: Array<{ bucket: string; orders: number; orderValue: number }>;
+  bucket: "hour" | "day";
+  topProducts: Array<{
+    productId: string;
+    name: string;
+    sku: string;
+    orders: number;
+    units: number;
+    revenue: number;
+    onHand: number;
+    active: boolean;
+  }>;
+  attention: Array<{
+    productId: string;
+    name: string;
+    sku: string;
+    onHand: number;
+    threshold: number;
+    units30d: number | null;
+  }>;
+};
+
 export type LineItem = {
   id?: string;
   productId?: string | null;
@@ -252,6 +359,14 @@ export type LineItem = {
   weight_edited?: boolean | null;
   imageUrl?: string | null;
   image_url?: string | null;
+  lengthCm?: number | null;
+  length_cm?: number | null;
+  widthCm?: number | null;
+  width_cm?: number | null;
+  heightCm?: number | null;
+  height_cm?: number | null;
+  dimensionStatus?: string | null;
+  dimension_status?: string | null;
 };
 
 export type OrderRecord = {
@@ -270,6 +385,10 @@ export type OrderRecord = {
   amount_paid?: number | string;
   codAmount?: number | string;
   cod_amount?: number | string;
+  extraCodCharge?: number | string;
+  extra_cod_charge?: number | string;
+  codAmountMode?: "auto" | "manual" | string | null;
+  cod_amount_mode?: "auto" | "manual" | string | null;
   currency?: string;
   customer?: CustomerSummary | null;
   customerName?: string | null;
@@ -286,6 +405,12 @@ export type OrderRecord = {
   updated_at?: string;
   indiaPostService?: string | null;
   india_post_service?: string | null;
+  indiaPostEstimateAmount?: number | string | null;
+  india_post_estimate_amount?: number | string | null;
+  indiaPostEstimatedAt?: string | null;
+  india_post_estimated_at?: string | null;
+  indiaPostEstimateKey?: string | null;
+  india_post_estimate_key?: string | null;
   parcelWeightMode?: "auto" | "manual" | string | null;
   parcel_weight_mode?: "auto" | "manual" | string | null;
   parcelWeightGrams?: number | null;
@@ -309,6 +434,68 @@ export type BulkBookingIssue = {
   error: string;
   status: "Failed";
   category: string;
+};
+
+export type PrebookingUiStatus =
+  | "not_checked"
+  | "checking"
+  | "ready"
+  | "needs_review"
+  | "fix_required"
+  | "validation_unavailable";
+
+export type PrebookingIssue = {
+  code: string;
+  field?: string;
+  message: string;
+  blocking?: boolean;
+  suggestion?: {
+    line1?: string;
+    line2?: string;
+    line3?: string;
+    city?: string;
+    state?: string;
+    pincode?: string;
+  };
+  offices?: Array<{ officeId: string; name: string; city: string; state: string }>;
+};
+
+export type PrebookingOrderResult = {
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  source: string;
+  status: PrebookingUiStatus;
+  blocking: boolean;
+  fingerprint: string;
+  issues: PrebookingIssue[];
+  address: {
+    name: string;
+    phone: string;
+    line1: string;
+    line2: string;
+    line3: string;
+    city: string;
+    state: string;
+    pincode: string;
+    country: string;
+  };
+  parcel: {
+    weightGrams: number;
+    lengthCm: number;
+    widthCm: number;
+    heightCm: number;
+  } | null;
+  autoCorrected?: boolean;
+};
+
+export type PrebookingCheckResult = {
+  total: number;
+  ready: number;
+  fixRequired: number;
+  needsReview: number;
+  unavailable: number;
+  orders: PrebookingOrderResult[];
 };
 
 export type BulkBookingResult = {
@@ -356,14 +543,19 @@ export type ShipmentRecord = {
   width_cm?: number | null;
   heightCm?: number | null;
   height_cm?: number | null;
+  metadata?: Record<string, unknown> | null;
   shape?: string | null;
   tariffAmount?: number | string | null;
   tariff_amount?: number | string | null;
   lastError?: string | null;
   last_error?: string | null;
+  lastErrorCode?: string | null;
+  last_error_code?: string | null;
   customer?: CustomerSummary | null;
   createdAt?: string;
   created_at?: string;
+  updatedAt?: string | null;
+  updated_at?: string | null;
   bookedAt?: string | null;
   booked_at?: string | null;
   invoice?: InvoiceSummary | null;
@@ -485,11 +677,16 @@ export type LabelRecord = {
   tracking_number?: string | null;
   orderNumber?: string | null;
   order_number?: string | null;
+  orderSource?: string | null;
+  order_source?: string | null;
+  downloadedAt?: string | null;
+  downloaded_at?: string | null;
   printStatus?: string | null;
   print_status?: string | null;
   printError?: string | null;
   print_error?: string | null;
   printJob?: PrintJobRecord | null;
+  print_job?: PrintJobRecord | null;
   packingLabelId?: string | null;
   packing_label_id?: string | null;
   indiaPostLabelId?: string | null;
@@ -500,17 +697,33 @@ export type LabelRecord = {
   barcode_status?: string | null;
 };
 
-export type ManifestRecord = {
-  id: string;
-  name?: string;
-  status?: string;
-  shipmentCount?: number;
-  shipment_count?: number;
-  fileUrl?: string | null;
-  file_url?: string | null;
-  createdAt?: string;
-  created_at?: string;
+export type {
+  ManifestSummary as ManifestRecord,
+  ManifestDetail,
+  ManifestLine,
+  ManifestTotals,
+} from "@/modules/manifests/service";
+
+export type ManifestListResponse = Paginated<import("@/modules/manifests/service").ManifestSummary> & {
+  summary: { openDrafts: number; awaitingManifest: number; unscannedAfterHandover: number };
 };
+
+export type ManifestEligibleShipment = {
+  shipmentId: string;
+  barcode: string;
+  status: string;
+  orderNumber: string | null;
+  consignee: string | null;
+  pincode: string | null;
+  serviceLabel: string;
+  weightGrams: number;
+  bookedAt: string | null;
+  officeId: string | null;
+  officeName: string | null;
+  hasLabel: boolean;
+};
+
+export type ShipmentManifestLink = { id: string; number: string | null; status: string; date: string };
 
 export type TrackingEvent = {
   id?: string;
@@ -535,6 +748,7 @@ export type NdrSummary = {
   rto: number;
   rtoInTransit: number;
   rtoDelivered: number;
+  unclassifiedTracked: number;
 };
 
 export type NdrShipmentRecord = ShipmentRecord & {
@@ -555,6 +769,12 @@ export type TrackingRecord = {
   operational_status?: string | null;
   orderNumber?: string | null;
   order_number?: string | null;
+  lastEventAt?: string | null;
+  last_event_at?: string | null;
+  lastTrackedAt?: string | null;
+  last_tracked_at?: string | null;
+  lastScanOffice?: string | null;
+  last_scan_office?: string | null;
   events?: TrackingEvent[];
   latestEvent?: TrackingEvent | null;
 };
@@ -577,6 +797,10 @@ export type AutomationSettings = {
   auto_shopify_fulfillment?: boolean;
   autoShopifyProcessing?: boolean;
   auto_shopify_processing?: boolean;
+  autoWooCommerceSync?: boolean;
+  auto_woocommerce_sync?: boolean;
+  autoWooCommerceTracking?: boolean;
+  auto_woocommerce_tracking?: boolean;
   autoWatiOrderConfirmation?: boolean;
   auto_wati_order_confirmation?: boolean;
   autoWatiProcessing?: boolean;
@@ -589,6 +813,10 @@ export type AutomationSettings = {
   auto_wati_delivered?: boolean;
   autoLabelPrinting?: boolean;
   auto_label_printing?: boolean;
+  autoPackageSelection?: boolean;
+  auto_package_selection?: boolean;
+  autoAiAddressCheck?: boolean;
+  auto_ai_address_check?: boolean;
 };
 
 export type PrintStation = {
@@ -613,6 +841,15 @@ export type PrintStation = {
   offline_message?: string | null;
   defaultDelivery?: "webusb" | "agent";
   default_delivery?: "webusb" | "agent";
+  selectedDeviceId?: string | null;
+  selected_device_id?: string | null;
+  devices?: Array<{
+    id: string;
+    deviceName: string;
+    connection: "online" | "offline";
+    printers: string[];
+    selected: boolean;
+  }>;
 };
 
 export type SavedPrinter = {
@@ -634,6 +871,8 @@ export type PrintingConfiguration = {
   printers: SavedPrinter[];
   autoLabelPrinting?: boolean;
   auto_label_printing?: boolean;
+  paperSize?: string;
+  paper_size?: string;
   labelSizeLabel?: string;
   label_size_label?: string;
 };
@@ -667,6 +906,13 @@ export type IntegrationCard = {
   shopDomain?: string | null;
   platformManaged?: boolean;
   eventSettings?: Partial<Record<string, boolean>>;
+  lastVerifiedAt?: string | null;
+  /** Merchant Razorpay: storefront online checkout switched on. */
+  enabled?: boolean;
+  /** Merchant Razorpay / Cashfree: TEST (Sandbox) or LIVE (Production) credentials. */
+  mode?: string;
+  /** Merchant Cashfree: this gateway currently takes storefront online payments. */
+  isDefaultGateway?: boolean;
 };
 
 export type IntegrationsResponse = {
@@ -764,6 +1010,14 @@ export type ShopifyConfig = {
   last_sync_at?: string | null;
   lastError?: string | null;
   last_error?: string | null;
+  dimensionConfig?: {
+    namespace?: string;
+    lengthKey?: string;
+    widthKey?: string;
+    heightKey?: string;
+    jsonKey?: string;
+    overrides?: Array<{ variantId: string; lengthCm: number; widthCm: number; heightCm: number }>;
+  };
 };
 
 export type IndiaPostConfig = {
@@ -801,6 +1055,8 @@ export type IndiaPostConfig = {
   last_error?: string | null;
   uatConfigured?: boolean;
   prodConfigured?: boolean;
+  id?: string | null;
+  connectionId?: string | null;
   bookingWebhookUrl?: string;
   booking_webhook_url?: string;
   eventsWebhookUrl?: string;
@@ -1062,6 +1318,8 @@ export type PublicTrackingEvent = {
 
 export type TutorialStatus = "draft" | "published";
 
+export type TutorialVideoProvider = "youtube" | "vimeo" | "facebook" | "instagram";
+
 export type TutorialCategorySummary = {
   id: string;
   name: string;
@@ -1075,6 +1333,7 @@ export type TutorialPublic = {
   slug: string;
   description: string | null;
   youtubeUrl: string;
+  provider: TutorialVideoProvider;
   thumbnailUrl: string;
   embedUrl: string;
   sortOrder: number;
@@ -1098,6 +1357,7 @@ export type AdminTutorial = {
   slug: string;
   description: string | null;
   youtubeUrl: string;
+  provider: TutorialVideoProvider;
   thumbnailUrl: string;
   embedUrl: string;
   status: TutorialStatus;
@@ -1139,9 +1399,18 @@ export type PublicTrackedShipment = {
   events: PublicTrackingEvent[];
 };
 
+export type TrackingAvailability =
+  | "TRACKING_AVAILABLE"
+  | "TRACKING_NO_SCANS_YET"
+  | "TRACKING_SYNC_PENDING"
+  | "TRACKING_TEMPORARILY_UNAVAILABLE"
+  | "TRACKING_PROVIDER_UNAUTHORIZED"
+  | "TRACKING_DATA_STALE";
+
 export type PublicTrackResult = {
   found: boolean;
-  liveTracking: "ok" | "unavailable" | "not_connected";
+  liveTracking: "ok" | "cached" | "unavailable" | "not_connected";
   liveMessage?: string | null;
+  trackingAvailability?: TrackingAvailability | null;
   shipment?: PublicTrackedShipment | null;
 };

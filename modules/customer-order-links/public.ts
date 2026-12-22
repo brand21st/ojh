@@ -18,7 +18,16 @@ import { createOrderSchema } from "@/modules/orders/schema";
 import { formatWhatsAppOrderNumber } from "@/modules/orders/order-number";
 import { createManualOrder } from "@/modules/orders/service";
 import { loadCatalogProducts } from "@/modules/products/service";
-import { quoteCatalogPayment } from "@/modules/storefront/quote";
+import { priceStoreCart, quoteCatalogPayment } from "@/modules/storefront/quote";
+import { attachRedemptionOrder, releaseCouponRedemption, reserveCouponRedemption } from "@/modules/storefront/coupons/service";
+import { resolveStoreCart } from "@/modules/storefront/resolve-cart";
+import { newPaymentToken } from "@/modules/merchant-payments/payments";
+import {
+  assertOnlinePaymentAvailable,
+  createStorefrontPayment,
+  pendingOnlinePaymentMeta,
+  type StorefrontCheckoutSession,
+} from "@/modules/merchant-payments/checkout";
 
 type PublicLinkRow = {
   id: string;
@@ -224,6 +233,36 @@ export async function submitPublicCustomerOrderLink(
     if (existing) {
       throw new AppError(ERROR_CODES.CONFLICT, "This order is already being submitted.");
     }
+  }
+  const baseCart = (input.items?.length || input.bundles?.length)
+    ? await resolveStoreCart(supabase, row.organization_id, input.items ?? [], input.bundles ?? []) : null;
+  const preference = input.paymentPreference === "COD" ? "COD" : "PREPAID";
+  // Re-price with the customer's phone so per-customer and first-order coupon rules apply.
+  const priced = baseCart
+    ? await priceStoreCart(supabase, row.organization_id, baseCart, preference, {
+        code: input.couponCode,
+        skipAuto: input.skipAutoCoupon,
+        phone,
+      })
+    : null;
+  if (priced?.couponError) {
+    throw new AppError(ERROR_CODES.CONFLICT, `${priced.couponError} Remove the coupon to place your order.`);
+  }
+  const resolved = baseCart && priced ? { ...baseCart, lines: priced.lines, quoteVersion: priced.quoteVersion } : null;
+  if (resolved && input.quoteVersion && resolved.quoteVersion !== input.quoteVersion) {
+    const couponMessage = priced?.coupon && !priced.coupon.applied ? priced.coupon.message : null;
+    throw new AppError(
+      ERROR_CODES.CONFLICT,
+      couponMessage
+        ? `${couponMessage} Review the updated total and place your order again.`
+        : "Prices changed. Review the updated quote before placing your order."
+    );
+  }
+  if (input.bundles?.length && !input.quoteVersion) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Review your bundle quote before placing an order.");
+  // Fail before anything is saved when the store cannot take online payments right now.
+  // The merchant's chosen gateway (Razorpay or Cashfree) is fixed here for this order.
+  const onlineProvider = input.payOnline === true ? await assertOnlinePaymentAvailable(supabase, row.organization_id) : null;
+  if (idempotencyKey) {
     const requestHash = hashSecret(
       JSON.stringify({
         customerName: input.customerName.trim(),
@@ -235,6 +274,9 @@ export async function submitPublicCustomerOrderLink(
         pincode: input.pincode.trim(),
         paymentPreference: input.paymentPreference ?? null,
         items: input.items ?? [],
+        bundles: input.bundles ?? [],
+        couponCode: input.couponCode?.trim().toUpperCase() || null,
+        payOnline: input.payOnline === true,
       })
     );
     const { error: reservationError } = await supabase.from("idempotency_keys").insert({
@@ -251,7 +293,7 @@ export async function submitPublicCustomerOrderLink(
   }
 
   const cart = input.items ?? [];
-  const lineItems = cart.length
+  const lineItems = resolved ? resolved.lines.map((line) => ({ productId: line.productId!, quantity: line.quantity })) : cart.length
     ? cart.map((item) => ({ productId: item.productId, quantity: item.quantity }))
     : [{ title: "WhatsApp order", quantity: 1, unitPrice: 0 }];
 
@@ -278,7 +320,12 @@ export async function submitPublicCustomerOrderLink(
     unitPrice: number;
     returnPolicy: string;
   }> = [];
-  if (cart.length) {
+  if (resolved) {
+    quote = quoteCatalogPayment({ preference: input.paymentPreference === "COD" ? "COD" : "PREPAID", lines: resolved.lines.map((line) => ({ ...line, prepaidEnabled: line.prepaidEnabled !== false, codEnabled: line.codEnabled !== false })) });
+    returnSummary = { kind: resolved.returnAvailable ? "available" : "mixed", label: resolved.returnAvailable ? "Return available" : "Returns vary by product" };
+    messageItems.push(...resolved.lines.map((line) => ({ name: line.title, sku: line.sku, quantity: line.quantity, unitPrice: line.unitPrice, returnPolicy: returnSummary.label })));
+  }
+  if (cart.length && !resolved) {
     const { returnPolicyLabel, summarizeReturnPolicy } = await import("@/modules/products/return-policy");
     const catalog = await loadCatalogProducts(
       supabase,
@@ -332,6 +379,19 @@ export async function submitPublicCustomerOrderLink(
   }
 
   const paymentStatus = "PENDING";
+  // Online payment covers whatever is due now: the full prepaid total or the COD advance.
+  const payOnline = input.payOnline === true && Boolean(quote) && Number(quote?.amountDueNow ?? 0) > 0;
+  const paymentToken = payOnline ? newPaymentToken() : null;
+  const onlinePayment =
+    payOnline && quote && paymentToken && onlineProvider
+      ? pendingOnlinePaymentMeta({
+          provider: onlineProvider,
+          kind: quote.preference === "COD" ? "COD_ADVANCE" : "FULL",
+          amountDue: Number(quote.amountDueNow),
+          orderTotal: Number(quote.total),
+          token: paymentToken,
+        })
+      : null;
 
   const orderInput = createOrderSchema.parse({
     source: "WHATSAPP",
@@ -358,19 +418,56 @@ export async function submitPublicCustomerOrderLink(
             total: quote.total,
             returnPolicy: returnSummary.label,
             items: messageItems,
+            bundles: resolved?.bundles ?? [],
+            quoteVersion: resolved?.quoteVersion,
+            ...(onlinePayment ? { onlinePayment } : {}),
+            ...(priced?.coupon?.applied
+              ? {
+                  coupon: {
+                    code: priced.coupon.code,
+                    label: priced.coupon.label,
+                    automatic: priced.coupon.automatic,
+                    subtotal: priced.coupon.subtotal,
+                    discount: priced.coupon.discount,
+                  },
+                }
+              : {}),
           },
         }
       : undefined,
   });
+
+  // Reserve the coupon use before the order exists; the row lock enforces usage limits.
+  let redemptionId: string | null = null;
+  if (priced?.coupon?.applied && quote) {
+    try {
+      redemptionId = await reserveCouponRedemption(supabase, {
+        organizationId: row.organization_id,
+        couponId: priced.coupon.couponId,
+        phone,
+        subtotal: priced.coupon.subtotal,
+        discount: priced.coupon.discount,
+        total: quote.total,
+        preference: quote.preference,
+      });
+    } catch (error) {
+      if (idempotencyKey) {
+        await supabase.from("idempotency_keys").delete().eq("organization_id", row.organization_id).eq("key", idempotencyKey);
+      }
+      throw error;
+    }
+  }
 
   let order: Awaited<ReturnType<typeof createManualOrder>>;
   try {
     order = await createManualOrder(
       supabase,
       { organizationId: row.organization_id, userId: null },
-      { ...orderInput, status: "IMPORTED" }
+      { ...orderInput, status: "IMPORTED" },
+      resolved?.lines
     );
   } catch (error) {
+    if (redemptionId) await releaseCouponRedemption(supabase, row.organization_id, redemptionId);
     if (idempotencyKey) {
       await supabase
         .from("idempotency_keys")
@@ -380,6 +477,7 @@ export async function submitPublicCustomerOrderLink(
     }
     throw error;
   }
+  if (redemptionId) await attachRedemptionOrder(supabase, row.organization_id, redemptionId, order.id);
 
   await supabase.from("audit_logs").insert({
     organization_id: row.organization_id,
@@ -396,10 +494,36 @@ export async function submitPublicCustomerOrderLink(
   const paymentMethod =
     quote?.preference === "COD"
       ? advanceAmount > 0
-        ? "COD with advance"
+        ? onlinePayment ? "COD with online advance" : "COD with advance"
         : "Cash on delivery"
-      : "Prepaid";
+      : onlinePayment ? "Online payment" : "Prepaid";
+
+  // Gateway order (Razorpay or Cashfree) on the MERCHANT's account. If this fails, the order still
+  // exists and the customer can retry from the confirmation screen with the same token.
+  let payment: StorefrontCheckoutSession | null = null;
+  let paymentError: string | null = null;
+  if (onlinePayment && paymentToken) {
+    try {
+      payment = await createStorefrontPayment(supabase, {
+        provider: onlinePayment.provider,
+        customer: { name: input.customerName.trim(), phone },
+        returnUrl: input.returnUrl ?? null,
+        organizationId: row.organization_id,
+        orderId: order.id as string,
+        orderNumber: (order.orderNumber ?? order.order_number ?? null) as string | null,
+        kind: onlinePayment.kind,
+        amountDue: onlinePayment.amountDue,
+        orderTotal: onlinePayment.orderTotal,
+        token: paymentToken,
+      });
+    } catch (error) {
+      paymentError = error instanceof AppError ? error.message : "Could not start the payment. Please try again.";
+    }
+  }
   const result = {
+    orderId: order.id as string,
+    currency: "INR" as const,
+    items: resolved?.lines.map((line) => ({ productId: line.productId, name: line.title, quantity: line.quantity, unitPrice: line.unitPrice })) ?? [],
     status: "SUBMITTED" as const,
     orderNumber: (() => {
       const stored = (order.orderNumber ?? order.order_number ?? null) as string | null;
@@ -410,6 +534,9 @@ export async function submitPublicCustomerOrderLink(
     codAmount,
     paymentMethod,
     returnPolicy: returnSummary.label,
+    ...(onlinePayment && paymentToken
+      ? { onlinePayment: { orderId: order.id as string, token: paymentToken, session: payment, error: paymentError } }
+      : {}),
   };
   if (idempotencyKey) {
     await supabase
@@ -418,6 +545,9 @@ export async function submitPublicCustomerOrderLink(
       .eq("organization_id", row.organization_id)
       .eq("key", idempotencyKey);
   }
+
+  // Online-payment orders are confirmed by paying; the YES/NO WhatsApp prompt would contradict that.
+  if (onlinePayment) return result;
 
   try {
     const { notifyStorefrontOrderCreated } = await import("@/modules/storefront/order-notify");

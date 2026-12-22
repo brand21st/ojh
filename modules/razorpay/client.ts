@@ -2,6 +2,8 @@ import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
 import { getRazorpayCredentials } from "@/modules/razorpay/config";
 
+/** PLATFORM BILLING ONLY (Domain A). Do not reuse these credentials for merchant store payments. */
+
 const RAZORPAY_API = "https://api.razorpay.com/v1";
 
 export type RazorpayEntity = Record<string, unknown>;
@@ -76,6 +78,15 @@ export async function createRazorpayOrder(input: {
     payment_capture: 1,
     notes: input.notes,
   });
+}
+
+/** Payments attempted against one order, newest first. Used to recover a missed webhook. */
+export async function fetchRazorpayOrderPayments(orderId: string) {
+  const result = await razorpayRequest<{ items?: RazorpayEntity[] }>(
+    "GET",
+    `/orders/${encodeURIComponent(orderId)}/payments`
+  );
+  return Array.isArray(result.items) ? result.items : [];
 }
 
 export async function createRazorpayPlan(input: {

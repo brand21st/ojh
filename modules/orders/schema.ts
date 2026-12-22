@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
+import { INDIA_POST_COD_MAX_RUPEES, tryParseExtraCodCharge } from "@/modules/orders/extra-cod";
 import { ORDER_SOURCES, ORDER_STATUSES, PAYMENT_STATUSES } from "@/types/domain";
 
 const indiaMobile = z
@@ -16,13 +17,16 @@ export const addressInput = z.object({
   phone: indiaMobile.optional(),
   line1: z.string().min(3),
   line2: z.string().optional(),
+  line3: z.string().optional(),
   city: z.string().min(2),
   state: z.string().min(2),
   pincode: z.string().regex(/^\d{6}$/),
   country: z.string().min(2).default("IN"),
 });
 
-export const updateOrderAddressSchema = addressInput;
+export const updateOrderAddressSchema = addressInput.extend({
+  expectedFingerprint: z.string().min(16).max(128).optional(),
+});
 
 /** HTML number inputs send "" or 0; treat those as “not set”. */
 export const optionalPositiveInt = z.preprocess((value) => {
@@ -50,6 +54,7 @@ export const createOrderSchema = z.object({
   billingAddress: addressInput.optional(),
   paymentStatus: z.enum(PAYMENT_STATUSES).optional(),
   amountPaid: z.coerce.number().min(0).optional(),
+  extraCodCharge: z.unknown().optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
   lineItems: z
     .array(
@@ -71,6 +76,7 @@ export const createOrderSchema = z.object({
       widthCm: optionalDimensionCm,
       heightCm: optionalDimensionCm,
       serviceCode: z.string().optional(),
+      action: z.literal("processing").optional(),
     })
     .optional(),
 }).superRefine((value, ctx) => {
@@ -83,6 +89,16 @@ export const createOrderSchema = z.object({
       });
     }
   });
+  if (value.paymentStatus === "COD") {
+    const extra = tryParseExtraCodCharge(value.extraCodCharge);
+    if (!extra.ok) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["extraCodCharge"],
+        message: extra.message,
+      });
+    }
+  }
   if (value.paymentStatus !== "PARTIAL") return;
   if (value.lineItems.some((item) => item.productId)) return;
   const total = value.lineItems.reduce((sum, item) => sum + (item.unitPrice ?? 0) * item.quantity, 0);
@@ -126,6 +142,34 @@ export const updateOrderWeightsSchema = z
     }
   });
 
+export const updateOrderCodSchema = z
+  .object({
+    mode: z.enum(["auto", "manual"]),
+    codAmount: z.coerce.number().min(0).max(INDIA_POST_COD_MAX_RUPEES).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.mode !== "manual") return;
+    if (value.codAmount == null || Number.isNaN(value.codAmount)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["codAmount"],
+        message: "Enter the remaining COD amount.",
+      });
+      return;
+    }
+    const scaled = value.codAmount * 100;
+    if (Math.abs(scaled - Math.round(scaled)) > 0.001) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["codAmount"],
+        message: "Remaining COD supports up to 2 decimal places.",
+      });
+    }
+  });
+
+export const ORDER_LIST_SORTS = ["created_at", "-created_at", "order_number", "-order_number"] as const;
+export type OrderListSort = (typeof ORDER_LIST_SORTS)[number];
+
 export const orderListQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
@@ -135,7 +179,7 @@ export const orderListQuery = z.object({
   paymentStatus: z.enum(PAYMENT_STATUSES).optional(),
   from: z.string().optional(),
   to: z.string().optional(),
-  sort: z.string().optional(),
+  sort: z.enum(ORDER_LIST_SORTS).optional(),
   includeCounts: z.string().optional(),
   todayFrom: z.string().optional(),
   todayTo: z.string().optional(),
@@ -146,4 +190,8 @@ export const orderListQuery = z.object({
 export const bulkOrderStatusSchema = z.object({
   orderIds: z.array(z.string().min(1)).min(1).max(100),
   action: z.literal("fulfill"),
+});
+
+export const confirmShopifyPaymentSchema = z.object({
+  paymentType: z.enum(["PREPAID", "COD"]),
 });

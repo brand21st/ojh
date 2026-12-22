@@ -8,6 +8,7 @@ import { Bell, ChevronRight, Menu, Search } from "lucide-react";
 import { toast } from "sonner";
 import { CommandSearch } from "@/components/dashboard/command-search";
 import { ServiceToggle } from "@/components/dashboard/service-toggle";
+import { SidekickLauncher } from "@/components/sidekick/sidekick-launcher";
 import { ThemeToggle } from "@/components/dashboard/theme-toggle";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,16 +21,17 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { breadcrumbs, isResourceIdSegment } from "@/lib/dashboard/nav";
 import { formatRelative, initials } from "@/lib/format";
-import { orderNumber, shipmentNumber } from "@/lib/dashboard/records";
+import { labelTemplateName, manifestNumber, orderNumber, salesInvoiceNumber, shipmentNumber } from "@/lib/dashboard/records";
 import { api } from "@/lib/hooks/use-api";
 import { INDIA_POST_QUERY_KEY, useIndiaPost } from "@/lib/hooks/use-india-post";
 import { useNotifications } from "@/lib/hooks/use-notifications";
 import { parcelServiceCode } from "@/modules/india-post/booking-service";
 import { hideWorkspaceBookingToggle } from "@/modules/india-post/contracts";
+import { resetAnalyticsUser } from "@/lib/analytics/posthog";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { indiaPostServiceLabel } from "@/types/domain";
-import type { IndiaPostConfig, MeResponse, OrderRecord, ShipmentRecord } from "@/types/api";
+import type { IndiaPostConfig, ManifestRecord, MeResponse, OrderRecord, ShipmentRecord } from "@/types/api";
 
 export function Topbar({
   me,
@@ -44,6 +46,9 @@ export function Topbar({
   const crumbs = useMemo(() => breadcrumbs(pathname), [pathname]);
   const orderCrumbId = crumbs.find((crumb) => crumb.resourceId && crumb.href.startsWith("/dashboard/orders/"))?.label;
   const shipmentCrumbId = crumbs.find((crumb) => crumb.resourceId && crumb.href.startsWith("/dashboard/shipments/"))?.label;
+  const invoiceCrumbId = crumbs.find((crumb) => crumb.resourceId && crumb.href.startsWith("/dashboard/invoices/"))?.label;
+  const templateCrumbId = crumbs.find((crumb) => crumb.resourceId && crumb.href.startsWith("/dashboard/labels/templates/"))?.label;
+  const manifestCrumbId = crumbs.find((crumb) => crumb.resourceId && crumb.href.startsWith("/dashboard/manifests/"))?.label;
   const order = useQuery({
     queryKey: ["order", orderCrumbId],
     queryFn: () => api<OrderRecord>(`/api/v1/orders/${orderCrumbId}`),
@@ -56,8 +61,30 @@ export function Topbar({
     enabled: Boolean(shipmentCrumbId && isResourceIdSegment(shipmentCrumbId)),
     staleTime: 30_000,
   });
+  const salesInvoice = useQuery({
+    queryKey: ["sales-invoice", invoiceCrumbId],
+    queryFn: () =>
+      api<{ invoiceNumber: string | null; orderNumber: string }>(`/api/v1/sales-invoices/${invoiceCrumbId}`),
+    enabled: Boolean(invoiceCrumbId && isResourceIdSegment(invoiceCrumbId)),
+    staleTime: 30_000,
+  });
   const orderCrumbLabel = order.data ? orderNumber(order.data) : null;
   const shipmentCrumbLabel = shipment.data ? shipmentNumber(shipment.data) : null;
+  const invoiceCrumbLabel = salesInvoice.data ? salesInvoiceNumber(salesInvoice.data) : null;
+  const labelTemplates = useQuery({
+    queryKey: ["label-template"],
+    queryFn: () => api<{ template: { library?: Array<{ id: string; name?: string | null }> | null } }>("/api/v1/label-template"),
+    enabled: Boolean(templateCrumbId && isResourceIdSegment(templateCrumbId)),
+    staleTime: 30_000,
+  });
+  const templateCrumbLabel = labelTemplates.data ? labelTemplateName(labelTemplates.data.template, templateCrumbId ?? "") : null;
+  const manifest = useQuery({
+    queryKey: ["manifest", manifestCrumbId],
+    queryFn: () => api<ManifestRecord>(`/api/v1/manifests/${manifestCrumbId}`),
+    enabled: Boolean(manifestCrumbId && isResourceIdSegment(manifestCrumbId)),
+    staleTime: 30_000,
+  });
+  const manifestCrumbLabel = manifest.data ? manifestNumber(manifest.data) : null;
   const indiaPost = useIndiaPost();
   const defaultServiceLabel = indiaPostServiceLabel(
     indiaPost.data?.defaultServiceCode ?? "SP_INLAND_PARCEL"
@@ -86,6 +113,12 @@ export function Topbar({
       );
       queryClient.invalidateQueries({ queryKey: INDIA_POST_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ["orders"] });
+      const label = indiaPostServiceLabel(data.serviceCode);
+      toast.success(
+        data.bookingServiceOverride
+          ? `Switched to ${label}.`
+          : `Using the default service, ${label}.`
+      );
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -108,6 +141,7 @@ export function Topbar({
   }, []);
 
   async function signOut() {
+    resetAnalyticsUser();
     try {
       const supabase = createClient();
       await supabase.auth.signOut();
@@ -119,7 +153,7 @@ export function Topbar({
   }
 
   return (
-    <header className="flex h-16 items-center gap-3 border-b border-border bg-background px-4 lg:px-6">
+    <header className="flex h-14 items-center gap-2 border-b border-border bg-background px-3 sm:px-4 lg:px-5">
       <Button
         type="button"
         variant="ghost"
@@ -127,17 +161,31 @@ export function Topbar({
         className="md:hidden"
         onClick={onMenuClick}
         aria-label="Open navigation"
+        data-mobile-nav-trigger
       >
-        <Menu className="size-4" />
+        <Menu className="size-5" />
       </Button>
+      <p className="min-w-0 flex-1 truncate text-sm font-semibold capitalize text-ink md:hidden">
+        {(() => {
+          const last = crumbs[crumbs.length - 1];
+          if (!last) return null;
+          if (!last.resourceId) return last.label;
+          if (last.href.startsWith("/dashboard/orders/")) return orderCrumbLabel ?? "Order";
+          if (last.href.startsWith("/dashboard/shipments/")) return shipmentCrumbLabel ?? "Shipment";
+          if (last.href.startsWith("/dashboard/invoices/")) return invoiceCrumbLabel ?? "Invoice";
+          if (last.href.startsWith("/dashboard/manifests/")) return manifestCrumbLabel ?? "Manifest";
+          return templateCrumbLabel ?? "Template";
+        })()}
+      </p>
 
-      <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1 text-sm md:flex">
+      <nav aria-label="Breadcrumb" className="hidden min-w-0 flex-1 items-center gap-1 text-sm md:flex">
         {crumbs.map((crumb, index) => (
           <span key={crumb.href} className="flex min-w-0 items-center gap-1">
             {index > 0 ? <ChevronRight className="size-3.5 text-muted" /> : null}
             <Link
               href={crumb.href}
               prefetch={false}
+              aria-current={index === crumbs.length - 1 ? "page" : undefined}
               className={cn(
                 "truncate hover:text-brand",
                 crumb.resourceId ? "font-medium normal-case" : "capitalize",
@@ -148,13 +196,19 @@ export function Topbar({
                 ? orderCrumbLabel ?? "…"
                 : crumb.resourceId && crumb.href.startsWith("/dashboard/shipments/")
                   ? shipmentCrumbLabel ?? "…"
-                  : crumb.label}
+                  : crumb.resourceId && crumb.href.startsWith("/dashboard/invoices/")
+                    ? invoiceCrumbLabel ?? "…"
+                    : crumb.resourceId && crumb.href.startsWith("/dashboard/labels/templates/")
+                      ? templateCrumbLabel ?? "…"
+                      : crumb.resourceId && crumb.href.startsWith("/dashboard/manifests/")
+                        ? manifestCrumbLabel ?? "…"
+                        : crumb.label}
             </Link>
           </span>
         ))}
       </nav>
 
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
         {hideWorkspaceBookingToggle(indiaPost.data) ? null : (
         <ServiceToggle
           label="India Post booking service"
@@ -170,12 +224,12 @@ export function Topbar({
           <Button
             type="button"
             variant="secondary"
-            className="hidden h-10 w-72 justify-start font-normal text-muted md:inline-flex"
+            className="hidden h-9 w-48 justify-start font-normal text-muted md:inline-flex lg:w-60 xl:w-72"
             onClick={() => setSearchOpen(true)}
           >
             <Search className="size-4" />
             <span className="truncate">Search orders, AWB…</span>
-            <span className="ml-auto text-xs text-muted">⌘K</span>
+            <kbd className="ml-auto hidden font-sans text-xs text-muted lg:inline">⌘K</kbd>
           </Button>
           <Button
             type="button"
@@ -188,6 +242,8 @@ export function Topbar({
             <Search className="size-4" />
           </Button>
         </div>
+
+        <SidekickLauncher enabled={Boolean(me?.organization)} />
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -230,7 +286,7 @@ export function Topbar({
           </DropdownMenuContent>
         </DropdownMenu>
 
-        <span className="hidden max-w-[180px] truncate rounded-lg border border-border bg-surface-soft px-3 py-1.5 text-sm font-medium text-ink sm:inline-block">
+        <span className="hidden max-w-[180px] truncate rounded-lg border border-border bg-surface-soft px-3 py-1.5 text-sm font-medium text-ink xl:inline-block">
           {me?.organization?.name ?? "Workspace"}
         </span>
 

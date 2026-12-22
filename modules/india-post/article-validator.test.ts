@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mapShipmentToArticle } from "@/modules/india-post/article-mapper";
-import { assertValidatedArticle, validateIndiaPostArticle } from "@/modules/india-post/article-validator";
+import { assertValidatedArticle, isParcelDimensionBookingError, validateIndiaPostArticle } from "@/modules/india-post/article-validator";
 import { assertPayloadCoversDocumentedFields, indiaPostBookingArticle, serializeIndiaPostBookingArticle } from "@/modules/india-post/booking-payload";
 import { splitIndiaPostBookingResult } from "@/modules/india-post/booking-apply";
 import { chunkIds, indiaPostBookingTransport } from "@/modules/india-post/booking-batch";
@@ -54,6 +54,27 @@ describe("India Post article validation", () => {
     expect(payload.receiver_add_line_2).toBe("");
   });
 
+  it("books a receiver line 1 that is shorter than 3 characters by borrowing the next line", () => {
+    const draft = baseDraft({ receiverLine1: "12", receiverLine2: "Green Park Road", receiverCity: "Virudhunagar" });
+    expect(validateIndiaPostArticle(draft).some((issue) => issue.field === "receiver_add_line_1")).toBe(false);
+    const payload = serializeIndiaPostBookingArticle(assertValidatedArticle(draft));
+    expect(String(payload.receiver_add_line_1).length).toBeGreaterThanOrEqual(3);
+    expect(String(payload.receiver_add_line_1).length).toBeLessThanOrEqual(80);
+    expect(String(payload.receiver_add_line_1)).toMatch(/^12\b/);
+  });
+
+  it("wraps a long receiver line 2 onto line 3 instead of failing the 80-character cap", () => {
+    const longLine2 =
+      "Near the old bus stand opposite State Bank of India, Ward 4, behind the municipal office complex";
+    const draft = baseDraft({ receiverLine2: longLine2 });
+    expect(validateIndiaPostArticle(draft).some((issue) => issue.field === "receiver_add_line_2")).toBe(false);
+    const payload = serializeIndiaPostBookingArticle(assertValidatedArticle(draft));
+    expect(String(payload.receiver_add_line_2).length).toBeGreaterThanOrEqual(3);
+    expect(String(payload.receiver_add_line_2).length).toBeLessThanOrEqual(80);
+    expect(String(payload.receiver_add_line_3).length).toBeGreaterThanOrEqual(3);
+    expect(String(payload.receiver_add_line_3).length).toBeLessThanOrEqual(80);
+  });
+
   it("maps sender_mobile_no from the organization phone, not the customer phone", () => {
     const issues = validateIndiaPostArticle(baseDraft({ senderMobile: "" }));
     expect(issues.some((issue) => issue.field === "sender_mobile_no")).toBe(true);
@@ -67,6 +88,11 @@ describe("India Post article validation", () => {
     expect(issues.filter((issue) => /mobile/.test(issue.field))).toEqual([]);
     const payload = serializeIndiaPostBookingArticle(assertValidatedArticle(baseDraft({ senderMobile: "+91 98765 43210" })));
     expect(payload.sender_mobile_no).toBe("9876543210");
+  });
+
+  it("rejects a zero-padded receiver pincode", () => {
+    const issues = validateIndiaPostArticle(baseDraft({ receiverPin: "000000" }));
+    expect(issues.some((issue) => issue.field === "receiver_pincode")).toBe(true);
   });
 
   it("rejects a non-digit receiver pincode before queueing", () => {
@@ -83,6 +109,27 @@ describe("India Post article validation", () => {
   it("requires a collectable amount when COD is set", () => {
     const issues = validateIndiaPostArticle(baseDraft({ paymentMode: "COD", codAmount: 0 }));
     expect(issues.some((issue) => issue.field === "value_for_codr_cod")).toBe(true);
+  });
+
+  it("rejects NaN and negative COD amounts", () => {
+    expect(
+      validateIndiaPostArticle(baseDraft({ paymentMode: "COD", codAmount: Number.NaN })).some(
+        (issue) => issue.field === "value_for_codr_cod"
+      )
+    ).toBe(true);
+    expect(
+      validateIndiaPostArticle(baseDraft({ paymentMode: "COD", codAmount: -25 })).some(
+        (issue) => issue.field === "value_for_codr_cod"
+      )
+    ).toBe(true);
+  });
+
+  it("keeps prepaid CEPT COD fields empty even if a stray collect amount is present", () => {
+    const payload = serializeIndiaPostBookingArticle(
+      assertValidatedArticle(baseDraft({ paymentMode: "PREPAID", codAmount: 499 }))
+    );
+    expect(payload.codr_cod).toBe("");
+    expect(payload.value_for_codr_cod).toBe("");
   });
 
   it("fails missing parcel dimensions instead of inventing them", () => {
@@ -231,6 +278,18 @@ describe("booking batch transport", () => {
       if (failedBarcode) expect(split.failed.size).toBe(1);
       expect(chunkIds(barcodes, 50).flat()).toHaveLength(size);
     }
+  });
+});
+
+describe("isParcelDimensionBookingError", () => {
+  it("matches India Post box errors the merchant can fix by editing size", () => {
+    expect(
+      isParcelDimensionBookingError("Parcel length, breadth and height are required and must be within India Post limits.")
+    ).toBe(true);
+    expect(isParcelDimensionBookingError("Length must be between 14 and 150 cm.")).toBe(true);
+    expect(isParcelDimensionBookingError("Breadth/diameter must be between 9 and 150 cm.")).toBe(true);
+    expect(isParcelDimensionBookingError("Height must be between 1 and 150 cm.")).toBe(true);
+    expect(isParcelDimensionBookingError("fetch failed")).toBe(false);
   });
 });
 

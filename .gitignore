@@ -17,6 +17,8 @@
 
 # next.js
 /.next/
+/.next-verify/
+/.next-staging/
 /out/
 
 # production
@@ -25,6 +27,7 @@
 # misc
 .DS_Store
 *.pem
+print-agent-desktop/.tauri/signing.key
 
 # debug
 npm-debug.log*
@@ -36,11 +39,17 @@ yarn-error.log*
 .env*
 !.env.example
 !.env.staging.example
+!.env.shopify-local.example
+!scripts/india-post-tracking-test/.env.example
+scripts/india-post-tracking-test/india-post-tracking-diagnostic-report.json
+scripts/india-post-tracking-test/india-post-tnt01-diagnostic-report.json
+scripts/india-post-tracking-test/india-post-tracking-authorization-report.json
 
 # Isolated local staging Postgres (never production)
 /.staging/
 coolify.local.json
 .cursor/mcp.json
+postbus-production-audit.local.json
 
 # Supabase CLI cache
 supabase/.temp/
@@ -54,3 +63,5 @@ next-env.d.ts
 
 # Sentry Config File
 .env.sentry-build-plugin
+testsprite_tests/tmp/
+testsprite_tests/tmp/config.json

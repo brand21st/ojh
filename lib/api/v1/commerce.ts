@@ -1,15 +1,27 @@
 import { NextRequest, NextResponse, after } from "next/server";
-import JSZip from "jszip";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
+import { hasPermission } from "@/lib/permissions/rbac";
+import { assertBrowserOrigin } from "@/lib/security/origin";
+import {
+  parseBulkPrintIds,
+  prepareBulkShippingSlips,
+  printBulkShippingSlips,
+} from "@/modules/labels/bulk-slip-print";
+import {
+  claimManualPrintKey,
+  printRequestFingerprint,
+  releaseManualPrintKey,
+  requirePrintIdempotencyKey,
+  storeManualPrintKey,
+} from "@/modules/print/manual-idempotency";
 import { orIlike } from "@/lib/api/filters";
 import { indiaPostDisplayShipmentStatus } from "@/modules/india-post/booking-status";
 import { getAnalytics } from "@/modules/dashboard/analytics";
 import { getKpis, getPipeline } from "@/modules/dashboard/service";
-import { createBackgroundJob } from "@/modules/jobs/service";
 import { bulkUpdateOrderStatus } from "@/modules/orders/bulk-status";
-import { bulkOrderStatusSchema, createOrderSchema, orderListQuery, updateOrderAddressSchema, updateOrderWeightsSchema } from "@/modules/orders/schema";
+import { bulkOrderStatusSchema, confirmShopifyPaymentSchema, createOrderSchema, orderListQuery, updateOrderAddressSchema, updateOrderCodSchema, updateOrderWeightsSchema } from "@/modules/orders/schema";
 import {
   confirmCustomerOrderLinkSchema,
 } from "@/modules/customer-order-links/schema";
@@ -20,7 +32,7 @@ import {
   listLegacySubmissions,
   listWhatsAppPendingOrders,
 } from "@/modules/customer-order-links/service";
-import { createManualOrder, exportOrdersCsv, getOrder, listOrders, setOrderBookingService, updateOrderShippingAddress, updateOrderWeights } from "@/modules/orders/service";
+import { confirmShopifyPayment, createManualOrder, exportOrdersCsv, getOrder, listOrders, setOrderBookingService, updateOrderCodAmount, updateOrderShippingAddress, updateOrderWeights } from "@/modules/orders/service";
 import { labelPdfFileResponse, labelPdfViewerResponse, wantsBrowserPdfPreview } from "@/lib/labels/pdf-response";
 import { loadLabelPdfBytes } from "@/modules/labels/load";
 import { renderCustomShippingLabel } from "@/modules/labels/custom-label-service";
@@ -29,7 +41,8 @@ import {
   indiaPostLabelRequestError,
 } from "@/modules/labels/official-fetch";
 import { fetchReceiptPdf } from "@/modules/labels/receipt";
-import { listGroupedLabels } from "@/modules/labels/list";
+import { markLabelsDownloaded, shouldTrackLabelDownload } from "@/modules/labels/download-track";
+import { getLabelDashboardCounts, listGroupedLabels } from "@/modules/labels/list";
 import { getLabelTemplate } from "@/modules/labels/template-service";
 import { defaultLabelTemplateId } from "@/modules/labels/template-schema";
 import {
@@ -41,8 +54,8 @@ import {
   updateShipmentDimensions,
   updateShipmentDimensionsSchema,
 } from "@/modules/shipments/service";
-import { ndrListQuery } from "@/modules/ndr-rto/schema";
-import { getNdrSummary, listNdrShipments, syncNdrShipment } from "@/modules/ndr-rto/service";
+import { ndrListQuery, ndrVisibleSyncBody } from "@/modules/ndr-rto/schema";
+import { getNdrSummary, listNdrShipments, syncNdrShipment, syncNdrVisibleShipments } from "@/modules/ndr-rto/service";
 import {
   queueExcelBuffer,
   queueValidatedOrders,
@@ -50,6 +63,7 @@ import {
   validateExcelBuffer,
   validateOrdersForBooking,
 } from "@/modules/india-post/bulk-booking";
+import { handleBulkExcelRoutes } from "@/modules/india-post/bulk-excel-routes";
 import { logError } from "@/lib/logger";
 import { backfillMissingShopifyLineItemImages } from "@/modules/shopify/orders";
 
@@ -77,7 +91,8 @@ function dateRange(request: NextRequest) {
 async function officialIndiaPostLabelPdfResponse(
   supabase: SupabaseClient,
   organizationId: string,
-  shipmentId: string
+  shipmentId: string,
+  options?: { track?: boolean }
 ) {
   const filename = `india-post-label-${shipmentId}.pdf`;
   try {
@@ -86,6 +101,9 @@ async function officialIndiaPostLabelPdfResponse(
       organizationId,
       shipmentId
     );
+    if (options?.track && official.labelId) {
+      await markLabelsDownloaded(supabase, organizationId, [official.labelId]);
+    }
     const response = labelPdfFileResponse(official.pdf, filename);
     response.headers.set("X-Label-Source", "india-post");
     return response;
@@ -161,6 +179,11 @@ export async function handleCommerceRoutes(
     return confirmWhatsAppCollectionOrder(supabase, ctx, slugs[1], body);
   }
 
+  if (method === "POST" && slugs[0] === "orders" && slugs[1] && slugs[2] === "shopify-payment") {
+    const body = confirmShopifyPaymentSchema.parse(await request.json());
+    return confirmShopifyPayment(supabase, ctx, slugs[1], body.paymentType);
+  }
+
   if (method === "PATCH" && slugs[0] === "orders" && slugs[1] && slugs[2] === "service") {
     const body = await request.json();
     return setOrderBookingService(supabase, ctx, slugs[1], String(body.service ?? ""));
@@ -171,9 +194,29 @@ export async function handleCommerceRoutes(
     return updateOrderWeights(supabase, ctx, slugs[1], body);
   }
 
+  if (method === "PATCH" && slugs[0] === "orders" && slugs[1] && slugs[2] === "cod") {
+    const body = updateOrderCodSchema.parse(await request.json());
+    return updateOrderCodAmount(supabase, ctx, slugs[1], body);
+  }
+
   if (method === "PATCH" && slugs[0] === "orders" && slugs[1] && slugs[2] === "address") {
     const body = updateOrderAddressSchema.parse(await request.json());
     return updateOrderShippingAddress(supabase, ctx, slugs[1], body);
+  }
+
+  if (method === "POST" && slugs[0] === "orders" && slugs[1] && slugs[2] === "address" && slugs[3] === "restore") {
+    const { restoreOrderShippingAddress } = await import("@/modules/orders/service");
+    return restoreOrderShippingAddress(supabase, ctx, slugs[1]);
+  }
+
+  if (method === "POST" && slugs[0] === "orders" && slugs[1] && slugs[2] === "address" && slugs[3] === "accept") {
+    const { acceptOrderShippingAddress } = await import("@/modules/orders/service");
+    return acceptOrderShippingAddress(supabase, ctx, slugs[1]);
+  }
+
+  if (method === "POST" && slugs[0] === "orders" && slugs[1] && slugs[2] === "address" && slugs[3] === "revalidate") {
+    const { revalidateOrderShippingAddress } = await import("@/modules/orders/service");
+    return revalidateOrderShippingAddress(supabase, ctx, slugs[1]);
   }
 
   if (method === "PATCH" && slugs[0] === "orders" && slugs[1] && slugs[2] === "dimensions") {
@@ -193,7 +236,9 @@ export async function handleCommerceRoutes(
 
   if (key === "GET ai-credits/ledger") {
     const { listAiCreditLedger } = await import("@/modules/ai-credits/service");
-    return { entries: await listAiCreditLedger(supabase, ctx.organizationId) };
+    const page = Number(request.nextUrl.searchParams.get("page") ?? 1);
+    const pageSize = Number(request.nextUrl.searchParams.get("pageSize") ?? 10);
+    return listAiCreditLedger(supabase, ctx.organizationId, { page, pageSize });
   }
 
   if (key === "POST ai-credits/quote") {
@@ -218,22 +263,48 @@ export async function handleCommerceRoutes(
       throw new AppError(ERROR_CODES.VALIDATION_ERROR, "WhatsApp orders must be created from the storefront.");
     }
     const order = await createManualOrder(supabase, ctx, body);
-    if (body.createShipment) {
-      try {
-        await createShipmentsForOrders(supabase, ctx, [order.id], body.shipment);
-      } catch (error) {
-        logError("orders.create_shipment_failed", {
-          orderId: order.id,
-          message: error instanceof Error ? error.message : "unknown",
-        });
-      }
+    if (!body.createShipment) return order;
+    try {
+      await createShipmentsForOrders(supabase, ctx, [order.id], body.shipment);
+    } catch (error) {
+      logError("orders.create_shipment_failed", {
+        orderId: order.id,
+        message: error instanceof Error ? error.message : "unknown",
+      });
     }
-    return order;
+    const { data: shipment } = await supabase
+      .from("shipments")
+      .select("id, order_id, status, barcode, booked_at, last_error")
+      .eq("organization_id", ctx.organizationId)
+      .eq("order_id", order.id)
+      .not("status", "eq", "CANCELLED")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    return { ...order, shipment: shipment ?? null };
+  }
+
+  if (key === "POST orders/error-status") {
+    const { explainOrderErrorStatuses } = await import("@/modules/orders/error-status");
+    const body = (await request.json().catch(() => ({}))) as { orderIds?: string[] };
+    return explainOrderErrorStatuses(supabase, ctx, body.orderIds ?? []);
   }
 
   if (key === "POST orders/bulk/status") {
     const body = bulkOrderStatusSchema.parse(await request.json());
     return bulkUpdateOrderStatus(supabase, ctx, body);
+  }
+
+  if (key === "POST bookings/precheck") {
+    const { precheckOrders } = await import("@/modules/orders/prebooking-validation");
+    const { isAiAddressCheckEnabled } = await import("@/modules/automation/service");
+    const body = await request.json();
+    const orderIds: string[] = body.orderIds ?? [];
+    const aiAddressCheck = await isAiAddressCheckEnabled(supabase, ctx.organizationId);
+    return precheckOrders(supabase, ctx, orderIds, {
+      allowAi: body.allowAi !== false && aiAddressCheck,
+      forceAi: body.forceAi === true && aiAddressCheck,
+    });
   }
 
   if (key === "POST bookings/validate") {
@@ -256,6 +327,11 @@ export async function handleCommerceRoutes(
     return summarizeBulkBookings(supabase, ctx, orderIds);
   }
 
+  if (slugs[0] === "bookings" && (slugs[1] === "excel-imports" || slugs[1] === "excel-template" || slugs[1] === "excel-import-profiles" || slugs[1] === "excel-settings")) {
+    const bulkExcel = await handleBulkExcelRoutes(request, supabase, ctx, method, slugs);
+    if (bulkExcel !== null) return bulkExcel;
+  }
+
   if (key === "POST bookings/excel") {
     const form = await request.formData();
     const file = form.get("file");
@@ -274,6 +350,11 @@ export async function handleCommerceRoutes(
   if (key === "GET ndr-rto") {
     const parsed = ndrListQuery.parse(Object.fromEntries(request.nextUrl.searchParams));
     return listNdrShipments(supabase, ctx, parsed);
+  }
+
+  if (method === "POST" && slugs[0] === "ndr-rto" && slugs[1] === "sync-visible") {
+    const body = ndrVisibleSyncBody.parse(await request.json());
+    return syncNdrVisibleShipments(supabase, ctx, body.shipmentIds);
   }
 
   if (method === "POST" && slugs[0] === "ndr-rto" && slugs[1] && slugs[2] === "sync") {
@@ -301,9 +382,44 @@ export async function handleCommerceRoutes(
     return getShipment(supabase, ctx, slugs[1]);
   }
 
+  if (method === "GET" && slugs[0] === "shipments" && slugs[1] && slugs[2] === "booking-retry") {
+    const { evaluateOwnedBookingRetry } = await import("@/modules/india-post/booking-force-retry");
+    return evaluateOwnedBookingRetry(supabase, ctx.organizationId, slugs[1]);
+  }
+
+  if (method === "POST" && slugs[0] === "shipments" && slugs[1] === "retry-booking") {
+    const body = (await request.json().catch(() => ({}))) as { shipmentIds?: string[] };
+    const { forceRetryBookingBatch } = await import("@/modules/india-post/booking-force-retry");
+    return forceRetryBookingBatch(supabase, ctx, body.shipmentIds ?? []);
+  }
+
   if (method === "POST" && slugs[0] === "shipments" && slugs[2] === "retry") {
     const body = await request.json().catch(() => ({}));
     return retryShipment(supabase, ctx, slugs[1], body);
+  }
+
+  if (method === "POST" && slugs[0] === "shipments" && slugs[2] === "reconcile-booking") {
+    const { reconcileUncertainBooking } = await import("@/modules/india-post/booking-reconcile");
+    return reconcileUncertainBooking(supabase, ctx, slugs[1]);
+  }
+
+  if (method === "POST" && slugs[0] === "shipments" && slugs[2] === "force-book") {
+    const body = (await request.json().catch(() => ({}))) as { confirm?: boolean };
+    if (body.confirm !== true) {
+      throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Confirm force book to submit this article again.");
+    }
+    const { FORCE_BOOK_ROLES, forceBookUnknownShipment } = await import("@/modules/india-post/booking-force-retry");
+    if (!FORCE_BOOK_ROLES.has(String(ctx.role ?? "").toUpperCase())) {
+      throw new AppError(ERROR_CODES.FORBIDDEN, "Only workspace owners and admins can force book.");
+    }
+    const { reconcileUncertainBooking } = await import("@/modules/india-post/booking-reconcile");
+    try {
+      const tracked = await reconcileUncertainBooking(supabase, ctx, slugs[1]);
+      if (tracked.reconciled) return tracked;
+    } catch (error) {
+      if (!(error instanceof AppError) || error.code !== ERROR_CODES.CONFLICT) throw error;
+    }
+    return forceBookUnknownShipment(supabase, ctx, slugs[1]);
   }
 
   if (method === "POST" && slugs[0] === "shipments" && slugs[2] === "india-post-label") {
@@ -314,7 +430,9 @@ export async function handleCommerceRoutes(
       .eq("id", slugs[1])
       .maybeSingle();
     if (!shipment?.id) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Shipment not found.");
-    return officialIndiaPostLabelPdfResponse(supabase, ctx.organizationId, String(shipment.id));
+    return officialIndiaPostLabelPdfResponse(supabase, ctx.organizationId, String(shipment.id), {
+      track: shouldTrackLabelDownload(request),
+    });
   }
 
   if (method === "PATCH" && slugs[0] === "shipments" && slugs[1] && !slugs[2]) {
@@ -322,11 +440,29 @@ export async function handleCommerceRoutes(
     return updateShipmentDimensions(supabase, ctx, slugs[1], body);
   }
 
+  if (key === "GET labels/summary") {
+    return getLabelDashboardCounts(supabase, ctx);
+  }
+
   if (key === "GET labels") {
-    const page = Number(request.nextUrl.searchParams.get("page") || 1);
-    const pageSize = Number(request.nextUrl.searchParams.get("pageSize") || 20);
-    const kind = request.nextUrl.searchParams.get("kind");
-    return listGroupedLabels(supabase, ctx, { page, pageSize, kind });
+    const params = request.nextUrl.searchParams;
+    const page = Number(params.get("page") || 1);
+    const pageSize = Number(params.get("pageSize") || 20);
+    const kind = params.get("kind");
+    const q = params.get("q");
+    return listGroupedLabels(supabase, ctx, {
+      page,
+      pageSize,
+      kind,
+      q,
+      sort: params.get("sort"),
+      date: params.get("date"),
+      on: params.get("on"),
+      from: params.get("from"),
+      to: params.get("to"),
+      source: params.get("source"),
+      downloaded: params.get("downloaded"),
+    });
   }
 
   if (method === "GET" && slugs[0] === "labels" && slugs[2] === "download") {
@@ -366,7 +502,9 @@ export async function handleCommerceRoutes(
       .eq("id", slugs[1])
       .maybeSingle();
     if (!row?.shipment_id) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Label not found.");
-    return officialIndiaPostLabelPdfResponse(supabase, ctx.organizationId, String(row.shipment_id));
+    return officialIndiaPostLabelPdfResponse(supabase, ctx.organizationId, String(row.shipment_id), {
+      track: shouldTrackLabelDownload(request),
+    });
   }
 
   if (method === "POST" && slugs[0] === "labels" && slugs[1] && slugs[2] === "india-post") {
@@ -377,7 +515,9 @@ export async function handleCommerceRoutes(
       .eq("id", slugs[1])
       .maybeSingle();
     if (!row?.shipment_id) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Label not found.");
-    return officialIndiaPostLabelPdfResponse(supabase, ctx.organizationId, String(row.shipment_id));
+    return officialIndiaPostLabelPdfResponse(supabase, ctx.organizationId, String(row.shipment_id), {
+      track: shouldTrackLabelDownload(request),
+    });
   }
 
   if (method === "GET" && slugs[0] === "labels" && slugs[1] && slugs[2] === "shipping-slip") {
@@ -413,6 +553,9 @@ export async function handleCommerceRoutes(
       templateId: defaultLabelTemplateId(stored),
     });
     const articleId = rendered.data.articleId?.trim() || shipmentId;
+    if (shouldTrackLabelDownload(request)) {
+      await markLabelsDownloaded(supabase, ctx.organizationId, [String(row.id)]);
+    }
     return labelPdfFileResponse(rendered.pdf, `shipping-slip-${articleId}.pdf`);
   }
 
@@ -436,73 +579,44 @@ export async function handleCommerceRoutes(
   }
 
   if (key === "POST labels/bulk-download") {
-    const body = await request.json();
-    const ids: string[] = body.ids ?? [];
-    const { data: selected } = await supabase
-      .from("labels")
-      .select("id, shipment_id")
-      .eq("organization_id", ctx.organizationId)
-      .in("id", ids);
-    const shipmentIds = [
-      ...new Set((selected ?? []).map((row) => String(row.shipment_id || "")).filter(Boolean)),
-    ];
-    const { data } = shipmentIds.length
-      ? await supabase
-          .from("labels")
-          .select("*")
-          .eq("organization_id", ctx.organizationId)
-          .eq("status", "READY")
-          .in("shipment_id", shipmentIds)
-          .in("kind", ["INDIA_POST", "MERCHANT"])
-      : { data: [] as Record<string, unknown>[] };
-    const zip = new JSZip();
-    for (const label of data ?? []) {
-      if (!label.file_path && !label.file_url) continue;
-      try {
-        const bytes = await loadLabelPdfBytes(supabase, ctx.organizationId, {
-          id: String(label.id),
-          file_path: label.file_path || "",
-          file_url: label.file_url,
-          shipment_id: label.shipment_id,
-        });
-        const kind = String(label.kind || "INDIA_POST").toUpperCase();
-        const prefix = kind === "MERCHANT" ? "packing-slip" : "barcode";
-        zip.file(`${prefix}-${label.shipment_id || label.id}.pdf`, bytes);
-      } catch {
-        continue;
-      }
+    const body = await request.json().catch(() => ({}));
+    const ids = parseBulkPrintIds((body as { ids?: unknown }).ids);
+    const prepared = await prepareBulkShippingSlips(supabase, ctx, ids);
+    await markLabelsDownloaded(supabase, ctx.organizationId, ids);
+    return labelPdfFileResponse(prepared.merged.pdf, "shipping-slips.pdf", "attachment");
+  }
+
+  if (key === "POST labels/bulk-print") {
+    assertBrowserOrigin(request, true);
+    if (!hasPermission(ctx.role, "labels.write")) {
+      throw new AppError(ERROR_CODES.FORBIDDEN, "You do not have permission to print labels.");
     }
-    const bytes = await zip.generateAsync({ type: "uint8array" });
-    return new NextResponse(Buffer.from(bytes), {
-      headers: {
-        "Content-Type": "application/zip",
-        "Content-Disposition": "attachment; filename=labels.zip",
-      },
+    const body = await request.json().catch(() => ({}));
+    const ids = parseBulkPrintIds((body as { ids?: unknown }).ids);
+    const rawKey = requirePrintIdempotencyKey(request.headers.get("idempotency-key"));
+    const fingerprint = printRequestFingerprint({
+      action: "bulk-slip-print",
+      ids: [...ids].sort(),
     });
-  }
-
-  if (key === "GET manifests") {
-    const page = Number(request.nextUrl.searchParams.get("page") || 1);
-    const pageSize = 20;
-    const from = (page - 1) * pageSize;
-    const { data, count } = await supabase
-      .from("manifests")
-      .select("*", { count: "exact" })
-      .eq("organization_id", ctx.organizationId)
-      .order("created_at", { ascending: false })
-      .range(from, from + pageSize - 1);
-    return { items: data ?? [], page, pageSize, total: count ?? 0 };
-  }
-
-  if (key === "POST manifests") {
-    const job = await createBackgroundJob(supabase, {
-      organizationId: ctx.organizationId,
-      jobType: "manifest-generation",
-      entityType: "organization",
-      entityId: ctx.organizationId,
-      userId: ctx.userId,
-    });
-    return { queued: true, jobId: job.id };
+    const claimed = await claimManualPrintKey(supabase, ctx.organizationId, rawKey, fingerprint);
+    if (claimed.cached) return claimed.cached;
+    try {
+      const printed = await printBulkShippingSlips(supabase, ctx, ids, { idempotencyKey: claimed.key });
+      const result = {
+        labelId: printed.labelId,
+        pageCount: printed.pageCount,
+        slipCount: printed.slipCount,
+        job: printed.job,
+        connected: printed.connected,
+        downloadPath: printed.downloadPath,
+        message: printed.message,
+      };
+      await storeManualPrintKey(supabase, ctx.organizationId, claimed.key, result);
+      return result;
+    } catch (error) {
+      await releaseManualPrintKey(supabase, ctx.organizationId, claimed.key);
+      throw error;
+    }
   }
 
   if (key === "GET tracking") {
@@ -522,6 +636,9 @@ export async function handleCommerceRoutes(
         ...row,
         status: indiaPostDisplayShipmentStatus(row),
         orderNumber: (row.orders as { order_number?: string } | null)?.order_number,
+        lastEventAt: row.last_event_at,
+        lastTrackedAt: row.last_tracked_at,
+        lastScanOffice: row.last_scan_office,
         events: row.tracking_events ?? [],
       })),
     };

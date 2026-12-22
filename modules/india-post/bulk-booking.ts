@@ -1,12 +1,17 @@
+import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
-import { whatsappShipmentBlocked } from "@/lib/dashboard/records";
+import { shopifyPendingBookingBlocked, whatsappShipmentBlocked } from "@/lib/dashboard/records";
+import { isAiAddressCheckEnabled } from "@/modules/automation/service";
+import { commerceAddressReviewRequired, refreshAddressPrebooking } from "@/modules/orders/prebooking-validation";
+import { shippingAddressBookingBlock } from "@/modules/shopify/shipping-contact";
 import { allocateNextBarcode } from "@/modules/india-post/allocate-barcode";
 import { mapExcelRowToArticle, mapShipmentToArticle } from "@/modules/india-post/article-mapper";
 import type { DraftArticle, DraftPickup, ValidationIssue } from "@/modules/india-post/article-types";
 import { isValidIndiaPostBarcode, validateIndiaPostArticle } from "@/modules/india-post/article-validator";
-import { chunkIds, indiaPostBookingBatchSize } from "@/modules/india-post/booking-batch";
+import { effectiveIndiaPostBookingBatchSize } from "@/modules/india-post/bulk-config";
+import { candidatesFromQueuedShipments, enqueueIndiaPostBulkPlan, planIndiaPostBulkWork } from "@/modules/india-post/bulk-engine";
 import { parseIndiaPostBookingWorkbook } from "@/modules/india-post/excel-ingest";
 import { indiaPostMobile } from "@/modules/india-post/endpoints";
 import { resolveIndiaPostOrigin } from "@/modules/india-post/origin";
@@ -21,6 +26,8 @@ import { applyWorkspaceParcelDefaults, parcelDefaultsFromConnection } from "@/mo
 import { organizationLabelSender } from "@/modules/organizations/label-sender";
 import { createShipmentsForOrders } from "@/modules/shipments/service";
 import { isIndiaPostAcceptedStatus } from "@/modules/india-post/booking-status";
+import { shipmentMayBeRequeuedForBooking } from "@/modules/india-post/booking-retry-eligibility";
+import { duplicateBarcodeBookingBlock, metadataWithFirstBarcodeProof } from "@/modules/india-post/booking-provenance";
 import { indiaPostRequiresOtp } from "@/modules/india-post/spec";
 import { DEFAULT_INDIA_POST_SERVICE } from "@/types/domain";
 
@@ -137,7 +144,8 @@ export async function summarizeBulkBookings(
 export async function validateOrdersForBooking(
   supabase: SupabaseClient,
   ctx: TenantContext,
-  orderIds: string[]
+  orderIds: string[],
+  options?: { forceAi?: boolean }
 ): Promise<BulkBookingResult> {
   const ids = [...new Set(orderIds)];
   if (!ids.length) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Select at least one order.");
@@ -169,6 +177,30 @@ export async function validateOrdersForBooking(
 
   const sender = organizationLabelSender(store.org, store.pickup, store.shop?.shop_name);
   const provider = indiaPostFromRow(store.connection);
+  const aiAddressCheck = await isAiAddressCheckEnabled(supabase, ctx.organizationId);
+  const refreshedAddresses = new Map<string, Awaited<ReturnType<typeof refreshAddressPrebooking>>>();
+  const refreshQueue = [...(orders ?? [])];
+  let refreshCursor = 0;
+  async function refreshWorker() {
+    while (refreshCursor < refreshQueue.length) {
+      const order = refreshQueue[refreshCursor];
+      refreshCursor += 1;
+      const address = order.shipping_address as { id?: string | null } | null;
+      if (!address?.id) continue;
+      if (!commerceAddressReviewRequired((order as { source?: string | null }).source)) continue;
+      refreshedAddresses.set(
+        order.id as string,
+        await refreshAddressPrebooking(supabase, {
+          organizationId: ctx.organizationId,
+          address: order.shipping_address as never,
+          searchPostOffices: (pin) => provider.searchPostOffices(pin),
+          allowAi: aiAddressCheck,
+          forceAi: Boolean(options?.forceAi) && aiAddressCheck,
+        })
+      );
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, refreshQueue.length) }, () => refreshWorker()));
   const destSample =
     (orders?.[0] as { shipping_address?: { pincode?: string } } | undefined)?.shipping_address?.pincode ?? "";
   let origin: { officeId: string; pincode: string; city: string; state: string } | null = null;
@@ -203,14 +235,18 @@ export async function validateOrdersForBooking(
   const shipmentStats = countsFromShipments(orders?.flatMap((order) => (order.shipments as Array<{ status?: string }>) ?? []) ?? []);
 
   for (const order of orders ?? []) {
-    const address = order.shipping_address as {
+    const address = (refreshedAddresses.get(order.id as string) ?? order.shipping_address) as {
       name?: string;
+      company_name?: string | null;
       line1?: string;
       line2?: string;
+      line3?: string;
       city?: string;
       state?: string;
       pincode?: string;
       phone?: string;
+      address_validation_status?: string | null;
+      address_validation_errors?: unknown;
     } | null;
     if (
       whatsappShipmentBlocked({
@@ -226,6 +262,29 @@ export async function validateOrdersForBooking(
         field: "order",
         value: order.order_number,
         error: "WhatsApp orders cannot be booked until they are READY.",
+        status: "Failed",
+        category: "BOOKING",
+      };
+      issues.push(issue);
+      rows.push({
+        orderId: order.id,
+        orderNumber: order.order_number,
+        shipmentId: "",
+        barcode: "",
+        valid: false,
+        issues: [issue],
+        status: String((order as { status?: string }).status ?? ""),
+      });
+      continue;
+    }
+    if (shopifyPendingBookingBlocked(order)) {
+      const issue: ValidationIssue = {
+        orderId: order.id,
+        orderNumber: order.order_number,
+        barcode: "",
+        field: "payment_status",
+        value: String((order as { payment_status?: string }).payment_status ?? ""),
+        error: "Shopify payment is pending. Confirm Prepaid or COD before India Post booking.",
         status: "Failed",
         category: "BOOKING",
       };
@@ -263,6 +322,32 @@ export async function validateOrdersForBooking(
         valid: false,
         issues: [issue],
         status: existingStatus,
+      });
+      continue;
+    }
+    const addressBlock = commerceAddressReviewRequired((order as { source?: string | null }).source)
+      ? shippingAddressBookingBlock(address)
+      : null;
+    if (addressBlock) {
+      const issue: ValidationIssue = {
+        orderId: order.id,
+        orderNumber: order.order_number,
+        barcode: "",
+        field: "shipping_address",
+        value: String(address?.address_validation_status ?? ""),
+        error: addressBlock,
+        status: "Failed",
+        category: "BOOKING",
+      };
+      issues.push(issue);
+      rows.push({
+        orderId: order.id,
+        orderNumber: order.order_number,
+        shipmentId: "",
+        barcode: "",
+        valid: false,
+        issues: [issue],
+        status: String((order as { status?: string }).status ?? ""),
       });
       continue;
     }
@@ -311,9 +396,10 @@ export async function validateOrdersForBooking(
       senderPin: origin.pincode,
       senderMobile: indiaPostMobile(sender.phone) || "",
       receiverName: address?.name ?? "",
-      receiverCompany: address?.name ?? "",
+      receiverCompany: address?.company_name || address?.name || "",
       receiverLine1: address?.line1 ?? "",
       receiverLine2: address?.line2 ?? "",
+      receiverLine3: address?.line3 ?? "",
       receiverCity: address?.city ?? "",
       receiverState: address?.state ?? "",
       receiverPin: address?.pincode ?? "",
@@ -374,46 +460,79 @@ export async function queueValidatedOrders(
   if (!validIds.length) {
     return { ...validation, queued: 0 };
   }
-  if (indiaPostBookingBatchSize() === 1) {
+  if (effectiveIndiaPostBookingBatchSize() === 1) {
     const created = await createShipmentsForOrders(supabase, ctx, validIds, { enqueueBooking: true });
     return { ...validation, queued: created.queued };
   }
   const created = await createShipmentsForOrders(supabase, ctx, validIds, { enqueueBooking: false });
   const shipmentIds = created.shipments.map((row: { id: string }) => row.id);
-  const batches = chunkIds(shipmentIds, indiaPostBookingBatchSize());
-  const bookingJobs = [];
-  for (const batch of batches) {
-    if (batch.length === 1) {
-      bookingJobs.push(
-        await createBackgroundJob(supabase, {
-          organizationId: ctx.organizationId,
-          jobType: "shipment-booking",
-          entityType: "shipment",
-          entityId: batch[0],
-          userId: ctx.userId,
-        })
-      );
-    } else {
-      bookingJobs.push(
-        await createBackgroundJob(supabase, {
-          organizationId: ctx.organizationId,
-          jobType: "shipment-booking",
-          entityType: "shipment",
-          entityId: batch[0],
-          shipmentIds: batch,
-          userId: ctx.userId,
-        })
-      );
-    }
-    await supabase
-      .from("shipments")
-      .update({ status: "QUEUED", last_error: null, last_error_code: null })
-      .eq("organization_id", ctx.organizationId)
-      .in("id", batch);
-  }
+  const bookingJobs = await enqueueQueuedShipmentsAsBulkOrSingle(supabase, ctx, shipmentIds);
   const { claimedJobFromRow, startQueuedBookingJobs } = await import("@/lib/jobs/drain");
   await startQueuedBookingJobs(bookingJobs.map(claimedJobFromRow));
   return { ...validation, queued: shipmentIds.length };
+}
+
+async function enqueueQueuedShipmentsAsBulkOrSingle(
+  supabase: SupabaseClient,
+  ctx: TenantContext,
+  shipmentIds: string[]
+) {
+  if (!shipmentIds.length) return [];
+  // Requeue only shipments that cannot already be at India Post, and plan batches for those alone.
+  // A row with submit intent, a booking, or an unproven barcode keeps its status and error as evidence.
+  const { data: currentRows } = await supabase
+    .from("shipments")
+    .select("id, status, booked_at, barcode, tracking_number, provider_ref, last_error_code, metadata")
+    .eq("organization_id", ctx.organizationId)
+    .in("id", shipmentIds);
+  const safe = (currentRows ?? []).filter((row) => shipmentMayBeRequeuedForBooking(row));
+  const requeue = (ids: string[], patch: Record<string, unknown>) =>
+    ids.length
+      ? supabase
+          .from("shipments")
+          .update({ status: "QUEUED", last_error: null, ...patch })
+          .eq("organization_id", ctx.organizationId)
+          .in("id", ids)
+          .is("booked_at", null)
+          .is("tracking_number", null)
+          .is("provider_ref", null)
+          .in("status", ["DRAFT", "VALIDATING", "QUEUED", "FAILED"])
+          .filter("metadata->>ceptSubmitIntentAt", "is", null)
+          .select("id")
+      : Promise.resolve({ data: [] as Array<{ id: string }> });
+  const [{ data: freshRows }, { data: reusedRows }] = await Promise.all([
+    requeue(safe.filter((row) => !row.barcode).map((row) => String(row.id)), { last_error_code: null }),
+    // A reused barcode keeps its error code: the booking run reads it before reusing the barcode.
+    requeue(safe.filter((row) => row.barcode).map((row) => String(row.id)), {}),
+  ]);
+  const requeuedIds = [...(freshRows ?? []), ...(reusedRows ?? [])].map((row) => String(row.id));
+  if (!requeuedIds.length) return [];
+  const store = await loadStoreContext(supabase, ctx.organizationId);
+  const { data: memberRows } = await supabase
+    .from("shipments")
+    .select("id, organization_id, barcode, service_code, status, created_at, length_cm, width_cm, height_cm, weight_grams")
+    .eq("organization_id", ctx.organizationId)
+    .in("id", requeuedIds);
+  const { data: contracts } = await supabase
+    .from("india_post_contracts")
+    .select("service_code, contract_id")
+    .eq("organization_id", ctx.organizationId)
+    .eq("is_active", true);
+  const contractByService = Object.fromEntries(
+    (contracts ?? []).map((row) => [String(row.service_code), String(row.contract_id)])
+  );
+  const { data: activeMembers } = await supabase
+    .from("india_post_bulk_batch_articles")
+    .select("shipment_id")
+    .in("shipment_id", requeuedIds)
+    .in("article_result", ["PENDING", "SUBMITTED", "SUCCEEDED", "RECOVERY_REQUIRED"]);
+  const plan = memberRows?.length
+    ? planIndiaPostBulkWork(
+        candidatesFromQueuedShipments(memberRows, store.connection ?? {}, contractByService),
+        { activeShipmentIds: new Set((activeMembers ?? []).map((row) => String(row.shipment_id))) }
+      )
+    : { batches: [], leftoverShipmentIds: requeuedIds };
+  return enqueueIndiaPostBulkPlan(supabase, ctx, plan);
 }
 
 function pickupFromExcel(row?: Record<string, string> | null): DraftPickup | null {
@@ -657,11 +776,27 @@ export async function queueExcelBuffer(supabase: SupabaseClient, ctx: TenantCont
         organizationId: ctx.organizationId,
         serviceCode,
         environment: store.connection?.environment,
+        paymentMode: isCod ? "COD" : "PREPAID",
       });
     }
+    const { data: existingBarcode, error: existingBarcodeError } = await supabase
+      .from("shipments")
+      .select("id")
+      .eq("organization_id", ctx.organizationId)
+      .eq("barcode", barcode)
+      .limit(1)
+      .maybeSingle();
+    if (existingBarcodeError) throw new AppError(ERROR_CODES.VALIDATION_ERROR, existingBarcodeError.message);
+    const duplicateBarcode = duplicateBarcodeBookingBlock(existingBarcode);
+    if (duplicateBarcode) {
+      throw new AppError(ERROR_CODES.VALIDATION_ERROR, duplicateBarcode);
+    }
+    const shipmentId = randomUUID();
+    const issuedAt = new Date().toISOString();
     const { data: shipment, error } = await supabase
       .from("shipments")
       .insert({
+        id: shipmentId,
         organization_id: ctx.organizationId,
         order_id: order.id,
         customer_id: order.customer_id,
@@ -674,6 +809,13 @@ export async function queueExcelBuffer(supabase: SupabaseClient, ctx: TenantCont
         width_cm: Number(article.breadth_diameter) || null,
         height_cm: Number(article.height) || null,
         barcode,
+        created_at: issuedAt,
+        metadata: metadataWithFirstBarcodeProof(null, {
+          shipmentId,
+          organizationId: ctx.organizationId,
+          barcode,
+          issuedAt,
+        }),
         status: "QUEUED",
       })
       .select("id")
@@ -684,21 +826,32 @@ export async function queueExcelBuffer(supabase: SupabaseClient, ctx: TenantCont
     createdIds.push(shipment.id);
   }
 
-  const batches = chunkIds(createdIds, indiaPostBookingBatchSize());
-  const bookingJobs = [];
-  for (const batch of batches) {
-    bookingJobs.push(
-      await createBackgroundJob(supabase, {
-        organizationId: ctx.organizationId,
-        jobType: "shipment-booking",
-        entityType: "shipment",
-        entityId: batch[0],
-        shipmentIds: batch.length > 1 ? batch : undefined,
-        userId: ctx.userId,
-      })
-    );
-  }
+  await startBookingForShipmentIds(supabase, ctx, createdIds);
+  return { ...validation, queued: createdIds.length };
+}
+
+/** Queues the existing shipment-booking jobs. Does not call India Post itself. */
+export async function startBookingForShipmentIds(
+  supabase: SupabaseClient,
+  ctx: TenantContext,
+  shipmentIds: string[]
+) {
+  if (!shipmentIds.length) return [];
+  const bookingJobs =
+    effectiveIndiaPostBookingBatchSize() === 1
+      ? await Promise.all(
+          shipmentIds.map((entityId) =>
+            createBackgroundJob(supabase, {
+              organizationId: ctx.organizationId,
+              jobType: "shipment-booking",
+              entityType: "shipment",
+              entityId,
+              userId: ctx.userId || undefined,
+            })
+          )
+        )
+      : await enqueueQueuedShipmentsAsBulkOrSingle(supabase, ctx, shipmentIds);
   const { claimedJobFromRow, startQueuedBookingJobs } = await import("@/lib/jobs/drain");
   await startQueuedBookingJobs(bookingJobs.map(claimedJobFromRow));
-  return { ...validation, queued: createdIds.length };
+  return bookingJobs;
 }

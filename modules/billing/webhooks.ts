@@ -1,18 +1,25 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createHash } from "node:crypto";
 import { logError, logInfo } from "@/lib/logger";
 import { BILLING_NOTICE, insertBillingNotification } from "@/lib/notifications/billing";
 import { writeBillingAudit, writeSubscriptionHistory } from "@/modules/billing/audit";
 import {
   activateSubscription,
+  applyCheckoutIntent,
   periodsMatch,
   unixToDate,
   unixToDateOrNull,
   type SubscriptionRow,
 } from "@/modules/billing/subscriptions";
+import { classifyPlatformRazorpayPayment, type PlatformPaymentDomain } from "@/modules/addons/classify";
+import { isAddonPaymentRow } from "@/modules/addons/constants";
 import { fetchRazorpaySubscription } from "@/modules/razorpay/client";
 
+export { classifyPlatformRazorpayPayment };
+export type { PlatformPaymentDomain };
+
 export function razorpayWebhookEventId(headerId: string, event: string | undefined, rawBody: string) {
-  return headerId || `${event ?? "event"}:${Buffer.from(rawBody).toString("base64").slice(0, 40)}`;
+  return headerId || `${event ?? "event"}:${createHash("sha256").update(rawBody).digest("hex")}`;
 }
 
 export function isUniqueViolation(error: { code?: string } | null | undefined) {
@@ -53,11 +60,11 @@ async function loadSubscriptionByOrderId(supabase: SupabaseClient, razorpayOrder
   if (data) return data as SubscriptionRow;
   const { data: payment } = await supabase
     .from("payments")
-    .select("subscription_id")
+    .select("subscription_id, payment_purpose, billing_cycle")
     .eq("razorpay_order_id", razorpayOrderId)
     .not("subscription_id", "is", null)
     .maybeSingle();
-  if (!payment?.subscription_id) return null;
+  if (!payment?.subscription_id || isAddonPaymentRow(payment)) return null;
   const { data: byPayment } = await supabase
     .from("subscriptions")
     .select("*, plans!plan_id(*)")
@@ -244,6 +251,16 @@ export async function processRazorpayEvent(
   eventId: string
 ) {
   const event = payload.event ?? "";
+  // Wallet recharges are one-time orders with their own ledger; they never
+  // reach the subscription, add-on or AI credit paths below.
+  if (
+    (event === "payment.captured" || event === "order.paid" || event === "payment.failed" || event === "refund.processed") &&
+    !entity(payload, "payment").subscription_id
+  ) {
+    const { handleWalletRazorpayEvent } = await import("@/modules/wallet/webhooks");
+    const wallet = await handleWalletRazorpayEvent(supabase, payload);
+    if (wallet) return wallet;
+  }
   let subscriptionEntity = entity(payload, "subscription");
   const paymentEntity = entity(payload, "payment");
   const refundEntity = entity(payload, "refund");
@@ -332,7 +349,19 @@ export async function processRazorpayEvent(
     });
   }
 
-  if (event === "payment.failed" && subscription) {
+  if (event === "payment.failed") {
+    const failedDomain = await classifyPlatformRazorpayPayment(supabase, {
+      razorpayOrderId: razorpayOrderId || null,
+      subscriptionMatched: Boolean(subscription),
+    });
+    if (failedDomain === "ADDON") {
+      const { markAddonPaymentFailed } = await import("@/modules/addons/activate");
+      await markAddonPaymentFailed(supabase, {
+        razorpayOrderId: razorpayOrderId || null,
+        razorpayPaymentId: paymentEntity.id ? String(paymentEntity.id) : null,
+        failureReason: String(paymentEntity.error_description ?? paymentEntity.error_reason ?? "Payment failed"),
+      });
+    } else if (subscription) {
     if (subscription.status !== "TRIAL") {
       await supabase.from("subscriptions").update({ status: "PAYMENT_FAILED" }).eq("id", subscription.id);
       await writeSubscriptionHistory(supabase, {
@@ -361,6 +390,7 @@ export async function processRazorpayEvent(
       ...BILLING_NOTICE.paymentFailed,
       entityId: subscription.id,
     });
+    }
   }
 
   if (event === "subscription.halted" && subscription) {
@@ -436,69 +466,106 @@ export async function processRazorpayEvent(
 
   if (event === "payment.captured") {
     const orderId = paymentEntity.order_id ? String(paymentEntity.order_id) : razorpayOrderId || null;
-    let aiCreditsHandled = false;
-    if (orderId) {
+    let paid =
+      subscription ?? (orderId ? await loadSubscriptionByOrderId(supabase, orderId) : null);
+    const domain = await classifyPlatformRazorpayPayment(supabase, {
+      razorpayOrderId: orderId,
+      subscriptionMatched: Boolean(paid),
+    });
+    // One-time checkout: the chosen plan waits on the PENDING payment until captured.
+    if (domain === "SUBSCRIPTION" && paid && !razorpaySubscriptionId && orderId) {
+      paid = await applyCheckoutIntent(
+        supabase,
+        paid,
+        orderId,
+        paymentEntity.amount != null ? Number(paymentEntity.amount) : null
+      );
+    }
+    if (domain === "ADDON") {
+      if (!orderId) return { ignored: true };
+      const { activateAddonFromPayment } = await import("@/modules/addons/activate");
+      await activateAddonFromPayment(supabase, {
+        razorpayOrderId: orderId,
+        razorpayPaymentId: paymentEntity.id ? String(paymentEntity.id) : null,
+        amountPaise: paymentEntity.amount != null ? Number(paymentEntity.amount) : null,
+        method: paymentEntity.method ? String(paymentEntity.method) : null,
+        actor: "WEBHOOK",
+      });
+    } else if (domain === "AI_CREDITS") {
+      if (!orderId) return { ignored: true };
       const { fulfillCapturedAiCreditPayment } = await import("@/modules/ai-credits/service");
-      const credits = await fulfillCapturedAiCreditPayment(supabase, {
+      await fulfillCapturedAiCreditPayment(supabase, {
         razorpayOrderId: orderId,
         razorpayPaymentId: paymentEntity.id ? String(paymentEntity.id) : null,
         amountPaise: paymentEntity.amount != null ? Number(paymentEntity.amount) : null,
         method: paymentEntity.method ? String(paymentEntity.method) : null,
       });
-      aiCreditsHandled = credits.handled;
-    }
-    const paid = aiCreditsHandled
-      ? null
-      : subscription ?? (await loadSubscriptionByOrderId(supabase, orderId));
-    if (
-      paid &&
-      paymentEntity.amount != null &&
-      Number(paid.amount_paise) !== Number(paymentEntity.amount)
-    ) {
-      logError("razorpay.webhook_amount_mismatch", {
-        event,
-        expected: paid.amount_paise,
-        received: paymentEntity.amount,
-        orderId,
-      });
+    } else if (domain === "SUBSCRIPTION") {
+      if (
+        paid &&
+        paymentEntity.amount != null &&
+        Number(paid.amount_paise) !== Number(paymentEntity.amount)
+      ) {
+        logError("razorpay.webhook_amount_mismatch", {
+          event,
+          expected: paid.amount_paise,
+          received: paymentEntity.amount,
+          orderId,
+        });
+        return { ignored: true };
+      }
+      if (paid && paymentEntity.id) {
+        await activateSubscription(supabase, {
+          subscription: paid,
+          paymentId: String(paymentEntity.id),
+          amountPaise: paymentEntity.amount ? Number(paymentEntity.amount) : null,
+          method: paymentEntity.method ? String(paymentEntity.method) : null,
+          razorpayOrderId: orderId,
+          razorpayInvoiceId: paymentEntity.invoice_id ? String(paymentEntity.invoice_id) : null,
+          actor: "WEBHOOK",
+          reason: "payment.captured",
+        });
+      } else if (paid) {
+        await upsertPayment(supabase, {
+          organizationId: paid.organization_id,
+          subscriptionId: paid.id,
+          planId: paid.plan_id,
+          amountPaise: Number(paymentEntity.amount ?? 0),
+          status: "CAPTURED",
+          razorpayPaymentId: paymentEntity.id ? String(paymentEntity.id) : null,
+          razorpayOrderId: orderId,
+          razorpayInvoiceId: paymentEntity.invoice_id ? String(paymentEntity.invoice_id) : null,
+          razorpaySubscriptionId,
+          billingCycle: paid.billing_cycle,
+          method: paymentEntity.method ? String(paymentEntity.method) : null,
+          paidAt: new Date().toISOString(),
+        });
+      }
+    } else {
+      logError("razorpay.webhook_unmatched_payment", { event, eventId, orderId });
       return { ignored: true };
-    }
-    if (paid && paymentEntity.id) {
-      await activateSubscription(supabase, {
-        subscription: paid,
-        paymentId: String(paymentEntity.id),
-        amountPaise: paymentEntity.amount ? Number(paymentEntity.amount) : null,
-        method: paymentEntity.method ? String(paymentEntity.method) : null,
-        razorpayOrderId: orderId,
-        razorpayInvoiceId: paymentEntity.invoice_id ? String(paymentEntity.invoice_id) : null,
-        actor: "WEBHOOK",
-        reason: "payment.captured",
-      });
-    } else if (paid) {
-      await upsertPayment(supabase, {
-        organizationId: paid.organization_id,
-        subscriptionId: paid.id,
-        planId: paid.plan_id,
-        amountPaise: Number(paymentEntity.amount ?? 0),
-        status: "CAPTURED",
-        razorpayPaymentId: paymentEntity.id ? String(paymentEntity.id) : null,
-        razorpayOrderId: orderId,
-        razorpayInvoiceId: paymentEntity.invoice_id ? String(paymentEntity.invoice_id) : null,
-        razorpaySubscriptionId,
-        billingCycle: paid.billing_cycle,
-        method: paymentEntity.method ? String(paymentEntity.method) : null,
-        paidAt: new Date().toISOString(),
-      });
     }
   }
 
   if (event === "refund.processed") {
     const paymentId = String(refundEntity.payment_id ?? paymentEntity.id ?? "");
-    if (paymentId) {
-      await supabase
-        .from("payments")
-        .update({ status: "REFUNDED", refunded_at: new Date().toISOString() })
-        .eq("razorpay_payment_id", paymentId);
+    if (!paymentId) return { ignored: true };
+    const { data: existing } = await supabase
+      .from("payments")
+      .select("id, payment_purpose, billing_cycle")
+      .eq("razorpay_payment_id", paymentId)
+      .maybeSingle();
+    if (!existing) {
+      logError("razorpay.webhook_unmatched_refund", { event, eventId, paymentId });
+      return { ignored: true };
+    }
+    await supabase
+      .from("payments")
+      .update({ status: "REFUNDED", refunded_at: new Date().toISOString() })
+      .eq("razorpay_payment_id", paymentId);
+    if (isAddonPaymentRow(existing)) {
+      const { revokeAddonOnRefund } = await import("@/modules/addons/activate");
+      await revokeAddonOnRefund(supabase, paymentId);
     }
   }
 
@@ -510,6 +577,14 @@ export async function processRazorpayEvent(
     organizationId: subscription?.organization_id ?? null,
     metadata: { eventId, event },
   });
+
+  if (subscription?.organization_id) {
+    const { scheduleSheetsCrmEvent } = await import("@/modules/sheets-crm/enqueue");
+    scheduleSheetsCrmEvent({
+      eventType: "subscription.updated",
+      organizationId: subscription.organization_id,
+    });
+  }
 
   return { processed: true };
 }

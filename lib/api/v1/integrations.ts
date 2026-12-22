@@ -10,6 +10,7 @@ import { indiaPostOfficeToApiRow, indiaPostOfficesForSelection } from "@/modules
 import { indiaPostFromRow } from "@/modules/india-post/provider";
 import { indiaPostWebhookUrls } from "@/modules/india-post/webhook-urls";
 import {
+  INDIA_POST_COD_RANGE_CODE,
   isCeptUatTestSeries,
   nextSerialForSavedRange,
   parseBarcodeRange,
@@ -35,6 +36,7 @@ import {
   parseShopifyOAuthState,
   resolveShopifyAppCredentials,
   shopifyAppConfiguredFor,
+  shopifyConnectionTokenPatch,
   shopifyInstallUrl,
   shopifyOAuthCookieOptions,
   shopifyWebhookUrl,
@@ -46,6 +48,8 @@ import {
 } from "@/modules/shopify/oauth";
 import { shopifyReadyToSync } from "@/modules/shopify/orders";
 import { enqueueShopifyOrderSync, latestShopifySyncJob } from "@/modules/shopify/sync-job";
+import { registerWooWebhooks, testWooConnection } from "@/modules/woocommerce/connect";
+import { handleWooCommerceIntegrationRoutes } from "@/modules/woocommerce/routes";
 import { watiClientFromRow } from "@/modules/wati/client";
 import { watiBroadcastName, watiNotifyRecipient } from "@/modules/wati/notify";
 import { resolveWatiTrackingUrl } from "@/modules/wati/send";
@@ -128,6 +132,12 @@ function barcodeRangeApiPayload(row: {
   };
 }
 
+function barcodeClearServiceCode(value: unknown) {
+  const code = String(value ?? "").trim();
+  if (code === INDIA_POST_COD_RANGE_CODE) return INDIA_POST_COD_RANGE_CODE;
+  return parcelServiceCode(code);
+}
+
 async function listActiveBarcodeRanges(supabase: SupabaseClient, organizationId: string) {
   const { data: ranges, error } = await supabase
     .from("barcode_ranges")
@@ -137,6 +147,21 @@ async function listActiveBarcodeRanges(supabase: SupabaseClient, organizationId:
     .order("service_code", { nullsFirst: true });
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
   return ranges ?? [];
+}
+
+async function retireSharedBarcodePrefix(
+  supabase: SupabaseClient,
+  organizationId: string,
+  prefix: string
+) {
+  const { error } = await supabase
+    .from("barcode_ranges")
+    .update({ is_active: false })
+    .eq("organization_id", organizationId)
+    .eq("is_active", true)
+    .is("service_code", null)
+    .eq("prefix", prefix);
+  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
 }
 
 async function persistIndiaPostBarcodeRange(
@@ -153,8 +178,10 @@ async function persistIndiaPostBarcodeRange(
       .update({ is_active: false })
       .eq("organization_id", organizationId)
       .eq("is_active", true);
-    if (/^[A-Z]{2}$/.test(prefix)) retire = retire.eq("prefix", prefix);
-    else if (clear?.serviceCode) retire = retire.eq("service_code", clear.serviceCode);
+    if (clear?.serviceCode) {
+      retire = retire.eq("service_code", clear.serviceCode);
+      if (/^[A-Z]{2}$/.test(prefix)) retire = retire.eq("prefix", prefix);
+    } else if (/^[A-Z]{2}$/.test(prefix)) retire = retire.eq("prefix", prefix);
     else retire = retire.is("service_code", null);
     const { error } = await retire;
     if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
@@ -191,7 +218,12 @@ async function persistIndiaPostBarcodeRange(
     Number(currentRange.end_number) === parsed.endNumber &&
     (currentRange.service_code ?? null) === parsed.serviceCode;
 
-  if (sameSeries) return;
+  if (sameSeries) {
+    if (parsed.serviceCode) {
+      await retireSharedBarcodePrefix(supabase, organizationId, parsed.prefix);
+    }
+    return;
+  }
 
   const requestedNext = Number((barcodeRange as { nextNumber?: unknown }).nextNumber);
   const nextNumber = nextSerialForSavedRange(
@@ -210,6 +242,9 @@ async function persistIndiaPostBarcodeRange(
     : retire.is("service_code", null);
   const { error: retireError } = await retire;
   if (retireError) throw new AppError(ERROR_CODES.VALIDATION_ERROR, retireError.message);
+  if (parsed.serviceCode) {
+    await retireSharedBarcodePrefix(supabase, organizationId, parsed.prefix);
+  }
 
   const { error: rangeError } = await supabase.from("barcode_ranges").insert({
     organization_id: organizationId,
@@ -248,15 +283,33 @@ export async function handleIntegrationRoutes(
   ctx: TenantContext,
   key: string
 ) {
+  const wooRoute = await handleWooCommerceIntegrationRoutes(request, supabase, ctx, key);
+  if (wooRoute) return wooRoute;
+
+  if (key === "POST integrations/woocommerce/test") {
+    const body = await request.json().catch(() => ({}));
+    return testWooConnection(supabase, ctx, {
+      storeUrl: String(body.storeUrl ?? body.store_url ?? ""),
+      consumerKey: String(body.consumerKey ?? body.consumer_key ?? ""),
+      consumerSecret: String(body.consumerSecret ?? body.consumer_secret ?? ""),
+    });
+  }
+
+  if (key === "POST integrations/woocommerce/webhooks") {
+    return registerWooWebhooks(supabase, ctx);
+  }
+
   if (key === "GET integrations") {
-    const [{ data: shopify }, { data: indiaPost }, { data: wati }, { data: vachat }, syncJob] =
+    const [{ data: shopify }, { data: indiaPost }, { data: wati }, { data: vachat }, wooResult, syncJob] =
       await Promise.all([
       supabase.from("shopify_connections").select("*").eq("organization_id", ctx.organizationId).maybeSingle(),
       supabase.from("india_post_connections").select("*").eq("organization_id", ctx.organizationId).maybeSingle(),
       supabase.from("wati_connections").select("*").eq("organization_id", ctx.organizationId).maybeSingle(),
       supabase.from("vachat_connections").select("*").eq("organization_id", ctx.organizationId).maybeSingle(),
+      supabase.from("woocommerce_connections").select("status, store_host, last_sync_at, last_error").eq("organization_id", ctx.organizationId).maybeSingle(),
       latestShopifySyncJob(supabase, ctx.organizationId),
     ]);
+    const woo = wooResult.error ? null : wooResult.data;
     const { getPlatformVachatConfig, isPlatformVachatActive, merchantVachatRowReady } = await import(
       "@/modules/vachat/platform-config"
     );
@@ -276,6 +329,8 @@ export async function handleIntegrationRoutes(
         };
     const shopifyConfigured = shopifyAppConfiguredFor(shopify);
     const shopifySyncReady = shopifyReadyToSync(shopify);
+    const { merchantCashfreeSummary, merchantRazorpaySummary } = await import("@/lib/api/v1/merchant-payments");
+    const [razorpay, cashfree] = await Promise.all([merchantRazorpaySummary(ctx.organizationId), merchantCashfreeSummary(ctx.organizationId)]);
     return {
       shopify: {
         provider: "shopify",
@@ -326,7 +381,15 @@ export async function handleIntegrationRoutes(
           name: "Wati",
           status: wati?.status ?? "NOT_CONNECTED",
         },
-        { provider: "woocommerce", name: "WooCommerce", status: "NOT_CONNECTED", comingLater: true },
+        {
+          provider: "woocommerce",
+          name: "WooCommerce",
+          status: woo?.status ?? "NOT_CONNECTED",
+          comingLater: false,
+          lastSyncAt: woo?.last_sync_at,
+          lastError: woo?.last_error,
+          storeHost: woo?.store_host ?? "",
+        },
         ...(postbusWhatsapp ? [postbusWhatsapp] : []),
         {
           provider: "vachat",
@@ -335,6 +398,8 @@ export async function handleIntegrationRoutes(
           lastVerifiedAt: vachat?.last_verified_at,
           lastError: vachat?.last_error,
         },
+        ...(razorpay ? [razorpay] : []),
+        ...(cashfree ? [cashfree] : []),
       ],
     };
   }
@@ -568,8 +633,7 @@ export async function handleIntegrationRoutes(
       const record = {
         organization_id: ctx.organizationId,
         shop_domain: shop,
-        encrypted_access_token: encryptSecret(tokens.access_token),
-        scopes: tokens.scope,
+        ...shopifyConnectionTokenPatch(tokens),
         status: "CONNECTED",
         installed_at: new Date().toISOString(),
         last_error: null,
@@ -586,6 +650,12 @@ export async function handleIntegrationRoutes(
         logError("shopify.sync_after_connect_failed", {
           message: syncError instanceof Error ? syncError.message : "sync failed",
         });
+      });
+      const { scheduleSheetsCrmEvent } = await import("@/modules/sheets-crm/enqueue");
+      scheduleSheetsCrmEvent({
+        eventType: "store.connected",
+        customerId: ctx.userId,
+        organizationId: ctx.organizationId,
       });
       const response = NextResponse.redirect(`${env.appUrl}/dashboard/integrations/shopify`);
       response.cookies.delete(SHOPIFY_OAUTH_STATE_COOKIE);
@@ -647,7 +717,9 @@ export async function handleIntegrationRoutes(
       lastError: data?.last_error,
       uatConfigured: Boolean(env.indiaPostUatBaseUrl),
       prodConfigured: Boolean(env.indiaPostProdBaseUrl),
-      ...(data?.id ? indiaPostWebhookUrls(data.id) : {}),
+      id: data?.id ?? null,
+      connectionId: data?.id ?? null,
+      ...(data?.id ? indiaPostWebhookUrls(data.id, env.appUrl, data.bulk_customer_id) : {}),
       contracts,
       defaultServiceCode:
         contracts.find((contract) => contract.isDefault)?.serviceCode ?? DEFAULT_INDIA_POST_SERVICE,
@@ -925,7 +997,7 @@ export async function handleIntegrationRoutes(
       rangeInput,
       rangeInput == null
         ? {
-            serviceCode: parcelServiceCode(String(body.serviceCode ?? body.service_code ?? "")) || null,
+            serviceCode: barcodeClearServiceCode(body.serviceCode ?? body.service_code),
             prefix: String(body.prefix ?? body.clearPrefix ?? ""),
           }
         : undefined
@@ -1054,8 +1126,7 @@ export async function handleIntegrationRoutes(
         rangeInput,
         rangeInput == null
           ? {
-              serviceCode:
-                parcelServiceCode(String(body.rangeServiceCode ?? body.serviceCode ?? "")) || null,
+              serviceCode: barcodeClearServiceCode(body.rangeServiceCode ?? body.serviceCode),
               prefix: String(body.barcodePrefix ?? body.prefix ?? ""),
             }
           : undefined
@@ -1105,6 +1176,12 @@ export async function handleIntegrationRoutes(
       action: "india_post.connected",
       entity_type: "india_post_connection",
       entity_id: data.id,
+    });
+    const { scheduleSheetsCrmEvent } = await import("@/modules/sheets-crm/enqueue");
+    scheduleSheetsCrmEvent({
+      eventType: "india_post.connected",
+      customerId: ctx.userId,
+      organizationId: ctx.organizationId,
     });
     return { saved: true, status, lastError };
   }
@@ -1163,6 +1240,12 @@ export async function handleIntegrationRoutes(
         last_error: null,
       })
       .eq("organization_id", ctx.organizationId);
+    const { scheduleSheetsCrmEvent } = await import("@/modules/sheets-crm/enqueue");
+    scheduleSheetsCrmEvent({
+      eventType: "india_post.connected",
+      customerId: ctx.userId,
+      organizationId: ctx.organizationId,
+    });
     return { verified: true };
   }
 

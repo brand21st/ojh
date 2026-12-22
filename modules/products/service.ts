@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import type { z } from "zod";
-import { mapProductImageUrls } from "@/modules/products/images";
+import { mapProductImageUrls, PRODUCT_IMAGE_BUCKET } from "@/modules/products/images";
 import {
   listProductRecommendations,
   replaceProductRecommendations,
@@ -22,7 +22,7 @@ type ListQuery = z.infer<typeof productListQuery>;
 type MovementQuery = z.infer<typeof inventoryMovementListQuery>;
 
 const PRODUCT_SELECT =
-  "id, organization_id, name, sku, public_slug, price, compare_at_price, description, store_visible, low_stock_threshold, weight_grams, active, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, image_urls, created_at, updated_at, inventory_balances(on_hand, reserved)";
+  "id, organization_id, name, sku, public_slug, price, compare_at_price, description, store_visible, low_stock_threshold, weight_grams, length_cm, width_cm, height_cm, active, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, image_urls, created_at, updated_at, inventory_balances(on_hand, reserved)";
 
 function productPublicSlug(name: string, id: string) {
   const base = name
@@ -47,6 +47,12 @@ function rpcError(error: { code?: string; message?: string } | null): never {
   }
   if (code === "P0002" || /not found/i.test(message)) {
     throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Product not found.");
+  }
+  if (code === "23503") {
+    throw new AppError(
+      ERROR_CODES.CONFLICT,
+      "This product is still used by a store bundle. Remove it from the bundle, then delete it."
+    );
   }
   if (/below zero|reserved stock/i.test(message)) {
     throw new AppError(ERROR_CODES.CONFLICT, message);
@@ -77,6 +83,9 @@ export function mapProduct(row: Record<string, unknown>, categoryIds: string[] =
     storeVisible: row.store_visible !== false,
     lowStockThreshold: Number(row.low_stock_threshold ?? 5),
     weightGrams: Number(row.weight_grams ?? 0),
+    lengthCm: row.length_cm == null ? null : Number(row.length_cm),
+    widthCm: row.width_cm == null ? null : Number(row.width_cm),
+    heightCm: row.height_cm == null ? null : Number(row.height_cm),
     active: Boolean(row.active),
     prepaidEnabled: Boolean(row.prepaid_enabled),
     codEnabled: Boolean(row.cod_enabled),
@@ -304,7 +313,7 @@ export async function createProduct(supabase: SupabaseClient, ctx: TenantContext
     p_cod_enabled: input.codEnabled,
     p_cod_advance_percent: input.codEnabled ? (input.codAdvancePercent ?? 0) : 0,
     p_opening_stock: input.openingStock ?? 0,
-    p_created_by: ctx.userId,
+    p_created_by: ctx.userId || null,
   });
   if (error) rpcError(error);
   if (!data) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not create the product.");
@@ -315,6 +324,11 @@ export async function createProduct(supabase: SupabaseClient, ctx: TenantContext
   if (input.storeVisible != null) extras.store_visible = input.storeVisible;
   if (input.returnAvailable != null) extras.return_available = input.returnAvailable;
   if (input.lowStockThreshold != null) extras.low_stock_threshold = input.lowStockThreshold;
+  if (input.lengthCm != null && input.widthCm != null && input.heightCm != null) {
+    extras.length_cm = input.lengthCm;
+    extras.width_cm = input.widthCm;
+    extras.height_cm = input.heightCm;
+  }
   if (Object.keys(extras).length) {
     const { error: extraError } = await supabase
       .from("products")
@@ -356,6 +370,11 @@ export async function updateProduct(
   if (input.sku != null) patch.sku = input.sku;
   if (input.price != null) patch.price = input.price;
   if (input.weightGrams != null) patch.weight_grams = input.weightGrams;
+  if (input.lengthCm !== undefined || input.widthCm !== undefined || input.heightCm !== undefined) {
+    patch.length_cm = input.lengthCm ?? null;
+    patch.width_cm = input.widthCm ?? null;
+    patch.height_cm = input.heightCm ?? null;
+  }
   if (input.active != null) patch.active = input.active;
   if (input.prepaidEnabled != null) patch.prepaid_enabled = input.prepaidEnabled;
   if (input.codEnabled != null) patch.cod_enabled = input.codEnabled;
@@ -417,7 +436,7 @@ export async function adjustProductStock(
     p_quantity_delta: input.quantityDelta,
     p_reason: reason,
     p_note: input.note ?? null,
-    p_created_by: ctx.userId,
+    p_created_by: ctx.userId || null,
     p_order_id: null,
     p_order_line_item_id: null,
   });
@@ -498,6 +517,34 @@ export async function bulkUpdateProducts(
   return { updated: data?.length ?? 0 };
 }
 
+export async function deleteProduct(supabase: SupabaseClient, ctx: TenantContext, id: string) {
+  const current = await getProduct(supabase, ctx, id);
+  await setFeaturedProduct(supabase, ctx, id, false);
+
+  const { error: bundleError } = await supabase
+    .from("storefront_bundle_items")
+    .delete()
+    .eq("organization_id", ctx.organizationId)
+    .eq("product_id", id);
+  if (bundleError) rpcError(bundleError);
+
+  const { data, error } = await supabase
+    .from("products")
+    .delete()
+    .eq("organization_id", ctx.organizationId)
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+  if (error) rpcError(error);
+  if (!data) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Product not found.");
+
+  const paths = (current.imagePaths ?? []).filter((path) => path.startsWith(`${ctx.organizationId}/${id}/`));
+  if (paths.length) {
+    await supabase.storage.from(PRODUCT_IMAGE_BUCKET).remove(paths);
+  }
+  return { id };
+}
+
 export async function duplicateProduct(supabase: SupabaseClient, ctx: TenantContext, id: string) {
   const current = await getProduct(supabase, ctx, id);
   const copy = await createProduct(supabase, ctx, {
@@ -507,6 +554,9 @@ export async function duplicateProduct(supabase: SupabaseClient, ctx: TenantCont
     compareAtPrice: current.compareAtPrice,
     description: current.description,
     weightGrams: current.weightGrams,
+    lengthCm: current.lengthCm,
+    widthCm: current.widthCm,
+    heightCm: current.heightCm,
     openingStock: 0,
     prepaidEnabled: current.prepaidEnabled,
     codEnabled: current.codEnabled,
@@ -532,7 +582,7 @@ export async function loadCatalogProducts(
   const { data, error } = await supabase
     .from("products")
     .select(
-      "id, name, sku, price, compare_at_price, description, store_visible, weight_grams, active, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, image_urls, inventory_balances(on_hand)"
+      "id, name, sku, price, compare_at_price, description, store_visible, weight_grams, length_cm, width_cm, height_cm, active, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, image_urls, inventory_balances(on_hand)"
     )
     .eq("organization_id", organizationId)
     .in("id", unique);

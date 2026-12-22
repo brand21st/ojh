@@ -21,7 +21,7 @@ export const faqs = [
   },
   {
     q: "Does PostBus work with WooCommerce?",
-    a: "Not yet. WooCommerce is on the roadmap. Until it ships, you can add those orders as manual shipments and still book them with your India Post Customer ID.",
+    a: "Yes. Connect your WooCommerce store with REST API keys and orders import into PostBus automatically. Book them with your India Post Customer ID, and the AWB and tracking link are saved back to the WooCommerce order.",
   },
   {
     q: "Can I use PostBus for manual orders?",
@@ -45,7 +45,7 @@ export const faqs = [
   },
   {
     q: "How does the free trial work?",
-    a: "New accounts get a 3-day trial with every PostBus feature unlocked. One trial per email or WhatsApp number. After the trial, choose a plan that matches your monthly order volume.",
+    a: "New accounts get a 7-day trial with every PostBus feature unlocked. One trial per email or WhatsApp number. After the trial, choose a plan that matches your monthly order volume.",
   },
   {
     q: "How does billing work?",

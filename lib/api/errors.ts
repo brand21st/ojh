@@ -1,5 +1,7 @@
 export const ERROR_CODES = {
   AUTH_REQUIRED: "AUTH_REQUIRED",
+  AUTH_UNAVAILABLE: "AUTH_UNAVAILABLE",
+  PROFILE_UNAVAILABLE: "PROFILE_UNAVAILABLE",
   FORBIDDEN: "FORBIDDEN",
   TENANT_ACCESS_DENIED: "TENANT_ACCESS_DENIED",
   VALIDATION_ERROR: "VALIDATION_ERROR",
@@ -17,6 +19,8 @@ export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
 
 const STATUS_BY_CODE: Record<ErrorCode, number> = {
   AUTH_REQUIRED: 401,
+  AUTH_UNAVAILABLE: 503,
+  PROFILE_UNAVAILABLE: 503,
   FORBIDDEN: 403,
   TENANT_ACCESS_DENIED: 403,
   VALIDATION_ERROR: 422,
@@ -36,12 +40,19 @@ export class AppError extends Error {
   code: ErrorCode;
   status: number;
   details?: unknown;
+  headers?: Record<string, string>;
 
-  constructor(code: ErrorCode, message: string, details?: unknown) {
+  constructor(
+    code: ErrorCode,
+    message: string,
+    details?: unknown,
+    headers?: Record<string, string>
+  ) {
     super(message);
     this.name = "AppError";
     this.code = code;
     this.status = STATUS_BY_CODE[code];
     this.details = details;
+    this.headers = headers;
   }
 }

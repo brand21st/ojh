@@ -1,6 +1,6 @@
 import { env } from "@/lib/env";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
-import { decryptSecret, safeEqual } from "@/lib/security/crypto";
+import { decryptSecret, encryptSecret, safeEqual } from "@/lib/security/crypto";
 import { createHmac, randomBytes } from "crypto";
 
 export type ShopifyAppCredentials = {
@@ -39,10 +39,24 @@ export function hasStoredClientSecret(row?: ShopifyCredentialRow | null) {
   return Boolean(row?.encrypted_client_secret || row?.encrypted_api_secret);
 }
 
+export const REQUIRED_SHOPIFY_OMS_SCOPES =
+  "read_orders,write_orders,read_products,read_fulfillments,write_fulfillments,read_merchant_managed_fulfillment_orders,write_merchant_managed_fulfillment_orders,read_third_party_fulfillment_orders,write_third_party_fulfillment_orders,read_locations,read_inventory,write_inventory";
+
+export function mergeShopifyScopes(...lists: Array<string | null | undefined>) {
+  const seen = new Set<string>();
+  for (const list of lists) {
+    for (const scope of String(list ?? "").split(",")) {
+      const value = scope.trim();
+      if (value) seen.add(value);
+    }
+  }
+  return [...seen].join(",");
+}
+
 export function resolveShopifyAppCredentials(row?: ShopifyCredentialRow | null): ShopifyAppCredentials | null {
   const clientId = storedClientId(row) || env.shopifyApiKey;
   const clientSecret = storedClientSecret(row) || env.shopifyApiSecret;
-  const scopes = row?.requested_scopes?.trim() || env.shopifyScopes;
+  const scopes = mergeShopifyScopes(row?.requested_scopes, env.shopifyScopes, REQUIRED_SHOPIFY_OMS_SCOPES);
   if (!clientId || !clientSecret) return null;
   return { clientId, clientSecret, scopes };
 }
@@ -90,8 +104,54 @@ export function shouldDisconnectShopifyOnCredentialChange(
 export const SHOPIFY_CREDENTIAL_DISCONNECT_PATCH = {
   status: "DISCONNECTED",
   encrypted_access_token: null,
+  encrypted_refresh_token: null,
+  token_expires_at: null,
+  refresh_token_expires_at: null,
   last_error: null,
 } as const;
+
+export type ShopifyOfflineGrant = {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt: string | null;
+  refreshExpiresAt: string | null;
+  scope: string;
+};
+
+function expiryFromSeconds(seconds?: number | null) {
+  if (!seconds || seconds <= 0) return null;
+  return new Date(Date.now() + seconds * 1000).toISOString();
+}
+
+export function shopifyOfflineGrantFromJson(
+  json: {
+    access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+    refresh_token_expires_in?: number;
+    scope?: string;
+  },
+  fallbackScope = ""
+): ShopifyOfflineGrant | null {
+  if (!json.access_token) return null;
+  return {
+    accessToken: json.access_token,
+    refreshToken: json.refresh_token,
+    expiresAt: expiryFromSeconds(json.expires_in),
+    refreshExpiresAt: expiryFromSeconds(json.refresh_token_expires_in),
+    scope: json.scope ?? fallbackScope,
+  };
+}
+
+export function shopifyConnectionTokenPatch(tokens: ShopifyOfflineGrant) {
+  return {
+    encrypted_access_token: encryptSecret(tokens.accessToken),
+    encrypted_refresh_token: tokens.refreshToken ? encryptSecret(tokens.refreshToken) : null,
+    token_expires_at: tokens.expiresAt,
+    refresh_token_expires_at: tokens.refreshExpiresAt,
+    scopes: tokens.scope,
+  };
+}
 
 export function shopifyInstallUrl(shop: string, state: string, creds: Pick<ShopifyAppCredentials, "clientId" | "scopes">) {
   if (!creds.clientId) {
@@ -140,7 +200,7 @@ export async function exchangeShopifyToken(
   shop: string,
   code: string,
   creds: Pick<ShopifyAppCredentials, "clientId" | "clientSecret">
-) {
+): Promise<ShopifyOfflineGrant> {
   const response = await fetch(`https://${normalizeShopDomain(shop)}/admin/oauth/access_token`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -148,12 +208,21 @@ export async function exchangeShopifyToken(
       client_id: creds.clientId,
       client_secret: creds.clientSecret,
       code,
+      expiring: 1,
     }),
   });
-  if (!response.ok) {
+  const json = (await response.json().catch(() => ({}))) as {
+    access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+    refresh_token_expires_in?: number;
+    scope?: string;
+  };
+  const tokens = response.ok ? shopifyOfflineGrantFromJson(json) : null;
+  if (!tokens) {
     throw new AppError(ERROR_CODES.PROVIDER_ERROR, "Shopify token exchange failed.");
   }
-  return response.json() as Promise<{ access_token: string; scope: string }>;
+  return tokens;
 }
 
 export function newOAuthState() {

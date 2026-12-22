@@ -1,0 +1,6 @@
+.inventory { letter-spacing: 0; }
+.inventory h1 { font-size: 20px; letter-spacing: 0; }
+.inventory [role="tabpanel"] { margin-top: 16px; }
+.inventory [role="tab"] { font-size: 12px; padding: 5px 12px; }
+.inventory button:not([role="switch"]):not([role="checkbox"]) { transition-duration: 150ms; }
+@media (prefers-reduced-motion: reduce) { .inventory *, .inventory *::before, .inventory *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

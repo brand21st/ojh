@@ -1,16 +1,110 @@
 import type { OperationalStatus, ShipmentStatus } from "@/types/domain";
 
+export type ArticleFlowCategory =
+  | "PICKUP_REQUESTED"
+  | "PICKUP_ASSIGNED"
+  | "PICKUP_CANCELLED"
+  | "PICKED_UP"
+  | "INDUCTED"
+  | "BOOKED"
+  | "BAGGED"
+  | "DISPATCHED"
+  | "BAG_RECEIVED"
+  | "ITEM_RECEIVED"
+  | "DESTINATION_REACHED"
+  | "OUT_FOR_DELIVERY"
+  | "ON_HOLD"
+  | "REDIRECTED"
+  | "DELIVERED";
+
 export type IndiaPostShipmentUpdate = {
   eventCode: string;
   eventDescription: string | null;
   shipmentStatus: ShipmentStatus | null;
   operationalStatus: OperationalStatus | null;
   classification: OperationalStatus | null;
+  articleFlow: ArticleFlowCategory | null;
+  displayLabel: string | null;
   shouldUpdateStatus: boolean;
   ndrReason: string | null;
   rtoReason: string | null;
   delayScan: boolean;
 };
+
+/**
+ * Official article-flow phrases, longest first.
+ * Operational values stay inside the existing shipment enum.
+ * Pickup, booked, on hold, and redirected do not change that enum.
+ */
+const ARTICLE_FLOW: Array<{
+  phrase: string;
+  category: ArticleFlowCategory;
+  operational: OperationalStatus | null;
+  display: string;
+}> = [
+  { phrase: "item received at destination", category: "DESTINATION_REACHED", operational: "IN_TRANSIT", display: "Reached Destination" },
+  { phrase: "item kept on hold", category: "ON_HOLD", operational: null, display: "On Hold" },
+  { phrase: "item pickup cancelled", category: "PICKUP_CANCELLED", operational: null, display: "Pickup Cancelled" },
+  { phrase: "pickup request raised", category: "PICKUP_REQUESTED", operational: null, display: "Pickup Requested" },
+  { phrase: "pickup assigned", category: "PICKUP_ASSIGNED", operational: null, display: "Pickup Assigned" },
+  { phrase: "item pickedup", category: "PICKED_UP", operational: null, display: "Picked Up" },
+  { phrase: "item inducted", category: "INDUCTED", operational: null, display: "Inducted" },
+  { phrase: "item delivered addressee", category: "DELIVERED", operational: "DELIVERED", display: "Delivered" },
+  { phrase: "item redirected", category: "REDIRECTED", operational: null, display: "Redirected" },
+  { phrase: "taken out for delivery", category: "OUT_FOR_DELIVERY", operational: "OUT_FOR_DELIVERY", display: "Out for Delivery" },
+  { phrase: "item dispatched", category: "DISPATCHED", operational: "DISPATCHED", display: "In Transit" },
+  { phrase: "item bagged", category: "BAGGED", operational: "DISPATCHED", display: "Processing" },
+  { phrase: "bag received", category: "BAG_RECEIVED", operational: "IN_TRANSIT", display: "In Transit" },
+  { phrase: "item received", category: "ITEM_RECEIVED", operational: "IN_TRANSIT", display: "In Transit" },
+  { phrase: "item booked", category: "BOOKED", operational: null, display: "Booked" },
+];
+
+export function normalizeArticleFlowText(value: string | null | undefined) {
+  return String(value ?? "")
+    .toLowerCase()
+    .replace(/[()]/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+export function matchOfficialArticleFlow(event: { eventCode?: string | null; eventDescription?: string | null }) {
+  const candidates = [event.eventDescription, event.eventCode].map((value) => normalizeArticleFlowText(value)).filter(Boolean);
+  for (const text of candidates) {
+    for (const row of ARTICLE_FLOW) {
+      if (text === row.phrase || text.startsWith(`${row.phrase} `)) return row;
+    }
+  }
+  return null;
+}
+
+/** Current database identity. Office is intentionally absent until a reviewed migration. */
+export function currentTrackingEventIdentity(input: {
+  organizationId: string;
+  shipmentId: string;
+  eventCode: string;
+  occurredAt: string;
+}) {
+  return [input.organizationId, input.shipmentId, input.eventCode, input.occurredAt].join("|");
+}
+
+/** Proposed identity. Not used for inserts. */
+export function proposedTrackingEventIdentity(input: {
+  organizationId: string;
+  shipmentId: string;
+  eventCode: string;
+  occurredAt: string;
+  officeId?: string | null;
+  officeName?: string | null;
+}) {
+  return [
+    input.organizationId,
+    input.shipmentId,
+    normalizeArticleFlowText(input.eventCode),
+    input.occurredAt,
+    normalizeArticleFlowText(input.officeId || input.officeName || ""),
+  ].join("|");
+}
 
 const STATUS_RANK: Record<ShipmentStatus, number> = {
   DRAFT: 10,
@@ -72,7 +166,21 @@ function hasToken(key: string, token: string) {
   return new RegExp(`(^|_)${token}($|_)`).test(key);
 }
 
-function classifyEvent(key: string, nonDeliveryReason: string | null): OperationalStatus | null {
+function isExplicitNdrPhrase(key: string) {
+  return (
+    hasPhrase(key, "non_delivery") ||
+    hasPhrase(key, "undelivered") ||
+    hasPhrase(key, "delivery_attempted") ||
+    hasPhrase(key, "delivery_attempt") ||
+    hasPhrase(key, "not_delivered")
+  );
+}
+
+function classifyEvent(
+  key: string,
+  nonDeliveryReason: string | null,
+  rts?: boolean
+): OperationalStatus | null {
   if (
     hasPhrase(key, "rto_delivered") ||
     hasPhrase(key, "delivered_to_sender") ||
@@ -92,6 +200,7 @@ function classifyEvent(key: string, nonDeliveryReason: string | null): Operation
   }
 
   if (
+    rts === true ||
     hasToken(key, "rto") ||
     hasPhrase(key, "return_to_sender") ||
     hasPhrase(key, "returned_to_sender") ||
@@ -101,15 +210,15 @@ function classifyEvent(key: string, nonDeliveryReason: string | null): Operation
     return "RTO";
   }
 
-  if (
-    nonDeliveryReason ||
-    hasPhrase(key, "non_delivery") ||
-    hasPhrase(key, "undelivered") ||
-    hasPhrase(key, "delivery_attempted") ||
-    hasPhrase(key, "delivery_attempt") ||
-    hasPhrase(key, "not_delivered") ||
-    hasPhrase(key, "addressee")
-  ) {
+  if (nonDeliveryReason) {
+    return "NDR";
+  }
+
+  if (hasPhrase(key, "item_delivered")) {
+    return "DELIVERED";
+  }
+
+  if (isExplicitNdrPhrase(key)) {
     return "NDR";
   }
 
@@ -117,15 +226,15 @@ function classifyEvent(key: string, nonDeliveryReason: string | null): Operation
     return "OUT_FOR_DELIVERY";
   }
 
-  if (hasPhrase(key, "delivered") || hasPhrase(key, "item_delivered")) {
+  if (hasPhrase(key, "delivered") && !hasPhrase(key, "intimation")) {
     return "DELIVERED";
   }
 
-  if (hasPhrase(key, "bag_close") || hasPhrase(key, "dispatch")) {
+  if (hasPhrase(key, "bag_close") || hasPhrase(key, "dispatch") || hasPhrase(key, "bagged")) {
     return "DISPATCHED";
   }
 
-  if (hasPhrase(key, "in_transit") || hasPhrase(key, "item_received")) {
+  if (hasPhrase(key, "in_transit") || hasPhrase(key, "item_received") || hasPhrase(key, "bag_received")) {
     return "IN_TRANSIT";
   }
 
@@ -164,11 +273,16 @@ export function mapIndiaPostEventToShipmentUpdate(event: {
   eventCode?: string | null;
   eventDescription?: string | null;
   nonDeliveryReason?: string | null;
+  rts?: boolean | null;
 }): IndiaPostShipmentUpdate {
   const eventCode = event.eventCode || "EVENT";
   const eventDescription = event.eventDescription ?? null;
   const ndrReason = event.nonDeliveryReason?.trim() || null;
-  const classification = classifyEvent(eventKey(event), ndrReason);
+  const generic = classifyEvent(eventKey(event), ndrReason, event.rts === true);
+  const flow = matchOfficialArticleFlow(event);
+  const returnOrNdr = generic === "RTO" || generic === "RTO_IN_TRANSIT" || generic === "RTO_DELIVERED" || generic === "NDR";
+  const useFlow = Boolean(flow) && !returnOrNdr;
+  const classification = useFlow ? flow!.operational : generic;
   const key = eventKey(event);
   const delayScan = isIndiaPostDelayScan(key, classification);
   const shipmentStatus = classification ? shipmentStatusForOperational(classification) : null;
@@ -183,6 +297,8 @@ export function mapIndiaPostEventToShipmentUpdate(event: {
     shipmentStatus,
     operationalStatus: classification,
     classification,
+    articleFlow: useFlow ? flow!.category : null,
+    displayLabel: useFlow ? flow!.display : null,
     shouldUpdateStatus: Boolean(classification),
     ndrReason: classification === "NDR" ? ndrReason || eventDescription || eventCode : null,
     rtoReason,
@@ -202,6 +318,20 @@ function eventIsOlder(eventAt: string, lastEventAt: string | null) {
   const previous = Date.parse(lastEventAt);
   if (Number.isNaN(next) || Number.isNaN(previous)) return false;
   return next < previous;
+}
+
+function noticesForScan(mapped: IndiaPostShipmentUpdate, operational: OperationalStatus | null) {
+  if (mapped.articleFlow && !mapped.operationalStatus) return [];
+  return whatsappEventsForScan(mapped, operational);
+}
+
+export function whatsappEventsForScan(
+  mapped: Pick<IndiaPostShipmentUpdate, "delayScan">,
+  operational: OperationalStatus | null
+): TrackingWhatsAppEvent[] {
+  if (operational === "DELIVERED") return ["delivered"];
+  if (mapped.delayScan) return ["shipment_delayed"];
+  return ["in_transit"];
 }
 
 export function planTrackingUpdate(input: {
@@ -224,7 +354,10 @@ export function planTrackingUpdate(input: {
 
   const older = eventIsOlder(input.eventAt, input.lastEventAt);
   if (older) {
-    return none;
+    return {
+      ...none,
+      whatsappEvents: noticesForScan(input.mapped, input.mapped.operationalStatus),
+    };
   }
 
   if (
@@ -235,7 +368,7 @@ export function planTrackingUpdate(input: {
     return {
       ...none,
       updateLastScan: true,
-      whatsappEvents: input.mapped.delayScan ? ["shipment_delayed"] : [],
+      whatsappEvents: noticesForScan(input.mapped, null),
     };
   }
 
@@ -250,11 +383,11 @@ export function planTrackingUpdate(input: {
   }
 
   if (input.currentStatus === "DELIVERED" && !RETURN_OPERATIONAL.has(operational)) {
-    return { ...none, updateLastScan: true };
+    return { ...none, updateLastScan: true, whatsappEvents: whatsappEventsForScan(input.mapped, operational) };
   }
 
   if (returnStarted && !RETURN_OPERATIONAL.has(operational)) {
-    return { ...none, updateLastScan: true };
+    return { ...none, updateLastScan: true, whatsappEvents: whatsappEventsForScan(input.mapped, operational) };
   }
 
   const shipmentStatus = shipmentStatusForOperational(operational);
@@ -272,25 +405,83 @@ export function planTrackingUpdate(input: {
     orderStatus = "IN_TRANSIT";
   }
 
-  const whatsappEvents: TrackingWhatsAppEvent[] = [];
-  if (orderStatus === "IN_TRANSIT") whatsappEvents.push("in_transit");
-  if (orderStatus === "DELIVERED") whatsappEvents.push("delivered");
-  if (
-    operational === "OUT_FOR_DELIVERY" &&
-    input.currentOperational !== "OUT_FOR_DELIVERY" &&
-    input.currentStatus !== "DELIVERED" &&
-    !whatsappEvents.includes("in_transit")
-  ) {
-    whatsappEvents.push("in_transit");
-  }
-  if (input.mapped.delayScan) whatsappEvents.push("shipment_delayed");
-
   return {
     updateLastScan: true,
     applyStatus: true,
     shipmentStatus,
     operationalStatus: operational,
     orderStatus,
-    whatsappEvents,
+    whatsappEvents: whatsappEventsForScan(input.mapped, operational),
   };
+}
+
+export type ProjectionTrackingEvent = {
+  eventCode?: string | null;
+  eventDescription?: string | null;
+  nonDeliveryReason?: string | null;
+  rts?: boolean | null;
+  occurredAt: string;
+};
+
+export type ShipmentProjection = {
+  status: string;
+  operationalStatus: string | null;
+  lastEventAt: string | null;
+  ndrAttemptCount: number;
+  rtoInitiatedAt: string | null;
+  ndrReason: string | null;
+  rtoReason: string | null;
+  deliveredAt: string | null;
+  ambiguous: boolean;
+};
+
+function eventTieBreak(left: ProjectionTrackingEvent, right: ProjectionTrackingEvent) {
+  const time = left.occurredAt.localeCompare(right.occurredAt);
+  if (time !== 0) return time;
+  return String(left.eventCode ?? "").localeCompare(String(right.eventCode ?? ""));
+}
+
+export function projectShipmentFromEvents(
+  events: ProjectionTrackingEvent[],
+  initial: ShipmentProjection
+): ShipmentProjection {
+  const ordered = [...events].sort(eventTieBreak);
+  const current = { ...initial };
+  const seen = new Set<string>();
+
+  for (const event of ordered) {
+    const mapped = mapIndiaPostEventToShipmentUpdate({
+      eventCode: event.eventCode,
+      eventDescription: event.eventDescription,
+      nonDeliveryReason: event.nonDeliveryReason,
+      rts: event.rts,
+    });
+    const plan = planTrackingUpdate({
+      currentStatus: current.status,
+      currentOperational: current.operationalStatus,
+      returnStarted: Boolean(current.rtoInitiatedAt) || RETURN_OPERATIONAL.has(current.operationalStatus as OperationalStatus),
+      lastEventAt: current.lastEventAt,
+      eventAt: event.occurredAt,
+      mapped,
+    });
+    const key = `${event.eventCode ?? ""}|${event.occurredAt}`;
+    const duplicate = seen.has(key);
+    seen.add(key);
+    if (!mapped.classification) current.ambiguous = true;
+    if (plan.updateLastScan) current.lastEventAt = event.occurredAt;
+    if (!plan.applyStatus || !plan.shipmentStatus || !plan.operationalStatus) continue;
+    current.status = plan.shipmentStatus;
+    current.operationalStatus = plan.operationalStatus;
+    if (plan.operationalStatus === "NDR" && !duplicate) {
+      current.ndrAttemptCount += 1;
+      current.ndrReason = mapped.ndrReason;
+    }
+    if (RETURN_OPERATIONAL.has(plan.operationalStatus)) {
+      current.rtoReason = mapped.rtoReason;
+      if (!current.rtoInitiatedAt) current.rtoInitiatedAt = event.occurredAt;
+    }
+    if (plan.operationalStatus === "DELIVERED") current.deliveredAt = event.occurredAt;
+  }
+
+  return current;
 }
