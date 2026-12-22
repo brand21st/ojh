@@ -3,7 +3,7 @@
 # client_id is public; never put the client secret in this file (it lives in SHOPIFY_PUBLIC_APP_CLIENT_SECRET).
 
 name = "PostBus"
-client_id = "REPLACE_WITH_PRODUCTION_PARTNER_APP_CLIENT_ID"
+client_id = "4f94efd90ddd152bea538c4184962be2"
 application_url = "https://www.postbus.in/shopify"
 embedded = true
 
@@ -11,7 +11,7 @@ embedded = true
 automatically_update_urls_on_dev = false
 
 [access_scopes]
-scopes = "read_orders,write_orders,read_products,read_fulfillments,write_fulfillments,read_merchant_managed_fulfillment_orders,write_merchant_managed_fulfillment_orders,read_locations,read_inventory,write_inventory"
+scopes = "read_orders,write_orders,read_products,read_fulfillments,write_fulfillments,read_merchant_managed_fulfillment_orders,write_merchant_managed_fulfillment_orders,read_third_party_fulfillment_orders,write_third_party_fulfillment_orders,read_locations,read_inventory,write_inventory"
 # Shopify managed install + token exchange; no OAuth redirect dance.
 use_legacy_install_flow = false
 

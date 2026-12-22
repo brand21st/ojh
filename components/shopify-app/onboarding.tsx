@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useAppNavigate } from "@/components/shopify-app/app-bridge";
 import { useShopifyAppFetch } from "@/components/shopify-app/token-provider";
 import type { ShopifyBootstrapPayload } from "@/lib/shopify-app/bootstrap";
 
 export function ShopifyOnboarding() {
   const { authorizedFetch } = useShopifyAppFetch();
+  const navigate = useAppNavigate();
   const [data, setData] = useState<ShopifyBootstrapPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -57,17 +59,22 @@ export function ShopifyOnboarding() {
 
   return (
     <s-page heading="Set up PostBus">
-      <s-section heading="Foundation">
+      {data.indiaPost.configured ? null : (
+        <s-button slot="primary-action" variant="primary" onClick={() => navigate("/shopify/settings")}>
+          Connect India Post
+        </s-button>
+      )}
+      <s-section heading="Get ready to ship">
         <s-paragraph>
-          Steps 1 and 2 run automatically from this Shopify install. India Post credentials and shipping
-          are not collected here.
+          Your Shopify store is connected. Add your India Post bulk customer ID and contract in Settings to start
+          booking orders from here.
         </s-paragraph>
         <s-unordered-list>
           {data.nextSteps.map((step) => (
             <s-list-item key={step.id}>
               {step.label}
               {step.status === "complete" ? " — done" : ""}
-              {step.status === "upcoming" ? " — coming later" : ""}
+              {step.status === "current" ? " — next" : ""}
             </s-list-item>
           ))}
         </s-unordered-list>
