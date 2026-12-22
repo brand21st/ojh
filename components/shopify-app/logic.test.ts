@@ -11,10 +11,11 @@ import {
   positiveNumber,
   shipmentStatusBadge,
 } from "@/components/shopify-app/format";
+import { labelRowState, labelsQuery } from "@/components/shopify-app/labels-page";
 import { canCloseManifest } from "@/components/shopify-app/manifests-page";
 import { isBookable, ordersQuery } from "@/components/shopify-app/orders-page";
 import { setupChecklist } from "@/components/shopify-app/setup";
-import type { IndiaPostSettings, OrderDetail } from "@/components/shopify-app/types";
+import type { IndiaPostSettings, LabelRow, OrderDetail } from "@/components/shopify-app/types";
 
 function settings(overrides: Partial<IndiaPostSettings> = {}): IndiaPostSettings {
   return {
@@ -227,5 +228,40 @@ describe("manifests", () => {
     expect(canCloseManifest({ status: "DRAFT", shipmentCount: 0 })).toBe(false);
     expect(canCloseManifest({ status: "CLOSED", shipmentCount: 3 })).toBe(false);
     expect(canCloseManifest({ status: "HANDED_OVER", shipmentCount: 3 })).toBe(false);
+  });
+});
+
+describe("labels", () => {
+  const row = (overrides: Partial<LabelRow> = {}): LabelRow => ({
+    id: "lab-1",
+    shipmentId: "shp-1",
+    orderNumber: "#1042",
+    barcode: "EY123456785IN",
+    createdAt: "2026-12-22T10:00:00Z",
+    downloadedAt: null,
+    indiaPostLabelId: "lab-1",
+    barcodeStatus: "READY",
+    ...overrides,
+  });
+
+  it("marks a label ready, downloaded, or still waiting for India Post", () => {
+    expect(labelRowState(row())).toEqual({ ready: true, label: "Ready", tone: "success" });
+    expect(labelRowState(row({ downloadedAt: "2026-12-22T11:00:00Z" }))).toEqual({
+      ready: true,
+      label: "Downloaded",
+      tone: "neutral",
+    });
+    expect(labelRowState(row({ indiaPostLabelId: null, barcodeStatus: "PENDING" }))).toEqual({
+      ready: false,
+      label: "Waiting for India Post",
+      tone: "caution",
+    });
+    expect(labelRowState(row({ barcodeStatus: "FAILED" }))).toEqual({ ready: false, label: "Label failed", tone: "critical" });
+  });
+
+  it("builds the list query for each view", () => {
+    expect(labelsQuery("to-print", "", 1)).toBe("labels?page=1&pageSize=25&downloaded=no");
+    expect(labelsQuery("printed", " 1042 ", 2)).toBe("labels?page=2&pageSize=25&downloaded=yes&q=1042");
+    expect(labelsQuery("all", "", 1)).toBe("labels?page=1&pageSize=25");
   });
 });

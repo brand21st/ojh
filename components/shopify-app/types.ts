@@ -142,3 +142,17 @@ export type ManifestList = {
   total: number;
   summary: { openDrafts: number; awaitingManifest: number; unscannedAfterHandover: number };
 };
+
+/** One shipment's labels, grouped the way GET labels returns them. */
+export type LabelRow = {
+  id: string;
+  shipmentId: string;
+  orderNumber: string | null;
+  barcode: string | null;
+  createdAt: string | null;
+  downloadedAt: string | null;
+  indiaPostLabelId?: string | null;
+  barcodeStatus?: string | null;
+};
+
+export type LabelList = { items: LabelRow[]; page: number; pageSize: number; total: number };
