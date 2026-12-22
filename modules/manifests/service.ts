@@ -112,6 +112,7 @@ export type ManifestSender = {
   name: string;
   company: string;
   line1: string;
+  line2: string;
   customerId: string | null;
   city: string | null;
   state: string | null;
@@ -724,6 +725,7 @@ export async function getManifestSender(supabase: SupabaseClient, organizationId
     name: text(org?.name) ?? label.name,
     company: label.company,
     line1: label.line1,
+    line2: label.line2,
     customerId: text(connection?.bulk_customer_id),
     city: label.city,
     state: label.state,

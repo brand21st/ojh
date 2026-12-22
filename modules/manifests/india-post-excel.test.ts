@@ -113,29 +113,30 @@ describe("manifest India Post Excel", () => {
     expect(cells).toHaveLength(49);
     const bytes = await articleDetailsWorkbook([cells]);
     const sheets = await readWorkbook(bytes);
-    expect(sheets.map((sheet) => sheet.name)).toEqual(["ArticleDetails", "Information"]);
+    expect(sheets.map((sheet) => sheet.name)).toEqual(["ArticleDetails"]);
     expect(sheets[0]!.rows[0]).toEqual(ARTICLE_DETAILS_HEADERS.map((header) => header.trim()));
     const col = (header: (typeof ARTICLE_DETAILS_HEADERS)[number]) => ARTICLE_DETAILS_HEADERS.indexOf(header);
     expect(sheets[0]!.rows[1]![col("BARCODE NO")]).toBe(BARCODE);
     expect(sheets[0]!.rows[1]![col("CODR/COD")]).toBe("cod");
     expect(sheets[0]!.rows[1]![col("VALUE FOR CODR/COD")]).toBe("1199");
     expect(sheets[0]!.rows[1]![col("PRIORITY FLAG")]).toBe("0");
-    expect(sheets[0]!.rows[1]![col("SENDER ADD LINE 3")]).toBe("");
+    expect(sheets[0]!.rows[1]![col("SENDER ADD LINE 3")]).toBe("TIRUR - 676102");
 
     const zip = await JSZip.loadAsync(bytes);
     const sheet = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
-    const information = await zip.file("xl/worksheets/sheet2.xml")!.async("string");
     expect(sheet).toContain("LENGTH ");
-    expect(information).toContain("INSTRICTION RTS");
+    expect(zip.file("xl/worksheets/sheet2.xml")).toBeNull();
     expect(sheet).toContain('<c r="D2" t="b"><v>0</v></c>');
     expect(sheet).toContain('<c r="E2" t="b"><v>0</v></c>');
     expect(sheet).toContain('<c r="L2" t="b"><v>0</v></c>');
     expect(sheet).toContain('<c r="Z2" t="b"><v>0</v></c>');
-    expect(sheet).toContain('<c r="G2" t="str"><v>700162</v></c>');
-    expect(sheet).toContain('<c r="M2" t="str"><v>8089117541</v></c>');
-    expect(sheet).toContain('<c r="N2" t="str"><v>7998188311</v></c>');
-    expect(sheet).toContain('<c r="Q2" t="str"><v>cod</v></c>');
-    expect(sheet).toContain('<c r="R2" s="1"><v>1199</v></c>');
+    expect(sheet).toContain('<c r="AS2" t="b"><v>0</v></c>');
+    expect(sheet).toContain('<c r="G2"><v>700162</v></c>');
+    expect(sheet).toContain('<c r="M2"><v>8089117541</v></c>');
+    expect(sheet).toContain('<c r="N2"><v>7998188311</v></c>');
+    expect(sheet).toContain('<c r="Q2" t="inlineStr"><is><t>cod</t></is></c>');
+    expect(sheet).toContain('<c r="R2"><v>1199</v></c>');
+    expect(sheet).toContain('<c r="S2"><v>1</v></c>');
   });
 
   it("does not import the booking provider or barcode allocator", () => {

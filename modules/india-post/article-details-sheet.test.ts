@@ -36,6 +36,7 @@ const SAMPLE: Record<(typeof ARTICLE_DETAILS_HEADERS)[number], string | number |
   "VALUE OF PREPAYMENT": "",
   "CODR/COD": "cod",
   "VALUE FOR CODR/COD": 1199,
+  "DECLARED VALUE": "",
   "INSURANCE TYPE": "",
   "VALUE OF INSURANCE": "",
   "SHAPE OF ARTICLE": "NROL",
@@ -47,7 +48,7 @@ const SAMPLE: Record<(typeof ARTICLE_DETAILS_HEADERS)[number], string | number |
   "DELIVERY SLOT": "",
   "INSTRUCTION RTS": "",
   "SENDER NAME": "KL TRENDS SP",
-  "SENDER COMPANY NAME": "KL TRENDS SP",
+  "SENDER COMPANY NAME": "",
   "SENDER CITY": "TIRUR",
   "SENDER STATE/UT": "KERALA",
   "SENDER PINCODE": "676102",
@@ -86,7 +87,7 @@ describe("India Post ArticleDetails sheet", () => {
     expect(parsed.profile).toBe("cept_official");
     expect(parsed.unmappedHeaders).toEqual([]);
     const mapped = parsed.rows[0]!.mapped;
-    expect(mapped.sender_company).toBe("KL TRENDS SP");
+    expect(mapped.sender_company).toBe("");
     expect(mapped.receiver_state).toBe("West Bengal");
     expect(mapped.sender_alt_contact).toBe("7356801380");
     expect(mapped.priority_flag).toBe("1");
@@ -105,26 +106,27 @@ describe("India Post ArticleDetails sheet", () => {
       row: withArticleKeys(parsed.rows[0]!.mapped),
     });
     const cells = articleDetailsRow(draft, 1);
-    expect(cells).toHaveLength(48);
+    expect(cells).toHaveLength(49);
     expect(cells).toEqual(ARTICLE_DETAILS_HEADERS.map((header) => emptyToNull(SAMPLE[header]) ?? cellDefault(header)));
   });
 
-  it("writes ArticleDetails and Information sheets with the template's cell types", async () => {
+  it("writes ArticleDetails with the December 2026 cell types", async () => {
     const bytes = await articleDetailsWorkbook([
       ARTICLE_DETAILS_HEADERS.map((header) => SAMPLE[header]),
       ARTICLE_DETAILS_HEADERS.map((header) => SAMPLE[header]),
     ]);
     const sheets = await readWorkbook(bytes);
-    expect(sheets.map((sheet) => sheet.name)).toEqual(["ArticleDetails", "Information"]);
+    expect(sheets.map((sheet) => sheet.name)).toEqual(["ArticleDetails"]);
     expect(sheets[0]!.rows[0]).toEqual(ARTICLE_DETAILS_HEADERS.map((header) => header.trim()));
     expect(sheets[0]!.rows.map((row) => row[0])).toEqual(["SERIAL NUMBER", "1", "2"]);
     const xml = await (await JSZip.loadAsync(bytes)).file("xl/worksheets/sheet1.xml")!.async("string");
     expect(xml).toContain('<c r="D2" t="b"><v>0</v></c>');
-    expect(xml).toContain('<c r="Y2" t="b"><v>1</v></c>');
-    // Same cell shapes as the India Post template: text as t="str", formatted numbers with s="1".
-    expect(xml).toContain('<c r="G2" t="str"><v>700162</v></c>');
-    expect(xml).toContain('<c r="R2" s="1"><v>1199</v></c>');
-    expect(xml).toContain('<c r="C2" s="1"><v>100</v></c>');
+    expect(xml).toContain('<c r="Z2" t="b"><v>1</v></c>');
+    expect(xml).toContain('<c r="AS2" t="b"><v>0</v></c>');
+    expect(xml).toContain('<c r="G2"><v>700162</v></c>');
+    expect(xml).toContain('<c r="M2"><v>8089117541</v></c>');
+    expect(xml).toContain('<c r="R2"><v>1199</v></c>');
+    expect(xml).toContain('<c r="C2"><v>100</v></c>');
     expect(xml).not.toContain("<f>");
   });
 
@@ -176,7 +178,9 @@ describe("India Post ArticleDetails sheet", () => {
   });
 });
 
-/** Blank cells the sample leaves empty come back as "" (text) or null (number/flag). */
+/** Blank cells the sample leaves empty come back as "" (text), null (optional amounts), false, or 1. */
 function cellDefault(header: string) {
-  return ["VALUE OF PREPAYMENT", "VALUE OF INSURANCE", "ALT ADDRESS FLAG"].includes(header) ? null : "";
+  if (header === "DECLARED VALUE") return 1;
+  if (header === "ALT ADDRESS FLAG") return false;
+  return ["VALUE OF PREPAYMENT", "VALUE OF INSURANCE"].includes(header) ? null : "";
 }

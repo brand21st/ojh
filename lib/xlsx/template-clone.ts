@@ -24,19 +24,20 @@ function escapeText(value: string) {
 
 function textCell(ref: string, value: string) {
   const preserve = /^\s|\s$/.test(value) ? ' xml:space="preserve"' : "";
-  return `<c r="${ref}" t="str"><v${preserve}>${escapeText(value)}</v></c>`;
+  return `<c r="${ref}" t="inlineStr"><is><t${preserve}>${escapeText(value)}</t></is></c>`;
 }
 
-/** One cell, shaped like the template's own cells of that kind. Exported for tests. */
+/** One cell, shaped like the India Post sample: booleans always present, empty optionals omitted. */
 export function templateCellXml(ref: string, kind: TemplateCellKind, value: TemplateCellValue, numberStyle = 1) {
   if (kind === "bool") return `<c r="${ref}" t="b"><v>${value === true || value === 1 || value === "1" ? 1 : 0}</v></c>`;
   if (kind === "number" || kind === "styledNumber") {
     const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
-    if (!Number.isFinite(number)) return textCell(ref, "");
+    if (!Number.isFinite(number)) return "";
     const style = kind === "styledNumber" ? ` s="${numberStyle}"` : "";
     return `<c r="${ref}"${style}><v>${number}</v></c>`;
   }
-  return textCell(ref, value == null ? "" : String(value));
+  if (value == null || value === "") return "";
+  return textCell(ref, String(value));
 }
 
 export async function fillSheetTemplate(input: {
@@ -68,15 +69,15 @@ export async function fillSheetTemplate(input: {
   const data = input.rows
     .map((row, index) => {
       const r = headerRows + index + 1;
-      const cells = input.kinds.map((kind, column) =>
-        templateCellXml(`${columnLetters(column)}${r}`, kind, row[column], input.numberStyle ?? 1)
-      );
+      const cells = input.kinds
+        .map((kind, column) => templateCellXml(`${columnLetters(column)}${r}`, kind, row[column], input.numberStyle ?? 1))
+        .filter(Boolean);
       return `<row r="${r}">${cells.join("")}</row>`;
     })
     .join("");
   const lastRow = headerRows + input.rows.length;
   const filled = (xml.slice(0, open + "<sheetData>".length) + kept + data + xml.slice(close))
-    .replace(/<dimension ref="[^"]*"\/>/, `<dimension ref="A1:${lastColumn}${lastRow}"/>`)
+    .replace(/<dimension ref="[^"]*"/, `<dimension ref="A1:${lastColumn}${lastRow}"`)
     .replace(/(<ignoredError\b[^>]*\bsqref=")A1:[A-Z]+\d+(")/g, `$1A1:${lastColumn}${lastRow}$2`);
 
   zip.file(input.sheetPath, filled, { createFolders: false });

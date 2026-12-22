@@ -60,12 +60,6 @@ async function parts(bytes: Uint8Array | Buffer) {
   return out;
 }
 
-function cellAttributes(xml: string, ref: string) {
-  const match = new RegExp(`<c r="${ref}"([^>]*)>`).exec(xml);
-  if (!match) throw new Error(`cell ${ref} missing`);
-  return match[1].trim();
-}
-
 describe("India Post template asset", () => {
   it("is embedded byte for byte in the server bundle", () => {
     expect(Buffer.from(ARTICLE_DETAILS_TEMPLATE_BASE64, "base64").equals(TEMPLATE)).toBe(true);
@@ -74,7 +68,7 @@ describe("India Post template asset", () => {
   it("carries no customer rows, only the header", async () => {
     const sheet = (await parts(TEMPLATE))[SHEET];
     expect(sheet.match(/<row /g)).toHaveLength(1);
-    expect(sheet).toContain('<dimension ref="A1:AV1"/>');
+    expect(sheet).toContain('<dimension ref="A1:AW1"');
     expect(sheet).not.toMatch(/[6-9]\d{9}/);
   });
 });
@@ -90,44 +84,48 @@ describe("generated workbook", () => {
       expect(generated[name], name).toBe(template[name]);
     }
     // Sheet names and order come from the untouched workbook.xml.
-    expect(generated["xl/workbook.xml"]).toMatch(/<sheet name="ArticleDetails"[^>]*\/><sheet name="Information"/);
+    expect(generated["xl/workbook.xml"]).toMatch(/<sheet name="ArticleDetails"/);
+    expect(generated["xl/workbook.xml"]).not.toMatch(/Information/);
   });
 
   it("keeps the template's header row and sheet settings, and updates the ranges", async () => {
     const generated = (await parts(await articleDetailsWorkbook([sampleRow(), sampleRow()])))[SHEET];
     const template = (await parts(TEMPLATE))[SHEET];
-    const headerRow = (xml: string) => /<row r="1">[\s\S]*?<\/row>/.exec(xml)![0];
+    const headerRow = (xml: string) => /<row r="1"[\s\S]*?<\/row>/.exec(xml)![0];
     expect(headerRow(generated)).toBe(headerRow(template));
-    expect(headerRow(generated)).toContain('<v xml:space="preserve">LENGTH </v>');
-    expect(generated).toContain('<dimension ref="A1:AV3"/>');
-    expect(generated).toContain('sqref="A1:AV3"');
+    expect(headerRow(generated)).toContain('<t xml:space="preserve">LENGTH </t>');
+    expect(generated).toContain('<dimension ref="A1:AW3"');
     expect(generated.slice(0, generated.indexOf("<sheetData>"))).toBe(
-      template.slice(0, template.indexOf("<sheetData>")).replace("A1:AV1", "A1:AV3")
+      template.slice(0, template.indexOf("<sheetData>")).replace("A1:AW1", "A1:AW3")
     );
   });
 
   it("writes each column with the template's cell type", async () => {
     const sheet = (await parts(await articleDetailsWorkbook([sampleRow()])))[SHEET];
-    const expected = { number: "", styledNumber: 's="1"', bool: 't="b"', text: 't="str"' } as const;
+    const expected = { number: "", styledNumber: 's="1"', bool: 't="b"', text: 't="inlineStr"' } as const;
     ARTICLE_DETAILS_HEADERS.forEach((header, index) => {
       const column = index < 26 ? String.fromCharCode(65 + index) : `A${String.fromCharCode(65 + index - 26)}`;
       const kind = ARTICLE_DETAILS_COLUMN_KINDS[header];
-      const attributes = cellAttributes(sheet, `${column}2`);
-      // A missing number is written as an empty text cell, so only check filled numeric columns.
-      if ((kind === "number" || kind === "styledNumber") && attributes === 't="str"') return;
-      expect(attributes, header).toBe(expected[kind]);
+      const match = new RegExp(`<c r="${column}2"([^>]*)>`).exec(sheet);
+      if (!match) {
+        expect(kind === "bool", header).toBe(false);
+        return;
+      }
+      expect(match[1]!.trim(), header).toBe(expected[kind]);
     });
     expect(sheet).toContain('<c r="A2"><v>1</v></c>');
-    expect(sheet).toContain('<c r="C2" s="1"><v>500</v></c>');
-    expect(sheet).toContain('<c r="Y2" t="b"><v>1</v></c>');
-    expect(sheet).toContain('<c r="G2" t="str"><v>682001</v></c>');
+    expect(sheet).toContain('<c r="C2"><v>500</v></c>');
+    expect(sheet).toContain('<c r="Z2" t="b"><v>1</v></c>');
+    expect(sheet).toContain('<c r="G2"><v>682001</v></c>');
+    expect(sheet).toContain('<c r="M2"><v>9876543210</v></c>');
+    expect(sheet).toContain('<c r="AS2" t="b"><v>0</v></c>');
   });
 
   it("numbers rows from 1 in every file and reads back in Excel order", async () => {
     const bytes = await articleDetailsWorkbook([sampleRow({ "SERIAL NUMBER": 40 }), sampleRow({ "SERIAL NUMBER": 41 })]);
     const [articles, information] = await readWorkbook(bytes);
     expect(articles.name).toBe("ArticleDetails");
-    expect(information.name).toBe("Information");
+    expect(information).toBeUndefined();
     expect(articles.rows.map((row) => row[0])).toEqual(["SERIAL NUMBER", "1", "2"]);
     expect(articles.rows[0]).toEqual(ARTICLE_DETAILS_HEADERS.map((header) => header.trim()));
   });
@@ -143,19 +141,20 @@ describe("generated workbook", () => {
 
   it("never writes formulas, keeps leading zeros and drops characters XML cannot hold", async () => {
     const bytes = await articleDetailsWorkbook([
-      sampleRow({ "RECEIVER NAME": '=HYPERLINK("http://x")', "RECEIVER PINCODE": "012345", "RECEIVER ADD LINE 2": "a\u0007b <&>" }),
+      sampleRow({ "RECEIVER NAME": '=HYPERLINK("http://x")', "SENDER PINCODE": "012345", "RECEIVER ADD LINE 2": "a\u0007b <&>" }),
     ]);
     const sheet = (await parts(bytes))[SHEET];
     expect(sheet).not.toContain("<f>");
-    expect(sheet).toContain('<c r="H2" t="str"><v>=HYPERLINK("http://x")</v></c>');
-    expect(sheet).toContain('<c r="G2" t="str"><v>012345</v></c>');
-    expect(sheet).toContain('<v>ab &lt;&amp;&gt;</v>');
+    expect(sheet).toContain('<c r="H2" t="inlineStr"><is><t>=HYPERLINK("http://x")</t></is></c>');
+    expect(sheet).toContain('<c r="AH2" t="inlineStr"><is><t>012345</t></is></c>');
+    expect(sheet).toContain('<t>ab &lt;&amp;&gt;</t>');
   });
 
   it("marks values with edge spaces like the template does", () => {
-    expect(templateCellXml("AF2", "text", "KERALA ")).toBe('<c r="AF2" t="str"><v xml:space="preserve">KERALA </v></c>');
-    expect(templateCellXml("AF2", "text", "KERALA")).toBe('<c r="AF2" t="str"><v>KERALA</v></c>');
-    expect(templateCellXml("V2", "number", null)).toBe('<c r="V2" t="str"><v></v></c>');
+    expect(templateCellXml("AF2", "text", "KERALA ")).toBe('<c r="AF2" t="inlineStr"><is><t xml:space="preserve">KERALA </t></is></c>');
+    expect(templateCellXml("AF2", "text", "KERALA")).toBe('<c r="AF2" t="inlineStr"><is><t>KERALA</t></is></c>');
+    expect(templateCellXml("V2", "number", null)).toBe("");
+    expect(templateCellXml("O2", "text", "")).toBe("");
     expect(templateCellXml("D2", "bool", null)).toBe('<c r="D2" t="b"><v>0</v></c>');
   });
 
@@ -164,7 +163,7 @@ describe("generated workbook", () => {
     const bytes = await articleDetailsWorkbook(Array.from({ length: 5000 }, () => sampleRow()));
     expect(Date.now() - started).toBeLessThan(8000);
     const sheet = (await parts(bytes))[SHEET];
-    expect(sheet).toContain('<dimension ref="A1:AV5001"/>');
+    expect(sheet).toContain('<dimension ref="A1:AW5001"');
   });
 });
 
@@ -209,6 +208,7 @@ describe("booked shipment export rows", () => {
     expect(value("PHYSICAL WEIGHT")).toBe(750);
     expect(value("SENDER MOBILE NO")).toBe("9876543210");
     expect(value("RECEIVER PINCODE")).toBe("682001");
+    expect(value("SENDER ADD LINE 3")).toBe("Tirur - 676102");
     expect(value("OTP")).toBe(false);
   });
 

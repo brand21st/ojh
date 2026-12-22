@@ -38,8 +38,7 @@ import { ManifestWhatsAppPanel } from "@/components/dashboard/manifest-whatsapp-
 import { formatCurrency, formatDate, formatWeightGrams } from "@/lib/format";
 import { api } from "@/lib/hooks/use-api";
 import { useMe } from "@/lib/hooks/use-me";
-import { hasPermission } from "@/lib/permissions/rbac";
-import type { MemberRole } from "@/types/domain";
+import { meCan } from "@/lib/permissions/me";
 import type { ManifestDetail, ManifestEligibleShipment, ManifestLine } from "@/types/api";
 
 type Dialogs = "close" | "handover" | "add" | null;
@@ -49,7 +48,7 @@ export default function ManifestDetailPage() {
   const id = params.id;
   const queryClient = useQueryClient();
   const me = useMe();
-  const canWrite = hasPermission((me.data?.role ?? "VIEWER") as MemberRole, "manifests.write");
+  const canWrite = meCan(me.data, "manifests.write");
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [indiaPostExporting, setIndiaPostExporting] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<ManifestLine | null>(null);
@@ -281,10 +280,10 @@ export default function ManifestDetailPage() {
                   {indiaPostExporting ? "Exporting India Post Excel…" : "Export India Post Excel"}
                 </DropdownMenuItem>
                 {handoverBlocked ? (
-                  <DropdownMenuItem disabled>Handover list (.xlsx)</DropdownMenuItem>
+                  <DropdownMenuItem disabled>Handover Excel</DropdownMenuItem>
                 ) : (
                   <DropdownMenuItem asChild>
-                    <a href={exportHref("xlsx")}>Handover list (.xlsx)</a>
+                    <a href={exportHref("xlsx")}>Handover Excel</a>
                   </DropdownMenuItem>
                 )}
                 {handoverBlocked ? (
@@ -296,7 +295,7 @@ export default function ManifestDetailPage() {
                 )}
                 <DropdownMenuItem asChild>
                   <a href={exportHref("pdf")} target="_blank" rel="noreferrer">
-                    PDF handover sheet{draft ? " (draft)" : ""}
+                    PDF (49 columns){draft ? " (draft)" : ""}
                   </a>
                 </DropdownMenuItem>
               </DropdownMenuContent>
