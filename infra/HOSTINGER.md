@@ -48,15 +48,16 @@ writes a `background_jobs` row that nothing ever executes, and shipments sit in
 `SUPABASE_SERVICE_ROLE_KEY` is not optional: jobs write across tenants and bypass RLS,
 so without it every drain fails and shipments stay `QUEUED`.
 
-Then add **three** scheduled tasks on the **same** PostBus web container (do not create a second Coolify application). Overlapping runs are safe: `claim_background_jobs` uses `FOR UPDATE SKIP LOCKED`. Keep frequency `* * * * *`. Do not raise `INDIA_POST_BOOKING_CONCURRENCY` or `INDIA_POST_BOOKING_BATCH_SIZE` in this phase.
+Then add **four** scheduled tasks on the **same** PostBus web container (do not create a second Coolify application). Overlapping runs are safe: `claim_background_jobs` uses `FOR UPDATE SKIP LOCKED`. Keep frequency `* * * * *`. Do not raise `INDIA_POST_BOOKING_CONCURRENCY` or `INDIA_POST_BOOKING_BATCH_SIZE` in this phase.
 
 | Lane | Command |
 | --- | --- |
 | Booking | `JOB_TYPES=shipment-booking node scripts/drain-jobs.mjs` |
 | Labels | `JOB_TYPES=label-generation node scripts/drain-jobs.mjs` |
-| Other | `JOB_TYPES=invoice-generation,sales-invoice-issue,tracking-sync,shopify-fulfillment,shopify-address-correction,wati-notify,vachat-notify,manifest-generation,manifest-email,manifest-whatsapp,webhook-processing,shopify-sync,woocommerce-sync,woocommerce-tracking,india-post-events,notifications,cleanup,reports node scripts/drain-jobs.mjs` |
+| Sales invoices | `JOB_TYPES=sales-invoice-issue node scripts/drain-jobs.mjs` |
+| Other | `JOB_TYPES=invoice-generation,tracking-sync,shopify-fulfillment,shopify-address-correction,wati-notify,vachat-notify,manifest-generation,manifest-email,manifest-whatsapp,webhook-processing,shopify-sync,woocommerce-sync,woocommerce-tracking,india-post-events,notifications,cleanup,reports node scripts/drain-jobs.mjs` |
 
-`scripts/drain-jobs.mjs` appends `JOB_TYPES` as `?types=` on `POST /api/cron/jobs`. Unknown types are rejected. A job type that no enabled task lists is never claimed and waits in `QUEUED` with no error, so add every new job type to a lane here and in Coolify. An untyped drain (`node scripts/drain-jobs.mjs` with no `JOB_TYPES`) still claims every due job.
+`scripts/drain-jobs.mjs` appends `JOB_TYPES` as `?types=` on `POST /api/cron/jobs`. Unknown types are rejected. A job type that no enabled task lists is never claimed and waits in `QUEUED` with no error, so add every new job type to a lane here and in Coolify. Coolify rejects a command over 255 characters, so a full lane needs a second task. An untyped drain (`node scripts/drain-jobs.mjs` with no `JOB_TYPES`) still claims every due job.
 
 The Other lane also imports WooCommerce orders, even when `JOB_TYPES` does not list `woocommerce-sync` or `woocommerce-tracking`. Those two types are taken off the main claim (that claim is oldest-first and a store-event backlog would block tracking) and run in a separate newest-first batch of 8. The same tick enqueues an incremental pull for each connected store not synced in the last 10 minutes, which covers stores whose webhooks are missing or dropped. A label-only or booking-only drain does not import WooCommerce.
 

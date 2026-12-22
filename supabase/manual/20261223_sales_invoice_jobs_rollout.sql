@@ -3,8 +3,9 @@
 --
 --   A. Deploy the build where runAutoSalesInvoice skips cancelled orders.
 --   B. Run steps 1 to 3 below.
---   C. Only then add sales-invoice-issue to the Coolify task postbus-other-drain:
---      JOB_TYPES=invoice-generation,sales-invoice-issue,tracking-sync,... (keep the rest as it is)
+--   C. Only then create a separate Coolify task, postbus-sales-invoice-drain, every minute:
+--      JOB_TYPES=sales-invoice-issue node scripts/drain-jobs.mjs
+--      (Coolify limits a command to 255 characters, so it does not fit in postbus-other-drain.)
 --
 -- C before B would issue numbered invoices for the backlog, dated the day they run. Issued
 -- numbers cannot be taken back.
