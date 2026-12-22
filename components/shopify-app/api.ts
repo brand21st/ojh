@@ -84,8 +84,20 @@ export function useShopifyAppRoute() {
 export function useShopifyDownload() {
   const { authorizedFetch } = useShopifyAppFetch();
   return useCallback(
-    async (path: string, fallbackName: string) => {
-      const response = await authorizedFetch(`/api/shopify/v1/${path.replace(/^\//, "")}`);
+    async (
+      path: string,
+      fallbackName: string,
+      options: { method?: "GET" | "POST"; body?: unknown; markDownloaded?: boolean } = {}
+    ) => {
+      const headers: Record<string, string> = {};
+      if (options.body !== undefined) headers["Content-Type"] = "application/json";
+      // Labels count as downloaded only when this header is sent (the "Not downloaded" view relies on it).
+      if (options.markDownloaded) headers["X-Label-Download"] = "1";
+      const response = await authorizedFetch(`/api/shopify/v1/${path.replace(/^\//, "")}`, {
+        method: options.method ?? "GET",
+        headers,
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      });
       if (!response.ok) {
         const json = (await response.json().catch(() => ({}))) as Envelope<unknown>;
         throw new ShopifyApiError(
