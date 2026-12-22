@@ -8,6 +8,11 @@ import {
 } from "@/modules/india-post/barcode";
 import { indiaPostServiceLabel } from "@/types/domain";
 
+/** Our own database failed or the series was contended. The series may be fine, so booking retries. */
+function transientBarcodeError(message: string) {
+  return Object.assign(new Error(message), { code: "PRE_POST_TRANSIENT" });
+}
+
 export async function allocateNextBarcode(
   supabase: SupabaseClient,
   input: {
@@ -26,7 +31,7 @@ export async function allocateNextBarcode(
     .eq("is_active", true)
     .or(clauses.join(","));
   if (error) {
-    throw Object.assign(new Error(error.message), { code: "INVALID_BARCODE" });
+    throw transientBarcodeError(error.message);
   }
   const picked = selectBarcodeRangeForBooking(ranges ?? [], input);
   const range = picked.range;
@@ -71,11 +76,12 @@ export async function allocateNextBarcode(
   }
 
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const { data: current } = await supabase
+    const { data: current, error: readError } = await supabase
       .from("barcode_ranges")
       .select("*")
       .eq("id", range.id)
       .maybeSingle();
+    if (readError) throw transientBarcodeError(readError.message);
     if (!current) {
       throw Object.assign(new Error("Barcode range was removed."), { code: "INVALID_BARCODE" });
     }
@@ -101,5 +107,5 @@ export async function allocateNextBarcode(
       return formatBarcode(String(current.prefix), serial, String(current.suffix));
     }
   }
-  throw Object.assign(new Error("Could not allocate a unique barcode. Try again."), { code: "INVALID_BARCODE" });
+  throw transientBarcodeError("Could not allocate a unique barcode. Try again.");
 }

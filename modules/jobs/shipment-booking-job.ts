@@ -116,7 +116,8 @@ export async function enqueueShipmentBookingJob(
     const { data, error } = await supabase.rpc("enqueue_shipment_booking_job", {
       p_organization_id: input.organizationId,
       p_entity_id: entityId,
-      p_user_id: input.userId ?? null,
+      // Imports run without a signed-in user and pass "". Postgres rejects "" as a uuid.
+      p_user_id: input.userId || null,
       p_progress: progress,
     });
     if (!error && data) {
@@ -155,7 +156,7 @@ export async function enqueueShipmentBookingJob(
       entity_type: input.entityType ?? "shipment",
       entity_id: entityId,
       status: "QUEUED",
-      created_by: input.userId ?? null,
+      created_by: input.userId || null,
       progress,
     })
     .select()

@@ -627,7 +627,8 @@ async function runIndiaPostBookingAttempt(
       });
       if (!shopifyGuard.ok) {
         const message = shopifyGuard.reason || "Shopify fulfillment is not currently permitted.";
-        await markShipmentBookingFailed(supabase, shipment.id, message, "SHOPIFY_FULFILLMENT_BLOCKED", input.organizationId);
+        const code = shopifyGuard.retryable ? "PRE_POST_TRANSIENT" : "SHOPIFY_FULFILLMENT_BLOCKED";
+        await markShipmentBookingFailed(supabase, shipment.id, message, code, input.organizationId);
         failedIds.push(shipment.id);
         continue;
       }
