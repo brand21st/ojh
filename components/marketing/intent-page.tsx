@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Check } from "lucide-react";
+import { ContentTable, type ContentTableData } from "@/components/marketing/content-table";
 import { SeoFaq } from "@/components/marketing/seo-faq";
 import { buttonVariants } from "@/components/ui/button";
 import { Container } from "@/components/ui/container";
@@ -19,15 +20,6 @@ type ContentSection = {
   title: string;
   paragraphs: readonly string[];
   bullets?: readonly string[];
-};
-
-/** Comparison or price table. The first cell of each row is its heading. */
-type ContentTable = {
-  title: string;
-  intro: string;
-  columns: readonly string[];
-  rows: readonly (readonly string[])[];
-  note?: string;
 };
 
 type Source = { label: string; href: string };
@@ -61,7 +53,7 @@ export function IntentPage({
   /** Self-hosted walkthrough with captions burned in. Files live in `public/videos`. */
   video?: VideoEntry;
   sections: readonly ContentSection[];
-  tables?: readonly ContentTable[];
+  tables?: readonly ContentTableData[];
   stepsTitle?: string;
   steps: readonly { title: string; description: string }[];
   sources?: readonly Source[];
@@ -177,41 +169,7 @@ export function IntentPage({
               <div key={table.title}>
                 <h2 className="text-3xl font-bold tracking-tight text-ink">{table.title}</h2>
                 <p className="mt-4 max-w-3xl leading-relaxed text-muted">{table.intro}</p>
-                <div
-                  role="region"
-                  aria-label={table.title}
-                  tabIndex={0}
-                  className="mt-6 overflow-x-auto rounded-[22px] border border-border"
-                >
-                  <table className="w-full min-w-[560px] text-left text-sm">
-                    <thead className="bg-surface text-ink">
-                      <tr>
-                        {table.columns.map((column) => (
-                          <th key={column} scope="col" className="px-5 py-3 font-semibold">
-                            {column}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border">
-                      {table.rows.map(([heading, ...cells]) => (
-                        <tr key={heading}>
-                          <th scope="row" className="px-5 py-3 font-semibold text-ink">
-                            {heading}
-                          </th>
-                          {cells.map((cell, index) => (
-                            <td key={table.columns[index + 1]} className="px-5 py-3 text-zinc-700">
-                              {cell}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {table.note ? (
-                  <p className="mt-4 max-w-3xl text-sm leading-relaxed text-muted">{table.note}</p>
-                ) : null}
+                <ContentTable table={table} />
               </div>
             ))}
           </Container>

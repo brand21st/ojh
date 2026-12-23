@@ -195,6 +195,16 @@ export default function IndiaPostShippingPage() {
           label: "WooCommerce and India Post",
           description: "Import WooCommerce orders and send tracking back to the store.",
         },
+        {
+          href: "/guides/india-post-parcel-rates",
+          label: "India Post parcel rates 2026",
+          description: "Retail and contract prices for both parcel services.",
+        },
+        {
+          href: "/guides/india-post-cod-charges",
+          label: "India Post COD charges",
+          description: "The fee, the limit and how you are paid.",
+        },
       ]}
     />
   );

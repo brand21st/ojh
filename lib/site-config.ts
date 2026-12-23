@@ -54,6 +54,9 @@ export const footerLinks = {
     { label: "Customer ID guide", href: "/india-post-customer-id" },
     { label: "Shipping labels", href: "/india-post-shipping-label" },
     { label: "Parcel tracking", href: "/india-post-tracking" },
+    { label: "Parcel rates 2026", href: "/guides/india-post-parcel-rates" },
+    { label: "COD charges", href: "/guides/india-post-cod-charges" },
+    { label: "All guides", href: "/guides" },
   ],
   company: [
     { label: "About", href: "/about" },
