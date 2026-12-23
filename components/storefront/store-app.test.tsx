@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreApp } from "@/components/storefront/store-app";
+import { saveStoredCoupon, setSkipAutoCoupon } from "@/components/storefront/coupon-storage";
 import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
 import { ApiError } from "@/lib/hooks/use-api";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
@@ -180,6 +181,20 @@ describe("StoreApp cart", () => {
     expect(submitted[0]).toMatchObject({ clientRequestId: expect.any(String), items: [{ productId: second.id, quantity: 1 }] });
     expect(saved()).toEqual([]);
     expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain(submitted[0].clientRequestId);
+  });
+
+  it("does not promise free delivery that a coupon can undo", async () => {
+    const promise = "Free delivery on orders of ₹999 or more, after coupons";
+    const promo = { code: "AUTO10", label: "10% off", description: null, autoApply: true, prepaidOnly: false, endsAt: null };
+    writeCart(localStorage, KEY, [{ product: second, quantity: 3 }], Date.now());
+    await open({ ...marketplaceFixture, promo });
+    await press(/^Open cart/);
+    expect(document.body.textContent).toContain(promise);
+    expect(document.body.textContent).not.toContain("You've got free delivery");
+    await act(async () => setSkipAutoCoupon("demo", true));
+    expect(document.body.textContent).toContain("You've got free delivery");
+    await act(async () => saveStoredCoupon("demo", { code: "SAVE50", label: null, source: "manual" }));
+    expect(document.body.textContent).toContain(promise);
   });
 
   const receiptRows = () => Object.fromEntries([...document.querySelectorAll("dl > div")].map((row) => [row.querySelector("dt")!.textContent, row.querySelector("dd")!.textContent]));

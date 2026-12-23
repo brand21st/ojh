@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm, useWatch } from "react-hook-form";
 import {
   BadgePercent,
@@ -100,9 +100,9 @@ function Amount({ value, loading, sign = "" }: { value: number | undefined; load
 }
 
 /** A payment method's own total. Left out when its quote failed; the selected method's error shows by the button. */
-function MethodTotal({ quote }: { quote: { data?: Quote; isFetching: boolean; isError: boolean } }) {
-  if (!quote.isFetching && (quote.isError || !quote.data)) return null;
-  return <span className="shrink-0 font-bold tabular-nums"><Amount value={quote.data?.total} loading /></span>;
+function MethodTotal({ quote, previewTotal }: { quote: { data?: Quote; isFetching: boolean; isError: boolean }; previewTotal?: number }) {
+  if (previewTotal === undefined && !quote.isFetching && (quote.isError || !quote.data)) return null;
+  return <span className="shrink-0 font-bold tabular-nums"><Amount value={quote.data?.total ?? previewTotal} loading /></span>;
 }
 
 /**
@@ -160,6 +160,7 @@ export function CheckoutForm({
   const ink = readableAccent(accent);
   const prepaid = cart.every((line) => line.product.prepaidEnabled);
   const cod = cart.every((line) => line.product.codEnabled);
+  const queryClient = useQueryClient();
   const [initialDraft] = useState(() => draft.get());
   const form = useForm<CheckoutValues>({
     resolver: zodResolver(checkoutSchema),
@@ -223,7 +224,10 @@ export function CheckoutForm({
   const { lines: linePrices, subtotal, mrpTotal, mrpSavings } = checkoutPrices(cart, quote.data);
   // Goods prices are known in a preview, which has no quote.
   const goodsAmount = (value: number) => (quote.data || preview ? value : undefined);
-  const total = quote.data?.total;
+  const chargesAnything = Boolean(delivery && (delivery.charge > 0 || delivery.codFee > 0));
+  // Without delivery charges a preview's total is simply its goods; with them, only the server works it out.
+  const previewTotal = preview && !chargesAnything ? subtotal : undefined;
+  const total = quote.data?.total ?? previewTotal;
   const totalSavings = mrpSavings + couponDiscount;
   const chargesDelivery = (delivery?.charge ?? 0) > 0 || (quote.data?.delivery.charge ?? 0) > 0;
   const chargesCodFee = preference === "COD" && (quote.data ? quote.data.delivery.codFee > 0 : (delivery?.codFee ?? 0) > 0);
@@ -256,19 +260,26 @@ export function CheckoutForm({
 
   const submitOrder = form.handleSubmit(async (values) => {
     if (preview) return;
-    const fresh = await quote.refetch();
-    if (!fresh.data || fresh.error) return;
-    if (fresh.data.quoteVersion !== quote.data?.quoteVersion) {
+    const method = values.paymentPreference ?? preference;
+    // Asked for by method: the `quote` query follows the selected card, which can change while this waits.
+    const fresh = await queryClient.fetchQuery({ ...quoteFor(method, true), staleTime: 0 }).catch(() => null);
+    if (!fresh) return;
+    if (method !== preference || form.getValues("paymentPreference") !== method) {
+      form.setError("root", { message: "The payment method changed. Check the total and place your order again." });
+      return;
+    }
+    if (fresh.quoteVersion !== quote.data?.quoteVersion) {
       void otherQuote.refetch();
       form.setError("root", { message: "Prices changed. Review the updated total and place your order again." });
       return;
     }
-    await onSubmit({ ...values, quoteVersion: fresh.data.quoteVersion, amountDueNow: fresh.data.amountDueNow });
+    await onSubmit({ ...values, quoteVersion: fresh.quoteVersion, amountDueNow: fresh.amountDueNow });
   }, (errors) => {
     // The number lives on the first screen; send the buyer back there to fix it.
     if (errors.phone) onStepChange("details");
   });
 
+  const placing = submitting || form.formState.isSubmitting;
   const rootError = quote.error?.message ?? form.formState.errors.root?.message;
 
   return (
@@ -297,7 +308,7 @@ export function CheckoutForm({
                 ))}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-xs text-zinc-500">{itemCount} {itemCount === 1 ? "item" : "items"} · Subtotal</span>
+                <span className="block text-xs text-zinc-500">{itemCount} {itemCount === 1 ? "item" : "items"}{chargesAnything ? " · Subtotal" : ""}</span>
                 <span className="block text-sm font-bold text-zinc-900">
                   {mrpSavings > 0 ? <s className="mr-1.5 font-normal text-zinc-400">{formatStorePrice(mrpTotal)}</s> : null}
                   {formatStorePrice(subtotal)}
@@ -457,7 +468,7 @@ export function CheckoutForm({
 
             {prepaid || cod ? (
               <Card title="Payment method" icon={<Wallet className="size-4" style={{ color: ink }} aria-hidden />}>
-                <div className="grid gap-2" role="radiogroup" aria-label="Payment method">
+                <fieldset disabled={placing} className="grid min-w-0 gap-2" role="radiogroup" aria-label="Payment method">
                   {prepaid ? (
                     <label
                       className="flex min-h-14 cursor-pointer items-center gap-3 rounded-xl border bg-white px-3 py-2.5 text-sm transition"
@@ -471,7 +482,7 @@ export function CheckoutForm({
                           {onlinePayment ? `UPI, cards, net banking or wallets · secured by ${onlinePaymentProvider === "CASHFREE" ? "Cashfree" : "Razorpay"}` : "You pay the merchant directly. This website does not take the payment."}
                         </span>
                       </span>
-                      <MethodTotal quote={prepaidQuote} />
+                      <MethodTotal quote={prepaidQuote} previewTotal={previewTotal} />
                     </label>
                   ) : null}
                   {cod ? (
@@ -492,7 +503,7 @@ export function CheckoutForm({
                       <MethodTotal quote={codQuote} />
                     </label>
                   ) : null}
-                </div>
+                </fieldset>
                 {preference === "COD" && codAdvance ? (
                   <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">
                     An advance of <Amount value={quote.data?.amountDueNow} loading={quoting} /> is needed to confirm a COD order.
@@ -551,7 +562,7 @@ export function CheckoutForm({
                   </>
                 ) : null}
               </dl>
-              {preview ? <p className="mt-2 text-xs text-zinc-500">Delivery and the total are worked out on your live store.</p> : null}
+              {preview && chargesAnything ? <p className="mt-2 text-xs text-zinc-500">Delivery and the total are worked out on your live store.</p> : null}
             </Card>
 
             <Card>
@@ -620,7 +631,7 @@ export function CheckoutForm({
                 type="submit"
                 className="flex h-12 min-w-40 items-center justify-center gap-2 rounded-2xl px-6 text-sm font-bold transition hover:brightness-95 disabled:bg-zinc-200 disabled:text-zinc-500"
                 style={submitting || !cart.length ? undefined : onAccent(accent)}
-                disabled={submitting || !cart.length || preview || quote.isFetching || quote.isError || !quote.data || (!prepaid && !cod)}
+                disabled={placing || !cart.length || preview || quote.isFetching || quote.isError || !quote.data || (!prepaid && !cod)}
               >
                 {submitting ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Lock className="size-4" aria-hidden />}
                 {submitting

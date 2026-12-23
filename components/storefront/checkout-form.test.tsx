@@ -3,7 +3,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CheckoutForm } from "@/components/storefront/checkout-form";
+import { CheckoutForm, type CheckoutStep } from "@/components/storefront/checkout-form";
 import type { CheckoutValues } from "@/components/storefront/fast-checkout";
 import type { CartLine } from "@/components/storefront/store-types";
 import { checkoutDefaults, createCheckoutDraft } from "@/modules/storefront/checkout-draft";
@@ -120,7 +120,7 @@ describe("CheckoutForm prices", () => {
   let root: Root;
   let onSubmit: ReturnType<typeof vi.fn<(values: CheckoutValues) => Promise<void>>>;
 
-  function Checkout({ lines, startCoupon, startMethod, ...props }: { lines: CartLine[]; startCoupon: string | null; startMethod: "PREPAID" | "COD"; delivery?: typeof delivery; preview?: boolean }) {
+  function Checkout({ lines, startCoupon, startMethod, ...props }: { lines: CartLine[]; startCoupon: string | null; startMethod: "PREPAID" | "COD"; delivery?: typeof delivery; preview?: boolean; step?: CheckoutStep }) {
     const [coupon, setCoupon] = useState(startCoupon);
     const [draft] = useState(() => {
       const created = createCheckoutDraft();
@@ -130,7 +130,7 @@ describe("CheckoutForm prices", () => {
     return <CheckoutForm apiRef={{ workspace: "demo" }} workspace="demo" accent="#111111" cart={lines} submitting={false} error={null} step="summary" onStepChange={() => {}} onSubmit={onSubmit} draft={draft} couponCode={coupon} onCouponApply={setCoupon} onCouponRemove={() => setCoupon(null)} {...props} />;
   }
   const wait = (ms = 20) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
-  async function open({ lines = cart, startCoupon = null as string | null, startMethod = "PREPAID" as "PREPAID" | "COD", ...props }: { lines?: CartLine[]; startMethod?: "PREPAID" | "COD"; startCoupon?: string | null; delivery?: typeof delivery; preview?: boolean } = {}) {
+  async function open({ lines = cart, startCoupon = null as string | null, startMethod = "PREPAID" as "PREPAID" | "COD", ...props }: { lines?: CartLine[]; startMethod?: "PREPAID" | "COD"; startCoupon?: string | null; delivery?: typeof delivery; preview?: boolean; step?: CheckoutStep } = {}) {
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
     await act(async () => {
@@ -223,6 +223,46 @@ describe("CheckoutForm prices", () => {
     await open({ preview: true });
     expect(quoteRequests).toEqual([]);
     expect(rows().Total).toBe("—");
+    expect(host.textContent).toContain("worked out on your live store");
+  });
+
+  it("previews the subtotal as the total when the store never charges", async () => {
+    await open({ preview: true, delivery: undefined });
+    expect(rows()).toEqual({ "Item total": "₹499", Total: "₹499" });
+    expect(card("PREPAID")).toContain("₹499");
+    expect(host.textContent).not.toContain("worked out on your live store");
+    expect(host.textContent).not.toContain("—");
+  });
+
+  it("names the first step's amount a subtotal only when delivery is charged", async () => {
+    await open({ step: "details" });
+    expect(host.textContent).toContain("1 item · Subtotal");
+    await act(async () => root.unmount());
+    host.remove();
+    await open({ step: "details", delivery: undefined });
+    expect(host.textContent).not.toContain("Subtotal");
+  });
+
+  it("never mixes payment methods when the shopper switches while the order is placed", async () => {
+    const same = { delivery: { charge: 0, codFee: 0, total: 0, amountToFree: null }, total: 499, quoteVersion: "same" };
+    const answer = ({ paymentPreference }: QuoteRequest) => (paymentPreference === "COD" ? { ...codQuote, ...same, amountOnDelivery: 499 } : { ...prepaidQuote, ...same, amountDueNow: 499 });
+    answerQuote = answer;
+    await open();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    answerQuote = async (request) => {
+      await held;
+      return answer(request);
+    };
+    await act(async () => placeOrder().click());
+    await wait();
+    const locked = host.querySelector("input[value=COD]")!.closest("fieldset")?.disabled;
+    await choose("COD");
+    release();
+    await wait();
+    for (const [values] of onSubmit.mock.calls) expect(values).toMatchObject({ paymentPreference: "PREPAID", amountDueNow: 499 });
+    expect(locked).toBe(true);
+    expect(host.querySelector("input[value=COD]")!.closest("fieldset")!.disabled).toBe(false);
   });
 
   it("places the order with a fresh quote of the chosen method", async () => {

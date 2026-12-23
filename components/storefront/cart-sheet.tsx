@@ -22,6 +22,7 @@ export function CartSheet({
   orderUnclear = false,
   onOrderAnyway,
   delivery,
+  coupon = false,
   onClose,
   onCheckout,
   onBack,
@@ -41,6 +42,8 @@ export function CartSheet({
   orderUnclear?: boolean;
   onOrderAnyway?: () => void;
   delivery?: DeliverySettings;
+  /** A coupon is applied, or an automatic one will be offered at checkout. */
+  coupon?: boolean;
   onClose: () => void;
   onCheckout: () => void;
   onBack: () => void;
@@ -157,7 +160,7 @@ export function CartSheet({
             </div>
           ) : (
             <>
-              <FreeDeliveryBar delivery={delivery} subtotal={subtotal} accent={accent} />
+              <FreeDeliveryBar delivery={delivery} subtotal={subtotal} accent={accent} coupon={coupon} />
               <div className="space-y-3">
                 {cart.map((line) => (
                   <article key={line.product.id} className="flex gap-3 rounded-2xl border border-zinc-100 bg-white p-2.5 shadow-sm">

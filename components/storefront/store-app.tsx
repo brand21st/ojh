@@ -675,6 +675,7 @@ function StoreAppInner({
           orderUnclear={orderUnclear && !submitting}
           onOrderAnyway={forgetPendingOrder}
           delivery={store.delivery}
+          coupon={Boolean(storeCoupon.coupon || (store.promo && !storeCoupon.skipAuto))}
           checkoutForm={
             <CheckoutForm
               apiRef={apiRef}

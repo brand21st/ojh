@@ -62,6 +62,7 @@ it("explains a wrong amount next to its field and does not save", async () => {
   const input = field("Extra COD fee");
   expect(input.getAttribute("aria-invalid")).toBe("true");
   expect(input.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent).join(" ")).toContain("Enter ₹5,000 or less.");
+  expect(host.querySelector("[role=alert]")!.textContent).toBe("Enter ₹5,000 or less.");
   expect(save()!.disabled).toBe(true);
 });
 

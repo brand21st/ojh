@@ -46,7 +46,8 @@ export function Panel({ id, title, description, children, actions }: { id?: stri
 /** Loading / error wrapper for pages that need the live store settings. */
 export function WithStorefront({ children }: { children: (settings: Storefront) => ReactNode }) {
   const query = useStorefront();
-  if (query.isError) {
+  // A failed background refresh keeps the page, so unsaved edits stay.
+  if (query.isError && !query.data) {
     return (
       <div className="rounded-xl border border-border bg-card p-6 text-center">
         <AlertTriangle className="mx-auto size-6 text-amber-500" aria-hidden />

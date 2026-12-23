@@ -3,9 +3,20 @@ import { readableAccent } from "@/modules/storefront/config";
 import { quoteDelivery, type DeliverySettings } from "@/modules/storefront/delivery";
 import { formatStorePrice } from "@/modules/storefront/pricing";
 
-/** How close the cart is to free delivery. Hidden when the store has no delivery charge to waive. */
-export function FreeDeliveryBar({ delivery, subtotal, accent }: { delivery?: DeliverySettings; subtotal: number; accent: string }) {
+/**
+ * How close the cart is to free delivery. Hidden when the store has no delivery charge to waive.
+ * The server compares after coupons, which the cart cannot work out, so with a coupon only the rule is shown.
+ */
+export function FreeDeliveryBar({ delivery, subtotal, accent, coupon = false }: { delivery?: DeliverySettings; subtotal: number; accent: string; coupon?: boolean }) {
   if (!delivery?.freeAbove || !delivery.charge) return null;
+  if (coupon) {
+    return (
+      <p role="status" className="mb-3 flex items-center gap-2 rounded-2xl bg-zinc-50 px-3 py-2.5 text-sm font-semibold tabular-nums text-zinc-800">
+        <Truck className="size-4 shrink-0" aria-hidden />
+        Free delivery on orders of {formatStorePrice(delivery.freeAbove)} or more, after coupons
+      </p>
+    );
+  }
   const { amountToFree } = quoteDelivery(delivery, { goodsTotal: subtotal, preference: "PREPAID" });
   const free = amountToFree === null;
   return (

@@ -71,7 +71,7 @@ export function DeliveryPanel({ delivery = DEFAULT_DELIVERY }: { delivery?: Deli
                     onChange={(event) => setDraft({ ...form, [name]: event.target.value })}
                   />
                 </div>
-                {error ? <p id={`${id}-error`} className="mt-1 text-xs text-red-600">{error}</p> : null}
+                {error ? <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-red-600">{error}</p> : null}
                 <p id={`${id}-hint`} className="mt-1 text-xs text-muted">{hint}</p>
               </div>
             );

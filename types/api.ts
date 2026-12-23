@@ -384,6 +384,7 @@ export type OrderRecord = {
   totalAmount?: number | string;
   total_amount?: number | string;
   shipping_amount?: number | string | null;
+  metadata?: Record<string, unknown> | null;
   amountPaid?: number | string;
   amount_paid?: number | string;
   codAmount?: number | string;
