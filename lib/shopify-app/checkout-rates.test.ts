@@ -28,6 +28,12 @@ vi.mock("@/lib/security/crypto", async () => {
 vi.mock("@/lib/shopify-app/provision", () => ({
   loadShopifyAppInstallation: async () => ({ encrypted_access_token: "enc" }),
 }));
+const plan = vi.hoisted(() => ({ features: ["India Post booking"] }));
+vi.mock("@/modules/billing/entitlements", () => ({
+  FEATURE: { indiaPost: "India Post booking" },
+  hasPlanFeature: (features: string[], feature: string) => features.includes(feature),
+  getOrganizationEntitlements: async () => plan,
+}));
 vi.mock("@/modules/shopify/graphql/client", () => ({ shopifyAdminGraphql: graphql }));
 vi.mock("@/modules/india-post/tariff", () => ({
   executeTariff,
@@ -82,8 +88,13 @@ const put = (body: unknown) =>
 
 function shopifyState(scopes: string[], nodes: unknown[] = []) {
   graphql.mockImplementation(async (_shop: string, _token: string, query: string) => {
-    if (query.includes("CheckoutRatesState")) {
-      return { data: { currentAppInstallation: { accessScopes: scopes.map((handle) => ({ handle })) }, carrierServices: { nodes } } };
+    if (query.includes("accessScopes")) {
+      return { data: { currentAppInstallation: { accessScopes: scopes.map((handle) => ({ handle })) } } };
+    }
+    if (query.includes("carrierServices(")) {
+      // Shopify's real behaviour: no permission means an error, not an empty list.
+      if (!scopes.includes("write_shipping")) throw new Error("Access denied for carrierServices field.");
+      return { data: { carrierServices: { nodes } } };
     }
     return { data: { carrierServiceCreate: { userErrors: [] }, carrierServiceUpdate: { userErrors: [] } } };
   });
@@ -136,12 +147,23 @@ describe("rate requests from Shopify", () => {
     db.rows.shopify_app_installations = { organization_id: "org-1", status: "CONNECTED", checkout_rates: on };
     executeTariff.mockRejectedValue(new Error("down"));
     await expect(handleCarrierRates(checkout())).rejects.toMatchObject({ status: 503 });
+    executeTariff.mockResolvedValue({ totalPrice: 50 });
+    plan.features = [];
+    await expect(handleCarrierRates(checkout())).rejects.toMatchObject({ status: 503 });
+    plan.features = ["India Post booking"];
     env.indiaPostTariffQuotesEnabled = false;
     await expect(handleCarrierRates(checkout())).rejects.toMatchObject({ status: 503 });
   });
 });
 
 describe("settings", () => {
+  it("opens for a store that hasn't granted the shipping permission yet", async () => {
+    shopifyState([]);
+    await expect(
+      handleCheckoutRatesSettings(new Request("https://x/api"), "checkout-rates", ctx, shop)
+    ).resolves.toMatchObject({ available: true, live: false, permissionGranted: false });
+  });
+
   it("registers the store with Shopify, then saves", async () => {
     shopifyState(["write_shipping"]);
     await put(on);
