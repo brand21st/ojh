@@ -139,7 +139,7 @@ describe("purge_finished_jobs", () => {
 describe("scripts/purge-jobs.mjs", () => {
   let server: Server;
   let calls: Array<Record<string, unknown>>;
-  let fail = false;
+  let failures = 0;
 
   beforeAll(async () => {
     server = createServer(async (req, res) => {
@@ -147,7 +147,7 @@ describe("scripts/purge-jobs.mjs", () => {
       for await (const chunk of req) raw += chunk;
       const body = JSON.parse(raw);
       calls.push(body);
-      if (fail) return void res.writeHead(500).end("boom");
+      if (failures-- > 0) return void res.writeHead(500).end("boom");
       const { rows } = await db.query("select * from public.purge_finished_jobs($1, $2, 7, $3)", [body.p_after, body.p_page, body.p_delete]);
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(rows));
     });
@@ -156,7 +156,7 @@ describe("scripts/purge-jobs.mjs", () => {
   afterAll(() => void server?.close());
   beforeEach(async () => {
     calls = [];
-    fail = false;
+    failures = 0;
     for (let i = 0; i < 12; i += 1) await add({ tag: `j${String(i).padStart(2, "0")}`, days: 40 - i });
   });
 
@@ -170,6 +170,7 @@ describe("scripts/purge-jobs.mjs", () => {
           SUPABASE_SERVICE_ROLE_KEY: "test",
           PURGE_PAGE: "5",
           PURGE_PAUSE_MS: "0",
+          PURGE_RETRY_MS: "0",
           ...env,
         } as unknown as NodeJS.ProcessEnv,
       });
@@ -193,8 +194,15 @@ describe("scripts/purge-jobs.mjs", () => {
     expect(await tags()).toEqual(["j11"]);
   });
 
+  it("tries a page again after a temporary failure", async () => {
+    failures = 2;
+    const { code, out } = await run({ PURGE_JOBS: "delete" });
+    expect(code).toBe(0);
+    expect(JSON.parse(out)).toMatchObject({ complete: true, removed: 11 });
+  });
+
   it("exits with an error when the database refuses", async () => {
-    fail = true;
+    failures = 3;
     const { code, out } = await run({ PURGE_JOBS: "delete" });
     expect(code).toBe(1);
     expect(out).toContain("500 boom");
