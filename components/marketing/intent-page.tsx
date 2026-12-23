@@ -7,8 +7,10 @@ import {
   breadcrumbJsonLd,
   faqJsonLd,
   serializeJsonLd,
+  videoJsonLd,
   webPageJsonLd,
   type FaqEntry,
+  type VideoEntry,
 } from "@/lib/seo/json-ld";
 import { siteConfig } from "@/lib/site-config";
 import { cn } from "@/lib/utils";
@@ -42,6 +44,7 @@ export function IntentPage({
   description,
   directAnswer,
   path,
+  video,
   sections,
   tables = [],
   stepsTitle = "How the workflow works",
@@ -55,6 +58,8 @@ export function IntentPage({
   description: string;
   directAnswer: string;
   path: string;
+  /** Self-hosted walkthrough with captions burned in. Files live in `public/videos`. */
+  video?: VideoEntry;
   sections: readonly ContentSection[];
   tables?: readonly ContentTable[];
   stepsTitle?: string;
@@ -70,6 +75,7 @@ export function IntentPage({
       { name: eyebrow, path },
     ]),
     faqJsonLd(faqs),
+    ...(video ? [videoJsonLd(video)] : []),
   ];
 
   return (
@@ -118,6 +124,24 @@ export function IntentPage({
           </div>
         </Container>
       </section>
+
+      {video ? (
+        <section className="border-b border-border bg-white py-16 sm:py-20">
+          <Container className="max-w-5xl">
+            <h2 className="text-3xl font-bold tracking-tight text-ink">{video.name}</h2>
+            <p className="mt-4 max-w-3xl leading-relaxed text-muted">{video.description}</p>
+            <video
+              className="mt-8 aspect-video w-full rounded-[24px] border border-border bg-black"
+              src={video.src}
+              poster={video.poster}
+              controls
+              playsInline
+              preload="none"
+              aria-label={video.name}
+            />
+          </Container>
+        </section>
+      ) : null}
 
       <section className="bg-surface py-16 sm:py-20">
         <Container className="max-w-5xl">
