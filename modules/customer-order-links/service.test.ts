@@ -374,6 +374,72 @@ describe("submitPublicCustomerOrderLink", () => {
     ).rejects.toBeInstanceOf(AppError);
     expect(createManualOrder).not.toHaveBeenCalled();
   });
+  describe("online payment without a usable gateway", () => {
+    const productId = "11111111-1111-4111-8111-111111111111";
+
+    function storeClient() {
+      const reserved: unknown[] = [];
+      const client = {
+        from: (table: string) => {
+          if (table === "customer_order_links") return thenable({ data: activeLink, error: null });
+          if (table === "audit_logs") return thenable({ data: { id: "a1" }, error: null });
+          if (table === "notifications") return thenable({ data: { id: "n1" }, error: null });
+          if (table.startsWith("merchant_payment")) return thenable({ data: null, error: null });
+          if (table === "idempotency_keys") {
+            const query = thenable({ data: null, error: null });
+            query.insert = (row: unknown) => {
+              reserved.push(row);
+              return query;
+            };
+            return query;
+          }
+          throw new Error(table);
+        },
+      };
+      return { client, reserved };
+    }
+
+    function submit(client: unknown, paymentPreference: "COD" | "PREPAID", codAdvancePercent = 0) {
+      vi.mocked(loadCatalogProducts).mockResolvedValueOnce([
+        {
+          id: productId,
+          name: "Premium T-Shirt",
+          price: 499,
+          active: true,
+          store_visible: true,
+          prepaid_enabled: true,
+          cod_enabled: true,
+          cod_advance_percent: codAdvancePercent,
+          inventory_balances: { on_hand: 5 },
+        },
+      ] as never);
+      return submitPublicCustomerOrderLink(client as never, PATH_REF, {
+        ...payload,
+        clientRequestId: "22222222-2222-4222-8222-222222222222",
+        paymentPreference,
+        payOnline: true,
+        items: [{ productId, quantity: 1 }],
+      });
+    }
+
+    it("still takes a COD order with nothing due now", async () => {
+      const { client } = storeClient();
+      const result = await submit(client, "COD");
+      expect(result).toMatchObject({ status: "SUBMITTED", paymentMethod: "Cash on delivery", codAmount: 499 });
+      expect(result).not.toHaveProperty("onlinePayment");
+      expect(createManualOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["a prepaid order", "PREPAID", 0],
+      ["a COD order with an advance", "COD", 20],
+    ] as const)("rejects %s before saving anything", async (_name, preference, advancePercent) => {
+      const { client, reserved } = storeClient();
+      await expect(submit(client, preference, advancePercent)).rejects.toThrow("Online payment is not available");
+      expect(reserved).toEqual([]);
+      expect(createManualOrder).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("lookupPublicOrderLinkPincode", () => {

@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { api } from "@/lib/hooks/use-api";
 import { INDIAN_STATE_OPTIONS } from "@/lib/indian-states";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
+import type { AddressChoice } from "@/modules/storefront/checkout-draft";
 import { onAccent, readableAccent } from "@/modules/storefront/config";
 
 export const checkoutSchema = z.object({
@@ -27,7 +28,7 @@ export const checkoutSchema = z.object({
   saveAddress: z.boolean().optional(),
 });
 
-export type CheckoutValues = z.infer<typeof checkoutSchema> & { quoteVersion?: string };
+export type CheckoutValues = z.infer<typeof checkoutSchema> & { quoteVersion?: string; amountDueNow?: number };
 type StoreRef = { workspace?: string; publicId?: string; token?: string };
 type SavedAddress = { id: string; customerName: string; line1: string; line2: string | null; city: string; state: string; pincode: string };
 type Lookup = { status: "new" } | { status: "verify" } | { status: "ready"; addresses: SavedAddress[] };
@@ -65,7 +66,7 @@ const ADDRESS_FIELDS = ["line1", "line2", "city", "pincode"] as const;
  * Phone-first checkout state. A known browser gets saved addresses at once; a new
  * browser proves the number with a WhatsApp code; an unknown number types everything.
  */
-export function useFastCheckout({ form, apiRef, preview, workspace }: { form: UseFormReturn<CheckoutValues>; apiRef: StoreRef; preview: boolean; workspace: string }) {
+export function useFastCheckout({ form, apiRef, preview, workspace, initial = null }: { form: UseFormReturn<CheckoutValues>; apiRef: StoreRef; preview: boolean; workspace: string; initial?: AddressChoice | null }) {
   const queryClient = useQueryClient();
   const phoneValue = useWatch({ control: form.control, name: "phone" });
   const phone = extractIndiaMobileDigits(phoneValue ?? "") ?? "";
@@ -77,8 +78,8 @@ export function useFastCheckout({ form, apiRef, preview, workspace }: { form: Us
     staleTime: 5 * 60_000,
     retry: false,
   });
-  const [manualFor, setManualFor] = useState<string | null>(null);
-  const [chosen, setChosen] = useState<{ phone: string; id: string } | null>(null);
+  const [manualFor, setManualFor] = useState<string | null>(initial?.manualFor ?? null);
+  const [chosen, setChosen] = useState<{ phone: string; id: string } | null>(initial?.chosen ?? null);
   const [codeSent, setCodeSent] = useState<{ phone: string; at: number } | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -95,9 +96,10 @@ export function useFastCheckout({ form, apiRef, preview, workspace }: { form: Us
   const needsVerification = status === "verify" && manualFor !== phone;
 
   // Copy the chosen saved address into the form so validation and submit work unchanged.
-  const appliedFor = useRef<string | null>(null);
+  const appliedFor = useRef<string | null>(initial?.savedFor ?? null);
   useEffect(() => {
     if (selected) {
+      appliedFor.current = phone;
       form.setValue("customerName", selected.customerName, { shouldValidate: true });
       form.setValue("line1", selected.line1, { shouldValidate: true });
       form.setValue("line2", selected.line2 ?? "");
@@ -105,12 +107,11 @@ export function useFastCheckout({ form, apiRef, preview, workspace }: { form: Us
       form.setValue("state", selected.state, { shouldValidate: true });
       form.setValue("pincode", selected.pincode, { shouldValidate: true });
       form.setValue("saveAddress", true);
-      appliedFor.current = phone;
     } else if (appliedFor.current && appliedFor.current !== phone) {
+      appliedFor.current = null;
       // A different number must not inherit the previous buyer's name or address.
       for (const field of ADDRESS_FIELDS) form.setValue(field, "");
       form.setValue("customerName", "");
-      appliedFor.current = null;
     }
   }, [form, phone, selected]);
 
@@ -156,6 +157,8 @@ export function useFastCheckout({ form, apiRef, preview, workspace }: { form: Us
     setChosen({ phone, id });
   }, [phone]);
 
+  const addressChoice = useCallback((): AddressChoice => ({ manualFor, chosen, savedFor: appliedFor.current }), [chosen, manualFor]);
+
   const resendIn = codeSent?.phone === phone ? Math.max(0, 60 - Math.floor((now - codeSent.at) / 1000)) : 0;
 
   return {
@@ -172,6 +175,7 @@ export function useFastCheckout({ form, apiRef, preview, workspace }: { form: Us
     forget,
     enterManually,
     chooseSaved,
+    addressChoice,
     /** The main checkout button while a code is needed: send one, or go to the code box. */
     continueVerification: () => {
       if (codeSent?.phone === phone) document.getElementById("fast-checkout-code")?.focus();

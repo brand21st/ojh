@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "@/lib/api/errors";
 import { quoteCatalogPayment } from "@/modules/storefront/quote";
-import { pickStoreRecommendations } from "@/modules/storefront/recommendations";
+import { pickCheckoutRecommendations, pickStoreRecommendations } from "@/modules/storefront/recommendations";
 import { assertStorePublished } from "@/modules/storefront/public";
 import type { StoreProduct } from "@/components/storefront/store-types";
 
@@ -36,6 +36,19 @@ describe("store recommendations", () => {
       limit: 4,
     });
     expect(picked.map((item) => item.id)).toEqual(["c", "b", "d", "e"]);
+  });
+
+  it("looks past items the chosen payment method cannot buy before limiting the list", () => {
+    const inCart = product({ id: "cart", name: "Cart" });
+    const catalog = [
+      inCart,
+      ...Array.from({ length: 6 }, (_, index) => product({ id: `prepaid-${index}`, name: "Prepaid only", codEnabled: false })),
+      ...Array.from({ length: 7 }, (_, index) => product({ id: `cod-${index}`, name: "COD only", prepaidEnabled: false })),
+    ];
+    const cart = [{ product: inCart, quantity: 1 }];
+    expect(pickCheckoutRecommendations(catalog, cart, "COD").map((item) => item.id)).toEqual(["cod-0", "cod-1", "cod-2", "cod-3", "cod-4", "cod-5"]);
+    expect(pickCheckoutRecommendations(catalog, cart, "PREPAID")).toHaveLength(6);
+    expect(pickCheckoutRecommendations(catalog, cart, "PREPAID").every((item) => item.prepaidEnabled)).toBe(true);
   });
 });
 

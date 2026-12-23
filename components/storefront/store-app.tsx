@@ -26,6 +26,8 @@ import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
 import { publicOrderLinkApiPath } from "@/modules/customer-order-links/schema";
 import { formatStorePrice } from "@/modules/storefront/pricing";
 import { summarizeReturnPolicy } from "@/modules/products/return-policy";
+import { createCheckoutDraft } from "@/modules/storefront/checkout-draft";
+import { onlinePaymentFields } from "@/modules/storefront/online-checkout";
 import { pickStoreRecommendations } from "@/modules/storefront/recommendations";
 import { trendingProducts } from "@/modules/storefront/trending";
 
@@ -124,6 +126,7 @@ function StoreAppInner({
   const [checkoutStep, setCheckoutStep] = useState<"details" | "summary">("details");
   const [product, setProduct] = useState<StoreProduct | null>(initialProduct ?? null);
   const [orderReceipt, setOrderReceipt] = useState<StoreOrderReceipt | null>(null);
+  const [checkoutDraft] = useState(createCheckoutDraft);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const requestSequence = useRef(0);
@@ -614,11 +617,12 @@ function StoreAppInner({
                 storeCoupon.apply(code, null);
               }}
               onCouponRemove={(automatic) => (automatic ? storeCoupon.skipAutomatic(true) : storeCoupon.clear())}
-              recommendations={pickStoreRecommendations(catalogPool, cart, cart.flatMap((line) => line.product.crossSellIds ?? []), { limit: 6 })}
+              draft={checkoutDraft}
+              catalog={catalogPool}
               onAdd={addToCart}
               onlinePayment={Boolean(store.onlinePayment)}
               onlinePaymentProvider={store.onlinePaymentProvider ?? null}
-              onSubmit={async (values) => {
+              onSubmit={async ({ amountDueNow, ...values }) => {
                 const path = publicOrderLinkApiPath(apiRef, "submit");
                 if (!path) {
                   setSubmitError("This store link is not valid.");
@@ -646,13 +650,13 @@ function StoreAppInner({
                       ...cartRequest(cart),
                       couponCode: storeCoupon.coupon?.code ?? null,
                       skipAutoCoupon: storeCoupon.skipAuto,
-                      payOnline: Boolean(store.onlinePayment),
-                      ...(store.onlinePayment ? { returnUrl: `${window.location.origin}${window.location.pathname}` } : {}),
+                      ...onlinePaymentFields(Boolean(store.onlinePayment), amountDueNow, window.location.href),
                     }),
                   });
                   sessionStorage.removeItem(`postbus-store-submit:${workspaceKey}`);
                   submissionIdRef.current = null;
                   if (values.saveAddress) rememberBuyerPhone(workspaceKey, extractIndiaMobileDigits(values.phone));
+                  checkoutDraft.clear();
                   setCart([]);
                   setSheet(null);
                   setCheckoutStep("details");

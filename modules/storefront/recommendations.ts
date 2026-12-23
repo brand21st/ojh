@@ -1,5 +1,15 @@
 import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
 
+/** Checkout suggestions: only items the shopper can still buy with the chosen payment method. */
+export function pickCheckoutRecommendations(source: StoreProduct[], cart: CartLine[], preference: "PREPAID" | "COD") {
+  return pickStoreRecommendations(
+    source.filter((item) => (preference === "COD" ? item.codEnabled : item.prepaidEnabled)),
+    cart,
+    cart.flatMap((line) => line.product.crossSellIds ?? []),
+    { limit: 6 }
+  );
+}
+
 export function pickStoreRecommendations(
   source: StoreProduct[],
   cart: CartLine[],

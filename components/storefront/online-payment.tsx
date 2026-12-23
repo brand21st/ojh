@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, CreditCard, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/hooks/use-api";
+import { paymentReturnUrl } from "@/modules/storefront/online-checkout";
 import { formatStorePrice } from "@/modules/storefront/pricing";
 
 /** Session returned by the server for the MERCHANT's Razorpay order. Holds no secret. */
@@ -200,7 +201,7 @@ export function OnlinePaymentPanel({
           action: "resume",
           orderId: handle.orderId,
           paymentToken: handle.token,
-          returnUrl: typeof window !== "undefined" ? window.location.href : undefined,
+          returnUrl: paymentReturnUrl(window.location.href),
         });
         setState(resumed.state);
         if (!resumed.session) {

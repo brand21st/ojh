@@ -24,11 +24,12 @@ import { FastCheckoutDetails, checkoutSchema, rememberBuyerPhone, rememberedBuye
 import { StoreImage } from "@/components/storefront/store-image";
 import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
 import { api } from "@/lib/hooks/use-api";
-import { DEFAULT_INDIAN_STATE } from "@/lib/indian-states";
 import { returnPolicyLabel, summarizeReturnPolicy } from "@/modules/products/return-policy";
 import { cartRequest } from "@/modules/storefront/cart";
+import { checkoutDefaults, type CheckoutDraftStore } from "@/modules/storefront/checkout-draft";
 import { onAccent, readableAccent } from "@/modules/storefront/config";
 import { formatStorePrice } from "@/modules/storefront/pricing";
+import { pickCheckoutRecommendations } from "@/modules/storefront/recommendations";
 
 type StoreRef = { workspace?: string; publicId?: string; token?: string };
 export type CheckoutStep = "details" | "summary";
@@ -102,7 +103,8 @@ export function CheckoutForm({
   skipAutoCoupon = false,
   onCouponApply,
   onCouponRemove,
-  recommendations = [],
+  draft,
+  catalog = [],
   onAdd,
   onlinePayment = false,
   onlinePaymentProvider = null,
@@ -121,7 +123,10 @@ export function CheckoutForm({
   step: CheckoutStep;
   onStepChange: (step: CheckoutStep) => void;
   onSubmit: (values: CheckoutValues) => Promise<void>;
-  recommendations?: StoreProduct[];
+  /** Unsent details, kept while the shopper goes back to the cart. */
+  draft: CheckoutDraftStore;
+  /** Products the "Items you may like" row picks from. */
+  catalog?: StoreProduct[];
   onAdd?: (product: StoreProduct) => void;
   /** The store takes payment through its own Razorpay account. */
   onlinePayment?: boolean;
@@ -129,24 +134,22 @@ export function CheckoutForm({
   onlinePaymentProvider?: "RAZORPAY" | "CASHFREE" | null;
 }) {
   const ink = readableAccent(accent);
-  const form = useForm<CheckoutValues>({
-    resolver: zodResolver(checkoutSchema),
-    defaultValues: {
-      customerName: "",
-      // Checkout only renders in the browser, so the remembered number is safe to read here.
-      phone: preview ? "" : rememberedBuyerPhone(workspace),
-      line1: "",
-      line2: "",
-      city: "",
-      state: DEFAULT_INDIAN_STATE,
-      pincode: "",
-      paymentPreference: cart.every((line) => line.product.codEnabled) ? "COD" : "PREPAID",
-      saveAddress: true,
-    },
-  });
-  const buyer = useFastCheckout({ form, apiRef, preview, workspace });
   const prepaid = cart.every((line) => line.product.prepaidEnabled);
   const cod = cart.every((line) => line.product.codEnabled);
+  const [initialDraft] = useState(() => draft.get());
+  const form = useForm<CheckoutValues>({
+    resolver: zodResolver(checkoutSchema),
+    // Checkout only renders in the browser, so the remembered number is safe to read here.
+    defaultValues: checkoutDefaults(initialDraft, { phone: preview ? "" : rememberedBuyerPhone(workspace), prepaid, cod }),
+  });
+  const buyer = useFastCheckout({ form, apiRef, preview, workspace, initial: initialDraft });
+  const { addressChoice } = buyer;
+  useEffect(() => {
+    const save = () => draft.save({ values: form.getValues(), ...addressChoice() });
+    save();
+    const subscription = form.watch(save);
+    return () => subscription.unsubscribe();
+  }, [addressChoice, draft, form]);
   const preference = useWatch({ control: form.control, name: "paymentPreference" }) ?? (cod ? "COD" : "PREPAID");
   const itemCount = cart.reduce((sum, line) => sum + line.quantity, 0);
   const productAmount = cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0);
@@ -200,10 +203,7 @@ export function CheckoutForm({
     onStepChange("summary");
   }, [buyer.addresses.length, buyer.phone, buyer.status, onStepChange, step]);
 
-  // Only suggest items that keep the chosen payment method available.
-  const visibleRecommendations = onAdd
-    ? recommendations.filter((item) => (preference === "COD" ? item.codEnabled : item.prepaidEnabled) && !cart.some((line) => line.product.id === item.id)).slice(0, 6)
-    : [];
+  const visibleRecommendations = onAdd ? pickCheckoutRecommendations(catalog, cart, preference) : [];
 
   async function handlePhoneContinue() {
     if (buyer.needsVerification) {
@@ -225,7 +225,7 @@ export function CheckoutForm({
       form.setError("root", { message: "Prices changed. Review the updated total and place your order again." });
       return;
     }
-    await onSubmit({ ...values, quoteVersion: fresh.data.quoteVersion });
+    await onSubmit({ ...values, quoteVersion: fresh.data.quoteVersion, amountDueNow: fresh.data.amountDueNow });
   }, (errors) => {
     // The number lives on the first screen; send the buyer back there to fix it.
     if (errors.phone) onStepChange("details");
@@ -430,7 +430,7 @@ export function CheckoutForm({
                       <span className="min-w-0 flex-1">
                         <span className="block font-semibold text-zinc-900">{onlinePayment ? "Pay online" : "Prepaid"}</span>
                         <span className="block text-xs text-zinc-500">
-                          {onlinePayment ? `UPI, cards, net banking or wallets · secured by ${onlinePaymentProvider === "CASHFREE" ? "Cashfree" : "Razorpay"}` : "Pay the full amount in advance"}
+                          {onlinePayment ? `UPI, cards, net banking or wallets · secured by ${onlinePaymentProvider === "CASHFREE" ? "Cashfree" : "Razorpay"}` : "You pay the merchant directly. This website does not take the payment."}
                         </span>
                       </span>
                       <span className="shrink-0 font-bold tabular-nums">{formatStorePrice(preference === "PREPAID" ? total : productAmount - couponDiscount)}</span>
@@ -457,7 +457,7 @@ export function CheckoutForm({
                 {quote.data && preference === "COD" && quote.data.amountDueNow > 0 ? (
                   <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">
                     An advance of {formatStorePrice(quote.data.amountDueNow)} is needed to confirm a COD order.
-                    {onlinePayment ? " You'll pay it online right after placing the order." : ""}
+                    {onlinePayment ? " You'll pay it online right after placing the order." : " You pay it to the merchant directly."}
                   </p>
                 ) : null}
               </Card>
