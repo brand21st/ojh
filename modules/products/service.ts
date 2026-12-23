@@ -596,7 +596,7 @@ export async function loadCatalogProducts(
   const { data, error } = await supabase
     .from("products")
     .select(
-      "id, name, sku, price, compare_at_price, description, store_visible, weight_grams, length_cm, width_cm, height_cm, active, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, image_urls, inventory_balances(on_hand)"
+      "id, name, sku, price, compare_at_price, description, store_visible, weight_grams, length_cm, width_cm, height_cm, active, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, image_urls, group_id, option_values, product_groups!products_group_fk(name, options), inventory_balances(on_hand)"
     )
     .eq("organization_id", organizationId)
     .in("id", unique);

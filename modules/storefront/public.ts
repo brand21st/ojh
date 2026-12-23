@@ -4,7 +4,7 @@ import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { sanitizePostgrestValue } from "@/lib/api/filters";
 import { logError } from "@/lib/logger";
 import type { StoreGroup, StoreGroupSummary, StoreProduct, StoreVariant } from "@/components/storefront/store-types";
-import type { ProductOption } from "@/modules/products/variant-options";
+import { catalogTitle, type ProductOption } from "@/modules/products/variant-options";
 import { mapProductImageUrls } from "@/modules/products/images";
 import { discountPercent } from "@/modules/storefront/pricing";
 import { mapCategory } from "@/modules/products/categories";
@@ -105,7 +105,7 @@ type Row = Record<string, unknown>;
 type PublicProduct = ReturnType<typeof mapPublicProduct> & { group?: StoreGroupSummary };
 
 const PUBLIC_PRODUCT_SELECT =
-  "id, name, sku, public_slug, price, compare_at_price, description, weight_grams, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, low_stock_threshold, image_urls, created_at, group_id, inventory_balances(on_hand)";
+  "id, name, sku, public_slug, price, compare_at_price, description, weight_grams, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, low_stock_threshold, image_urls, created_at, group_id, option_values, product_groups!products_group_fk(name, options), inventory_balances(on_hand)";
 const VARIANT_SELECT =
   "id, name, sku, public_slug, price, compare_at_price, weight_grams, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, low_stock_threshold, image_urls, option_values, inventory_balances(on_hand)";
 
@@ -201,7 +201,9 @@ function decodeValues(values: unknown): StoreVariant["values"] {
 }
 
 function toDetail(row: Row, groups: Map<string, StoreGroup>) {
-  return withGroup(mapPublicProduct(row), groups.get(String(row.group_id)));
+  const group = groups.get(String(row.group_id));
+  // Sold without its group, say because the other sizes are hidden: the name has to tell which size it is.
+  return withGroup(mapPublicProduct(group ? row : { ...row, name: catalogTitle(row) }), group);
 }
 
 export async function loadPublicStorefront(supabase: SupabaseClient, ref: PublicLinkRef) {

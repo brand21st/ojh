@@ -167,6 +167,21 @@ describe("createManualOrder catalog lines", () => {
     });
   });
 
+  it("titles a size or colour after its group and choice", async () => {
+    const options = [{ name: "Size", values: ["S", "M"] }, { name: "Colour", values: ["Red", "Blue"] }];
+    const title = async (patch: Record<string, unknown>) => {
+      const client = mockClient({ product: { ...catalog, name: "Cotton Tee", ...patch } });
+      await createManualOrder(client as never, ctx, createOrderSchema.parse({ ...basePayload, paymentStatus: "PAID", lineItems: [{ productId: catalog.id, quantity: 1 }] }));
+      return (client.inserts.lineItems as Array<{ title: string }>)[0].title;
+    };
+    const grouped = { group_id: "g1", option_values: { Colour: "Red", Size: "S" }, product_groups: { name: "Cotton Tee", options } };
+    expect(await title(grouped)).toBe("Cotton Tee - S / Red");
+    // The variant was made as "M" and now stands for S: its old name must not decide what is packed.
+    expect(await title({ ...grouped, name: "Cotton Tee - M / Blue" })).toBe("Cotton Tee - S / Red");
+    // A product that left its group can still have old values.
+    expect(await title({ group_id: null, option_values: { Size: "S" }, product_groups: null })).toBe("Cotton Tee");
+  });
+
   it("applies 30% COD advance from the product", async () => {
     const client = mockClient();
     await createManualOrder(

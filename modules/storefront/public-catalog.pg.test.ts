@@ -104,7 +104,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   limit(count: number) { this.max = Math.min(count, 1000); return this; }
   maybeSingle() { this.single = true; return this; }
   private embed() {
-    if (this.table === "products") return `|| ${BALANCE.replace("p.id", "t.id")}`;
+    if (this.table === "products") return `|| ${BALANCE.replace("p.id", "t.id")} || jsonb_build_object('product_groups', (select to_jsonb(g) from public.product_groups g where g.id = t.group_id))`;
     if (this.table === "product_category_members") return "|| jsonb_build_object('products', (select to_jsonb(p) from public.products p where p.id = t.product_id))";
     if (this.table !== "product_groups") return "";
     return `|| jsonb_build_object('products', (select coalesce(jsonb_agg(to_jsonb(p) || ${BALANCE} order by ${this.innerSort.join(", ")}), '[]') from public.products p
@@ -486,6 +486,18 @@ describe("a store with groups", () => {
     reads = [];
     await loadPublicProductsByIds(client, ORG, [S, await product({ name: "Mug" })]);
     expect(groupReads()).toBe(0);
+  });
+
+  it("names a variant sold without its group after the group and its size, whatever the product is called", async () => {
+    const { S, M, L } = await tee();
+    await query("update public.products set name = 'Cotton Tee' where id = $1", [M]);
+    expect((await loadPublicProductsByIds(client, ORG, [S, M])).map((item) => item.name)).toEqual(["Tee - S", "Tee - M"]);
+    await hide(S);
+    await hide(L);
+    const alone = await getPublicProduct(client, ORG, M);
+    expect(alone).not.toHaveProperty("group");
+    expect(alone.name).toBe("Tee - M");
+    expect((await list()).items[0].name).toBe("Tee - M");
   });
 
   it("features one card per group in the merchant's order", async () => {

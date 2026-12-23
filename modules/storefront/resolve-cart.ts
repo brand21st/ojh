@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { loadCatalogProducts } from "@/modules/products/service";
 import { resolveLineFromCatalog, type ResolvedOrderLine } from "@/modules/products/order-lines";
+import { catalogTitle } from "@/modules/products/variant-options";
 import { listStoreBundles } from "./bundles";
 import { allocateBundlePrices, bundleInputSchema, type BundleSelection } from "./bundle-pricing";
 
@@ -42,7 +43,7 @@ export async function resolveStoreCart(db: SupabaseClient, organizationId: strin
   for (const [id, quantity] of demand) {
     const row = getProduct(id);
     const balance = Array.isArray(row.inventory_balances) ? row.inventory_balances[0] : row.inventory_balances;
-    if (quantity > 99 || Number(balance?.on_hand ?? 0) < quantity) throw new AppError(ERROR_CODES.VALIDATION_ERROR, `${row.name}: requested quantity is unavailable.`);
+    if (quantity > 99 || Number(balance?.on_hand ?? 0) < quantity) throw new AppError(ERROR_CODES.VALIDATION_ERROR, `${catalogTitle(row)}: requested quantity is unavailable.`);
   }
   if (lines.length > 100) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Too many items in this cart.");
   const quoteVersion = createHash("sha256").update(JSON.stringify({ lines, snapshots })).digest("hex");

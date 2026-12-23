@@ -145,7 +145,8 @@ describe("storefront preview payload", () => {
     expect(store.products.featured?.[0].imageUrls).toEqual(["m.jpg"]);
     expect(store.products.bestSellers?.map((item) => item.id)).toEqual(["cap"]);
     expect(store.sectionProducts?.col.map((item) => item.id)).toEqual(["tee-M", "mug"]);
-    expect(store.bundles?.[0].components[0].product).toMatchObject({ id: "tee-L" });
+    expect(store.bundles?.[0].components[0].product).toMatchObject({ id: "tee-L", name: "Tee - L" });
+    expect(store.products.items[3].name).toBe("Solo - S");
     expect(store.bundles?.[0].components[0].product).not.toHaveProperty("group");
     expect(store.bundles?.[0].components[0].product.imageUrls).toEqual(["m.jpg"]);
   });

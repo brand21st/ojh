@@ -5,6 +5,7 @@ import type { DeliverySettings } from "@/modules/storefront/delivery";
 import { eligibleCovers, type CoverRecord } from "@/modules/storefront/cover-model";
 import { assembleStoreFooter, DEFAULT_FOOTER_CONFIG, type StoreFooterSources, type StorefrontFooterConfig } from "@/modules/storefront/footer";
 import { cardIds, cartProduct, catalogCard, collapseGroups, inStockCard, storeGroup, withGroup } from "@/modules/storefront/variants";
+import { itemTitle } from "@/modules/products/variant-options";
 import type { ProductRecord } from "@/types/api";
 import { layoutCategoryRowIds, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
 
@@ -169,7 +170,10 @@ export function buildStorefrontPreview(input: {
   const { settings, drafts = {} } = input;
   const products = input.products.map(previewProduct);
   const groups = previewGroups(input.products);
-  const variants = products.map((item, index) => withGroup(item, groups.get(input.products[index].group?.id ?? "")));
+  const variants = products.map((item, index) => {
+    const group = groups.get(input.products[index].group?.id ?? "");
+    return withGroup(group ? item : { ...item, name: itemTitle(input.products[index]) }, group);
+  });
   const byId = new Map(variants.map((item) => [item.id, item]));
   const isBestSeller = (item: StoreProduct) => cardIds(item).some((id) => byId.get(id)?.bestSeller);
   const items = collapseGroups(variants).map((item) => (item.group ? { ...catalogCard(item), bestSeller: isBestSeller(item) } : item));

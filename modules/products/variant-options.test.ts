@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { optionCombinations, suggestSku, variantGroupInputSchema } from "@/modules/products/variant-options";
+import { catalogTitle, itemTitle, optionCombinations, suggestSku, variantGroupInputSchema } from "@/modules/products/variant-options";
 
 const BASE = "11111111-1111-4111-8111-111111111111";
 const list = (count: number, prefix = "V") => Array.from({ length: count }, (_, i) => `${prefix}${i + 1}`);
@@ -142,5 +142,24 @@ describe("suggestSku", () => {
 
   it("shortens a long base before the values", () => {
     expect(suggestSku("B".repeat(64), { Size: "M" }, new Set())).toBe(`${"B".repeat(62)}-M`);
+  });
+});
+
+describe("item titles", () => {
+  const group = { name: "Cotton Tee", options: [{ name: "Size", values: ["S", "M"] }, { name: "Colour", values: ["Red"] }] };
+
+  it("follows the group's option order and leaves other products alone", () => {
+    expect(itemTitle({ name: "old", group, optionValues: { Colour: "Red", Size: "M" } })).toBe("Cotton Tee - M / Red");
+    expect(itemTitle({ name: " Mug - ", group: null, optionValues: { Size: "M" } })).toBe(" Mug - ");
+    expect(itemTitle({ name: "Mug" })).toBe("Mug");
+    expect(catalogTitle({ name: "Mug", group_id: null, option_values: {} })).toBe("Mug");
+  });
+
+  it("shortens the group name, never the choice", () => {
+    const [size, colour] = ["x".repeat(60), "y".repeat(60)];
+    const title = itemTitle({ name: "old", group: { ...group, name: "😀".repeat(100) }, optionValues: { Size: size, Colour: colour } });
+    expect(title.length).toBeLessThanOrEqual(200);
+    expect(title.isWellFormed()).toBe(true);
+    expect(title.endsWith(`😀 - ${size} / ${colour}`)).toBe(true);
   });
 });

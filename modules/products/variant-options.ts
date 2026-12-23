@@ -3,6 +3,8 @@ import { z } from "zod";
 /** Shared by the dashboard editor and the API. Keep it free of server imports. */
 
 const SKU_MAX = 64;
+/** The same limit as a product name. */
+const TITLE_MAX = 200;
 /** Room kept for the option values when the base SKU is long. */
 const SKU_VALUES_MAX = 40;
 
@@ -137,4 +139,28 @@ export function suggestSku(baseSku: string, values: Record<string, string>, take
     const sku = [shorten(base, room) || "ITEM", tail].filter(Boolean).join("-") + number;
     if (!used.has(sku.toLowerCase())) return sku;
   }
+}
+
+type TitledItem = { name: string; group?: { name: string; options: ProductOption[] } | null; optionValues?: Record<string, string> };
+
+/**
+ * What a product is called in carts and orders: "Cotton Tee - M / Red" for a size or colour. A variant's own name can
+ * be from before it was grouped, or before its choice was changed, so it is not used.
+ */
+export function itemTitle({ name, group, optionValues = {} }: TitledItem): string {
+  const chosen = group?.options.flatMap((option) => (Object.hasOwn(optionValues, option.name) ? optionValues[option.name] : []));
+  if (!group || !chosen?.length) return name;
+  const suffix = ` - ${chosen.join(" / ")}`;
+  const room = TITLE_MAX - suffix.length;
+  return (group.name.length > room ? shorten(group.name, room) : group.name) + suffix;
+}
+
+/** `itemTitle` for a products row read with `group_id, option_values, product_groups!products_group_fk(name, options)`. */
+export function catalogTitle(row: { name?: unknown; group_id?: unknown; option_values?: unknown; product_groups?: unknown }): string {
+  const embedded = Array.isArray(row.product_groups) ? row.product_groups[0] : row.product_groups;
+  return itemTitle({
+    name: String(row.name),
+    group: row.group_id ? (embedded as TitledItem["group"]) : null,
+    optionValues: (row.option_values ?? {}) as Record<string, string>,
+  });
 }

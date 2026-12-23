@@ -145,6 +145,15 @@ describe("store groups", () => {
     expect(selectVariant(withGroup(teeS, own), own.variants[1]).lowStockThreshold).toBe(12);
   });
 
+  it("names a cart line after the group and the choice, not the product", () => {
+    expect([cartProduct(card), cartProduct(selectVariant(card, medium)), cartProduct(withGroup(teeL, group))].map((line) => line.name)).toEqual([
+      "Tee - S / Red", "Tee - M / Red", "Tee - L / Blue",
+    ]);
+    const line = cartProduct(card);
+    expect(cartProduct(line)).toBe(line);
+    expect(cartProduct(mug)).toBe(mug);
+  });
+
   it("puts a plain product in the cart", () => {
     const line = cartProduct(selectVariant(card, large));
     expect(line).toMatchObject({ id: "tee-L", price: 499 });

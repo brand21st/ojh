@@ -365,6 +365,26 @@ describe("submitPublicCustomerOrderLink", () => {
     );
   });
 
+  it("puts the chosen size on the order, the WhatsApp message and the receipt", async () => {
+    const productId = "11111111-1111-4111-8111-111111111111";
+    vi.mocked(notifyStorefrontOrderCreated).mockClear();
+    vi.mocked(loadCatalogProducts).mockResolvedValueOnce([
+      {
+        id: productId, name: "Cotton Tee", price: 499, active: true, store_visible: true, prepaid_enabled: true, cod_enabled: true, inventory_balances: { on_hand: 5 },
+        group_id: "g1", option_values: { Size: "S" }, product_groups: { name: "Cotton Tee", options: [{ name: "Size", values: ["S", "M"] }] },
+      },
+    ] as never);
+    const client = {
+      from: (table: string) => thenable({ data: table === "customer_order_links" ? activeLink : null, error: null }),
+    };
+    const result = await submitPublicCustomerOrderLink(client as never, PATH_REF, { ...payload, paymentPreference: "COD", items: [{ productId, quantity: 1 }] });
+    const call = vi.mocked(createManualOrder).mock.calls[0];
+    expect(call[3]).toMatchObject([{ title: "Cotton Tee - S" }]);
+    expect(call[2].metadata).toMatchObject({ storefront: { items: [{ name: "Cotton Tee - S" }] } });
+    expect(vi.mocked(notifyStorefrontOrderCreated).mock.calls[0][3]).toMatchObject({ items: [{ name: "Cotton Tee - S" }] });
+    expect(result).toMatchObject({ items: [{ name: "Cotton Tee - S" }] });
+  });
+
   it("rejects unpublished catalog products", async () => {
     vi.mocked(loadCatalogProducts).mockResolvedValueOnce([
       {

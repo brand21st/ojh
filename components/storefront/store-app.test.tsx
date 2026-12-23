@@ -175,6 +175,14 @@ describe("StoreApp cart", () => {
       expect(buttons(/^Increase Large stole/).length).toBeGreaterThan(0);
     });
 
+    it("adds the size to the name of a cart line saved before", async () => {
+      writeCart(localStorage, KEY, [{ product: { ...sizes[0], name: "Stole" }, quantity: 1 }], Date.now());
+      await open(only([card]));
+      await press(/^Open cart/);
+      await vi.waitFor(async () => { await wait(); expect(document.querySelector("[role=dialog] h3")?.textContent).toBe("Stole - S"); });
+      expect(readCart(localStorage, sessionStorage, KEY, Date.now())[0].product.name).toBe("Stole - S");
+    });
+
     it("shows the card at once and waits for the options before selling it", async () => {
       let release = () => {};
       hold = new Promise((resolve) => (release = resolve));
@@ -411,7 +419,7 @@ describe("StoreApp cart", () => {
         await open(only([card]), large);
         await press(/^Add to cart/);
       });
-      expect(events).toEqual([["add_to_cart", [{ item_id: "p1-large", item_name: "Large stole", price: 950, quantity: 1 }]]]);
+      expect(events).toEqual([["add_to_cart", [{ item_id: "p1-large", item_name: "Stole - L", price: 950, quantity: 1 }]]]);
       await act(async () => root.unmount());
       host.remove();
 

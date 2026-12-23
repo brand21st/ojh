@@ -67,6 +67,7 @@ import { DEFAULT_INDIA_POST_SERVICE, PAYMENT_STATUSES, PAYMENT_STATUS_LABELS } f
 import type { OrderRecord, Paginated, ProductRecord } from "@/types/api";
 import { addRupees, INDIA_POST_COD_MAX_RUPEES, tryParseExtraCodCharge } from "@/modules/orders/extra-cod";
 import { catalogCodAdvancePaid } from "@/modules/products/payment";
+import { itemTitle } from "@/modules/products/variant-options";
 import { INDIA_POST_ADDRESS_LINE_MAX } from "@/modules/india-post/spec";
 
 const addressSchema = z.object({
@@ -380,9 +381,9 @@ export default function NewOrderPage() {
     document.getElementById(`item-${field.id}-product`)?.focus();
   }, [items.fields]);
 
-  function applyProductRecord(index: number, product: Pick<ProductRecord, "id" | "name" | "sku" | "price" | "weightGrams">) {
+  function applyProductRecord(index: number, product: Pick<ProductRecord, "id" | "name" | "sku" | "price" | "weightGrams" | "group" | "optionValues">) {
     form.setValue(`lineItems.${index}.productId`, product.id, { shouldDirty: true, shouldValidate: true });
-    form.setValue(`lineItems.${index}.title`, product.name, { shouldDirty: true, shouldValidate: true });
+    form.setValue(`lineItems.${index}.title`, itemTitle(product), { shouldDirty: true, shouldValidate: true });
     form.setValue(`lineItems.${index}.sku`, product.sku, { shouldDirty: true });
     form.setValue(`lineItems.${index}.unitPrice`, product.price, { shouldDirty: true });
     form.setValue(`lineItems.${index}.weightGrams`, product.weightGrams, { shouldDirty: true });
@@ -1014,7 +1015,7 @@ export default function NewOrderPage() {
                             : []),
                           ...catalogItems.map((product) => ({
                             value: product.id,
-                            label: product.name,
+                            label: itemTitle(product),
                             detail: product.sku,
                             group: "Inventory",
                           })),

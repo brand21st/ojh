@@ -1,4 +1,5 @@
 import type { StoreGroup, StoreProduct, StoreProductDetail, StoreVariant } from "@/components/storefront/store-types";
+import { itemTitle } from "@/modules/products/variant-options";
 import { formatStorePrice } from "@/modules/storefront/pricing";
 
 /** Shared by the server, the dashboard preview and the store pages. Keep it free of server imports. */
@@ -86,10 +87,14 @@ export function selectVariant<T extends StoreProduct & { group: StoreGroup }>(pr
   return chosen;
 }
 
-/** Cart lines hold one exact product, never a choice. */
+/** Cart lines hold one exact product, never a choice, under the same name the order will have. */
 export function cartProduct<T extends StoreProduct>(product: T): T {
   if (!product.group) return product;
   const line = { ...product };
+  if (hasVariants(product)) {
+    const { group, id } = product;
+    line.name = itemTitle({ name: product.name, group, optionValues: group.variants.find((variant) => variant.id === id)?.values });
+  }
   delete line.group;
   return line;
 }
