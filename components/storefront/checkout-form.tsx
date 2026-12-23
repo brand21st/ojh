@@ -32,6 +32,7 @@ import { onAccent, readableAccent } from "@/modules/storefront/config";
 import type { DeliveryQuote, DeliverySettings } from "@/modules/storefront/delivery";
 import { formatStorePrice } from "@/modules/storefront/pricing";
 import { pickCheckoutRecommendations } from "@/modules/storefront/recommendations";
+import { cardName, priceLabel, priceRange } from "@/modules/storefront/variants";
 
 type StoreRef = { workspace?: string; publicId?: string; token?: string };
 export type CheckoutStep = "details" | "summary";
@@ -436,20 +437,19 @@ export function CheckoutForm({
                         <StoreImage src={product.imageUrls[0]} alt="" sizes="56px" />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-xs font-medium text-zinc-800">{product.name}</span>
+                        <span className="block truncate text-xs font-medium text-zinc-800">{cardName(product)}</span>
                         <span className="mt-0.5 block text-sm font-bold tabular-nums">
-                          {product.compareAtPrice && product.compareAtPrice > product.price ? <s className="mr-1 text-xs font-normal text-zinc-400">{formatStorePrice(product.compareAtPrice)}</s> : null}
-                          {formatStorePrice(product.price)}
+                          {priceRange(product).min === priceRange(product).max && product.compareAtPrice && product.compareAtPrice > product.price ? <s className="mr-1 text-xs font-normal text-zinc-400">{formatStorePrice(product.compareAtPrice)}</s> : null}
+                          {priceLabel(product)}
                         </span>
                         <button
                           type="button"
                           className="mt-1 inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs font-bold"
                           style={{ borderColor: ink, color: ink }}
                           onClick={() => onAdd?.(product)}
-                          aria-label={`Add ${product.name}`}
+                          aria-label={`${product.group ? "Choose options for" : "Add"} ${cardName(product)}`}
                         >
-                          <Plus className="size-3" aria-hidden />
-                          Add
+                          {product.group ? "Choose options" : <><Plus className="size-3" aria-hidden />Add</>}
                         </button>
                       </span>
                     </li>

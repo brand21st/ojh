@@ -6,6 +6,7 @@ import { FreeDeliveryBar } from "@/components/storefront/free-delivery-bar";
 import { StoreImage } from "@/components/storefront/store-image";
 import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
 import { formatStorePrice } from "@/modules/storefront/pricing";
+import { cardName, priceLabel } from "@/modules/storefront/variants";
 import { formatOrderWindow, orderWindowRemaining } from "@/modules/storefront/trending";
 import { useDialogFocus } from "@/components/storefront/use-dialog-focus";
 import { onAccent, readableAccent } from "@/modules/storefront/config";
@@ -147,10 +148,10 @@ export function CartSheet({
                     <div key={product.id} className="flex items-center gap-3 rounded-2xl bg-zinc-50 p-2">
                       <div className="relative size-12 shrink-0 overflow-hidden rounded-xl bg-zinc-100"><StoreImage src={product.imageUrls[0]} alt="" sizes="48px" /></div>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold">{product.name}</p>
-                        <p className="text-xs font-bold">{formatStorePrice(product.price)}</p>
+                        <p className="truncate text-sm font-semibold">{cardName(product)}</p>
+                        <p className="text-xs font-bold">{priceLabel(product)}</p>
                       </div>
-                      <button type="button" className="h-10 rounded-xl px-3 text-xs font-bold text-white" style={onAccent(accent)} onClick={() => onAdd(product)}>Add</button>
+                      <button type="button" className="h-10 rounded-xl px-3 text-xs font-bold text-white" style={onAccent(accent)} aria-label={product.group ? `Choose options for ${cardName(product)}` : undefined} onClick={() => onAdd(product)}>{product.group ? "Choose options" : "Add"}</button>
                     </div>
                   ))}
                 </div>
@@ -213,16 +214,17 @@ export function CartSheet({
                           <StoreImage src={product.imageUrls[0]} alt="" sizes="56px" />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold">{product.name}</p>
-                          <p className="text-xs font-bold">{formatStorePrice(product.price)}</p>
+                          <p className="truncate text-sm font-semibold">{cardName(product)}</p>
+                          <p className="text-xs font-bold">{priceLabel(product)}</p>
                         </div>
                         <button
                           type="button"
                           className="h-10 rounded-xl border bg-white px-3 text-xs font-bold active:scale-95"
                           style={{ borderColor: readableAccent(accent), color: readableAccent(accent) }}
+                          aria-label={product.group ? `Choose options for ${cardName(product)}` : undefined}
                           onClick={() => onAdd(product)}
                         >
-                          + Add
+                          {product.group ? "Choose options" : "+ Add"}
                         </button>
                       </div>
                     ))}

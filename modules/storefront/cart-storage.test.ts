@@ -3,6 +3,7 @@ import type { CartLine, StoreBundle, StoreProduct } from "@/components/storefron
 import { ApiError } from "@/lib/hooks/use-api";
 import { bundleCartLine } from "@/modules/storefront/cart";
 import { CART_TTL_MS, isMissingProduct, mergeRefreshedCart, readCart, writeCart } from "@/modules/storefront/cart-storage";
+import { cartProduct } from "@/modules/storefront/variants";
 
 const KEY = "postbus-store-cart:demo";
 const NOW = 1_790_000_000_000;
@@ -121,6 +122,12 @@ describe("mergeRefreshedCart", () => {
     const added = line("new", 2);
     const result = mergeRefreshedCart([line("a"), added], new Map([["a", product("a")]]));
     expect(result[1]).toBe(added);
+  });
+
+  it("keeps the exact variant, without its group", () => {
+    const group = { id: "tee", name: "Tee", minPrice: 450, maxPrice: 500, variantIds: ["a", "b"] };
+    const [updated] = mergeRefreshedCart([line("a")], new Map([["a", cartProduct(product("a", { price: 450, group }))]]));
+    expect(updated.product).toEqual(product("a", { price: 450 }));
   });
 
   it("never changes a bundle, even when its id was refreshed", () => {

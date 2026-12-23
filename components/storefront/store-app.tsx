@@ -21,7 +21,7 @@ import { StoreOrderSuccess, type StoreOrderReceipt } from "@/components/storefro
 import type { OnlinePaymentHandle } from "@/components/storefront/online-payment";
 import { StoreHome } from "@/components/storefront/store-home";
 import { StoreSkeleton } from "@/components/storefront/store-skeleton";
-import type { CartLine, StorePayload, StoreProduct, StoreBundle } from "@/components/storefront/store-types";
+import type { CartLine, StorePayload, StoreProduct, StoreProductDetail, StoreVariant, StoreBundle } from "@/components/storefront/store-types";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/hooks/use-api";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
@@ -31,7 +31,7 @@ import { summarizeReturnPolicy } from "@/modules/products/return-policy";
 import { createCheckoutDraft } from "@/modules/storefront/checkout-draft";
 import { onlinePaymentFields } from "@/modules/storefront/online-checkout";
 import { pickStoreRecommendations } from "@/modules/storefront/recommendations";
-import { cartProduct } from "@/modules/storefront/variants";
+import { cardName, cartProduct, hasVariants, selectVariant } from "@/modules/storefront/variants";
 import { trendingProducts } from "@/modules/storefront/trending";
 
 type StoreRef = { workspace?: string; publicId?: string; token?: string };
@@ -92,7 +92,7 @@ function catalogParams(ref: StoreRef, page: number, pageSize: number, query: str
 
 type StoreAppProps = StoreRef & {
   initialStore?: StorePayload | null;
-  initialProduct?: StoreProduct | null;
+  initialProduct?: StoreProductDetail | null;
   initialCategoryId?: string;
   preview?: StorePayload | null;
   /** `""` on the merchant's own subdomain, `/store/{slug}` on the PostBus host. Unset in previews. */
@@ -162,6 +162,8 @@ function StoreAppInner({
   const [sheet, setSheet] = useState<"cart" | "checkout" | null>(null);
   const [checkoutStep, setCheckoutStep] = useState<"details" | "summary">("details");
   const [product, setProduct] = useState<StoreProduct | null>(initialProduct ?? null);
+  // The card whose sizes and colours could not be loaded. A new attempt clears it.
+  const [optionsFailed, setOptionsFailed] = useState<string | null>(null);
   const [orderReceipt, setOrderReceipt] = useState<StoreOrderReceipt | null>(null);
   const [checkoutDraft] = useState(createCheckoutDraft);
   const [submitting, setSubmitting] = useState(false);
@@ -309,6 +311,24 @@ function StoreAppInner({
     };
   }, [cartStorageKey, isPreview, pendingOrderKey, refreshCart]);
 
+  // Lists carry only a summary of each group, so opening a card loads its sizes and colours.
+  const optionsFor = !isPreview && product?.group && !hasVariants(product) && product.id !== optionsFailed ? product.id : null;
+  useEffect(() => {
+    if (!optionsFor) return;
+    const controller = new AbortController();
+    const params = catalogParams(apiRef, 1, 1, "", "all");
+    params.set("id", optionsFor);
+    api<StoreProductDetail>(`/api/v1/public/store/product?${params}`, { signal: controller.signal }).then(
+      (full) => {
+        if (!controller.signal.aborted) setProduct((card) => (card?.id === optionsFor ? { ...full, bestSeller: card.bestSeller } : card));
+      },
+      () => {
+        if (!controller.signal.aborted) setOptionsFailed(optionsFor);
+      }
+    );
+    return () => controller.abort();
+  }, [apiRef, optionsFor]);
+
   useEffect(() => {
     if (!cartReady || isPreview || cart === storedCart.current) return;
     saveCart(cartStorageKey, cart);
@@ -338,6 +358,7 @@ function StoreAppInner({
         (categoryId === "all" || item.categoryIds?.includes(categoryId)) &&
         (!needle ||
           item.name.toLowerCase().includes(needle) ||
+          cardName(item).toLowerCase().includes(needle) ||
           item.sku.toLowerCase().includes(needle) ||
           item.categoryIds?.some((id) => matchingCategoryIds.has(id)))
     ).filter((item) => (!filters.inStock || item.inStock) && (filters.priceMin === "" || item.price >= Number(filters.priceMin)) && (filters.priceMax === "" || item.price <= Number(filters.priceMax)))
@@ -427,11 +448,25 @@ function StoreAppInner({
   }
 
   function openProduct(next: StoreProduct) {
+    // The same card again, say from the cart: keep the size already chosen.
+    if (next.group && product?.group?.id === next.group.id) return;
     if (!isPreview && !product) {
-      browseUrl.current = window.location.href;
       browseScroll.current = window.scrollY;
-      if (!window.location.pathname.includes("/products/")) browseTitle.current = document.title;
+      // Checkout closes a product but leaves its address, which is not the list to go back to.
+      if (!window.location.pathname.includes("/products/")) {
+        browseUrl.current = window.location.href;
+        browseTitle.current = document.title;
+      }
     }
+    setOptionsFailed(null);
+    setProduct(next);
+    showAddress(next);
+    trackEvent("PRODUCT_CLICK", undefined, next);
+    trackEvent("PRODUCT_VIEW", undefined, next);
+  }
+
+  /** Replaces the address when a product is already open, so Back always returns to the list. */
+  function showAddress(next: StoreProduct) {
     if (!isPreview && store) document.title = `${next.name} · ${store.storeName} · PostBus`;
     if (!isPreview && next.slug && !window.location.pathname.endsWith(`/products/${next.slug}`)) {
       const url = storeHref(`/store/${workspaceKey}/products/${next.slug}`);
@@ -442,9 +477,28 @@ function StoreAppInner({
       }
       onProductPath.current = true;
     }
+  }
+
+  function chooseVariant(variant: StoreVariant) {
+    if (!product || !hasVariants(product)) return;
+    const next = selectVariant(product, variant);
     setProduct(next);
-    trackEvent("PRODUCT_CLICK", undefined, next);
-    trackEvent("PRODUCT_VIEW", undefined, next);
+    showAddress(next);
+  }
+
+  function closeSheet() {
+    setSheet(null);
+    setSubmitError(null);
+    setCheckoutStep("details");
+  }
+
+  /** A card with sizes or colours opens the product to choose. Only the product page adds, and it sends one exact variant. */
+  function openedToChoose(next: StoreProduct) {
+    if (!next.group) return false;
+    if (submitting) return true;
+    closeSheet();
+    openProduct(next);
+    return true;
   }
 
   function openCart() {
@@ -453,9 +507,8 @@ function StoreAppInner({
     void refreshCart(cart);
   }
 
-  function addToCart(chosen: StoreProduct) {
-    if (!chosen.inStock) return;
-    const next = cartProduct(chosen);
+  function addToCart(next: StoreProduct) {
+    if (!next.inStock || openedToChoose(next)) return;
     trackEvent("ADD_TO_CART", { quantity: 1, value: next.price }, next);
     setCart((current) => {
       const existing = current.find((line) => line.product.id === next.id);
@@ -466,7 +519,7 @@ function StoreAppInner({
   }
 
   function buyNow(next: StoreProduct) {
-    if (!next.inStock) return;
+    if (!next.inStock || openedToChoose(next)) return;
     const inCart = cart.some((line) => line.product.id === next.id);
     if (!inCart) addToCart(next);
     setSheet("cart");
@@ -610,7 +663,7 @@ function StoreAppInner({
             seenCovers.current.add(slideId);
           }
           trackEvent(type, { slideId });
-        }} detail={product ? <MarketplaceProduct key={product.id} product={product} quantity={cart.find((line) => line.product.id === product.id)?.quantity ?? 0} cartQuantity={(id) => cart.find((line) => line.product.id === id)?.quantity ?? 0} related={related} categories={store.categories} pageConfig={store.layout?.productPage} workspace={isPreview ? undefined : workspaceKey} linkRef={apiRef} preview={isPreview} onBack={closeProduct} onAdd={addToCart} onDecrease={decrease} onOpenProduct={openProduct} onBuyNow={buyNow} /> : undefined} /> : <StoreHome
+        }} detail={product ? <MarketplaceProduct key={product.group?.id ?? product.id} product={product} accent={store.layout?.tokens.accent ?? store.accentColor} optionsFailed={product.id === optionsFailed} onRetryOptions={() => setOptionsFailed(null)} onSelectVariant={chooseVariant} quantity={cart.find((line) => line.product.id === product.id)?.quantity ?? 0} cartQuantity={(id) => cart.find((line) => line.product.id === id)?.quantity ?? 0} related={related} categories={store.categories} pageConfig={store.layout?.productPage} workspace={isPreview ? undefined : workspaceKey} linkRef={apiRef} preview={isPreview} onBack={closeProduct} onAdd={addToCart} onDecrease={decrease} onOpenProduct={openProduct} onBuyNow={buyNow} /> : undefined} /> : <StoreHome
         store={store}
         cart={cart}
         query={query}
@@ -664,6 +717,9 @@ function StoreAppInner({
           onAdd={addToCart}
           onDecrease={decrease}
           onOpenProduct={openProduct}
+          optionsFailed={product.id === optionsFailed}
+          onRetryOptions={() => setOptionsFailed(null)}
+          onSelectVariant={chooseVariant}
         />
       ) : null}
 
@@ -791,11 +847,7 @@ function StoreAppInner({
             />
           }
           checkoutStep={checkoutStep}
-          onClose={() => {
-            setSheet(null);
-            setSubmitError(null);
-            setCheckoutStep("details");
-          }}
+          onClose={closeSheet}
           onCheckout={() => {
             setProduct(null);
             setCheckoutStep("details");

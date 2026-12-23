@@ -1,4 +1,5 @@
 import type { StoreGroup, StoreProduct, StoreProductDetail, StoreVariant } from "@/components/storefront/store-types";
+import { formatStorePrice } from "@/modules/storefront/pricing";
 
 /** Shared by the server, the dashboard preview and the store pages. Keep it free of server imports. */
 
@@ -103,6 +104,12 @@ export function priceRange(product: StoreProduct) {
   return { min: product.group?.minPrice ?? product.price, max: product.group?.maxPrice ?? product.price };
 }
 
+/** What a card shows: "From ₹499" when its variants have different prices. */
+export function priceLabel(product: StoreProduct) {
+  const { min, max } = priceRange(product);
+  return min < max ? `From ${formatStorePrice(min)}` : formatStorePrice(product.price);
+}
+
 export function collapseGroups<T extends StoreProduct>(products: T[]): T[] {
   const seen = new Set<string>();
   return products.filter(({ group }) => {
@@ -128,6 +135,20 @@ export function inStockCard<T extends StoreProductDetail>(product: T): T {
 
 export function findVariant(group: StoreGroup, values: Record<string, string>): StoreVariant | null {
   return group.variants.find((variant) => group.options.every(({ name }) => variant.values[name] === values[name])) ?? null;
+}
+
+/** The exact combination, or the closest one that keeps `optionName` as just chosen. A tie goes to one in stock. */
+export function nearestVariant(group: StoreGroup, values: Record<string, string>, optionName: string): StoreVariant | null {
+  const closeness = (variant: StoreVariant) =>
+    group.options.filter(({ name }) => variant.values[name] === values[name]).length + (variant.inStock ? 0.5 : 0);
+  return group.variants
+    .filter((variant) => variant.values[optionName] === values[optionName])
+    .reduce<StoreVariant | null>((best, variant) => (best && closeness(best) >= closeness(variant) ? best : variant), null);
+}
+
+/** "M / Red" */
+export function variantLabel(group: StoreGroup, variant: StoreVariant) {
+  return group.options.flatMap(({ name }) => variant.values[name] ?? []).join(" / ");
 }
 
 /** What each value of one option leads to, given the other options chosen so far. */

@@ -9,11 +9,14 @@ import {
   findVariant,
   hasVariants,
   inStockCard,
+  nearestVariant,
   optionState,
+  priceLabel,
   priceRange,
   selectVariant,
   storeGroup,
   summaryCard,
+  variantLabel,
   withGroup,
 } from "@/modules/storefront/variants";
 
@@ -152,5 +155,21 @@ describe("store groups", () => {
     ]);
     expect(optionState(group, {}, "Colour").map((state) => state.inStock)).toEqual([true, true]);
     expect(optionState(group, {}, "Fit")).toEqual([]);
+  });
+
+  it("moves to the closest combination that keeps the option just chosen", () => {
+    const pick = (values: Record<string, string>, option: string) => nearestVariant(group, values, option)?.id;
+    expect(pick({ Size: "M", Colour: "Red" }, "Size")).toBe("tee-M");
+    expect(pick({ Size: "L", Colour: "Red" }, "Size")).toBe("tee-L");
+    expect(pick({ Size: "S", Colour: "Blue" }, "Colour")).toBe("tee-L");
+    // Two reds are equally close: the one in stock wins.
+    expect(pick({ Size: "L", Colour: "Red" }, "Colour")).toBe("tee-S");
+    expect(pick({ Size: "XL", Colour: "Red" }, "Size")).toBeUndefined();
+  });
+
+  it("names a choice and a price", () => {
+    expect(variantLabel(group, medium)).toBe("M / Red");
+    expect([priceLabel(listCard), priceLabel(mug)]).toEqual(["From ₹499", "₹250"]);
+    expect(priceLabel({ ...listCard, group: { ...listCard.group!, maxPrice: 499 } })).toBe("₹499");
   });
 });

@@ -1,5 +1,5 @@
 import type { StoreProduct } from "@/components/storefront/store-types";
-import { cardIds } from "@/modules/storefront/variants";
+import { cardIds, cardName } from "@/modules/storefront/variants";
 
 export function trendingProducts(products: StoreProduct[], limit = 5) {
   const seen = new Set<string>();
@@ -17,7 +17,7 @@ export function trendingProducts(products: StoreProduct[], limit = 5) {
 export function searchMatches(products: StoreProduct[], query: string, limit = 5) {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
-  return products.filter((product) => product.name.toLowerCase().includes(needle) || product.sku.toLowerCase().includes(needle)).slice(0, limit);
+  return products.filter((product) => cardName(product).toLowerCase().includes(needle) || product.name.toLowerCase().includes(needle) || product.sku.toLowerCase().includes(needle)).slice(0, limit);
 }
 
 const ORDER_WINDOW_SECONDS = 18 * 60 * 60;

@@ -183,7 +183,7 @@
 .thumbs { display: flex; gap: 8px; margin-top: 10px; overflow-x: auto; padding: 2px; }
 .thumbs button { position: relative; width: 64px; height: 64px; flex: none; overflow: hidden; border-radius: 10px; border: 2px solid transparent; background: white; }
 .thumbs button[aria-current="true"] { border-color: var(--accent); }
-.detailCopy { min-width: 0; display: grid; align-content: start; gap: 4px; }
+.detailCopy { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 4px; }
 .detail h1 { font-size: 24px; line-height: 1.2; font-weight: 750; overflow-wrap: anywhere; text-wrap: balance; }
 .detailPrice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; font-variant-numeric: tabular-nums; }
 .detailPrice > span:first-child { font-size: 28px; font-weight: 800; }
@@ -222,7 +222,7 @@
 .description p[data-clamped] { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .detailFoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .share { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: white; font-size: 13px; font-weight: 600; color: var(--ink); }
-.buy { margin-top: 18px; display: grid; gap: 8px; }
+.buy { margin-top: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .buyRow { display: flex; gap: 10px; align-items: center; min-height: 56px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: white; cursor: pointer; }
 .buyRow:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .buyRow input { width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
@@ -561,3 +561,31 @@
 
 .guarantee { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--ink); font-size: 13px; line-height: 1.45; }
 .guarantee svg { flex-shrink: 0; margin-top: 1px; color: var(--accent); }
+
+/* Sizes and colours. Also used by the classic store, which has no theme variables, hence the fallbacks. */
+.variants, .variantRows { display: grid; gap: 14px; }
+.variants { margin-top: 16px; }
+.variantOption { display: grid; gap: 8px; min-width: 0; }
+.variantName { min-height: 20px; font-size: 14px; line-height: 20px; color: var(--muted, #52525b); overflow-wrap: anywhere; }
+.variantName strong { color: var(--ink, #18181b); font-weight: 700; }
+.variantValues { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.variantValue { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 48px; max-width: 100%; min-height: 44px; padding: 8px 14px; border: 1px solid #c4c8d0; border-radius: 10px; background: #fff; color: #18181b; font-size: 14px; font-weight: 600; line-height: 1.3; cursor: pointer; }
+.variantValue > span { min-width: 0; overflow-wrap: anywhere; }
+.variantValue input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.variantValue:hover { border-color: #71717a; }
+.variantValue[data-state] { color: #5b6270; font-weight: 500; }
+.variantValue[data-state="soldout"] > span:not(:last-child) { text-decoration: line-through; }
+.variantValue[data-state="other"] { border-style: dashed; }
+.variantValue:has(input:checked) { border-color: var(--variant-ink); box-shadow: inset 0 0 0 1px var(--variant-ink); color: var(--variant-ink); font-weight: 700; }
+.variantValue:has(input:focus-visible) { outline: 2px solid var(--variant-ink); outline-offset: 2px; }
+.variantValue:has(input:disabled) { cursor: not-allowed; opacity: .55; }
+.variantError { display: grid; align-content: center; justify-items: start; gap: 8px; font-size: 14px; color: var(--ink, #18181b); }
+.variantError button { min-height: 44px; padding: 0 18px; border: 1px solid var(--variant-ink); border-radius: 10px; background: #fff; color: var(--variant-ink); font-weight: 650; }
+.variantBlank { display: inline-block; border-radius: 10px; background: #e4e4e7; animation: variantWait 1.4s ease-in-out infinite; }
+.variantName .variantBlank { width: 72px; height: 12px; border-radius: 6px; }
+.variantValues .variantBlank { width: 56px; height: 44px; }
+@keyframes variantWait { 50% { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .variantBlank { animation: none; } }
+.store[data-radius="sharp"] .variantValue, .store[data-radius="sharp"] .variantError button { border-radius: 2px; }
+.store[data-radius="pill"] .variantValue, .store[data-radius="pill"] .variantError button { border-radius: 22px; }
+.purchase button > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; text-wrap: balance; line-height: 1.25; }

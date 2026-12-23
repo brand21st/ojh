@@ -5,9 +5,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreApp } from "@/components/storefront/store-app";
 import { saveStoredCoupon, setSkipAutoCoupon } from "@/components/storefront/coupon-storage";
-import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
+import type { CartLine, StoreProduct, StoreProductDetail } from "@/components/storefront/store-types";
 import { ApiError } from "@/lib/hooks/use-api";
 import { storeGroup, summaryCard, withGroup } from "@/modules/storefront/variants";
+import { makeSection, storeLayoutSchema } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { readCart, writeCart } from "@/modules/storefront/cart-storage";
 
@@ -53,7 +54,7 @@ describe("StoreApp cart", () => {
     await act(async () => {
       root.render(
         <QueryClientProvider client={new QueryClient()}>
-          <StoreApp workspace="demo" basePath="/store/demo" initialStore={{ ...store, workspace: "demo" }} initialProduct={product} />
+          <StoreApp workspace="demo" basePath="/store/demo" initialStore={{ ...store, workspace: "demo" }} initialProduct={product as StoreProductDetail} />
         </QueryClientProvider>
       );
     });
@@ -97,6 +98,7 @@ describe("StoreApp cart", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
     localStorage.clear();
     sessionStorage.clear();
+    window.history.replaceState(null, "", "/store/demo");
     answers = { [first.id]: first, [second.id]: second };
     hold = null;
     refreshed = [];
@@ -127,7 +129,7 @@ describe("StoreApp cart", () => {
   });
 
   describe("with a grouped product", () => {
-    const sizes = [first, { ...first, id: "p1-large", name: "Large stole", price: 950 }];
+    const sizes = [{ ...first, slug: "p1" }, { ...first, id: "p1-large", slug: "p1-large", name: "Large stole", price: 950 }];
     const group = storeGroup({ id: "stole", name: "Stole", options: [{ name: "Size", values: ["S", "L"] }] }, sizes.map((item, i) => ({ product: item, values: { Size: "SL"[i] } })));
     const [small, large] = sizes.map((item) => withGroup(item, group));
     const card = summaryCard(small);
@@ -145,23 +147,211 @@ describe("StoreApp cart", () => {
       return events;
     }
 
-    it("puts the card's exact variant in the cart, and keeps the group out of saved lines", async () => {
+    const buttons = (name: RegExp) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter((item) => name.test(item.getAttribute("aria-label") ?? item.textContent ?? ""));
+    const choose = async (value: string) => act(async () => [...document.querySelectorAll<HTMLInputElement>("input[type=radio]")].find((input) => input.value === value)!.click());
+    const title = () => document.querySelector("h1")?.textContent;
+    const fetched = (id: string) => refreshed.filter((item) => item === id).length;
+
+    beforeEach(() => {
+      answers[small.id] = small;
+      answers[large.id] = large;
+    });
+
+    it("opens a grouped card to choose, then adds exactly that variant", async () => {
       writeCart(localStorage, KEY, [{ product: sizes[1], quantity: 1 }], Date.now());
       answers[large.id] = { ...large, price: 975 };
       await open(only([card, second]));
-      await press(/^Add to cart/);
+      expect(document.body.textContent).toContain("From ₹899");
+      expect(buttons(/^Choose options for Stole/)).toHaveLength(1);
+      await press(/^Choose options for Stole/);
+      await wait();
+      expect(title()).toBe("Stole");
+      expect(saved()).toEqual([[large.id, 1, 975]]);
+      await press(/^Add to cart · S$/);
       await wait();
       expect(saved()).toEqual([[large.id, 1, 975], [small.id, 1, small.price]]);
       expect(localStorage.getItem(KEY)).not.toContain('"group"');
+      await choose("L");
+      expect(buttons(/^Increase Large stole/).length).toBeGreaterThan(0);
     });
 
-    it("opens a card and adds from its page", async () => {
+    it("shows the card at once and waits for the options before selling it", async () => {
+      let release = () => {};
+      hold = new Promise((resolve) => (release = resolve));
       await open(only([card]));
-      await press(/^View Handloom/);
-      expect(document.querySelector("h1")?.textContent).toBe(small.name);
-      await press(/^Add to cart/);
+      await press(/^View Stole/);
+      expect(title()).toBe("Stole");
+      expect(document.body.textContent).toContain("₹899");
+      expect(document.body.textContent).toContain("Loading options");
+      expect(document.querySelectorAll("input[type=radio]")).toHaveLength(0);
+      expect(buttons(/^(Add to cart|Buy now)/).filter((item) => !item.disabled)).toEqual([]);
+      release();
       await wait();
-      expect(saved()).toEqual([[small.id, 1, small.price]]);
+      expect(document.querySelectorAll("input[type=radio]")).toHaveLength(2);
+      expect(buttons(/^(Add to cart|Buy now)/).filter((item) => item.disabled)).toEqual([]);
+      expect(fetched(small.id)).toBe(1);
+    });
+
+    it("offers to try again when the options do not load", async () => {
+      answers[small.id] = new TypeError("Failed to fetch");
+      await open(only([card]));
+      await press(/^View Stole/);
+      await wait();
+      expect(document.querySelector("[role=alert]")?.textContent).toContain("Couldn't load the options.");
+      expect(buttons(/^(Add to cart|Buy now)/).filter((item) => !item.disabled)).toEqual([]);
+      answers[small.id] = small;
+      await press(/^Try again$/);
+      await wait();
+      expect(document.querySelector("[role=alert]")).toBeNull();
+      expect(document.querySelectorAll("input[type=radio]")).toHaveLength(2);
+    });
+
+    it("ignores an answer for a product that is no longer open", async () => {
+      let release = () => {};
+      hold = new Promise((resolve) => (release = resolve));
+      await open(only([card, second]));
+      await press(/^View Stole/);
+      await press(/^Shop$/);
+      await press(/^View Brass diya/);
+      release();
+      await wait();
+      expect(title()).toBe(second.name);
+      expect(document.querySelectorAll("input[type=radio]")).toHaveLength(0);
+    });
+
+    it("keeps the link on the chosen variant, and Back returns to the list after several changes", async () => {
+      const entries = vi.spyOn(window.history, "pushState");
+      await open(only([card]));
+      await press(/^View Stole/);
+      await wait();
+      expect(window.location.pathname).toBe("/store/demo/products/p1");
+      for (const value of ["L", "S", "L"]) await choose(value);
+      expect(window.location.pathname).toBe("/store/demo/products/p1-large");
+      expect(document.title).toContain("Large stole");
+      expect(entries).toHaveBeenCalledTimes(1);
+      entries.mockRestore();
+      await act(async () => window.history.back());
+      await wait();
+      expect(window.location.pathname).toBe("/store/demo");
+      expect(title()).not.toBe("Stole");
+      expect(buttons(/^Choose options for Stole/)).toHaveLength(1);
+    });
+
+    it("starts on the variant in the link and needs no request", async () => {
+      window.history.replaceState(null, "", "/store/demo/products/p1-large");
+      await open(only([card]), large);
+      expect(document.querySelector<HTMLInputElement>("input[value=L]")?.checked).toBe(true);
+      expect(document.body.textContent).toContain("₹950");
+      expect(refreshed).toEqual([]);
+      await press(/^Buy now/);
+      await wait();
+      expect(saved()).toEqual([[large.id, 1, 950]]);
+      expect(document.querySelector("[role=dialog]")?.getAttribute("aria-label")).toBe("Your cart");
+    });
+
+    it("says when the chosen variant is sold out and sells nothing", async () => {
+      const soldOut = storeGroup(group!, [{ product: sizes[0], values: { Size: "S" } }, { product: { ...sizes[1], inStock: false, onHand: 0 }, values: { Size: "L" } }]);
+      await open(only([card]), withGroup(sizes[0], soldOut));
+      await choose("L");
+      expect(document.body.textContent).toContain("Out of stock right now");
+      expect(buttons(/^Sold out · L$/).every((item) => item.disabled)).toBe(true);
+      expect(buttons(/^Sold out · L$/).length).toBeGreaterThan(0);
+      expect(buttons(/^Buy now/).every((item) => item.disabled)).toBe(true);
+      await choose("S");
+      expect(buttons(/^Add to cart · S$/).every((item) => !item.disabled)).toBe(true);
+    });
+
+    it("opens a suggestion from the cart, and keeps the open page's choice", async () => {
+      const events = await eventsFrom(async () => {
+        await open(only([card]), large);
+        await press(/^Open cart/);
+        expect(document.querySelector("[role=dialog]")?.textContent).toContain("From ₹899");
+        await act(async () => buttons(/^Choose options for Stole/)[0].click());
+      });
+      expect(document.querySelector("[role=dialog]")).toBeNull();
+      expect(document.querySelector<HTMLInputElement>("input[value=L]")?.checked).toBe(true);
+      expect(saved()).toEqual([]);
+      expect(events.map(([name]) => name)).toEqual(["view_cart"]);
+    });
+
+    it("opens a checkout suggestion without losing the typed address", async () => {
+      localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
+      writeCart(localStorage, KEY, [{ product: second, quantity: 1 }], Date.now());
+      window.history.replaceState(null, "", "/store/demo/products/p2");
+      await open(only([card, second]), second);
+      await press(/^Open cart/);
+      await press(/^Proceed to checkout/);
+      await press(/^Change$/);
+      await press(/^Deliver to a new address/);
+      const address = () => document.getElementById("delivery-address") as HTMLInputElement;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(address(), "7 Typed Lane");
+        address().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await press(/^Choose options for Stole/);
+      await wait();
+      expect(title()).toBe("Stole");
+      expect(saved()).toEqual([[second.id, 1, second.price]]);
+      await press(/^Add to cart · S$/);
+      await press(/^Shop$/);
+      expect(window.location.pathname).toBe("/store/demo");
+      await press(/^Open cart/);
+      await press(/^Proceed to checkout/);
+      await vi.waitFor(async () => { await wait(); expect(address()?.value).toBe("7 Typed Lane"); });
+    });
+
+    it("opens a product pinned under a video, and leaves groups out of bought together", async () => {
+      const layout = storeLayoutSchema.parse({ sections: [makeSection("video_shopping", "videos", { layout: "reels", videos: [{ url: "https://youtube.com/shorts/dQw4w9WgXcQ", caption: "", productIds: [] }] })] });
+      Object.assign(layout.sections[0].settings, { videos: [{ url: "https://youtube.com/shorts/dQw4w9WgXcQ", caption: "", productIds: [card.id] }] });
+      await open(only([card, second], { layout }));
+      expect(host.querySelector("[id='section-videos']")?.textContent).toContain("From ₹899");
+      await press(/^Choose options for Stole/);
+      await wait();
+      expect(title()).toBe("Stole");
+      expect(saved()).toEqual([]);
+      await press(/^Shop$/);
+      await press(/^Brass diya|^View Brass diya/);
+      expect(title()).toBe(second.name);
+      expect(document.body.textContent).not.toContain("Frequently bought together");
+      expect(buttons(/^Choose options for Stole/)).toHaveLength(1);
+    });
+
+    it("lets the dashboard preview choose without the API", async () => {
+      host = document.body.appendChild(document.createElement("div"));
+      root = createRoot(host);
+      const preview = { ...only([small]), workspace: "demo" };
+      await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><StoreApp workspace="demo" preview={preview} /></QueryClientProvider>));
+      await press(/^Choose options for Stole/);
+      await choose("L");
+      await press(/^Add to cart · L$/);
+      expect(document.body.textContent).toContain("1 in cart");
+      expect(refreshed).toEqual([]);
+      expect(window.location.pathname).toBe("/store/demo");
+    });
+
+    it("chooses in the classic store too", async () => {
+      await open(only([card], { marketplace: false }));
+      await press(/^Choose options for Stole/);
+      await vi.waitFor(async () => { await wait(); expect(document.querySelectorAll("input[type=radio]")).toHaveLength(2); });
+      expect(saved()).toEqual([]);
+      const large = document.querySelector<HTMLInputElement>("input[value=L]")!;
+      large.focus();
+      await act(async () => large.click());
+      expect(document.activeElement).toBe(large);
+      await press(/^Add to cart · L$/);
+      await wait();
+      expect(saved()).toEqual([["p1-large", 1, 950]]);
+    });
+
+    it("counts one view per opened product, not one per choice", async () => {
+      const events = await eventsFrom(async () => {
+        await open(only([card]));
+        await press(/^Choose options for Stole/);
+        await wait();
+        for (const value of ["L", "S", "L"]) await choose(value);
+        await press(/^Add to cart · L$/);
+      });
+      expect(events.map(([name, items]) => [name, (items as Array<{ item_id: string }>)[0].item_id])).toEqual([["select_item", small.id], ["view_item", small.id], ["add_to_cart", large.id]]);
     });
 
     it("reports the product that was viewed or added, not what the list holds", async () => {

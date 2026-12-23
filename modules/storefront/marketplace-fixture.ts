@@ -1,6 +1,7 @@
 import type { StorePayload, StoreProduct } from "@/components/storefront/store-types";
 import { allocateBundlePrices } from "@/modules/storefront/bundle-pricing";
 import { DEFAULT_STORE_THEME, DEFAULT_STORE_TRACKING } from "@/modules/storefront/config";
+import { catalogCard, storeGroup, withGroup } from "@/modules/storefront/variants";
 
 function item(partial: Partial<StoreProduct> & Pick<StoreProduct, "id" | "name" | "price">): StoreProduct {
   return {
@@ -19,9 +20,35 @@ function item(partial: Partial<StoreProduct> & Pick<StoreProduct, "id" | "name" 
   };
 }
 
+/** Full groups, as in the dashboard preview, which has no API to load them from. */
+function card(name: string, options: Array<{ name: string; values: string[] }>, variants: Array<{ values: string[] } & Partial<StoreProduct>>) {
+  const members = variants.map(({ values, ...partial }, index) => ({
+    product: item({ price: 499, ...partial, id: `${name.toLowerCase().replaceAll(" ", "-")}-${index + 1}`, name: `${name} - ${values.join(" / ")}`, categoryIds: ["apparel"] }),
+    values: Object.fromEntries(options.map((option, i) => [option.name, values[i]])),
+  }));
+  const id = name.toLowerCase().replaceAll(" ", "-");
+  return catalogCard(withGroup(members[0].product, storeGroup({ id, name, options }, members)));
+}
+
+const RED = ["/woocommerce.svg", "/wati-logo-svg-format.svg"];
+const BLUE = ["/shopify-icon.png"];
+/** M / Blue is sold out, L / Red does not exist, and L costs more. */
+const tee = card("Block print tee", [{ name: "Size", values: ["S", "M", "L"] }, { name: "Colour", values: ["Red", "Blue"] }], [
+  { values: ["S", "Red"], imageUrls: RED },
+  { values: ["S", "Blue"], imageUrls: BLUE },
+  { values: ["M", "Red"] },
+  { values: ["M", "Blue"], imageUrls: BLUE, onHand: 0, inStock: false },
+  { values: ["L", "Blue"], price: 599, compareAtPrice: 799, discountPercent: 25, imageUrls: BLUE },
+]);
+/** One option with the most values a group can have, one of them as long as allowed. */
+const shades = Array.from({ length: 30 }, (_, index) => (index === 4 ? "Deep indigo with a hand-dipped turmeric yellow border stripe" : `Shade ${index + 1}`));
+const yarn = card("Cotton yarn", [{ name: "Shade", values: shades }], shades.map((shade) => ({ values: [shade], price: 150 })));
+
 const products: StoreProduct[] = [
-  item({ id: "p1", name: "Handloom cotton stole with an extra long display name for wrapping", price: 899, compareAtPrice: 1299, discountPercent: 31, categoryIds: ["apparel"], bestSeller: true, upsellIds: ["p2", "p3"] }),
+  item({ id: "p1", name: "Handloom cotton stole with an extra long display name for wrapping", price: 899, compareAtPrice: 1299, discountPercent: 31, categoryIds: ["apparel"], bestSeller: true, upsellIds: ["p2", "p3", tee.id] }),
   item({ id: "p2", name: "Brass diya pair", price: 450, categoryIds: ["home"], crossSellIds: ["p1"] }),
+  tee,
+  yarn,
   item({ id: "p3", name: "Spice box", price: 640, compareAtPrice: 790, discountPercent: 19, categoryIds: ["kitchen"] }),
   item({ id: "p4", name: "Missing image sample", price: 199, imageUrls: [], onHand: 0, inStock: false, categoryIds: ["home"] }),
   item({ id: "p5", name: "Neem comb", price: 120, categoryIds: ["apparel"] }),
