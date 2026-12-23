@@ -48,6 +48,8 @@ export type OrderListItem = {
   totalAmount: number | string | null;
   currency?: string | null;
   createdAt: string;
+  /** When the customer ordered in Shopify; createdAt is when PostBus imported it. */
+  sourceCreatedAt?: string | null;
   customerName: string | null;
   shipping_address?: { pincode?: string | null } | null;
   items: number;

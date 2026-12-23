@@ -194,6 +194,8 @@ export type ShopifyConnectionRow = ShopifyCredentialRow & {
 };
 
 export type ShopifyRemoteOrder = {
+  /** When the customer placed the order in Shopify. */
+  created_at?: string | null;
   id?: number | string;
   name?: string;
   order_number?: number | string;
@@ -1025,6 +1027,13 @@ function attachShopifyTax(metadata: Record<string, unknown>, remote: ShopifyRemo
   return { ...metadata, shopify_tax: tax };
 }
 
+/** Keeps when the customer ordered; orders.created_at is when PostBus imported it. */
+export function attachShopifyOrderedAt(metadata: Record<string, unknown>, remote: ShopifyRemoteOrder) {
+  const placed = Date.parse(String(remote.created_at ?? ""));
+  if (!Number.isFinite(placed)) return metadata;
+  return { ...metadata, source_created_at: new Date(placed).toISOString() };
+}
+
 function attachShopifyTotals(
   metadata: Record<string, unknown>,
   remote: ShopifyRemoteOrder,
@@ -1636,6 +1645,7 @@ export function mergeShopifyRemoteOrder(base: ShopifyRemoteOrder, fresh: Shopify
     billing_address: mergeShopifyAddress(base.billing_address, fresh.billing_address),
     customer: mergeShopifyCustomer(base.customer, fresh.customer),
     transactions: fresh.transactions ?? base.transactions,
+    created_at: fresh.created_at || base.created_at,
     updated_at: fresh.updated_at || fresh.updatedAt || base.updated_at || base.updatedAt,
     updatedAt: fresh.updatedAt || fresh.updated_at || base.updatedAt || base.updated_at,
   };
@@ -2925,6 +2935,7 @@ async function upsertShopifyOrderRecord(supabase: SupabaseClient, input: UpsertS
     attachShopifyTotals(mergeShopifyPaymentMetadata(existingOrder?.metadata, snapshot), remote, originalTotal, operationalTotal),
     input.remote
   );
+  auditMetadata = attachShopifyOrderedAt(auditMetadata, remote);
   if (bookingLocked) {
     auditMetadata = attachShopifyLockedReconciliation(auditMetadata, {
       storedTotal: existingOrder?.total_amount == null ? null : Number(existingOrder.total_amount),
