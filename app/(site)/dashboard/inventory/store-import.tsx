@@ -21,24 +21,34 @@ import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/hooks/use-api";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { importNotes, type ImportNoteTotals } from "./store-import-notes";
 
 type Source = "shopify" | "woocommerce";
 type LiveSync = { enabled: boolean; available: boolean; lastEventAt: string | null; lastError: string | null };
 type SourceSummary = { source: Source; name: string; connected: boolean; storeLabel: string; liveSync?: LiveSync };
-type BatchResult = {
+type BatchResult = ImportNoteTotals & {
   created: number;
   skipped: number;
   failed: number;
   categoriesCreated: number;
-  grouped: number;
-  notGrouped: number;
   nextCursor: string | null;
   done: boolean;
   errors: string[];
 };
 type Totals = Omit<BatchResult, "nextCursor" | "done">;
 
-const EMPTY: Totals = { created: 0, skipped: 0, failed: 0, categoriesCreated: 0, grouped: 0, notGrouped: 0, errors: [] };
+const EMPTY: Totals = {
+  source: "shopify",
+  created: 0,
+  skipped: 0,
+  failed: 0,
+  categoriesCreated: 0,
+  grouped: 0,
+  notGrouped: 0,
+  groupErrors: 0,
+  partlyRead: 0,
+  errors: [],
+};
 
 function SourceLogo({ source }: { source: Source }) {
   return source === "shopify" ? <ShopifyLogo className="h-6" /> : <WooCommerceLogo className="h-6" />;
@@ -119,12 +129,15 @@ function StoreImportDialog({
           body: JSON.stringify({ source, cursor, includeImages }),
         });
         sum = {
+          source: batch.source,
           created: sum.created + batch.created,
           skipped: sum.skipped + batch.skipped,
           failed: sum.failed + batch.failed,
           categoriesCreated: sum.categoriesCreated + batch.categoriesCreated,
           grouped: sum.grouped + batch.grouped,
           notGrouped: sum.notGrouped + batch.notGrouped,
+          groupErrors: sum.groupErrors + batch.groupErrors,
+          partlyRead: sum.partlyRead + batch.partlyRead,
           errors: [...sum.errors, ...batch.errors].slice(0, 5),
         };
         setTotals(sum);
@@ -153,7 +166,8 @@ function StoreImportDialog({
           <DialogTitle>Import products and categories</DialogTitle>
           <DialogDescription>
             Copy your catalogue from a connected store. Products whose SKU already exists here are skipped, so you can run this again
-            safely. Import again to group sizes and colours you imported earlier.
+            safely. Import again to group sizes and colours you imported earlier. This also groups
+            store products you ungrouped.
           </DialogDescription>
         </DialogHeader>
 
@@ -220,14 +234,7 @@ function StoreImportDialog({
                   <div><dt className="text-xs text-muted-foreground">Failed</dt><dd>{totals.failed}</dd></div>
                   <div><dt className="text-xs text-muted-foreground">New categories</dt><dd>{totals.categoriesCreated}</dd></div>
                 </dl>
-                {totals.grouped ? <p>Grouped {totals.grouped} {totals.grouped === 1 ? "product" : "products"}</p> : null}
-                {totals.notGrouped ? (
-                  <p className="text-xs text-muted-foreground">
-                    {totals.notGrouped === 1
-                      ? "The sizes and colours of 1 store product could not be grouped. They are listed one by one."
-                      : `The sizes and colours of ${totals.notGrouped} store products could not be grouped. They are listed one by one.`}
-                  </p>
-                ) : null}
+                {importNotes(totals).map((note) => <p key={note}>{note}</p>)}
                 {totals.errors.length ? (
                   <ul className="list-disc space-y-0.5 pl-4 text-xs text-red-600">
                     {totals.errors.map((message, index) => <li key={index}>{message}</li>)}

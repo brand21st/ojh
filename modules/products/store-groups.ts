@@ -9,6 +9,9 @@ import type { ProductOption } from "@/modules/products/variant-options";
  *
  * A group the merchant changed by hand keeps their names, values and other products. Products are only
  * ever added to it, and never taken out of another group.
+ *
+ * A group row without products means its store product is still being built: live sync adds the row before the
+ * products, so a run that stops halfway is finished by the next one. Ungrouping deletes the row.
  */
 
 const MAX_OPTIONS = 3;
@@ -74,6 +77,9 @@ type ProductRow = {
   group_id: string | null;
   option_values: Values | null;
 };
+/** Stops a save when the group changed since it was read, so it is read and planned again. */
+class ChangedGroup extends Error {}
+
 type GroupRow = { id: string; name: string; options: ProductOption[]; external_product_id: string };
 type StoreGroup = NonNullable<RemoteCatalogItem["group"]>;
 type StoreItem = RemoteCatalogItem & { group: StoreGroup };
@@ -85,43 +91,13 @@ function rowsOf<T>(result: { data: unknown; error: { message: string } | null })
   return (result.data ?? []) as T[];
 }
 
-/** The PostBus product behind each store variant, by the store's variant id. */
-export async function productsByStoreVariant(
-  supabase: SupabaseClient,
-  organizationId: string,
-  source: ImportSource,
-  externalIds: string[]
-): Promise<Map<string, ProductRow>> {
-  const links = (
-    await Promise.all(
-      chunks([...new Set(externalIds)]).map(async (ids) =>
-        rowsOf<{ product_id: string; external_variant_id: string }>(
-          await supabase
-            .from("product_store_links")
-            .select("product_id, external_variant_id")
-            .eq("organization_id", organizationId)
-            .eq("source", source)
-            .in("external_variant_id", ids)
-        )
-      )
+async function productRows(supabase: SupabaseClient, organizationId: string, ids: string[]) {
+  const rows = await Promise.all(
+    chunks([...new Set(ids)]).map(async (list) =>
+      rowsOf<ProductRow>(await supabase.from("products").select(PRODUCT_COLUMNS).eq("organization_id", organizationId).in("id", list))
     )
-  ).flat();
-  const products = (
-    await Promise.all(
-      chunks(links.map((link) => link.product_id)).map(async (ids) =>
-        rowsOf<ProductRow>(
-          await supabase.from("products").select(PRODUCT_COLUMNS).eq("organization_id", organizationId).in("id", ids)
-        )
-      )
-    )
-  ).flat();
-  const byId = new Map(products.map((product) => [product.id, product]));
-  return new Map(
-    links.flatMap((link) => {
-      const product = byId.get(link.product_id);
-      return product ? [[link.external_variant_id, product] as const] : [];
-    })
   );
+  return new Map(rows.flat().map((product) => [product.id, product]));
 }
 
 async function storeGroups(supabase: SupabaseClient, organizationId: string, source: ImportSource, externalProductIds: string[]) {
@@ -162,12 +138,14 @@ async function storeGroups(supabase: SupabaseClient, organizationId: string, sou
   );
 }
 
+type StoredGroup = { group: GroupRow; members: ProductRow[] };
 type Member = { product: ProductRow; values: Values };
 type Linked = { item: StoreItem; product: ProductRow };
 /** `leftOut` is how many products could not join because the group already has their options. */
 type GroupPlan = { name: string; options: ProductOption[]; members: Member[]; added: number; leftOut: number };
 
-function planNewGroup(linked: Linked[]): GroupPlan {
+function planNewGroup(linked: Linked[], groupId: string | undefined): GroupPlan {
+  if (groupId && linked.some(({ product }) => product.group_id === groupId)) throw new ChangedGroup("The group was filled meanwhile.");
   if (linked.some(({ product }) => product.group_id)) throw new SkippedGroup("Some of its products are already in another group.");
   if (linked.length < 2) throw new SkippedGroup("Fewer than two of its variants are in PostBus.");
   const { name, options } = linked[0].item.group;
@@ -206,7 +184,7 @@ function planExistingGroup(
   const members: Member[] = current.map((product) => {
     const values = { ...product.option_values };
     const item = itemOf.get(product.id);
-    const previousName = item && previousNames?.get(item.externalId);
+    const previousName = item && previousNames?.get(product.id);
     const label = ` - ${pairs.map((pair) => values[pair.name]).join(" / ")}`;
     if (!item || !previousName?.endsWith(label)) return { product, values };
     if (previousName === `${group.name}${label}`) name = item.group.name;
@@ -276,36 +254,38 @@ class SkippedGroup extends Error {}
 export type GroupStoreItemsContext = {
   /** Store variant ids of the products this run created. Live sync groups nothing else. */
   created?: ReadonlySet<string>;
-  /** Product names before the sync changed them, by store variant id. */
+  /** Names of the group's products before the sync changed them, by product id. */
   previousNames?: ReadonlyMap<string, string>;
-  /** Counts store products with several variants that could not be grouped. */
-  report?: { notGrouped: number };
+  /** Counts store products with several variants that were not grouped, for a reason or because of an error. */
+  report?: { notGrouped: number; groupErrors: number };
 };
 
 /**
  * Groups the products of these store items and returns how many products joined a group. Never throws: a
- * product that cannot be grouped stays listed on its own.
+ * product that cannot be grouped stays as it is. `productIds` is the PostBus product of each store variant.
  *
- * "import" (the merchant asked for it) groups every linked product that is not in a group. "sync" only groups
- * a store product whose variants were all just created, or adds just-created ones to its existing group.
+ * "import" (the merchant asked for it) groups every product that is not in a group. "sync" only groups a store
+ * product that is new or still being built, and adds just-created variants to an existing group.
  */
 export async function groupStoreItems(
   supabase: SupabaseClient,
   organizationId: string,
   source: ImportSource,
   items: RemoteCatalogItem[],
+  productIds: ReadonlyMap<string, string>,
   mode: "import" | "sync",
   context: GroupStoreItemsContext = {}
 ): Promise<number> {
   const byProduct = new Map<string, RemoteCatalogItem[]>();
   for (const item of items) byProduct.set(item.externalProductId, [...(byProduct.get(item.externalProductId) ?? []), item]);
-  const skipped = (externalProductId: string, reason: string) =>
+  const log = (externalProductId: string, reason: string) =>
     logInfo("products.group.skipped", { organizationId, source, externalProductId, reason });
-  const count = (list: RemoteCatalogItem[]) => {
+  const skipped = (externalProductId: string, list: RemoteCatalogItem[], reason: string) => {
     if (context.report && list.length > 1) context.report.notGrouped += 1;
+    log(externalProductId, reason);
   };
   const failed = (externalProductId: string, list: RemoteCatalogItem[], error: unknown) => {
-    count(list);
+    if (context.report && list.length > 1) context.report.groupErrors += 1;
     logError("products.group.failed", {
       organizationId,
       source,
@@ -314,102 +294,192 @@ export async function groupStoreItems(
     });
   };
 
-  const wanted: Array<[string, StoreItem[]]> = [];
-  for (const [externalProductId, list] of byProduct) {
-    if (list[0].groupProblem) skipped(externalProductId, list[0].groupProblem);
-    const storeItems = list.filter((item): item is StoreItem => item.group !== null);
-    if (storeItems.length) wanted.push([externalProductId, storeItems]);
-    else count(list);
+  type Wanted = { externalProductId: string; list: StoreItem[]; linked: Array<{ item: StoreItem; productId: string }> };
+  const wanted: Wanted[] = [];
+  // Two store variants can share a SKU, and so a product; the first one keeps it.
+  const claimed = new Set<string>();
+  for (const [externalProductId, all] of byProduct) {
+    const list = all.filter((item): item is StoreItem => item.group !== null);
+    if (!list.length) {
+      if (all[0].groupProblem) skipped(externalProductId, all, all[0].groupProblem);
+      continue;
+    }
+    if (all[0].groupProblem) log(externalProductId, all[0].groupProblem);
+    const linked = list.flatMap((item) => {
+      const productId = productIds.get(item.externalId);
+      if (!productId || claimed.has(productId)) return [];
+      claimed.add(productId);
+      return [{ item, productId }];
+    });
+    if (linked.length < list.length) log(externalProductId, `${list.length - linked.length} variants have no product of their own in PostBus.`);
+    wanted.push({ externalProductId, list, linked });
   }
   if (!wanted.length) return 0;
 
-  let products: Awaited<ReturnType<typeof productsByStoreVariant>>;
-  let groups: Awaited<ReturnType<typeof storeGroups>>;
-  try {
-    [products, groups] = await Promise.all([
-      productsByStoreVariant(supabase, organizationId, source, wanted.flatMap(([, list]) => list.map((item) => item.externalId))),
-      storeGroups(supabase, organizationId, source, wanted.map(([externalProductId]) => externalProductId)),
+  const read = async (entries: Wanted[]) => {
+    const [products, groups] = await Promise.all([
+      productRows(supabase, organizationId, entries.flatMap(({ linked }) => linked.map(({ productId }) => productId))),
+      storeGroups(supabase, organizationId, source, entries.map(({ externalProductId }) => externalProductId)),
     ]);
-  } catch (error) {
-    for (const [externalProductId, list] of wanted) failed(externalProductId, list, error);
-    return 0;
+    return { products, groups };
+  };
+  const isNew = ({ item }: Linked) => Boolean(context.created?.has(item.externalId));
+
+  async function groupOne({ externalProductId, list, linked: ids }: Wanted, { products, groups }: Awaited<ReturnType<typeof read>>) {
+    const linked = ids.flatMap(({ item, productId }) => {
+      const product = products.get(productId);
+      return product ? [{ item, product }] : [];
+    });
+    if (!linked.length) {
+      if (list.length > 1) throw new SkippedGroup("None of its variants are in PostBus.");
+      return 0;
+    }
+    let existing = groups.get(externalProductId);
+    const linkedIds = new Set(linked.map(({ product }) => product.id));
+    // WooCommerce product ids repeat between stores, so a group with none of these products is another item's.
+    const other = existing?.members.length && !existing.members.some((product) => linkedIds.has(product.id)) ? existing : undefined;
+    if (other) existing = undefined;
+
+    let plan: GroupPlan | null;
+    if (existing?.members.length) {
+      const canJoin = mode === "import" ? () => true : isNew;
+      if (linked.some((entry) => !entry.product.group_id && !canJoin(entry))) {
+        log(externalProductId, "Some variants were already in PostBus outside its group. Importing again adds them.");
+      }
+      plan = planExistingGroup(existing.group, existing.members, linked, canJoin, context.previousNames);
+    } else {
+      if (list.length < 2) return 0;
+      if (mode === "sync" && !existing && !linked.every(isNew)) {
+        log(externalProductId, "Its variants were already in PostBus without a group. Importing again groups them.");
+        return 0;
+      }
+      plan = planNewGroup(linked, existing?.group.id);
+    }
+    if (!plan) return 0;
+
+    if (other) await detachStoreGroup(supabase, organizationId, other.group.id);
+    const groupId =
+      existing?.group.id ?? (await insertStoreGroup(supabase, organizationId, source, externalProductId, plan.name, plan.options));
+    if (!groupId) throw new ChangedGroup("Another run made the group meanwhile.");
+    await saveStoreGroup(supabase, organizationId, groupId, plan, existing?.members ?? []);
+    if (plan.leftOut) skipped(externalProductId, list, `Its group already has the options of ${plan.leftOut} variants.`);
+    return plan.added;
   }
 
   let grouped = 0;
-  for (const [externalProductId, list] of wanted) {
+  let first: Awaited<ReturnType<typeof read>>;
+  try {
+    first = await read(wanted);
+  } catch (error) {
+    for (const { externalProductId, list } of wanted) failed(externalProductId, list, error);
+    return 0;
+  }
+  for (const entry of wanted) {
     try {
-      const linked = list.flatMap((item) => {
-        const product = products.get(item.externalId);
-        return product ? [{ item, product }] : [];
-      });
-      if (linked.length < list.length) skipped(externalProductId, `${list.length - linked.length} variants are not in PostBus.`);
-      const existing = groups.get(externalProductId);
-      const isNew = ({ item }: Linked) => Boolean(context.created?.has(item.externalId));
-      let plan: GroupPlan | null;
-      if (existing?.members.length) {
-        plan = planExistingGroup(existing.group, existing.members, linked, mode === "import" ? () => true : isNew, context.previousNames);
-      } else {
-        // An empty group is what an interrupted run left behind; it counts as no group.
-        if (list.length < 2 || (mode === "sync" && !linked.every(isNew))) continue;
-        plan = planNewGroup(linked);
-      }
-      if (!plan) continue;
-      const groupId = existing?.group.id ?? (await createStoreGroup(supabase, organizationId, source, externalProductId, plan));
-      const { error } = await supabase.rpc("save_product_group", {
-        p_organization_id: organizationId,
-        p_group_id: groupId,
-        p_base_product_id: plan.members[0].product.id,
-        p_name: plan.name,
-        p_options: plan.options,
-        p_members: plan.members.map(({ product, values }) => ({
-          productId: product.id,
-          values,
-          sku: product.sku,
-          price: Number(product.price),
-          compareAtPrice: product.compare_at_price == null ? null : Number(product.compare_at_price),
-        })),
-      });
-      if (error) throw new Error(error.message);
-      grouped += plan.added;
-      if (plan.leftOut) {
-        count(list);
-        skipped(externalProductId, `Its group already has the options of ${plan.leftOut} variants.`);
+      try {
+        grouped += await groupOne(entry, first);
+      } catch (error) {
+        if (!(error instanceof ChangedGroup)) throw error;
+        grouped += await groupOne(entry, await read([entry]));
       }
     } catch (error) {
-      if (error instanceof SkippedGroup) {
-        count(list);
-        skipped(externalProductId, error.message);
-      } else {
-        failed(externalProductId, list, error);
-      }
+      if (error instanceof SkippedGroup || error instanceof ChangedGroup) skipped(entry.externalProductId, entry.list, error.message);
+      else failed(entry.externalProductId, entry.list, error);
     }
   }
   return grouped;
 }
 
 /**
- * The row comes first and empty: the unique store product id then lets only one run create it, and a run that
- * stops before the save leaves nothing a shopper can see.
+ * Called by live sync before it touches the products of one store product. When none of them is in PostBus yet,
+ * adds the empty group row that marks the store product as being built. Returns the names of the products already
+ * in its group, by product id. Never throws: products and stock must sync even when grouping cannot.
  */
-async function createStoreGroup(
+export async function beginStoreGroup(
+  supabase: SupabaseClient,
+  organizationId: string,
+  source: ImportSource,
+  items: RemoteCatalogItem[],
+  anyInPostBus: () => Promise<boolean>
+): Promise<Map<string, string>> {
+  const [first] = items;
+  if (!first?.group) return new Map();
+  const { externalProductId, group } = first;
+  try {
+    const stored: StoredGroup | undefined = (await storeGroups(supabase, organizationId, source, [externalProductId])).get(externalProductId);
+    const building = stored && !stored.members.length;
+    if (items.length > 1 && !building && !(await anyInPostBus())) {
+      if (stored) await detachStoreGroup(supabase, organizationId, stored.group.id);
+      await insertStoreGroup(supabase, organizationId, source, externalProductId, group.name, group.options);
+      return new Map();
+    }
+    return new Map((stored?.members ?? []).map((product) => [product.id, product.name]));
+  } catch (error) {
+    logError("products.group.begin_failed", {
+      organizationId,
+      source,
+      externalProductId,
+      message: error instanceof Error ? error.message : "unknown",
+    });
+    return new Map();
+  }
+}
+
+/** Forgets which store product a group came from. Its products and options stay as they are. */
+async function detachStoreGroup(supabase: SupabaseClient, organizationId: string, groupId: string) {
+  const { error } = await supabase
+    .from("product_groups")
+    .update({ source: null, external_product_id: null })
+    .eq("organization_id", organizationId)
+    .eq("id", groupId);
+  if (error) throw new Error(error.message);
+}
+
+/** Adds an empty group row, or returns null when another run has just added it. */
+async function insertStoreGroup(
   supabase: SupabaseClient,
   organizationId: string,
   source: ImportSource,
   externalProductId: string,
-  plan: GroupPlan
+  name: string,
+  options: ProductOption[]
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("product_groups")
+    .insert({ organization_id: organizationId, name, options, source, external_product_id: externalProductId })
+    .select("id")
+    .single();
+  if (error?.code === "23505") return null;
+  if (error || !data) throw new Error(error?.message ?? "The group was not created.");
+  return String(data.id);
+}
+
+async function saveStoreGroup(
+  supabase: SupabaseClient,
+  organizationId: string,
+  groupId: string,
+  plan: GroupPlan,
+  current: ProductRow[]
 ) {
-  const [row] = rowsOf<{ id: string }>(
-    await supabase
-      .from("product_groups")
-      .insert({
-        organization_id: organizationId,
-        name: plan.name,
-        options: plan.options,
-        source,
-        external_product_id: externalProductId,
-      })
-      .select("id")
-  );
-  if (!row) throw new Error("The group was not created.");
-  return row.id;
+  const saved = (product: ProductRow) => ({
+    productId: product.id,
+    sku: product.sku,
+    price: Number(product.price),
+    compareAtPrice: product.compare_at_price == null ? null : Number(product.compare_at_price),
+  });
+  const { error } = await supabase.rpc("save_product_group", {
+    p_organization_id: organizationId,
+    p_group_id: groupId,
+    p_base_product_id: plan.members[0].product.id,
+    p_name: plan.name,
+    p_options: plan.options,
+    p_members: plan.members.map(({ product, values }) => ({ ...saved(product), values })),
+    // Empty for a group that was just added, so the save also stops when another run filled it meanwhile.
+    p_expected: current.map(saved),
+  });
+  if (!error) return;
+  if (/^These variants were changed by someone else|^This group of variants was not found/.test(error.message)) {
+    throw new ChangedGroup(error.message);
+  }
+  throw new Error(error.message);
 }

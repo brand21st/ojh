@@ -12,7 +12,8 @@ import type { ProductOption } from "@/modules/products/variant-options";
 /**
  * Imports a merchant's catalogue (products + categories) from the store they connected on the
  * Integrations page. The details and stock of existing products are never touched, so the import is safe to
- * run again: a re-run only adds what is new and groups sizes and colours. Work runs in time-boxed batches; the client keeps calling with `cursor` until done.
+ * run again: a re-run only adds what is new and groups sizes and colours. It never touches store links, which
+ * belong to live sync. Work runs in time-boxed batches; the client keeps calling with `cursor` until done.
  */
 
 export const IMPORT_SOURCES = ["shopify", "woocommerce"] as const;
@@ -47,6 +48,8 @@ export type RemoteCatalogItem = {
   group: { name: string; options: ProductOption[]; values: Record<string, string>; position: number } | null;
   /** Why the store product cannot be grouped, or only in part. */
   groupProblem?: string;
+  /** The store product has more variants than were read. */
+  partlyRead?: boolean;
 };
 
 export type ProductImportResult = {
@@ -59,6 +62,10 @@ export type ProductImportResult = {
   grouped: number;
   /** Store products with several variants that could not be grouped. */
   notGrouped: number;
+  /** Store products that were not grouped because of an error. */
+  groupErrors: number;
+  /** Store products with more variants than were read. */
+  partlyRead: number;
   nextCursor: string | null;
   done: boolean;
   errors: string[];
@@ -208,11 +215,12 @@ const text = (value: string | null | undefined) => (value ?? "").trim();
 /** The `group` and `groupProblem` of every variant of one store product, in order. */
 function groupFields(name: string, options: ProductOption[], variants: Array<Record<string, string>>, total?: number) {
   const planned = planStoreGroup(options, variants, total);
+  const partly = total && total > variants.length ? { partlyRead: true } : {};
   if ("problem" in planned) {
-    return variants.map(() => ({ group: null, ...(variants.length > 1 ? { groupProblem: planned.problem } : {}) }));
+    return variants.map(() => ({ group: null, ...partly, ...(variants.length > 1 ? { groupProblem: planned.problem } : {}) }));
   }
-  const partial = total && total > variants.length ? { groupProblem: `Only ${variants.length} of its ${total} variants were read.` } : {};
-  return variants.map((values, position) => ({ group: { name, options: planned.options, values, position }, ...partial }));
+  const problem = total && total > variants.length ? { groupProblem: `Only ${variants.length} of its ${total} variants were read.` } : {};
+  return variants.map((values, position) => ({ group: { name, options: planned.options, values, position }, ...partly, ...problem }));
 }
 
 function shopifyGroupFields(title: string, node: ShopifyProductNode) {
@@ -611,10 +619,8 @@ export async function ensureCategories(
 /** Products that already use these SKUs, by lower-case SKU. */
 async function productIdsBySku(supabase: SupabaseClient, organizationId: string, skus: string[]) {
   const ids = new Map<string, string>();
-  // SKUs are unique without case, but `in` compares exactly.
-  const wanted = [...new Set(skus.flatMap((sku) => [sku, sku.toLowerCase(), sku.toUpperCase()]))];
   await Promise.all(
-    chunks(wanted).map(async (list) => {
+    chunks([...new Set(skus)]).map(async (list) => {
       const { data, error } = await supabase.from("products").select("id, sku").eq("organization_id", organizationId).in("sku", list);
       if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
       for (const row of data ?? []) ids.set(String(row.sku).trim().toLowerCase(), String(row.id));
@@ -623,28 +629,16 @@ async function productIdsBySku(supabase: SupabaseClient, organizationId: string,
   return ids;
 }
 
-type StoreLink = { product_id: string; external_variant_id: string };
-
-async function readStoreLinks(
-  supabase: SupabaseClient,
-  organizationId: string,
-  source: ImportSource,
-  column: keyof StoreLink,
-  values: string[]
-): Promise<StoreLink[]> {
-  const pages = await Promise.all(
-    chunks([...new Set(values)]).map(async (list) => {
-      const { data, error } = await supabase
-        .from("product_store_links")
-        .select("product_id, external_variant_id")
-        .eq("organization_id", organizationId)
-        .eq("source", source)
-        .in(column, list);
-      if (error) logError("products.import.links_read_failed", { organizationId, source, message: error.message });
-      return (data ?? []) as StoreLink[];
-    })
-  );
-  return pages.flat();
+/** SKUs are unique without case, so this finds the product that a new one with this SKU would clash with. */
+export async function productIdBySku(supabase: SupabaseClient, organizationId: string, sku: string): Promise<string | null> {
+  const { data } = await supabase
+    .from("products")
+    .select("id")
+    .eq("organization_id", organizationId)
+    .ilike("sku", sku.trim().replace(/[\\%_]/g, (char) => `\\${char}`))
+    .limit(1)
+    .maybeSingle();
+  return data ? String(data.id) : null;
 }
 
 const IMAGE_EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
@@ -675,25 +669,15 @@ export async function recordStoreLink(
   productId: string,
   item: Pick<RemoteCatalogItem, "externalId" | "externalProductId">
 ) {
-  await recordStoreLinks(supabase, organizationId, source, [{ productId, item }]);
-}
-
-async function recordStoreLinks(
-  supabase: SupabaseClient,
-  organizationId: string,
-  source: ImportSource,
-  links: Array<{ productId: string; item: Pick<RemoteCatalogItem, "externalId" | "externalProductId"> }>
-) {
-  if (!links.length) return;
   const { error } = await supabase.from("product_store_links").upsert(
-    links.map(({ productId, item }) => ({
+    {
       organization_id: organizationId,
       product_id: productId,
       source,
       external_product_id: item.externalProductId.slice(0, 64),
       external_variant_id: item.externalId.slice(0, 64),
       last_synced_at: new Date().toISOString(),
-    })),
+    },
     { onConflict: "organization_id,source,external_variant_id" }
   );
   if (error && error.code !== "PGRST205" && error.code !== "42P01") {
@@ -717,16 +701,17 @@ export async function uploadStoreImages(supabase: SupabaseClient, ctx: TenantCon
   }
 }
 
-/** Creates a PostBus product from a store item, links it to the store and (optionally) copies photos. */
+/**
+ * Creates a PostBus product from a store item and (optionally) copies photos. Live sync passes `linkSource` to
+ * link it to the store; the import passes null.
+ */
 export async function createImportedProduct(
   supabase: SupabaseClient,
   ctx: TenantContext,
-  source: ImportSource,
+  linkSource: ImportSource | null,
   item: RemoteCatalogItem,
   categoryIds: string[],
-  includeImages: boolean,
-  /** Only the service role may write store links. */
-  linkClient: SupabaseClient = supabase
+  includeImages: boolean
 ) {
   const { createProduct } = await import("@/modules/products/service");
   const product = await createProduct(supabase, ctx, {
@@ -747,7 +732,7 @@ export async function createImportedProduct(
     categoryIds: categoryIds.length ? categoryIds.slice(0, 20) : undefined,
   });
   const productId = String(product.id);
-  await recordStoreLink(linkClient, ctx.organizationId, source, productId, item);
+  if (linkSource) await recordStoreLink(supabase, ctx.organizationId, linkSource, productId, item);
   if (includeImages && item.imageUrls.length) await uploadStoreImages(supabase, ctx, productId, item.imageUrls);
   return productId;
 }
@@ -778,15 +763,13 @@ export async function runProductImport(
     categoriesCreated: 0,
     grouped: 0,
     notGrouped: 0,
+    groupErrors: 0,
+    partlyRead: 0,
     nextCursor: input.cursor ?? null,
     done: false,
     errors: [],
   };
   const index = await loadCategoryIndex(supabase, ctx.organizationId);
-  const { createAdminClient } = await import("@/lib/supabase/admin");
-  const linkClient = createAdminClient();
-  // The database lets the same roles change products; links skip its checks, so test the role here.
-  const canWrite = ["OWNER", "ADMIN", "MANAGER"].includes(ctx.role);
 
   let cursor = input.cursor ?? null;
   try {
@@ -802,28 +785,26 @@ export async function runProductImport(
         index,
         page.items.flatMap((item) => item.categories)
       );
-      const [taken, links] = await Promise.all([
-        productIdsBySku(supabase, ctx.organizationId, page.items.map((item) => item.sku)),
-        readStoreLinks(supabase, ctx.organizationId, input.source, "external_variant_id", page.items.map((item) => item.externalId)),
-      ]);
-      const linked = new Set(links.map((link) => link.external_variant_id));
-      const unlinked = new Map<string, RemoteCatalogItem>();
+      const taken = await productIdsBySku(supabase, ctx.organizationId, page.items.map((item) => item.sku));
+      const productIds = new Map<string, string>();
       const seen = new Set<string>();
       for (const item of page.items) {
         const key = item.sku.trim().toLowerCase();
         const existingId = taken.get(key);
-        if (existingId || linked.has(item.externalId) || seen.has(key)) {
-          if (existingId && !linked.has(item.externalId) && !unlinked.has(existingId)) unlinked.set(existingId, item);
+        if (existingId || seen.has(key)) {
+          if (existingId) productIds.set(item.externalId, existingId);
           result.skipped += 1;
           continue;
         }
         seen.add(key);
         const categoryIds = [...new Set(item.categories.map((name) => index.get(name.trim().toLowerCase())).filter((id): id is string => Boolean(id)))];
         try {
-          await createImportedProduct(supabase, ctx, input.source, item, categoryIds, input.includeImages, linkClient);
+          productIds.set(item.externalId, await createImportedProduct(supabase, ctx, null, item, categoryIds, input.includeImages));
           result.created += 1;
         } catch (error) {
           if (error instanceof AppError && error.code === ERROR_CODES.CONFLICT) {
+            const clash = await productIdBySku(supabase, ctx.organizationId, item.sku);
+            if (clash) productIds.set(item.externalId, clash);
             result.skipped += 1;
             continue;
           }
@@ -831,18 +812,10 @@ export async function runProductImport(
           if (result.errors.length < MAX_ERRORS) result.errors.push(`${item.name}: ${friendlyError(error)}`);
         }
       }
-      if (canWrite) {
-        // A product mirrors one variant per store, so one that is linked already keeps its link.
-        const busy = await readStoreLinks(supabase, ctx.organizationId, input.source, "product_id", [...unlinked.keys()]);
-        for (const link of busy) unlinked.delete(link.product_id);
-        await recordStoreLinks(
-          linkClient,
-          ctx.organizationId,
-          input.source,
-          [...unlinked].map(([productId, item]) => ({ productId, item }))
-        );
-        result.grouped += await groupStoreItems(supabase, ctx.organizationId, input.source, page.items, "import", { report: result });
-      }
+      result.partlyRead += new Set(page.items.flatMap((item) => (item.partlyRead ? [item.externalProductId] : []))).size;
+      result.grouped += await groupStoreItems(supabase, ctx.organizationId, input.source, page.items, productIds, "import", {
+        report: result,
+      });
       cursor = page.nextCursor;
     } while (cursor && now() - started < BATCH_TIME_BUDGET_MS);
   } catch (error) {

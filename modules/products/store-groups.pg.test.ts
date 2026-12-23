@@ -25,6 +25,7 @@ vi.mock("@/modules/shopify/graphql/client", () => ({
 }));
 vi.mock("@/modules/products/service", () => ({
   createProduct: async (supabase: SupabaseClient, ctx: TenantContext, input: Record<string, unknown>) => {
+    const { AppError, ERROR_CODES } = await import("@/lib/api/errors");
     if (mocks.failCreate.has(String(input.sku))) throw new Error("Could not save");
     const { data, error } = await supabase.rpc("create_inventory_product", {
       p_organization_id: ctx.organizationId,
@@ -37,14 +38,15 @@ vi.mock("@/modules/products/service", () => ({
       p_cod_advance_percent: 0,
       p_opening_stock: input.openingStock,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new AppError(error.code === "23505" ? ERROR_CODES.CONFLICT : ERROR_CODES.VALIDATION_ERROR, error.message);
     return { id: data };
   },
 }));
 
 import { groupStoreItems } from "@/modules/products/store-groups";
-import { mapShopifyProduct, recordStoreLink, runProductImport, type ShopifyProductNode } from "@/modules/products/store-import";
+import { mapShopifyProduct, mapWooProduct, recordStoreLink, runProductImport, type ShopifyProductNode } from "@/modules/products/store-import";
 import { applyStoreItems } from "@/modules/products/store-sync";
+import { ungroupVariants } from "@/modules/products/variant-groups";
 
 const ORG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const MANAGER = "11111111-1111-4111-8111-111111111111";
@@ -56,11 +58,14 @@ type Result = { data: unknown; error: { code?: string; message: string } | null 
 let db: PGlite;
 let statements: string[] = [];
 let failOn: RegExp | null = null;
+/** Runs before a request, to act as someone else changing things meanwhile. */
+let before: ((sql: string) => Promise<unknown>) | null = null;
 
 /** The part of supabase-js these modules use, with each request run as one role, like PostgREST does. */
 function client(role: "authenticated" | "service_role", uid = ""): SupabaseClient {
   const run = async (sql: string, params: unknown[]): Promise<Result> => {
     statements.push(sql);
+    await before?.(sql);
     if (failOn?.test(sql)) return { data: null, error: { code: "XX000", message: "database is down" } };
     try {
       const rows = await db.transaction(async (tx) => {
@@ -95,6 +100,10 @@ function client(role: "authenticated" | "service_role", uid = ""): SupabaseClien
       order(column: string) { tail += `${tail ? "," : " order by"} t.${column}`; return api; },
       limit(count: number) { tail += ` limit ${count}`; return api; },
       insert(value: Row | Row[]) { return api.upsert(value); },
+      delete() {
+        build = () => `delete from public.${table} t where ${where.join(" and ")}${returning ? " returning to_jsonb(t) as row" : ""}`;
+        return api;
+      },
       upsert(value: Row | Row[], options?: { onConflict: string }) {
         const rows = Array.isArray(value) ? value : [value];
         return write(rows[0], rows, (columns, source) => {
@@ -186,6 +195,8 @@ const members = async (groupId?: string) =>
   )).map((row) => [row.sku, Object.values(row.option_values).join("/")]);
 const names = async () => (await query<{ name: string }>("select name from public.products order by sku")).map((row) => row.name);
 const idOf = async (sku: string) => (await query<{ id: string }>("select id from public.products where sku = $1", [sku]))[0].id;
+const idsOf = async (variants: Variant[]) =>
+  new Map(await Promise.all(variants.map(async ([id]) => [String(id), await idOf(`SKU-${id}`)] as const)));
 /** A merchant's own save from Inventory. */
 async function editGroup(groupId: string | null, name: string, options: unknown, rows: Array<[sku: string, values: Row]>) {
   const list = await Promise.all(rows.map(async ([sku, values]) => ({ productId: await idOf(sku), values, sku, price: 499, compareAtPrice: null })));
@@ -202,6 +213,7 @@ beforeAll(async () => {
     set check_function_bodies = off;
     create role anon; create role authenticated; create role service_role bypassrls;
     grant usage on schema public to anon, authenticated, service_role;
+    alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
     alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
     create schema auth;
     grant usage on schema auth to anon, authenticated, service_role;
@@ -242,8 +254,7 @@ beforeAll(async () => {
   ]) {
     await db.exec(`begin; ${readMigration(file)} commit;`);
   }
-  await db.exec("set check_function_bodies = on; grant all on all tables in schema public to service_role;");
-  await db.exec("grant select, insert, update, delete on public.products, public.product_categories, public.product_category_members to authenticated;");
+  await db.exec("set check_function_bodies = on;");
   await db.exec(`begin; ${readMigration("20261223130000_product_variant_groups.sql")} commit;`);
 }, 60000);
 
@@ -251,9 +262,10 @@ afterAll(async () => { await db?.close(); });
 
 beforeEach(async () => {
   vi.clearAllMocks();
-  mocks.admin = service;
+  mocks.admin = null; // the import must not need the service role
   mocks.failCreate.clear();
   failOn = null;
+  before = null;
   await db.exec(`
     truncate public.organizations, public.organization_members cascade;
     insert into public.organizations values ('${ORG}');
@@ -277,32 +289,34 @@ describe("grouping during an import", () => {
   });
 
   it("groups products that were here already, even without a link, and only once", async () => {
-    await product("sku-1", "Tee - S");
+    await product("sKu-1", "Tee - S");
     await product("SKU-2", "Tee - M");
     await query("update public.products set price = 321, compare_at_price = 400 where sku = 'SKU-2'");
     store([tee(SM)]);
     expect(await importStore()).toMatchObject({ created: 0, skipped: 2, grouped: 2 });
     expect(await importStore()).toMatchObject({ created: 0, skipped: 2, grouped: 0, notGrouped: 0 });
     expect(await groups()).toHaveLength(1);
-    expect(await members()).toEqual([["sku-1", "S"], ["SKU-2", "M"]]);
+    expect(await members()).toEqual([["sKu-1", "S"], ["SKU-2", "M"]]);
     expect(await query("select price::int, compare_at_price::int from public.products where sku = 'SKU-2'")).toEqual([{ price: 321, compare_at_price: 400 }]);
     expect(await query("select on_hand from public.inventory_balances")).toEqual([{ on_hand: 5 }, { on_hand: 5 }]);
   });
 
-  it("needs the service role to write links", async () => {
-    const id = await product("SKU-1");
-    await recordStoreLink(merchant, ORG, "shopify", id, { externalId: "1", externalProductId: "1" });
-    expect(mocks.logError).toHaveBeenCalledWith("products.sync.link_failed", expect.objectContaining({ message: expect.stringContaining("permission denied") }));
+  it("never reads or writes store links, which the import could not write before either", async () => {
     store([tee(SM)]);
     await importStore();
-    expect(await query("select external_variant_id from public.product_store_links order by 1")).toEqual([{ external_variant_id: "1" }, { external_variant_id: "2" }]);
+    await importStore();
+    expect(statements.filter((sql) => sql.includes("product_store_links"))).toEqual([]);
+    expect(await query("select 1 from public.product_store_links")).toEqual([]);
+    await recordStoreLink(merchant, ORG, "shopify", await idOf("SKU-1"), { externalId: "1", externalProductId: "1" });
+    expect(mocks.logError).toHaveBeenCalledWith("products.sync.link_failed", expect.objectContaining({ message: expect.stringContaining("row-level security") }));
+    expect(await query("select 1 from public.product_store_links")).toEqual([]);
   });
 
-  it("does not import a variant again when its SKU was changed in PostBus", async () => {
+  it("imports a variant again when its SKU was changed in PostBus, as before", async () => {
     store([tee(SM)]);
     await importStore();
     await query("update public.products set sku = 'MINE' where sku = 'SKU-1'");
-    expect(await importStore()).toMatchObject({ created: 0, skipped: 2, grouped: 0 });
+    expect(await importStore()).toMatchObject({ created: 1, skipped: 1, grouped: 0, notGrouped: 1 });
     expect(await members()).toEqual([["MINE", "S"], ["SKU-2", "M"]]);
   });
 
@@ -331,12 +345,12 @@ describe("grouping during an import", () => {
   it("logs and counts a grouping error and keeps the products; the next run groups them", async () => {
     store([tee(SM), tee([[5, "S"], [6, "M"]], { id: 2 })]);
     failOn = /save_product_group/;
-    expect(await importStore()).toMatchObject({ created: 4, failed: 0, grouped: 0, notGrouped: 2, done: true });
+    expect(await importStore()).toMatchObject({ created: 4, failed: 0, grouped: 0, notGrouped: 0, groupErrors: 2, done: true });
     expect(mocks.logError).toHaveBeenCalledWith("products.group.failed", expect.objectContaining({ externalProductId: "1" }));
     failOn = /product_groups/;
-    expect(await importStore()).toMatchObject({ skipped: 4, grouped: 0, notGrouped: 2 });
+    expect(await importStore()).toMatchObject({ skipped: 4, grouped: 0, groupErrors: 2 });
     failOn = null;
-    expect(await importStore()).toMatchObject({ grouped: 4, notGrouped: 0 });
+    expect(await importStore()).toMatchObject({ grouped: 4, notGrouped: 0, groupErrors: 0 });
     expect(await groups()).toHaveLength(2);
   });
 
@@ -350,12 +364,16 @@ describe("grouping during an import", () => {
     expect(await groups()).toHaveLength(2);
   });
 
-  it("does not link or group anything for a member who cannot change products", async () => {
+  it("says when it could read only some of the variants", async () => {
+    store([{ ...tee(SM), variantsCount: { count: 60 } }, tee([[5, "S"], [6, "M"]], { id: 2 })]);
+    expect(await importStore()).toMatchObject({ grouped: 4, notGrouped: 0, partlyRead: 1 });
+  });
+
+  it("does not group anything for a member who cannot change products", async () => {
     await product("SKU-1");
     await product("SKU-2");
     store([tee(SM)]);
-    expect(await importStore(null, undefined, client("authenticated", VIEWER), context(VIEWER, "VIEWER"))).toMatchObject({ grouped: 0 });
-    expect(await query("select 1 from public.product_store_links")).toEqual([]);
+    expect(await importStore(null, undefined, client("authenticated", VIEWER), context(VIEWER, "VIEWER"))).toMatchObject({ grouped: 0, groupErrors: 1 });
     expect(await groups()).toEqual([]);
   });
 
@@ -365,7 +383,7 @@ describe("grouping during an import", () => {
     await importStore();
     statements = [];
     expect(await importStore()).toMatchObject({ skipped: 100, grouped: 0 });
-    expect(statements.length).toBeLessThan(15);
+    expect(statements.length).toBeLessThan(10);
   });
 });
 
@@ -375,6 +393,31 @@ describe("groups the merchant changed by hand", () => {
     await importStore();
     return (await groups())[0].id;
   };
+
+  it("keeps a price the merchant saved at the same moment", async () => {
+    await imported();
+    store([tee(SML)]);
+    let changed = false;
+    before = async (sql) => {
+      if (changed || !sql.includes("save_product_group")) return;
+      changed = true;
+      await query("update public.products set price = 111 where sku = 'SKU-1'");
+    };
+    expect(await importStore()).toMatchObject({ created: 1, grouped: 1, notGrouped: 0, groupErrors: 0 });
+    expect(await query("select price::int from public.products where sku = 'SKU-1'")).toEqual([{ price: 111 }]);
+    expect(await members()).toHaveLength(3);
+  });
+
+  it("gives up and counts it when the group keeps changing", async () => {
+    await imported();
+    store([tee(SML)]);
+    before = async (sql) => {
+      if (sql.includes("save_product_group")) await query("update public.products set price = price + 1 where sku = 'SKU-1'");
+    };
+    expect(await importStore()).toMatchObject({ created: 1, grouped: 0, notGrouped: 1, groupErrors: 0 });
+    expect(statements.filter((sql) => sql.includes("save_product_group"))).toHaveLength(3); // the first import, then two tries
+    expect(await query("select price::int from public.products where sku = 'SKU-1'")).toEqual([{ price: 501 }]);
+  });
 
   it("keeps the merchant's names, values and other products when it adds a variant", async () => {
     const id = await imported();
@@ -418,7 +461,8 @@ describe("groups the merchant changed by hand", () => {
   });
 
   it("groups again after an ungroup only when the merchant imports again", async () => {
-    await query("delete from public.product_groups where id = $1", [await imported()]);
+    await ungroupVariants(merchant, context(), await imported());
+    expect(await groups()).toEqual([]);
     await sync(tee(SML));
     await sync(tee(SML));
     expect(await groups()).toEqual([]);
@@ -433,6 +477,41 @@ describe("grouping during live sync", () => {
     expect(await sync(tee(SML))).toMatchObject({ created: 1, updated: 2, grouped: 0 });
     expect(await sync(tee([...SML, [4, "XL"], [5, "XXL"]]))).toMatchObject({ created: 2, grouped: 0 });
     expect(await groups()).toEqual([]);
+    expect(mocks.logInfo).toHaveBeenCalledWith("products.group.skipped", expect.objectContaining({ reason: expect.stringContaining("already in PostBus") }));
+  });
+
+  it("leaves a lone product that gains a second variant alone, and logs why", async () => {
+    await sync(tee([[1, "S"]]));
+    expect(await sync(tee(SM))).toMatchObject({ created: 1, grouped: 0 });
+    expect(await groups()).toEqual([]);
+    expect(mocks.logInfo).toHaveBeenCalledWith("products.group.skipped", expect.objectContaining({ externalProductId: "1" }));
+  });
+
+  it("groups every variant after a run that stopped halfway", async () => {
+    mocks.failCreate.add("SKU-2");
+    await expect(sync(tee(SML))).rejects.toThrow("Could not save");
+    expect(await members()).toEqual([]);
+    mocks.failCreate.clear();
+    expect(await sync(tee(SML))).toMatchObject({ created: 2, updated: 1, grouped: 3 });
+    expect(await members()).toEqual([["SKU-1", "S"], ["SKU-2", "M"], ["SKU-3", "L"]]);
+    expect(await groups()).toHaveLength(1);
+  });
+
+  it("groups every variant once when two runs overlap", async () => {
+    const runs = await Promise.allSettled([sync(tee(SML)), sync(tee(SML))]);
+    if (runs.some((run) => run.status === "rejected")) await sync(tee(SML)); // the queue tries again
+    expect(await groups()).toHaveLength(1);
+    expect(await members()).toEqual([["SKU-1", "S"], ["SKU-2", "M"], ["SKU-3", "L"]]);
+    expect(mocks.logError).not.toHaveBeenCalled();
+  });
+
+  it("never regroups after the merchant ungroups", async () => {
+    await sync(tee(SM));
+    await ungroupVariants(merchant, context(), (await groups())[0].id);
+    await sync(tee(SM));
+    await sync(tee(SML));
+    expect(await groups()).toEqual([]);
+    expect(await query("select 1 from public.products where group_id is not null")).toEqual([]);
   });
 
   it("groups a product it has just created, and adds later variants to it", async () => {
@@ -447,7 +526,7 @@ describe("grouping during live sync", () => {
     const [group] = await groups();
     await editGroup(group.id, "Tee", [{ name: "Size", values: ["S", "M"] }], [["SKU-1", { Size: "S" }], ["SKU-2", { Size: "M" }]]);
     expect(await sync(tee(SML))).toMatchObject({ grouped: 0 });
-    expect(await groupStoreItems(service, ORG, "shopify", mapShopifyProduct(tee(SML)), "sync")).toBe(0);
+    expect(await groupStoreItems(service, ORG, "shopify", mapShopifyProduct(tee(SML)), await idsOf(SML), "sync")).toBe(0);
     expect(await members()).toHaveLength(2);
   });
 
@@ -485,15 +564,17 @@ describe("grouping during live sync", () => {
     expect(mocks.logError).toHaveBeenCalledWith("products.group.failed", expect.anything());
   });
 
-  it("does not treat the empty group of a failed run as one to add to", async () => {
+  it("finishes the group on the next webhook when the save failed", async () => {
     failOn = /save_product_group/;
-    await sync(tee(SM));
+    expect(await sync(tee(SM))).toMatchObject({ created: 2, grouped: 0 });
     failOn = null;
-    expect(await sync(tee(SML))).toMatchObject({ created: 1, grouped: 0 });
-    expect(await members()).toEqual([]);
-    store([tee(SML)]);
-    expect(await importStore()).toMatchObject({ grouped: 3 });
+    expect(await sync(tee(SM))).toMatchObject({ created: 0, grouped: 2 });
     expect(await groups()).toHaveLength(1);
+  });
+
+  it("still updates links the way it did", async () => {
+    await sync(tee(SM));
+    expect(await query("select external_variant_id from public.product_store_links order by 1")).toEqual([{ external_variant_id: "1" }, { external_variant_id: "2" }]);
   });
 
   it("saves nothing when nothing changed", async () => {
@@ -501,5 +582,40 @@ describe("grouping during live sync", () => {
     statements = [];
     await sync(tee(SM));
     expect(statements.filter((sql) => sql.includes("save_product_group"))).toEqual([]);
+  });
+});
+
+describe("a different store that reuses a product id", () => {
+  const shirt = (first: number, sku: string, name: string) =>
+    mapWooProduct(
+      { id: 55, name, type: "variable", attributes: [{ name: "Size", variation: true, options: ["S", "M", "L"] }] },
+      { weightUnit: "kg", dimensionUnit: "cm" },
+      ["S", "M"].map((option, index) => ({ id: first + index, sku: `${sku}-${option}`, price: "100", attributes: [{ name: "Size", option }] }))
+    );
+  const expectApart = async () => {
+    expect(await groups()).toMatchObject([
+      { name: "Old shirt", source: null, external_product_id: null, options: [{ name: "Size", values: ["S", "M"] }] },
+      { name: "New mug", source: "woocommerce", external_product_id: "55" },
+    ]);
+    const [older, newer] = await groups();
+    expect(await members(older.id)).toEqual([["OLD-S", "S"], ["OLD-M", "M"]]);
+    expect(await members(newer.id)).toEqual([["NEW-S", "S"], ["NEW-M", "M"]]);
+  };
+
+  it("keeps the two products apart when importing", async () => {
+    for (const [first, sku, name] of [[1, "OLD", "Old shirt"], [100, "NEW", "New mug"]] as const) {
+      const items = await shirt(first, sku, name);
+      const ids = new Map<string, string>();
+      for (const item of items) ids.set(item.externalId, await product(item.sku, item.name));
+      expect(await groupStoreItems(merchant, ORG, "woocommerce", items, ids, "import")).toBe(2);
+      expect(await groupStoreItems(merchant, ORG, "woocommerce", items, ids, "import")).toBe(0);
+    }
+    await expectApart();
+  });
+
+  it("keeps the two products apart during live sync", async () => {
+    await applyStoreItems(service, ORG, "woocommerce", await shirt(1, "OLD", "Old shirt"));
+    await applyStoreItems(service, ORG, "woocommerce", await shirt(100, "NEW", "New mug"));
+    await expectApart();
   });
 });
