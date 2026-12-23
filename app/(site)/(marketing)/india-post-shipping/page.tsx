@@ -6,7 +6,7 @@ const description =
   "Manage India Post ecommerce shipping with your existing Customer ID: organize orders, book shipments, generate labels, track AWBs and manage invoices in PostBus.";
 
 export const metadata: Metadata = marketingMetadata({
-  title: "India Post Shipping Software for Ecommerce",
+  title: "How to Manage India Post Shipping for Your Store",
   description,
   path: "/india-post-shipping",
   keywords: [

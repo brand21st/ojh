@@ -18,9 +18,9 @@ import { PRINT_AGENT_RELEASE } from "@/lib/print-agent/download";
 import { marketingMetadata } from "@/lib/seo/metadata";
 
 export const metadata: Metadata = marketingMetadata({
-  title: "PostBus Print Agent — Automatic India Post Label Printing",
+  title: "Automatic India Post Label Printing for Windows",
   description:
-    "Download the PostBus Print Agent for Windows. India Post shipping labels print automatically on your packing computer's label printer as soon as orders are booked.",
+    "Windows app that prints India Post shipping labels on your label printer as soon as orders are booked in PostBus.",
   path: "/print-agent",
 });
 

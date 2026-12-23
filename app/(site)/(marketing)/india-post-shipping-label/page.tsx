@@ -6,7 +6,7 @@ const description =
   "Generate and manage India Post shipping labels and barcode allocation in PostBus after preparing shipments with your existing India Post Customer ID.";
 
 export const metadata: Metadata = marketingMetadata({
-  title: "India Post Shipping Label Workflow",
+  title: "Print India Post Shipping Labels with Barcode",
   description,
   path: "/india-post-shipping-label",
   keywords: [

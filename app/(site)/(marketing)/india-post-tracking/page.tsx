@@ -6,7 +6,7 @@ const description =
   "Manage India Post AWB tracking updates beside ecommerce orders in PostBus, with shipment history and optional Wati WhatsApp notifications on eligible plans.";
 
 export const metadata: Metadata = marketingMetadata({
-  title: "India Post Tracking Management for Ecommerce",
+  title: "India Post Tracking for Online Sellers",
   description,
   path: "/india-post-tracking",
   keywords: [

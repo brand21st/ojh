@@ -3,7 +3,7 @@ import { IntentPage } from "@/components/marketing/intent-page";
 import { marketingMetadata } from "@/lib/seo/metadata";
 
 const description =
-  "Connect your WooCommerce store to India Post with PostBus. Import orders automatically, book with your existing Customer ID, print labels and sync AWB tracking back to WooCommerce.";
+  "Connect WooCommerce to India Post with PostBus. Import orders, book with your own Customer ID, print labels and sync AWB tracking back.";
 
 export const metadata: Metadata = marketingMetadata({
   title: "WooCommerce India Post Shipping Integration",

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { FinalCta } from "@/components/landing/final-cta";
 import { SeoFaq } from "@/components/marketing/seo-faq";
 import { Container } from "@/components/ui/container";
@@ -11,9 +12,9 @@ import {
   webPageJsonLd,
 } from "@/lib/seo/json-ld";
 import { absoluteUrl, marketingMetadata } from "@/lib/seo/metadata";
-import { createServerSupabase } from "@/lib/supabase/server";
-import { mapPlan, type PlanRow } from "@/modules/billing/subscriptions";
 import { gstInclusiveLabelEnabled } from "@/modules/billing/inclusive-tax";
+import { siteConfig } from "@/lib/site-config";
+import { getPublicPlans } from "@/modules/billing/public-plans";
 
 export const metadata: Metadata = marketingMetadata({
   title: "India Post Shipping Software Pricing",
@@ -42,15 +43,18 @@ const pricingFaqs = [
 ] as const;
 
 export default async function PricingPage() {
-  const supabase = await createServerSupabase();
-  const { data } = await supabase.from("plans").select("*").eq("is_active", true).order("display_order", { ascending: true });
-  const plans = ((data ?? []) as PlanRow[]).map(mapPlan);
+  // Request time: the GST label below reads a runtime env var that is absent at build.
+  await connection();
+  const plans = await getPublicPlans();
   const offerSchema =
     plans.length > 0
       ? {
           "@context": "https://schema.org",
           "@type": "SoftwareApplication",
           "@id": entityIds.application,
+          name: siteConfig.name,
+          applicationCategory: "BusinessApplication",
+          operatingSystem: "Web",
           offers: plans.flatMap((plan) => [
             {
               "@type": "Offer",
