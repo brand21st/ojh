@@ -324,6 +324,7 @@ describe("submitPublicCustomerOrderLink", () => {
     const client = {
       from: (table: string) => {
         if (table === "customer_order_links") return thenable({ data: activeLink, error: null });
+        if (table === "storefront_settings") return thenable({ data: null, error: null });
         if (table === "audit_logs") return thenable({ data: { id: "a1" }, error: null });
         if (table === "notifications") return thenable({ data: { id: "n1" }, error: null });
         throw new Error(table);
@@ -382,6 +383,7 @@ describe("submitPublicCustomerOrderLink", () => {
       const client = {
         from: (table: string) => {
           if (table === "customer_order_links") return thenable({ data: activeLink, error: null });
+          if (table === "storefront_settings") return thenable({ data: null, error: null });
           if (table === "audit_logs") return thenable({ data: { id: "a1" }, error: null });
           if (table === "notifications") return thenable({ data: { id: "n1" }, error: null });
           if (table.startsWith("merchant_payment")) return thenable({ data: null, error: null });

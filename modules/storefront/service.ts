@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeStoreTheme, normalizeStoreTracking } from "./config";
+import { normalizeDelivery } from "./delivery";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { env } from "@/lib/env";
@@ -137,6 +138,7 @@ export async function getStorefrontSettings(supabase: SupabaseClient, ctx: Tenan
     logoPath: (settings?.logo_path as string | null) ?? null,
     theme: normalizeStoreTheme(settings?.theme),
     tracking: normalizeStoreTracking(settings?.tracking),
+    delivery: normalizeDelivery(settings?.delivery),
     accentColor,
     published: settings?.published !== false,
     seoTitle: (settings?.seo_title as string | null) ?? null,
@@ -227,6 +229,7 @@ export async function updateStorefrontSettings(
     if (ctx.role !== "OWNER" && ctx.role !== "ADMIN") throw new AppError(ERROR_CODES.FORBIDDEN, "Only owners and admins can change tracking.");
     patch.tracking = input.tracking;
   }
+  if (input.delivery !== undefined) patch.delivery = input.delivery;
   if (input.accentColor !== undefined) patch.accent_color = input.accentColor;
   if (input.published !== undefined) patch.published = input.published;
   if (input.seoTitle !== undefined) patch.seo_title = input.seoTitle?.trim() || null;
