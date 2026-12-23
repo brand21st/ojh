@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireMerchantScope, type MerchantApiKeyContext } from "@/modules/merchant-api/auth";
+import { hasScope } from "@/modules/merchant-api/scopes";
 import {
   createWebhookSubscription,
   disableWebhookSubscription,
@@ -28,7 +29,7 @@ export async function dispatchMerchantWebhooks(
 
   if (method === "GET" && !id) {
     requireMerchantScope(ctx, "webhooks:read");
-    return { status: 200, data: await listWebhookSubscriptions(supabase, org) };
+    return { status: 200, data: await listWebhookSubscriptions(supabase, org, ctx.mode) };
   }
   if (method === "POST" && !id) {
     requireMerchantScope(ctx, "webhooks:manage");
@@ -47,10 +48,17 @@ export async function dispatchMerchantWebhooks(
         url: body.url,
         events: body.events,
         description: body.description,
+        mode: ctx.mode,
       }),
     };
   }
   if (!id || !UUID.test(id)) return { status: 404, data: null };
+
+  // A test key never sees or changes a live endpoint, and the reverse.
+  if (hasScope(ctx.scopes, "webhooks:read") || hasScope(ctx.scopes, "webhooks:manage")) {
+    const owned = await getWebhookSubscription(supabase, org, id);
+    if (owned.mode !== ctx.mode) return { status: 404, data: null };
+  }
 
   if (method === "GET" && !action) {
     requireMerchantScope(ctx, "webhooks:read");

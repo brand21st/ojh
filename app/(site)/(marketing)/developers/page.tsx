@@ -21,17 +21,27 @@ export default function DevelopersPage() {
         <CardLink
           href="/developers/quickstart"
           title="Quick start"
-          body="Mint a key, call /me, create an order, then book India Post in a separate request."
+          body="Create a test key, then create and book your first test order."
+        />
+        <CardLink
+          href="/developers/testing"
+          title="Test mode"
+          body="Build with a pb_test_ key. No real orders and no India Post bookings."
         />
         <CardLink
           href="/developers/authentication"
           title="Authentication"
-          body="Bearer pb_live keys, exact scopes, rotation, and organization isolation."
+          body="Test and live keys, exact scopes, rotation, and organization isolation."
         />
         <CardLink
           href="/developers/api-reference"
           title="API reference"
           body="Implemented endpoints, envelopes, errors, rate limits, and idempotency."
+        />
+        <CardLink
+          href="/developers/rates"
+          title="Rates and PIN codes"
+          body="Show India Post price estimates and check addresses before you book."
         />
         <CardLink
           href="/developers/webhooks"
@@ -58,18 +68,17 @@ export default function DevelopersPage() {
             Creating an order does not book India Post. Booking is <InlineCode>{"POST /orders/{id}/book"}</InlineCode>.
           </li>
           <li>
-            REST access and outbound webhooks are independently allowlisted. A workspace can have REST without webhooks.
+            Test keys work right away. Live API access and live webhooks are turned on for each workspace separately.
           </li>
           <li>
             Webhook delivery is at-least-once. Deduplicate on the envelope <InlineCode>id</InlineCode>.
           </li>
-          <li>This documentation describes implemented behavior, not a guarantee that every workspace is enabled.</li>
         </ul>
       </DocsSection>
 
-      <Note tone="info" title="Allowlists">
-        If you receive <InlineCode>MERCHANT_API_DISABLED</InlineCode>, the organization is not on the Merchant API
-        allowlist yet. Webhook subscriptions still require a separate webhook allowlist.
+      <Note tone="info" title="Live access">
+        If you receive <InlineCode>MERCHANT_API_DISABLED</InlineCode>, live access is not on for your workspace yet.
+        Use a test key and ask PostBus support to turn on live access.
       </Note>
     </>
   );

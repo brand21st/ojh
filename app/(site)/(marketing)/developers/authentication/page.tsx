@@ -4,7 +4,7 @@ import { marketingMetadata } from "@/lib/seo/metadata";
 
 export const metadata: Metadata = marketingMetadata({
   title: "Merchant API authentication",
-  description: "Bearer pb_live keys, HMAC storage, scopes, rotation, and organization isolation.",
+  description: "Test and live keys, HMAC storage, scopes, rotation, and organization isolation.",
   path: "/developers/authentication",
 });
 
@@ -28,6 +28,18 @@ export default function AuthenticationPage() {
         </p>
       </DocsSection>
 
+      <DocsSection title="Test and live keys">
+        <p>
+          Keys that start with <InlineCode>pb_test_</InlineCode> work on test data only. Keys that start with{" "}
+          <InlineCode>pb_live_</InlineCode> work on real orders and can book with India Post. The mode is part of the key
+          and cannot be changed. See{" "}
+          <a className="font-medium text-brand hover:text-brand-dark" href="/developers/testing">
+            Test mode
+          </a>
+          .
+        </p>
+      </DocsSection>
+
       <DocsSection title="Scopes">
         <p>Scopes are exact. Write access does not imply booking, and booking does not imply webhook management.</p>
         <ScopeTable
@@ -38,6 +50,7 @@ export default function AuthenticationPage() {
             { scope: "shipments:book", allows: "POST /orders/{id}/book" },
             { scope: "tracking:read", allows: "Cached tracking events" },
             { scope: "labels:read", allows: "Authenticated label PDF" },
+            { scope: "rates:read", allows: "Shipping rates and PIN code lookup" },
             { scope: "webhooks:read", allows: "List subscriptions and deliveries" },
             { scope: "webhooks:manage", allows: "Create, update, disable, rotate, test, retry" },
           ]}

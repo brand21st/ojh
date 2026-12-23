@@ -5,6 +5,7 @@ export const MERCHANT_API_SCOPES = [
   "shipments:book",
   "tracking:read",
   "labels:read",
+  "rates:read",
   "webhooks:read",
   "webhooks:manage",
 ] as const;

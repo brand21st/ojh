@@ -1,13 +1,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { hmacSha256, safeEqual } from "@/lib/security/crypto";
 import { MerchantApiError, MERCHANT_ERROR_CODES } from "@/modules/merchant-api/errors";
-import { parseMerchantApiKey, MERCHANT_KEY_HASH_VERSION } from "@/modules/merchant-api/keys";
+import { parseMerchantApiKey, MERCHANT_KEY_HASH_VERSION, type MerchantApiMode } from "@/modules/merchant-api/keys";
 import { hasScope, normalizeScopes, type MerchantApiScope } from "@/modules/merchant-api/scopes";
 
 const BLOCKED_ACCOUNT_STATUSES = new Set(["SUSPENDED", "DISABLED", "BLOCKED", "HOLD"]);
 
 export type MerchantApiKeyContext = {
-  apiKeyId: string;
+  /** null when the signed-in developer console makes the call instead of a key. */
+  apiKeyId: string | null;
+  mode: MerchantApiMode;
   organizationId: string;
   organizationName: string;
   accountStatus: string;
@@ -80,6 +82,7 @@ export async function authenticateMerchantApiKey(
 
   return {
     apiKeyId: String(data.id),
+    mode: parsed.mode,
     organizationId: String(data.organization_id),
     organizationName: organization?.name ?? "Workspace",
     accountStatus,

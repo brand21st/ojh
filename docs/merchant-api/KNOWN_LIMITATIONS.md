@@ -13,5 +13,8 @@
 - `createManualOrder` may leave an orphan order if `external_order_id` unique insert races; sequential retries return the winner.
 - Google Apps Script is a documented example, not a hosted integration.
 - There are no native Zapier, Make, or n8n plugins.
-- Browser verification of the Developer Portal may be incomplete without a logged-in merchant session.
-- All three additive Merchant API migrations are on production. REST v1 is live for one allowlisted org. Webhook handlers and `/developers` are **not** on the running Coolify SHA (`fd90212`). Do not treat local docs as production.
+- Test mode checks requests with the live validators but does not check stock, contracts, barcodes or billing. A test booking that works can still fail in live mode.
+- Test rates are made up. Live rates need a connected India Post account and `INDIA_POST_TARIFF_QUOTES_ENABLED`.
+- `MERCHANT_API_ORG_ALLOWLIST=*` and `MERCHANT_WEBHOOKS_ORG_ALLOWLIST=*` open live access to every workspace. Test mode is open unless `MERCHANT_API_ENABLED=false` or `MERCHANT_API_SANDBOX_ENABLED=false`.
+- The API cannot cancel orders or shipments, create manifests, or manage products.
+- Migration `20261224090000_developer_portal_sandbox.sql` must run before this code is deployed.

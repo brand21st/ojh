@@ -4,6 +4,13 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Webhook } from "lucide-react";
 import { toast } from "sonner";
+import {
+  ModeBadge,
+  ModeSwitch,
+  SecretReveal,
+  type Access,
+  type ApiMode,
+} from "@/app/(site)/dashboard/integrations/developer/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,6 +29,7 @@ type Subscription = {
   url: string;
   events: string[];
   is_active: boolean;
+  mode: ApiMode;
   created_at: string;
   needsSecretRotation?: boolean;
   secret?: string;
@@ -41,14 +49,10 @@ type Delivery = {
   endpoint_id?: string;
 };
 
-function copyText(value: string, label: string) {
-  void navigator.clipboard.writeText(value);
-  toast.success(`${label} copied.`);
-}
-
-export function DeveloperWebhooksPanel() {
+export function DeveloperWebhooksPanel({ access }: { access: Access }) {
   const queryClient = useQueryClient();
   const [url, setUrl] = useState("");
+  const [mode, setMode] = useState<ApiMode>(access.sandbox ? "test" : "live");
   const [events, setEvents] = useState<string[]>([...EVENTS]);
   const [secret, setSecret] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -71,7 +75,7 @@ export function DeveloperWebhooksPanel() {
     mutationFn: () =>
       api<Subscription>("/api/v1/webhooks", {
         method: "POST",
-        body: JSON.stringify({ url, events }),
+        body: JSON.stringify({ url, events, mode }),
       }),
     onSuccess: (data) => {
       setSecret(data.secret ?? null);
@@ -122,17 +126,27 @@ export function DeveloperWebhooksPanel() {
   });
 
   const items = list.data?.items ?? [];
+  const modeClosed = mode === "live" ? !access.webhooks : !access.sandbox;
 
   return (
     <div className="space-y-4">
+      {secret ? <SecretReveal secret={secret} label="signing secret" onDone={() => setSecret(null)} /> : null}
       <Card>
         <CardHeader>
           <CardTitle>Add webhook endpoint</CardTitle>
           <CardDescription>
-            HTTPS URLs only. Private, loopback, and metadata hosts are rejected. The signing secret is shown once.
+            PostBus sends events to your HTTPS address. Test endpoints only get events from test orders.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          <ModeSwitch value={mode} onChange={setMode} label="Endpoint mode" />
+          {modeClosed ? (
+            <p className="text-sm text-muted">
+              {mode === "live"
+                ? "Live webhooks are not on for this workspace yet. Ask PostBus support to turn them on."
+                : "Test mode is not available right now."}
+            </p>
+          ) : null}
           <div className="space-y-2">
             <Label htmlFor="webhook-url">HTTPS URL</Label>
             <Input
@@ -157,20 +171,9 @@ export function DeveloperWebhooksPanel() {
               </label>
             ))}
           </div>
-          <Button disabled={!url || !events.length || create.isPending} onClick={() => create.mutate()}>
+          <Button disabled={modeClosed || !url || !events.length || create.isPending} onClick={() => create.mutate()}>
             Add endpoint
           </Button>
-          {secret ? (
-            <div className="rounded-lg border border-border bg-surface-soft p-3">
-              <p className="mb-2 text-sm text-muted">Copy this signing secret now. It will not be shown again.</p>
-              <div className="flex flex-wrap items-center gap-2">
-                <code className="break-all text-sm">{secret}</code>
-                <Button size="sm" variant="secondary" onClick={() => copyText(secret, "Webhook secret")}>
-                  Copy
-                </Button>
-              </div>
-            </div>
-          ) : null}
         </CardContent>
       </Card>
 
@@ -186,7 +189,9 @@ export function DeveloperWebhooksPanel() {
         items.map((item) => (
           <Card key={item.id}>
             <CardHeader>
-              <CardTitle className="text-base">{item.url}</CardTitle>
+              <CardTitle className="flex flex-wrap items-center gap-2 break-all text-base">
+                {item.url} <ModeBadge mode={item.mode} />
+              </CardTitle>
               <CardDescription>
                 {item.is_active ? "Active" : "Disabled"} · {item.events.join(", ")}
               </CardDescription>

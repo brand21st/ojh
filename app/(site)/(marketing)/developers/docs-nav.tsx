@@ -11,6 +11,7 @@ const GROUPS = [
       { href: "/developers", label: "Introduction" },
       { href: "/developers/quickstart", label: "Quick start" },
       { href: "/developers/authentication", label: "Authentication" },
+      { href: "/developers/testing", label: "Test mode" },
     ],
   },
   {
@@ -20,6 +21,7 @@ const GROUPS = [
       { href: "/developers/orders", label: "Orders" },
       { href: "/developers/shipments", label: "Booking & labels" },
       { href: "/developers/tracking", label: "Tracking" },
+      { href: "/developers/rates", label: "Rates & PIN codes" },
       { href: "/developers/webhooks", label: "Webhooks" },
     ],
   },

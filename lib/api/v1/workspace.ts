@@ -11,9 +11,10 @@ import {
   updateOrganizationSchema,
 } from "@/lib/api/v1-schemas";
 import { isBillingConfiguredAsync } from "@/modules/razorpay/config";
-import { isMerchantApiOpenForOrg } from "@/modules/merchant-api/flags";
-import { mintMerchantApiKey } from "@/modules/merchant-api/keys";
-import { merchantApiUsage } from "@/modules/merchant-api/logs";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { isMerchantApiOpenForOrg, isMerchantSandboxOpen } from "@/modules/merchant-api/flags";
+import { merchantKeyMode, mintMerchantApiKey } from "@/modules/merchant-api/keys";
+import { listMerchantApiLogs, merchantApiUsage } from "@/modules/merchant-api/logs";
 import { merchantPublicSchema } from "@/modules/merchant-api/public-contract";
 import { getAutomationSettings, updateAutomationSettings } from "@/modules/automation/service";
 import {
@@ -28,6 +29,14 @@ import {
   POLICY_BODY_MAX,
   type OrganizationPolicies,
 } from "@/modules/vachat/policies";
+
+function assertKeyModeOpen(organizationId: string, mode: "live" | "test") {
+  if (mode === "test" ? isMerchantSandboxOpen() : isMerchantApiOpenForOrg(organizationId)) return;
+  throw new AppError(
+    ERROR_CODES.FORBIDDEN,
+    mode === "test" ? "Test mode is not available right now." : "Live API access is not enabled for this workspace."
+  );
+}
 
 function uniqueById<T extends { id: string }>(rows: T[]) {
   const seen = new Set<string>();
@@ -279,10 +288,10 @@ export async function handleWorkspaceRoutes(
   if (
     key === "GET api-keys" ||
     key === "POST api-keys" ||
-    key.startsWith("GET merchant-api") ||
+    slugs[0] === "merchant-api" ||
     slugs[0] === "api-keys"
   ) {
-    if (!isMerchantApiOpenForOrg(ctx.organizationId)) {
+    if (!isMerchantApiOpenForOrg(ctx.organizationId) && !isMerchantSandboxOpen()) {
       throw new AppError(ERROR_CODES.FORBIDDEN, "Merchant API is not enabled for this workspace.");
     }
   }
@@ -298,6 +307,16 @@ export async function handleWorkspaceRoutes(
 
   if (key === "GET merchant-api/usage") {
     return merchantApiUsage(supabase, ctx.organizationId);
+  }
+
+  if (key === "GET merchant-api/logs") {
+    return listMerchantApiLogs(supabase, ctx.organizationId, request.nextUrl.searchParams);
+  }
+
+  if (key === "POST merchant-api/console") {
+    const { runConsoleRequest } = await import("@/modules/merchant-api/console");
+    // Sandbox rows are service-role only. api_keys.manage was already checked for this route.
+    return runConsoleRequest(createAdminClient(), ctx, await request.json().catch(() => ({})));
   }
 
   if (key === "GET merchant-api/schema") {
@@ -327,7 +346,8 @@ export async function handleWorkspaceRoutes(
 
   if (key === "POST api-keys") {
     const body = createApiKeySchema.parse(await request.json().catch(() => ({})));
-    const minted = mintMerchantApiKey();
+    assertKeyModeOpen(ctx.organizationId, body.mode);
+    const minted = mintMerchantApiKey(body.mode);
     const { data, error } = await supabase
       .from("api_keys")
       .insert({
@@ -355,7 +375,17 @@ export async function handleWorkspaceRoutes(
   }
 
   if (method === "POST" && slugs[0] === "api-keys" && slugs[1] && slugs[2] === "rotate") {
-    const minted = mintMerchantApiKey();
+    const { data: current } = await supabase
+      .from("api_keys")
+      .select("key_prefix")
+      .eq("organization_id", ctx.organizationId)
+      .eq("id", slugs[1])
+      .maybeSingle();
+    if (!current) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "API key not found.");
+    // Rotation keeps the mode: a test key must never turn into a live key.
+    const mode = merchantKeyMode(current.key_prefix);
+    assertKeyModeOpen(ctx.organizationId, mode);
+    const minted = mintMerchantApiKey(mode);
     const { data, error } = await supabase
       .from("api_keys")
       .update({
@@ -419,12 +449,14 @@ export async function handleWorkspaceRoutes(
         url?: string;
         events?: string[];
         description?: string | null;
+        mode?: string;
       };
       if (!body.url) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "url is required.");
       return createWebhookSubscription(supabase, ctx.organizationId, {
         url: body.url,
         events: body.events,
         description: body.description,
+        mode: body.mode === "test" ? "test" : "live",
       });
     }
     if (method === "GET" && id === "deliveries") return listRecentWebhookDeliveries(supabase, ctx.organizationId);

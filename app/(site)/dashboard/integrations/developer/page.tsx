@@ -1,468 +1,325 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, KeyRound } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Check, Copy, KeyRound } from "lucide-react";
 import { toast } from "sonner";
+import { ConsolePanel } from "@/app/(site)/dashboard/integrations/developer/console-panel";
+import { DeveloperWebhooksPanel } from "@/app/(site)/dashboard/integrations/developer/developer-webhooks";
+import { KeysPanel } from "@/app/(site)/dashboard/integrations/developer/keys-panel";
+import { LogsPanel } from "@/app/(site)/dashboard/integrations/developer/logs-panel";
+import {
+  API_BASE,
+  copyText,
+  keyMode,
+  type Access,
+  type ApiKeyRow,
+} from "@/app/(site)/dashboard/integrations/developer/shared";
 import { PageHeader } from "@/components/dashboard/page-header";
-import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatDate } from "@/lib/format";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/hooks/use-api";
 import { useMe } from "@/lib/hooks/use-me";
-import { DeveloperWebhooksPanel } from "@/app/(site)/dashboard/integrations/developer/developer-webhooks";
+import { cn } from "@/lib/utils";
 
-const SCOPES = [
-  { id: "orders:read", label: "orders:read", hint: "List and get orders" },
-  { id: "orders:write", label: "orders:write", hint: "Create and update orders (does not book)" },
-  { id: "shipments:read", label: "shipments:read", hint: "List and get shipments" },
-  { id: "shipments:book", label: "shipments:book", hint: "Request India Post booking" },
-  { id: "tracking:read", label: "tracking:read", hint: "Read tracking events" },
-  { id: "labels:read", label: "labels:read", hint: "Download shipping labels" },
-  { id: "webhooks:read", label: "webhooks:read", hint: "List webhook subscriptions and deliveries" },
-  { id: "webhooks:manage", label: "webhooks:manage", hint: "Create, rotate, test, and retry webhooks" },
-] as const;
+type Usage = { total: number; successful: number; failed: number; test: number };
+type Tab = "overview" | "keys" | "console" | "webhooks" | "logs" | "docs";
 
-type ApiKeyRow = {
-  id: string;
-  name: string;
-  key_prefix: string;
-  status: string;
-  scopes?: string[];
-  last_used_at?: string | null;
-  created_at?: string;
-  expires_at?: string | null;
-};
-
-type Usage = {
-  total: number;
-  successful: number;
-  failed: number;
-  recent: Array<{
-    endpoint: string;
-    method: string;
-    response_status: number;
-    duration_ms: number | null;
-    created_at: string;
-    request_id?: string;
-    key_prefix?: string | null;
-  }>;
-};
-
-function copyText(value: string, label: string) {
-  void navigator.clipboard.writeText(value);
-  toast.success(`${label} copied.`);
-}
-
-function downloadText(filename: string, content: string) {
-  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
+const TABS: Array<{ id: Tab; label: string }> = [
+  { id: "overview", label: "Overview" },
+  { id: "keys", label: "API keys" },
+  { id: "console", label: "Try it" },
+  { id: "webhooks", label: "Webhooks" },
+  { id: "logs", label: "Logs" },
+  { id: "docs", label: "Docs and AI" },
+];
 
 export default function DeveloperPortalPage() {
   const me = useMe();
-  const queryClient = useQueryClient();
-  const [name, setName] = useState("Google Apps Script");
-  const [scopes, setScopes] = useState<string[]>([
-    "orders:read",
-    "orders:write",
-    "shipments:read",
-    "shipments:book",
-    "tracking:read",
-  ]);
-  const [revealed, setRevealed] = useState<string | null>(null);
-  const [revokeId, setRevokeId] = useState<string | null>(null);
-
-  const keys = useQuery({
-    queryKey: ["merchant-api-keys"],
-    queryFn: () => api<{ items: ApiKeyRow[] }>("/api/v1/api-keys"),
-  });
-  const usage = useQuery({
-    queryKey: ["merchant-api-usage"],
-    queryFn: () => api<Usage>("/api/v1/merchant-api/usage"),
-  });
-  const schema = useQuery({
-    queryKey: ["merchant-api-schema"],
-    queryFn: () => api<Record<string, unknown>>("/api/v1/merchant-api/schema"),
-  });
-  const prompt = useQuery({
-    queryKey: ["merchant-api-ai-prompt"],
-    queryFn: () => api<{ prompt: string; prompts?: Record<string, string> }>("/api/v1/merchant-api/ai-prompt?kind=all"),
-  });
-  const reference = useQuery({
-    queryKey: ["merchant-api-docs-ref"],
-    queryFn: () => api<{ content: string }>("/api/v1/merchant-api/docs?name=POSTBUS_API_REFERENCE.md"),
-  });
-
-  const create = useMutation({
-    mutationFn: () =>
-      api<ApiKeyRow & { secret: string }>("/api/v1/api-keys", {
-        method: "POST",
-        body: JSON.stringify({ name, scopes }),
-      }),
-    onSuccess: (data) => {
-      setRevealed(data.secret);
-      toast.success("API key created. Copy it now; it will not be shown again.");
-      queryClient.invalidateQueries({ queryKey: ["merchant-api-keys"] });
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
-
-  const rotate = useMutation({
-    mutationFn: (id: string) =>
-      api<ApiKeyRow & { secret: string }>(`/api/v1/api-keys/${id}/rotate`, { method: "POST" }),
-    onSuccess: (data) => {
-      setRevealed(data.secret);
-      toast.success("API key rotated. Copy the new secret now.");
-      queryClient.invalidateQueries({ queryKey: ["merchant-api-keys"] });
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
-
-  const revoke = useMutation({
-    mutationFn: (id: string) => api(`/api/v1/api-keys/${id}`, { method: "DELETE" }),
-    onSuccess: () => {
-      toast.success("API key revoked.");
-      setRevokeId(null);
-      queryClient.invalidateQueries({ queryKey: ["merchant-api-keys"] });
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
-
-  const items = keys.data?.items ?? [];
-  const schemaJson = useMemo(() => JSON.stringify(schema.data ?? {}, null, 2), [schema.data]);
-
-  function toggleScope(id: string) {
-    setScopes((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
-  }
-
-  async function downloadDoc(name: string) {
-    const doc = await api<{ content: string; name: string }>(`/api/v1/merchant-api/docs?name=${encodeURIComponent(name)}`);
-    downloadText(doc.name, doc.content);
-  }
-
-  if (me.isSuccess && !me.data.merchantApi?.enabled) {
-    return (
-      <div className="space-y-6">
-        <PageHeader title="Developer API" description="Merchant API is not enabled for this workspace." />
-        <EmptyState icon={KeyRound} title="Not enabled" description="Ask PostBus to allowlist this organization before minting keys." />
-      </div>
-    );
-  }
+  const [tab, setTab] = useState<Tab>("overview");
+  const access: Access = {
+    live: Boolean(me.data?.merchantApi?.enabled),
+    sandbox: Boolean(me.data?.merchantApi?.sandbox),
+    webhooks: Boolean(me.data?.merchantApi?.webhooks),
+  };
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Developer API"
-        description="Scoped keys, Merchant API v1 documentation, and AI-ready integration instructions."
+        description="Connect your website, CRM or ERP to PostBus."
+        actions={
+          <a href="/developers" target="_blank" rel="noreferrer" className={buttonVariants({ variant: "secondary", size: "sm" })}>
+            Read the docs
+          </a>
+        }
       />
+      {me.isLoading ? (
+        <Skeleton className="h-64" />
+      ) : me.isError ? (
+        <EmptyState icon={KeyRound} title="Could not load your workspace" description="Refresh the page to try again." />
+      ) : !access.live && !access.sandbox ? (
+        <EmptyState icon={KeyRound} title="The API is not available right now" description="Contact PostBus support for access." />
+      ) : (
+        <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
+          <TabsList className="h-auto max-w-full flex-wrap justify-start">
+            {TABS.filter((item) => item.id !== "console" || access.sandbox).map((item) => (
+              <TabsTrigger key={item.id} value={item.id}>
+                {item.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value="overview">
+            <Overview access={access} onOpen={setTab} />
+          </TabsContent>
+          <TabsContent value="keys">
+            <KeysPanel access={access} />
+          </TabsContent>
+          <TabsContent value="console">
+            <ConsolePanel />
+          </TabsContent>
+          <TabsContent value="webhooks">
+            <DeveloperWebhooksPanel access={access} />
+          </TabsContent>
+          <TabsContent value="logs">
+            <LogsPanel />
+          </TabsContent>
+          <TabsContent value="docs">
+            <DocsPanel />
+          </TabsContent>
+        </Tabs>
+      )}
+    </div>
+  );
+}
 
-      <Tabs defaultValue="overview">
-        <TabsList className="flex-wrap">
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="keys">API keys</TabsTrigger>
-          <TabsTrigger value="docs">API reference</TabsTrigger>
-          <TabsTrigger value="webhooks">Webhooks</TabsTrigger>
-          <TabsTrigger value="usage">API logs</TabsTrigger>
-          <TabsTrigger value="guides">Integration guides</TabsTrigger>
-          <TabsTrigger value="ai">AI integration</TabsTrigger>
-        </TabsList>
+function Overview({ access, onOpen }: { access: Access; onOpen: (tab: Tab) => void }) {
+  const usage = useQuery({
+    queryKey: ["merchant-api-usage"],
+    queryFn: () => api<Usage>("/api/v1/merchant-api/usage"),
+  });
+  const keys = useQuery({
+    queryKey: ["merchant-api-keys"],
+    queryFn: () => api<{ items: ApiKeyRow[] }>("/api/v1/api-keys"),
+  });
+  const active = (keys.data?.items ?? []).filter((key) => key.status !== "REVOKED" && !key.revoked_at);
+  const steps = [
+    {
+      done: active.some((key) => keyMode(key.key_prefix) === "test"),
+      title: "Create a test key",
+      text: "Test keys never book a real shipment.",
+      action: "Create key",
+      tab: "keys" as const,
+    },
+    {
+      done: Boolean(usage.data && usage.data.total > 0),
+      title: "Make your first call",
+      text: "Create, book and track a test order in your browser.",
+      action: "Try it",
+      tab: "console" as const,
+    },
+    {
+      done: active.some((key) => keyMode(key.key_prefix) === "live"),
+      title: "Go live",
+      text: access.live
+        ? "Swap the test key for a live key. Your code stays the same."
+        : "Ask PostBus support to turn on live access for this workspace.",
+      action: access.live ? "Create live key" : null,
+      tab: "keys" as const,
+    },
+  ];
+  const stats = [
+    { label: "Requests", value: usage.data?.total },
+    { label: "Successful", value: usage.data?.successful },
+    { label: "Errors", value: usage.data?.failed },
+    { label: "In test mode", value: usage.data?.test },
+  ];
 
-        <TabsContent value="overview" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>API status</CardTitle>
-              <CardDescription>Merchant API v1 is versioned at /api/merchant/v1. Dashboard /api/v1 stays session-only.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              <p>
-                Authenticate with <code className="rounded bg-surface-soft px-1">Authorization: Bearer pb_live_…</code>
-              </p>
-              <p>Create orders, then book India Post in a separate call. Creating an order does not book a shipment.</p>
-              <p>
-                Map Google Sheet columns in your script. PostBus does not store a sheet column mapper.{" "}
-                <Link href="/dashboard/integrations/google-sheets" className="text-brand underline">
-                  Open Google Sheets setup
-                </Link>
-              </p>
-              <p>
-                Public docs:{" "}
-                <a className="text-brand underline" href="/developers" target="_blank" rel="noreferrer">
-                  postbus.in/developers
-                </a>
-              </p>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="keys" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Create API key</CardTitle>
-              <CardDescription>
-                The full secret is shown once. Choose only the permissions this integration needs.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="key-name">Name</Label>
-                <Input id="key-name" value={name} onChange={(event) => setName(event.target.value)} />
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {SCOPES.map((scope) => (
-                  <label key={scope.id} className="flex items-start gap-2 text-sm">
-                    <Checkbox checked={scopes.includes(scope.id)} onCheckedChange={() => toggleScope(scope.id)} />
-                    <span>
-                      <span className="font-medium">{scope.label}</span>
-                      <span className="block text-muted">{scope.hint}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-              <Button disabled={!scopes.length || create.isPending} onClick={() => create.mutate()}>
-                Generate API key
-              </Button>
-              {revealed ? (
-                <div className="rounded-lg border border-border bg-surface-soft p-3">
-                  <p className="mb-2 text-sm text-muted">Copy this secret now. It cannot be recovered later.</p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <code className="break-all text-sm">{revealed}</code>
-                    <Button size="sm" variant="secondary" onClick={() => copyText(revealed, "API key")}>
-                      <Copy className="size-4" />
-                      Copy
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-            </CardContent>
-          </Card>
-
-          {keys.isLoading ? (
-            <Skeleton className="h-40" />
-          ) : items.length === 0 ? (
-            <EmptyState icon={KeyRound} title="No API keys" description="Generate a scoped key to start integrating." />
-          ) : (
-            <div className="space-y-3">
-              {items.map((key) => (
-                <Card key={key.id}>
-                  <CardHeader>
-                    <CardTitle className="text-base">{key.name}</CardTitle>
-                    <CardDescription>
-                      {key.key_prefix} · {key.status}
-                      {key.scopes?.length ? ` · ${key.scopes.join(", ")}` : " · no Merchant API scopes"}
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
-                    <span>
-                      Created {formatDate(key.created_at, true)} · Last used {formatDate(key.last_used_at, true)}
-                    </span>
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="secondary" onClick={() => rotate.mutate(key.id)}>
-                        Rotate
-                      </Button>
-                      <Button size="sm" variant="secondary" onClick={() => setRevokeId(key.id)}>
-                        Revoke
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          )}
-        </TabsContent>
-
-        <TabsContent value="webhooks" className="space-y-4">
-          <DeveloperWebhooksPanel />
-        </TabsContent>
-
-        <TabsContent value="guides" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Same API for every integration</CardTitle>
-              <CardDescription>
-                CRM, ERP, Google Sheets, n8n, Make, Zapier, and custom apps all use /api/merchant/v1. There are no native
-                plugins unless listed here.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2 text-sm">
-              <p>
-                <a className="text-brand underline" href="/developers/integrations">
-                  Integration guides
-                </a>
-              </p>
-              <p>
-                <a className="text-brand underline" href="/developers/quickstart">
-                  Quick start
-                </a>
-              </p>
-              <p>
-                <a className="text-brand underline" href="/developers/webhooks">
-                  Webhook verification
-                </a>
-              </p>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="docs" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Downloads</CardTitle>
-              <CardDescription>These files describe the public contract. They never include API secrets.</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" onClick={() => void downloadDoc("openapi.yaml")}>
-                OpenAPI 3.1
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => void downloadDoc("POSTBUS_API_REFERENCE.md")}>
-                API reference
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => void downloadDoc("POSTBUS_AI_INTEGRATION_GUIDE.md")}>
-                AI guide
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => void downloadDoc("GOOGLE_APPS_SCRIPT_EXAMPLE.md")}>
-                Apps Script example
-              </Button>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Field contract</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <pre className="max-h-[28rem] overflow-auto rounded-lg bg-ink p-4 text-xs text-white">
-                <code>{schemaJson}</code>
-              </pre>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>API reference</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <pre className="max-h-[36rem] overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-card p-4 text-sm">
-                {reference.data?.content ?? "Loading documentation…"}
-              </pre>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="usage" className="space-y-4">
-          {usage.isLoading ? (
-            <Skeleton className="h-32" />
-          ) : (
-            <>
-              <div className="grid gap-4 md:grid-cols-3">
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Recent requests</CardTitle>
-                    <CardDescription>Last 100 in 7 days</CardDescription>
-                  </CardHeader>
-                  <CardContent className="text-2xl font-semibold">{usage.data?.total ?? 0}</CardContent>
-                </Card>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Successful</CardTitle>
-                  </CardHeader>
-                  <CardContent className="text-2xl font-semibold">{usage.data?.successful ?? 0}</CardContent>
-                </Card>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Failed</CardTitle>
-                  </CardHeader>
-                  <CardContent className="text-2xl font-semibold">{usage.data?.failed ?? 0}</CardContent>
-                </Card>
-              </div>
-              <Card>
-                <CardHeader>
-                  <CardTitle>Recent activity</CardTitle>
-                  <CardDescription>Rate limits: 120 requests/minute per key, 30 booking posts/minute per key.</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm">
-                  {(usage.data?.recent ?? []).slice(0, 20).map((row, index) => (
-                    <div key={`${row.created_at}-${index}`} className="flex justify-between gap-3">
-                      <span>
-                        {row.method} {row.endpoint}
-                      </span>
-                      <span className="text-muted">
-                        {row.response_status} · {row.duration_ms ?? "—"}ms · {row.key_prefix ?? "key"} · {row.request_id} ·{" "}
-                        {formatDate(row.created_at, true)}
-                      </span>
-                    </div>
-                  ))}
-                  {!usage.data?.recent?.length ? <p className="text-muted">No Merchant API traffic yet.</p> : null}
-                </CardContent>
-              </Card>
-            </>
-          )}
-        </TabsContent>
-
-        <TabsContent value="ai" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Build your integration with AI</CardTitle>
-              <CardDescription>
-                Copy this prompt into ChatGPT, Gemini, Claude, or Cursor together with the downloaded API docs. PostBus
-                never sends your API key to an AI provider.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="flex flex-wrap gap-2">
-                {(["sheets", "crm", "erp", "custom"] as const).map((kind) => (
-                  <Button
-                    key={kind}
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      const text = prompt.data?.prompts?.[kind] ?? prompt.data?.prompt;
-                      if (text) copyText(text, `${kind} prompt`);
-                    }}
-                    disabled={!prompt.data}
-                  >
-                    <Copy className="size-4" />
-                    Copy {kind} prompt
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>Get started</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ol className="divide-y divide-border">
+            {steps.map((step, index) => (
+              <li key={step.title} className="flex flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0">
+                <span
+                  className={cn(
+                    "flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold",
+                    step.done ? "bg-emerald-100 text-emerald-800" : "bg-surface-soft text-ink"
+                  )}
+                >
+                  {step.done ? <Check className="size-4" aria-label="Done" /> : index + 1}
+                </span>
+                <span className="min-w-0 flex-1 basis-56">
+                  <span className="block font-medium">{step.title}</span>
+                  <span className="block text-sm text-muted">{step.text}</span>
+                </span>
+                {step.action && !step.done ? (
+                  <Button size="sm" variant={index === 0 ? "primary" : "secondary"} onClick={() => onOpen(step.tab)}>
+                    {step.action}
                   </Button>
-                ))}
-              </div>
-              <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-card p-4 text-sm">
-                {prompt.data?.prompts?.sheets ?? prompt.data?.prompt ?? "Loading prompt…"}
-              </pre>
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        </CardContent>
+      </Card>
 
-      <Dialog open={Boolean(revokeId)} onOpenChange={(open) => !open && setRevokeId(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Revoke this API key?</DialogTitle>
-            <DialogDescription>
-              Scripts using this key will stop working immediately. You can create a replacement key.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="secondary" onClick={() => setRevokeId(null)}>
-              Cancel
+      <Card>
+        <CardHeader>
+          <CardTitle>Last 7 days</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {usage.isError ? (
+            <p className="text-sm text-muted">Usage could not be loaded. Refresh to try again.</p>
+          ) : (
+            <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">
+              {stats.map((stat) => (
+                <div key={stat.label}>
+                  <dt className="text-sm text-muted">{stat.label}</dt>
+                  <dd className="text-2xl font-semibold tabular-nums">
+                    {stat.value === undefined ? "–" : stat.value.toLocaleString("en-IN")}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Connection details</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="w-28 text-muted">Base URL</span>
+            <code className="min-w-0 break-all">{API_BASE}</code>
+            <Button size="sm" variant="secondary" aria-label="Copy base URL" onClick={() => void copyText(API_BASE, "Base URL")}>
+              <Copy className="size-4" />
             </Button>
-            <Button disabled={!revokeId || revoke.isPending} onClick={() => revokeId && revoke.mutate(revokeId)}>
-              Revoke key
+          </div>
+          <AccessRow label="Test mode" on={access.sandbox} />
+          <AccessRow label="Live API" on={access.live} />
+          <AccessRow label="Live webhooks" on={access.webhooks} />
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function AccessRow({ label, on }: { label: string; on: boolean }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-28 text-muted">{label}</span>
+      <Badge variant={on ? "success" : "default"}>{on ? "On" : "Off"}</Badge>
+    </div>
+  );
+}
+
+const DOWNLOADS = [
+  { name: "openapi.json", label: "OpenAPI file" },
+  { name: "POSTBUS_API_REFERENCE.md", label: "API reference" },
+  { name: "POSTBUS_AI_INTEGRATION_GUIDE.md", label: "AI guide" },
+  { name: "GOOGLE_APPS_SCRIPT_EXAMPLE.md", label: "Google Sheets script" },
+];
+
+const GUIDES = [
+  { href: "/developers/quickstart", label: "Quick start" },
+  { href: "/developers/testing", label: "Test mode" },
+  { href: "/developers/api-reference", label: "API reference" },
+  { href: "/developers/rates", label: "Rates and PIN codes" },
+  { href: "/developers/webhooks", label: "Verify webhooks" },
+  { href: "/developers/integrations", label: "Integration guides" },
+];
+
+const PROMPTS = [
+  { kind: "sheets", label: "Google Sheets" },
+  { kind: "crm", label: "CRM" },
+  { kind: "erp", label: "ERP" },
+  { kind: "custom", label: "Custom app" },
+];
+
+function DocsPanel() {
+  const prompt = useQuery({
+    queryKey: ["merchant-api-ai-prompt"],
+    queryFn: () => api<{ prompts: Record<string, string> }>("/api/v1/merchant-api/ai-prompt?kind=all"),
+  });
+
+  async function download(name: string) {
+    try {
+      const doc = await api<{ content: string; name: string }>(`/api/v1/merchant-api/docs?name=${encodeURIComponent(name)}`);
+      const url = URL.createObjectURL(new Blob([doc.content], { type: "text/plain;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = doc.name;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not download the file.");
+    }
+  }
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card>
+        <CardHeader>
+          <CardTitle>Guides</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col items-start gap-2 text-sm">
+          {GUIDES.map((guide) => (
+            <a key={guide.href} href={guide.href} target="_blank" rel="noreferrer" className="text-brand underline underline-offset-2">
+              {guide.label}
+            </a>
+          ))}
+          <Link href="/dashboard/integrations/google-sheets" className="text-brand underline underline-offset-2">
+            Google Sheets setup
+          </Link>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Downloads</CardTitle>
+          <CardDescription>Import the OpenAPI file into Postman or a code generator.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-2">
+          {DOWNLOADS.map((file) => (
+            <Button key={file.name} size="sm" variant="secondary" onClick={() => void download(file.name)}>
+              {file.label}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          ))}
+        </CardContent>
+      </Card>
+      <Card className="lg:col-span-2">
+        <CardHeader>
+          <CardTitle>Build with AI</CardTitle>
+          <CardDescription>
+            Paste a prompt into your AI tool along with the API reference. Never paste your API key.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-2">
+          {PROMPTS.map(({ kind, label }) => (
+            <Button
+              key={kind}
+              size="sm"
+              variant="secondary"
+              disabled={!prompt.data}
+              onClick={() => void copyText(prompt.data?.prompts[kind] ?? "", `${label} prompt`)}
+            >
+              <Copy className="size-4" />
+              {label} prompt
+            </Button>
+          ))}
+        </CardContent>
+      </Card>
     </div>
   );
 }

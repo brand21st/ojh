@@ -60,7 +60,7 @@ export type MeResponse = {
   organizations?: MeMembership[];
   memberships?: MeMembership[];
   subscription?: MeSubscription | null;
-  merchantApi?: { enabled: boolean };
+  merchantApi?: { enabled: boolean; sandbox?: boolean; webhooks?: boolean };
   wallet?: { enabled: boolean; lowBalance?: boolean; frozen?: boolean };
   addons?: Array<{ slug: string; accessMode: "FULL" | "READ_ONLY" | "NONE"; status: string }>;
 };

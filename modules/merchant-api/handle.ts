@@ -3,7 +3,7 @@ import { ZodError } from "zod";
 import { createRequestId, logError } from "@/lib/logger";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { authenticateMerchantApiKey, requireMerchantScope, type MerchantApiKeyContext } from "@/modules/merchant-api/auth";
-import { isMerchantApiOpenForOrg } from "@/modules/merchant-api/flags";
+import { isMerchantApiOpenForOrg, isMerchantSandboxOpen } from "@/modules/merchant-api/flags";
 import { MerchantApiError, MERCHANT_ERROR_CODES } from "@/modules/merchant-api/errors";
 import {
   beginIdempotency,
@@ -22,7 +22,9 @@ import {
   MERCHANT_PAYLOAD_LIMITS,
   MERCHANT_RATE_LIMITS,
 } from "@/modules/merchant-api/rate-limit";
+import { lookupMerchantPincode, quoteMerchantRate, quoteSandboxRate } from "@/modules/merchant-api/rates";
 import { merchantFail, merchantOk } from "@/modules/merchant-api/response";
+import * as sandbox from "@/modules/merchant-api/sandbox";
 import { merchantBulkOrdersSchema } from "@/modules/merchant-api/schema";
 import {
   bookMerchantOrder,
@@ -33,10 +35,36 @@ import {
 } from "@/modules/merchant-api/shipments";
 import { dispatchMerchantWebhooks } from "@/modules/merchant-api/webhook-routes";
 
+/** Test keys use the sandbox store; live keys use real orders and India Post. Same signatures. */
+const LIVE = {
+  createMerchantOrder,
+  getMerchantOrder,
+  listMerchantOrders,
+  patchMerchantOrder,
+  bookMerchantOrder,
+  getMerchantShipment,
+  listMerchantShipments,
+  getMerchantTracking,
+  getMerchantLabel,
+};
+
+/** Test and live handlers take the same arguments; their response fields differ slightly (for example `test: true`). */
+type MerchantBackend = {
+  [Name in keyof typeof LIVE]: (
+    ...args: Parameters<(typeof LIVE)[Name]>
+  ) => Promise<
+    Name extends "getMerchantLabel"
+      ? Response
+      : Name extends "createMerchantOrder"
+        ? { duplicate: boolean; order: object }
+        : unknown
+  >;
+};
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function routeTemplate(method: string, slugs: string[]) {
-  const parts = slugs.map((part) => (UUID.test(part) ? ":id" : part));
+  const parts = slugs.map((part) => (UUID.test(part) ? ":id" : /^\d{6}$/.test(part) ? ":pincode" : part));
   return `${method} /${parts.join("/")}`;
 }
 
@@ -70,18 +98,22 @@ async function withIdempotency<T>(
   }
 }
 
+function rateId(ctx: MerchantApiKeyContext) {
+  return ctx.apiKeyId ?? `console:${ctx.organizationId}`;
+}
+
 async function bulkCreate(supabase: ReturnType<typeof createAdminClient>, ctx: MerchantApiKeyContext, raw: unknown) {
   const body = merchantBulkOrdersSchema.parse(raw);
   await consumeMerchantRate(
     supabase,
-    `bulk:${ctx.apiKeyId}`,
+    `bulk:${rateId(ctx)}`,
     MERCHANT_RATE_LIMITS.bulkRowsPerKey.limit,
     MERCHANT_RATE_LIMITS.bulkRowsPerKey.windowMs
   );
   const results = [];
   for (let index = 0; index < body.orders.length; index += 1) {
     try {
-      const created = await createMerchantOrder(supabase, ctx, body.orders[index]);
+      const created = await (ctx.mode === "test" ? sandbox : LIVE).createMerchantOrder(supabase, ctx, body.orders[index]);
       results.push({
         index,
         success: true,
@@ -122,15 +154,13 @@ async function bulkCreate(supabase: ReturnType<typeof createAdminClient>, ctx: M
   return { results };
 }
 
+async function errorCodeOf(response: Response) {
+  const body = (await response.clone().json().catch(() => null)) as { error?: { code?: string } } | null;
+  return body?.error?.code ?? null;
+}
+
 export async function handleMerchantV1(request: NextRequest, slugs: string[]) {
   const requestId = createRequestId();
-  const started = Date.now();
-  const method = request.method.toUpperCase();
-  const endpoint = routeTemplate(method, slugs);
-  let organizationId: string | null = null;
-  let apiKeyId: string | null = null;
-  let status = 500;
-
   try {
     if (!hasAdminClient()) {
       throw new MerchantApiError(
@@ -153,24 +183,54 @@ export async function handleMerchantV1(request: NextRequest, slugs: string[]) {
       }
       throw error;
     }
-    organizationId = ctx.organizationId;
-    apiKeyId = ctx.apiKeyId;
-    if (!isMerchantApiOpenForOrg(ctx.organizationId)) {
+    return await runMerchantRequest(request, slugs, supabase, ctx, requestId);
+  } catch (error) {
+    if (!(error instanceof MerchantApiError)) {
+      logError("merchant_api.error", {
+        requestId,
+        endpoint: routeTemplate(request.method.toUpperCase(), slugs),
+        message: error instanceof Error ? error.message : "unknown",
+      });
+    }
+    return merchantFail(error, requestId);
+  }
+}
+
+/** Runs one request for an already authenticated caller (an API key or the developer console). */
+export async function runMerchantRequest(
+  request: NextRequest,
+  slugs: string[],
+  supabase: ReturnType<typeof createAdminClient>,
+  ctx: MerchantApiKeyContext,
+  requestId = createRequestId()
+): Promise<Response> {
+  const started = Date.now();
+  const method = request.method.toUpperCase();
+  const endpoint = routeTemplate(method, slugs);
+  const isTest = ctx.mode === "test";
+  const backend: MerchantBackend = isTest ? sandbox : LIVE;
+  // Test and live calls may reuse the same Idempotency-Key without seeing each other's responses.
+  const operation = (name: string) => (isTest ? `test.${name}` : name);
+  let status = 500;
+  let errorCode: string | null = null;
+
+  try {
+    if (isTest ? !isMerchantSandboxOpen() : !isMerchantApiOpenForOrg(ctx.organizationId)) {
       throw new MerchantApiError(
         MERCHANT_ERROR_CODES.MERCHANT_API_DISABLED,
-        "Merchant API is not enabled for this workspace."
+        isTest ? "Test mode is not available right now." : "Merchant API is not enabled for this workspace."
       );
     }
 
     await consumeMerchantRate(
       supabase,
-      `key:${ctx.apiKeyId}`,
+      `key:${rateId(ctx)}`,
       MERCHANT_RATE_LIMITS.generalPerKey.limit,
       MERCHANT_RATE_LIMITS.generalPerKey.windowMs
     );
     await consumeMerchantRate(
       supabase,
-      `org:${ctx.organizationId}`,
+      `${isTest ? "org-test" : "org"}:${ctx.organizationId}`,
       MERCHANT_RATE_LIMITS.generalPerOrg.limit,
       MERCHANT_RATE_LIMITS.generalPerOrg.windowMs
     );
@@ -193,7 +253,7 @@ export async function handleMerchantV1(request: NextRequest, slugs: string[]) {
       assertPayloadSize(request, MERCHANT_PAYLOAD_LIMITS.bulkBytes);
       const payload = await readJson(request);
       const idempotencyKey = requireIdempotencyKey(request);
-      const result = await withIdempotency(supabase, ctx.organizationId, "orders.bulk", idempotencyKey, payload, () =>
+      const result = await withIdempotency(supabase, ctx.organizationId, operation("orders.bulk"), idempotencyKey, payload, () =>
         bulkCreate(supabase, ctx, payload)
       );
       status = 200;
@@ -205,8 +265,8 @@ export async function handleMerchantV1(request: NextRequest, slugs: string[]) {
       assertPayloadSize(request, MERCHANT_PAYLOAD_LIMITS.defaultBytes);
       const payload = await readJson(request);
       const idempotencyKey = requireIdempotencyKey(request);
-      const result = await withIdempotency(supabase, ctx.organizationId, "orders.create", idempotencyKey, payload, () =>
-        createMerchantOrder(supabase, ctx, payload)
+      const result = await withIdempotency(supabase, ctx.organizationId, operation("orders.create"), idempotencyKey, payload, () =>
+        backend.createMerchantOrder(supabase, ctx, payload)
       );
       status = 201;
       return merchantOk(result.data.order ?? result.data, requestId, result.replayed ? 200 : 201);
@@ -214,14 +274,14 @@ export async function handleMerchantV1(request: NextRequest, slugs: string[]) {
 
     if (method === "GET" && root === "orders" && !second) {
       requireMerchantScope(ctx, "orders:read");
-      const data = await listMerchantOrders(supabase, ctx, request.nextUrl.searchParams);
+      const data = await backend.listMerchantOrders(supabase, ctx, request.nextUrl.searchParams);
       status = 200;
       return merchantOk(data, requestId);
     }
 
     if (method === "GET" && root === "orders" && second && UUID.test(second) && !third) {
       requireMerchantScope(ctx, "orders:read");
-      const data = await getMerchantOrder(supabase, ctx, second);
+      const data = await backend.getMerchantOrder(supabase, ctx, second);
       status = 200;
       return merchantOk(data, requestId);
     }
@@ -230,7 +290,7 @@ export async function handleMerchantV1(request: NextRequest, slugs: string[]) {
       requireMerchantScope(ctx, "orders:write");
       assertPayloadSize(request, MERCHANT_PAYLOAD_LIMITS.defaultBytes);
       const payload = await readJson(request);
-      const data = await patchMerchantOrder(supabase, ctx, second, payload);
+      const data = await backend.patchMerchantOrder(supabase, ctx, second, payload);
       status = 200;
       return merchantOk(data, requestId);
     }
@@ -239,7 +299,7 @@ export async function handleMerchantV1(request: NextRequest, slugs: string[]) {
       requireMerchantScope(ctx, "shipments:book");
       await consumeMerchantRate(
         supabase,
-        `book:${ctx.apiKeyId}`,
+        `book:${rateId(ctx)}`,
         MERCHANT_RATE_LIMITS.bookingPerKey.limit,
         MERCHANT_RATE_LIMITS.bookingPerKey.windowMs
       );
@@ -248,10 +308,10 @@ export async function handleMerchantV1(request: NextRequest, slugs: string[]) {
       const result = await withIdempotency(
         supabase,
         ctx.organizationId,
-        "orders.book",
+        operation("orders.book"),
         idempotencyKey,
         { orderId: second, payload },
-        () => bookMerchantOrder(supabase, ctx, second, payload)
+        () => backend.bookMerchantOrder(supabase, ctx, second, payload)
       );
       status = 202;
       return merchantOk(result.data, requestId, result.replayed ? 200 : 202);
@@ -259,31 +319,78 @@ export async function handleMerchantV1(request: NextRequest, slugs: string[]) {
 
     if (method === "GET" && root === "shipments" && !second) {
       requireMerchantScope(ctx, "shipments:read");
-      const data = await listMerchantShipments(supabase, ctx, request.nextUrl.searchParams);
+      const data = await backend.listMerchantShipments(supabase, ctx, request.nextUrl.searchParams);
       status = 200;
       return merchantOk(data, requestId);
     }
 
     if (method === "GET" && root === "shipments" && second && UUID.test(second) && !third) {
       requireMerchantScope(ctx, "shipments:read");
-      const data = await getMerchantShipment(supabase, ctx, second);
+      const data = await backend.getMerchantShipment(supabase, ctx, second);
       status = 200;
       return merchantOk(data, requestId);
     }
 
     if (method === "GET" && root === "shipments" && second && UUID.test(second) && third === "tracking") {
       requireMerchantScope(ctx, "tracking:read");
-      const data = await getMerchantTracking(supabase, ctx, second);
+      const data = await backend.getMerchantTracking(supabase, ctx, second);
       status = 200;
       return merchantOk(data, requestId);
     }
 
     if (method === "GET" && root === "shipments" && second && UUID.test(second) && third === "label") {
       requireMerchantScope(ctx, "labels:read");
-      const response = await getMerchantLabel(supabase, ctx, second);
+      const response = await backend.getMerchantLabel(supabase, ctx, second);
       status = 200;
       response.headers.set("X-Request-Id", requestId);
       return response;
+    }
+
+    if (method === "POST" && root === "rates" && !second) {
+      requireMerchantScope(ctx, "rates:read");
+      const payload = await readJson(request);
+      if (!isTest) {
+        await consumeMerchantRate(
+          supabase,
+          `rates:${ctx.organizationId}`,
+          MERCHANT_RATE_LIMITS.ratesPerOrg.limit,
+          MERCHANT_RATE_LIMITS.ratesPerOrg.windowMs
+        );
+      }
+      const data = isTest ? quoteSandboxRate(payload) : await quoteMerchantRate(supabase, ctx, payload);
+      status = 200;
+      return merchantOk(data, requestId);
+    }
+
+    if (method === "GET" && root === "pincodes" && second && !third) {
+      requireMerchantScope(ctx, "rates:read");
+      await consumeMerchantRate(
+        supabase,
+        `pincodes:${ctx.organizationId}`,
+        MERCHANT_RATE_LIMITS.pincodesPerOrg.limit,
+        MERCHANT_RATE_LIMITS.pincodesPerOrg.windowMs
+      );
+      const data = await lookupMerchantPincode(second);
+      status = 200;
+      return merchantOk(data, requestId);
+    }
+
+    if (root === "sandbox") {
+      if (!isTest) {
+        throw new MerchantApiError(MERCHANT_ERROR_CODES.RESOURCE_NOT_FOUND, "Sandbox routes need a pb_test_ key.");
+      }
+      if (method === "POST" && second === "shipments" && third && UUID.test(third) && slugs[3] === "advance" && !slugs[4]) {
+        requireMerchantScope(ctx, "shipments:book");
+        const data = await sandbox.advanceSandboxShipment(supabase, ctx, third, await readJson(request));
+        status = 200;
+        return merchantOk(data, requestId);
+      }
+      if (method === "DELETE" && second === "data" && !third) {
+        requireMerchantScope(ctx, "orders:write");
+        const data = await sandbox.clearSandboxData(supabase, ctx);
+        status = 200;
+        return merchantOk(data, requestId);
+      }
     }
 
     const webhook = await dispatchMerchantWebhooks(request, supabase, ctx, method, slugs);
@@ -299,6 +406,7 @@ export async function handleMerchantV1(request: NextRequest, slugs: string[]) {
   } catch (error) {
     const response = merchantFail(error, requestId);
     status = response.status;
+    errorCode = await errorCodeOf(response);
     if (!(error instanceof MerchantApiError) && !(error instanceof ZodError)) {
       logError("merchant_api.error", {
         requestId,
@@ -308,19 +416,16 @@ export async function handleMerchantV1(request: NextRequest, slugs: string[]) {
     }
     return response;
   } finally {
-    if (organizationId) {
-      const supabase = hasAdminClient() ? createAdminClient() : null;
-      if (supabase) {
-        void writeMerchantApiLog(supabase, {
-          organizationId,
-          apiKeyId,
-          endpoint,
-          method,
-          responseStatus: status,
-          durationMs: Date.now() - started,
-          requestId,
-        });
-      }
-    }
+    void writeMerchantApiLog(supabase, {
+      organizationId: ctx.organizationId,
+      apiKeyId: ctx.apiKeyId,
+      endpoint,
+      method,
+      responseStatus: status,
+      durationMs: Date.now() - started,
+      requestId,
+      mode: ctx.mode,
+      errorCode,
+    });
   }
 }

@@ -23,6 +23,15 @@ Production migration and production traffic for this API were not executed by th
 | GET | `/shipments/{id}/tracking` | `tracking:read` | no route test | IMPLEMENTED, UNVERIFIED |
 | GET | `/shipments/{id}/label` | `labels:read` | scope denial only | IMPLEMENTED, TESTED (scope) |
 
+Added 2026-12-23:
+
+| Method | Path | Scope | Automated coverage |
+|---|---|---|---|
+| POST | `/rates` | `rates:read` | test mode only in `sandbox.pg.test.ts` |
+| GET | `/pincodes/{pincode}` | `rates:read` | see `sandbox.pg.test.ts` |
+| POST | `/sandbox/shipments/{id}/advance` | `shipments:book`, test keys | `sandbox.pg.test.ts` |
+| DELETE | `/sandbox/data` | `orders:write`, test keys | `sandbox.pg.test.ts` |
+
 `POST /orders/{id}/book` returns a queued shipment. `BOOKED` exists only after India Post confirmation is stored.
 
 ## Not implemented

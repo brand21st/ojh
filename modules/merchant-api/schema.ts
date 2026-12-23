@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { createOrderSchema, updateOrderAddressSchema, updateOrderWeightsSchema } from "@/modules/orders/schema";
+import { tariffServiceSchema } from "@/modules/india-post/tariff-contract";
 import { ORDER_STATUSES } from "@/types/domain";
 import { MERCHANT_BULK_MAX_ROWS, MERCHANT_PAGE_MAX } from "@/modules/merchant-api/rate-limit";
 
@@ -72,6 +73,26 @@ export const merchantBookOrderSchema = z.object({
   height_cm: z.coerce.number().min(0).max(150).optional(),
   service_code: z.enum(["SP_INLAND_PARCEL", "BUSINESS_PARCEL"]).optional(),
 });
+
+export const merchantRateSchema = z
+  .object({
+    destination_pincode: z.string().regex(/^[1-9]\d{5}$/, "Enter a 6-digit PIN code."),
+    service: tariffServiceSchema.default("SP_INLAND_PARCEL"),
+    weight_grams: z.number().int().positive(),
+    length_cm: z.number().positive(),
+    width_cm: z.number().positive(),
+    height_cm: z.number().positive(),
+    cod_amount: z.number().nonnegative().optional(),
+    insurance_value: z.number().nonnegative().optional(),
+    proof_of_delivery: z.boolean().optional(),
+    sender_office: z.enum(["pickup", "dropoff"]).optional(),
+  })
+  .strict();
+
+/** Tracking steps a test shipment can be moved to. */
+export const SANDBOX_ADVANCE_STATUSES = ["IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "NDR", "RTO"] as const;
+
+export const sandboxAdvanceSchema = z.object({ status: z.enum(SANDBOX_ADVANCE_STATUSES) }).strict();
 
 export const merchantOrderListQuery = z.object({
   updated_since: z.string().min(1).optional(),

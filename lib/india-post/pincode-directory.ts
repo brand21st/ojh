@@ -112,6 +112,18 @@ async function fetchDirectoryJson(url: string, fetchImpl: typeof fetch) {
   }
 }
 
+/** Like lookupIndiaPostPincodeDirectory, but also says whether any directory answered. */
+export async function lookupPincodeWithAvailability(rawPincode: string, fetchImpl: typeof fetch = fetch) {
+  let answered = false;
+  const observed: typeof fetch = async (...args) => {
+    const response = await fetchImpl(...args);
+    if (response.ok) answered = true;
+    return response;
+  };
+  const result = await lookupIndiaPostPincodeDirectory(rawPincode, observed);
+  return { ...result, answered };
+}
+
 export async function lookupIndiaPostPincodeDirectory(
   rawPincode: string,
   fetchImpl: typeof fetch = fetch
