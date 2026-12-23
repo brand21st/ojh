@@ -47,7 +47,6 @@ const order: GraphqlOrder = {
     phone: "+919876543210",
   },
   billingAddress: null,
-  customer: { firstName: "Asha", lastName: "Rao", email: "asha@example.com", phone: null },
   transactions: [{ kind: "SALE", status: "PENDING", gateway: "Cash on Delivery (COD)", amountSet: money("1280.00") }],
   lineItems: {
     pageInfo: { hasNextPage: false, endCursor: null },
@@ -160,6 +159,18 @@ describe("GraphQL order mapping", () => {
   it("builds the unfulfilled-orders search with an optional window", () => {
     expect(unfulfilledOrdersSearch()).toBe("status:open AND (fulfillment_status:unfulfilled OR fulfillment_status:partial)");
     expect(unfulfilledOrdersSearch("2026-08-24T00:00:00.000Z")).toContain("created_at:>='2026-08-24T00:00:00.000Z'");
+  });
+
+  it("never asks for the customer record, which needs a scope the app does not have", async () => {
+    const deps: ShopifyGraphqlDeps = {
+      fetch: vi.fn(async () => new Response(JSON.stringify({ data: { order } }), { status: 200 })),
+      sleep: vi.fn(async () => undefined),
+    };
+    const remote = await fetchAppOrder("demo.myshopify.com", "tok", "5551234", deps);
+    const body = JSON.parse(String(vi.mocked(deps.fetch).mock.calls[0][1].body)) as { query: string };
+    expect(body.query).not.toMatch(/\bcustomer\b/);
+    expect(body.query).toContain("shippingAddress");
+    expect(remote?.shipping_address).toMatchObject({ first_name: "Asha", phone: "+919876543210" });
   });
 
   it("pages remaining line items for large orders", async () => {
