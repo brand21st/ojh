@@ -6,11 +6,13 @@ import { logError } from "@/lib/logger";
 import { assertPublicHttpsUrl } from "@/lib/security/outbound-url";
 import { slugify } from "@/modules/products/categories";
 import { ALLOWED_PRODUCT_IMAGE_TYPES, MAX_PRODUCT_IMAGE_BYTES, MAX_PRODUCT_IMAGES } from "@/modules/products/images";
+import { chunks, groupStoreItems, planStoreGroup } from "@/modules/products/store-groups";
+import type { ProductOption } from "@/modules/products/variant-options";
 
 /**
  * Imports a merchant's catalogue (products + categories) from the store they connected on the
- * Integrations page. Existing SKUs are never touched, so the import is safe to run again: a re-run only
- * adds what is new. Work runs in time-boxed batches; the client keeps calling with `cursor` until done.
+ * Integrations page. The details and stock of existing products are never touched, so the import is safe to
+ * run again: a re-run only adds what is new and groups sizes and colours. Work runs in time-boxed batches; the client keeps calling with `cursor` until done.
  */
 
 export const IMPORT_SOURCES = ["shopify", "woocommerce"] as const;
@@ -41,6 +43,10 @@ export type RemoteCatalogItem = {
   imageUrls: string[];
   categories: string[];
   visible: boolean;
+  /** The store product's sizes and colours, and this variant's choice. Null when it has none or cannot be grouped. */
+  group: { name: string; options: ProductOption[]; values: Record<string, string>; position: number } | null;
+  /** Why the store product cannot be grouped, or only in part. */
+  groupProblem?: string;
 };
 
 export type ProductImportResult = {
@@ -49,6 +55,10 @@ export type ProductImportResult = {
   skipped: number;
   failed: number;
   categoriesCreated: number;
+  /** Products that joined a group of sizes and colours. */
+  grouped: number;
+  /** Store products with several variants that could not be grouped. */
+  notGrouped: number;
   nextCursor: string | null;
   done: boolean;
   errors: string[];
@@ -125,6 +135,8 @@ const SHOPIFY_PRODUCT_FIELDS = `
         status
         descriptionHtml
         productType
+        options { name position values }
+        variantsCount { count }
         media(first: 3) { nodes { ... on MediaImage { image { url } } } }
         collections(first: 10) { nodes { title } }
         variants(first: 50) {
@@ -135,6 +147,7 @@ const SHOPIFY_PRODUCT_FIELDS = `
             price
             compareAtPrice
             inventoryQuantity
+            selectedOptions { name value }
             inventoryItem { measurement { weight { unit value } } }
           }
         }
@@ -161,6 +174,8 @@ export type ShopifyProductNode = {
   status?: string | null;
   descriptionHtml?: string | null;
   productType?: string | null;
+  options?: Array<{ name?: string | null; position?: number | null; values?: string[] | null }> | null;
+  variantsCount?: { count?: number | null } | null;
   media?: { nodes?: Array<{ image?: { url?: string | null } | null }> } | null;
   collections?: { nodes?: Array<{ title?: string | null }> } | null;
   variants?: {
@@ -171,6 +186,7 @@ export type ShopifyProductNode = {
       price?: string | null;
       compareAtPrice?: string | null;
       inventoryQuantity?: number | null;
+      selectedOptions?: Array<{ name?: string | null; value?: string | null }> | null;
       inventoryItem?: { measurement?: { weight?: { unit?: string | null; value?: number | null } | null } | null } | null;
     }>;
   } | null;
@@ -187,6 +203,30 @@ export function gidTail(gid: string) {
   return gid.split("/").pop() ?? gid;
 }
 
+const text = (value: string | null | undefined) => (value ?? "").trim();
+
+/** The `group` and `groupProblem` of every variant of one store product, in order. */
+function groupFields(name: string, options: ProductOption[], variants: Array<Record<string, string>>, total?: number) {
+  const planned = planStoreGroup(options, variants, total);
+  if ("problem" in planned) {
+    return variants.map(() => ({ group: null, ...(variants.length > 1 ? { groupProblem: planned.problem } : {}) }));
+  }
+  const partial = total && total > variants.length ? { groupProblem: `Only ${variants.length} of its ${total} variants were read.` } : {};
+  return variants.map((values, position) => ({ group: { name, options: planned.options, values, position }, ...partial }));
+}
+
+function shopifyGroupFields(title: string, node: ShopifyProductNode) {
+  const variants = node.variants?.nodes ?? [];
+  if (variants.length === 1 && /^default title$/i.test(text(variants[0].title))) return [{ group: null }];
+  const options = [...(node.options ?? [])]
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    .map((option) => ({ name: text(option.name), values: (option.values ?? []).map(text) }));
+  const values = variants.map((variant) =>
+    Object.fromEntries((variant.selectedOptions ?? []).map((entry) => [text(entry.name), text(entry.value)]))
+  );
+  return groupFields(title, options, values, node.variantsCount?.count ?? undefined);
+}
+
 export function mapShopifyProduct(node: ShopifyProductNode): RemoteCatalogItem[] {
   const title = clean(node.title, 200) || "Untitled product";
   const description = htmlToText(node.descriptionHtml);
@@ -201,7 +241,8 @@ export function mapShopifyProduct(node: ShopifyProductNode): RemoteCatalogItem[]
   const visible = (node.status ?? "ACTIVE").toUpperCase() === "ACTIVE";
   const variants = node.variants?.nodes ?? [];
   const externalProductId = gidTail(node.id);
-  return variants.map((variant) => {
+  const groups = shopifyGroupFields(title, node);
+  return variants.map((variant, position) => {
     const externalId = gidTail(variant.id);
     const weight = variant.inventoryItem?.measurement?.weight;
     const factor = SHOPIFY_WEIGHT_TO_GRAMS[String(weight?.unit ?? "").toUpperCase()] ?? 0;
@@ -222,6 +263,7 @@ export function mapShopifyProduct(node: ShopifyProductNode): RemoteCatalogItem[]
       imageUrls: images,
       categories: [...new Set(categories)],
       visible,
+      ...groups[position],
     };
   });
 }
@@ -301,6 +343,7 @@ export type WooProductNode = {
   stock_quantity?: number | null;
   images?: WooImage[];
   categories?: Array<{ name?: string }>;
+  attributes?: Array<{ name?: string; variation?: boolean; options?: string[] }>;
 };
 
 export type WooVariationNode = {
@@ -327,10 +370,26 @@ function wooPricing(item: { price?: string; regular_price?: string; sale_price?:
   return { price, compareAtPrice: compare };
 }
 
+function wooGroupFields(title: string, node: WooProductNode, variations: WooVariationNode[], total?: number) {
+  const decode = (value: string | null | undefined) => text(htmlToText(value));
+  const values = variations.map((variation) =>
+    Object.fromEntries((variation.attributes ?? []).map((entry) => [decode(entry.name), decode(entry.option)]))
+  );
+  // WooCommerce leaves an "Any" attribute out of the variation, so the names come from the parent first.
+  const options = new Map<string, string[]>();
+  for (const attribute of node.attributes ?? []) {
+    if (attribute.variation) options.set(decode(attribute.name), (attribute.options ?? []).map(decode));
+  }
+  for (const name of values.flatMap(Object.keys)) if (!options.has(name)) options.set(name, []);
+  return groupFields(title, [...options].map(([name, list]) => ({ name, values: list })), values, total);
+}
+
+/** `variationTotal` is the store's own count, when it has more variations than were read. */
 export async function mapWooProduct(
   node: WooProductNode,
   units: WooUnits,
-  variations: WooVariationNode[] = []
+  variations: WooVariationNode[] = [],
+  variationTotal?: number
 ): Promise<RemoteCatalogItem[]> {
   const { normalizeWooLengthToCm, normalizeWooWeightToGrams } = await import("@/modules/woocommerce/units");
   const title = clean(htmlToText(node.name), 200) || "Untitled product";
@@ -352,7 +411,8 @@ export async function mapWooProduct(
   const parentBox = box(node.dimensions);
 
   if (node.type === "variable" && variations.length) {
-    return variations.map((variation) => {
+    const groups = wooGroupFields(title, node, variations, variationTotal);
+    return variations.map((variation, position) => {
       const externalId = `${node.id}-${variation.id}`;
       const label = (variation.attributes ?? []).map((a) => clean(a.option, 60)).filter(Boolean).join(" / ");
       const variationImage = variation.image?.src ? [variation.image.src] : [];
@@ -369,6 +429,7 @@ export async function mapWooProduct(
         imageUrls: [...new Set([...variationImage, ...images])].slice(0, MAX_PRODUCT_IMAGES),
         categories,
         visible: visible && (variation.status ?? "publish") === "publish",
+        ...groups[position],
       };
     });
   }
@@ -388,6 +449,7 @@ export async function mapWooProduct(
       imageUrls: images,
       categories,
       visible,
+      group: null,
     },
   ];
 }
@@ -409,13 +471,15 @@ export async function wooClient(supabase: SupabaseClient, organizationId: string
   /** Maps one store product, pulling its variations when it is a variable product. */
   async function itemsFor(node: WooProductNode) {
     let variations: WooVariationNode[] = [];
+    let total: number | undefined;
     if (node.type === "variable") {
       const listed = await request<WooVariationNode[]>(`/wp-json/wc/v3/products/${node.id}/variations`, {
         query: { per_page: "100" },
       });
       variations = listed.data ?? [];
+      total = Number(listed.headers["x-wp-total"]) || undefined;
     }
-    return mapWooProduct(node, units, variations);
+    return mapWooProduct(node, units, variations, total);
   }
   return { row, creds, units, request, itemsFor };
 }
@@ -544,15 +608,43 @@ export async function ensureCategories(
   return created;
 }
 
-async function existingSkus(supabase: SupabaseClient, organizationId: string, skus: string[]) {
-  if (!skus.length) return new Set<string>();
-  const { data, error } = await supabase
-    .from("products")
-    .select("sku")
-    .eq("organization_id", organizationId)
-    .in("sku", [...new Set(skus)]);
-  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
-  return new Set((data ?? []).map((row) => String(row.sku).trim().toLowerCase()));
+/** Products that already use these SKUs, by lower-case SKU. */
+async function productIdsBySku(supabase: SupabaseClient, organizationId: string, skus: string[]) {
+  const ids = new Map<string, string>();
+  // SKUs are unique without case, but `in` compares exactly.
+  const wanted = [...new Set(skus.flatMap((sku) => [sku, sku.toLowerCase(), sku.toUpperCase()]))];
+  await Promise.all(
+    chunks(wanted).map(async (list) => {
+      const { data, error } = await supabase.from("products").select("id, sku").eq("organization_id", organizationId).in("sku", list);
+      if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
+      for (const row of data ?? []) ids.set(String(row.sku).trim().toLowerCase(), String(row.id));
+    })
+  );
+  return ids;
+}
+
+type StoreLink = { product_id: string; external_variant_id: string };
+
+async function readStoreLinks(
+  supabase: SupabaseClient,
+  organizationId: string,
+  source: ImportSource,
+  column: keyof StoreLink,
+  values: string[]
+): Promise<StoreLink[]> {
+  const pages = await Promise.all(
+    chunks([...new Set(values)]).map(async (list) => {
+      const { data, error } = await supabase
+        .from("product_store_links")
+        .select("product_id, external_variant_id")
+        .eq("organization_id", organizationId)
+        .eq("source", source)
+        .in(column, list);
+      if (error) logError("products.import.links_read_failed", { organizationId, source, message: error.message });
+      return (data ?? []) as StoreLink[];
+    })
+  );
+  return pages.flat();
 }
 
 const IMAGE_EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
@@ -583,15 +675,25 @@ export async function recordStoreLink(
   productId: string,
   item: Pick<RemoteCatalogItem, "externalId" | "externalProductId">
 ) {
+  await recordStoreLinks(supabase, organizationId, source, [{ productId, item }]);
+}
+
+async function recordStoreLinks(
+  supabase: SupabaseClient,
+  organizationId: string,
+  source: ImportSource,
+  links: Array<{ productId: string; item: Pick<RemoteCatalogItem, "externalId" | "externalProductId"> }>
+) {
+  if (!links.length) return;
   const { error } = await supabase.from("product_store_links").upsert(
-    {
+    links.map(({ productId, item }) => ({
       organization_id: organizationId,
       product_id: productId,
       source,
       external_product_id: item.externalProductId.slice(0, 64),
       external_variant_id: item.externalId.slice(0, 64),
       last_synced_at: new Date().toISOString(),
-    },
+    })),
     { onConflict: "organization_id,source,external_variant_id" }
   );
   if (error && error.code !== "PGRST205" && error.code !== "42P01") {
@@ -622,7 +724,9 @@ export async function createImportedProduct(
   source: ImportSource,
   item: RemoteCatalogItem,
   categoryIds: string[],
-  includeImages: boolean
+  includeImages: boolean,
+  /** Only the service role may write store links. */
+  linkClient: SupabaseClient = supabase
 ) {
   const { createProduct } = await import("@/modules/products/service");
   const product = await createProduct(supabase, ctx, {
@@ -643,7 +747,7 @@ export async function createImportedProduct(
     categoryIds: categoryIds.length ? categoryIds.slice(0, 20) : undefined,
   });
   const productId = String(product.id);
-  await recordStoreLink(supabase, ctx.organizationId, source, productId, item);
+  await recordStoreLink(linkClient, ctx.organizationId, source, productId, item);
   if (includeImages && item.imageUrls.length) await uploadStoreImages(supabase, ctx, productId, item.imageUrls);
   return productId;
 }
@@ -672,11 +776,17 @@ export async function runProductImport(
     skipped: 0,
     failed: 0,
     categoriesCreated: 0,
+    grouped: 0,
+    notGrouped: 0,
     nextCursor: input.cursor ?? null,
     done: false,
     errors: [],
   };
   const index = await loadCategoryIndex(supabase, ctx.organizationId);
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  const linkClient = createAdminClient();
+  // The database lets the same roles change products; links skip its checks, so test the role here.
+  const canWrite = ["OWNER", "ADMIN", "MANAGER"].includes(ctx.role);
 
   let cursor = input.cursor ?? null;
   try {
@@ -692,18 +802,25 @@ export async function runProductImport(
         index,
         page.items.flatMap((item) => item.categories)
       );
-      const taken = await existingSkus(supabase, ctx.organizationId, page.items.map((item) => item.sku));
+      const [taken, links] = await Promise.all([
+        productIdsBySku(supabase, ctx.organizationId, page.items.map((item) => item.sku)),
+        readStoreLinks(supabase, ctx.organizationId, input.source, "external_variant_id", page.items.map((item) => item.externalId)),
+      ]);
+      const linked = new Set(links.map((link) => link.external_variant_id));
+      const unlinked = new Map<string, RemoteCatalogItem>();
       const seen = new Set<string>();
       for (const item of page.items) {
         const key = item.sku.trim().toLowerCase();
-        if (taken.has(key) || seen.has(key)) {
+        const existingId = taken.get(key);
+        if (existingId || linked.has(item.externalId) || seen.has(key)) {
+          if (existingId && !linked.has(item.externalId) && !unlinked.has(existingId)) unlinked.set(existingId, item);
           result.skipped += 1;
           continue;
         }
         seen.add(key);
         const categoryIds = [...new Set(item.categories.map((name) => index.get(name.trim().toLowerCase())).filter((id): id is string => Boolean(id)))];
         try {
-          await createImportedProduct(supabase, ctx, input.source, item, categoryIds, input.includeImages);
+          await createImportedProduct(supabase, ctx, input.source, item, categoryIds, input.includeImages, linkClient);
           result.created += 1;
         } catch (error) {
           if (error instanceof AppError && error.code === ERROR_CODES.CONFLICT) {
@@ -713,6 +830,18 @@ export async function runProductImport(
           result.failed += 1;
           if (result.errors.length < MAX_ERRORS) result.errors.push(`${item.name}: ${friendlyError(error)}`);
         }
+      }
+      if (canWrite) {
+        // A product mirrors one variant per store, so one that is linked already keeps its link.
+        const busy = await readStoreLinks(supabase, ctx.organizationId, input.source, "product_id", [...unlinked.keys()]);
+        for (const link of busy) unlinked.delete(link.product_id);
+        await recordStoreLinks(
+          linkClient,
+          ctx.organizationId,
+          input.source,
+          [...unlinked].map(([productId, item]) => ({ productId, item }))
+        );
+        result.grouped += await groupStoreItems(supabase, ctx.organizationId, input.source, page.items, "import", { report: result });
       }
       cursor = page.nextCursor;
     } while (cursor && now() - started < BATCH_TIME_BUDGET_MS);

@@ -21,6 +21,7 @@ import {
   type ShopifyProductNode,
   type WooProductNode,
 } from "@/modules/products/store-import";
+import { groupStoreItems, productsByStoreVariant } from "@/modules/products/store-groups";
 
 /**
  * Live sync between PostBus inventory and the merchant's connected store, switched on per store.
@@ -286,7 +287,19 @@ export function storeDetailsPatch(item: RemoteCatalogItem) {
   return patch;
 }
 
-export type ApplyResult = { created: number; updated: number; stockChanged: number };
+export type ApplyResult = { created: number; updated: number; stockChanged: number; grouped: number };
+
+/** Product names as they are now, by store variant id, so grouping can tell what the store renamed. */
+async function storeProductNames(supabase: SupabaseClient, organizationId: string, source: ImportSource, items: RemoteCatalogItem[]) {
+  if (!items.some((item) => item.group)) return new Map<string, string>();
+  try {
+    const products = await productsByStoreVariant(supabase, organizationId, source, items.map((item) => item.externalId));
+    return new Map([...products].map(([externalId, product]) => [externalId, product.name]));
+  } catch (error) {
+    logError("products.sync.names_failed", { organizationId, source, message: error instanceof Error ? error.message : "unknown" });
+    return new Map<string, string>();
+  }
+}
 
 /** Creates or updates PostBus products for every variant of one store product. */
 export async function applyStoreItems(
@@ -296,10 +309,12 @@ export async function applyStoreItems(
   items: RemoteCatalogItem[]
 ): Promise<ApplyResult> {
   const ctx = systemContext(organizationId);
-  const result: ApplyResult = { created: 0, updated: 0, stockChanged: 0 };
+  const result: ApplyResult = { created: 0, updated: 0, stockChanged: 0, grouped: 0 };
   if (!items.length) return result;
   const index = await loadCategoryIndex(supabase, organizationId);
   await ensureCategories(supabase, organizationId, index, items.flatMap((item) => item.categories));
+  const previousNames = await storeProductNames(supabase, organizationId, source, items);
+  const created = new Set<string>();
 
   for (const item of items) {
     const categoryIds = [
@@ -308,6 +323,7 @@ export async function applyStoreItems(
     const existing = await findProductFor(supabase, organizationId, source, item);
     if (!existing) {
       await createImportedProduct(supabase, ctx, source, item, categoryIds, true);
+      created.add(item.externalId);
       result.created += 1;
       continue;
     }
@@ -328,6 +344,7 @@ export async function applyStoreItems(
     }
     result.updated += 1;
   }
+  result.grouped = await groupStoreItems(supabase, organizationId, source, items, "sync", { created, previousNames });
   return result;
 }
 

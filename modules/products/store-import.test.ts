@@ -111,4 +111,102 @@ describe("store import mapping", () => {
       ["Shirt - XL", "SH-XL", 400],
     ]);
   });
+
+  const shopifyVariants = (rows: Array<Record<string, string>>) =>
+    rows.map((values, index) => ({
+      id: `gid://shopify/ProductVariant/${index + 1}`,
+      title: Object.values(values).join(" / "),
+      sku: `V-${index + 1}`,
+      price: "100",
+      selectedOptions: Object.entries(values).map(([name, value]) => ({ name, value })),
+    }));
+  const shopifyGroup = (options: Array<{ name: string; values: string[] }>, rows: Array<Record<string, string>>, count = rows.length) =>
+    mapShopifyProduct({
+      id: "gid://shopify/Product/7",
+      title: "Tee",
+      options: options.map((option, index) => ({ ...option, position: index + 1 })),
+      variantsCount: { count },
+      variants: { nodes: shopifyVariants(rows) },
+    });
+
+  it("groups the variants of a Shopify product by its options", () => {
+    const items = shopifyGroup([{ name: "Size", values: ["S", "M", "XXL"] }], [{ Size: "S" }, { Size: "M" }]);
+    expect(items.map((item) => item.group)).toEqual([
+      { name: "Tee", options: [{ name: "Size", values: ["S", "M"] }], values: { Size: "S" }, position: 0 },
+      { name: "Tee", options: [{ name: "Size", values: ["S", "M"] }], values: { Size: "M" }, position: 1 },
+    ]);
+    expect(items.map((item) => item.name)).toEqual(["Tee - S", "Tee - M"]);
+  });
+
+  it("does not group a product with only the default variant", () => {
+    const [item] = shopifyGroup([{ name: "Title", values: ["Default Title"] }], [{ Title: "Default Title" }]);
+    expect(item.group).toBeNull();
+    expect(item.groupProblem).toBeUndefined();
+  });
+
+  it("leaves products over the group limits ungrouped and says why", () => {
+    const four = shopifyGroup(
+      ["A", "B", "C", "D"].map((name) => ({ name, values: ["1", "2"] })),
+      [{ A: "1", B: "1", C: "1", D: "1" }, { A: "2", B: "1", C: "1", D: "1" }]
+    );
+    const sizes = (values: string[]) => shopifyGroup([{ name: "Size", values }], values.map((Size) => ({ Size })));
+    const cases = [
+      four,
+      sizes(Array.from({ length: 31 }, (_, i) => `v${i}`)),
+      sizes(["S", "x".repeat(61)]),
+      shopifyGroup([{ name: "n".repeat(31), values: ["S", "M"] }], [{ ["n".repeat(31)]: "S" }, { ["n".repeat(31)]: "M" }]),
+      shopifyGroup([{ name: "Size", values: ["S"] }], [{ Size: "S" }, { Size: "S" }]),
+      shopifyGroup([{ name: "Size", values: ["S", "M"] }], [{ Size: "S" }, { Size: "M" }], 101),
+    ];
+    for (const items of cases) {
+      expect(items.length).toBeGreaterThan(1);
+      expect(items.every((item) => item.group === null && item.groupProblem)).toBe(true);
+    }
+    expect(shopifyGroup([{ name: "Size", values: ["S", "M"] }], [{ Size: "S" }, { Size: "M" }], 100)[0].group).not.toBeNull();
+  });
+
+  const units = { weightUnit: "kg", dimensionUnit: "cm" };
+  const wooShirt = (attributes: Array<Array<{ name: string; option: string }>>, total?: number) =>
+    mapWooProduct(
+      {
+        id: 5,
+        name: "Shirt",
+        type: "variable",
+        attributes: [
+          { name: "Colour", variation: true, options: ["Red", "Blue"] },
+          { name: "Fabric", variation: false, options: ["Cotton"] },
+          { name: "Size", variation: true, options: ["S", "M"] },
+        ],
+      },
+      units,
+      attributes.map((entry, index) => ({ id: 50 + index, price: "10", attributes: entry })),
+      total
+    );
+
+  it("groups WooCommerce variations by their attributes", async () => {
+    const items = await wooShirt([
+      [{ name: "Size", option: "M" }, { name: "Colour", option: "Blue" }],
+      [{ name: "Size", option: "S" }, { name: "Colour", option: "Red" }],
+    ]);
+    expect(items[0].group).toEqual({
+      name: "Shirt",
+      options: [{ name: "Colour", values: ["Red", "Blue"] }, { name: "Size", values: ["S", "M"] }],
+      values: { Colour: "Blue", Size: "M" },
+      position: 0,
+    });
+    expect(items[1].group?.values).toEqual({ Colour: "Red", Size: "S" });
+  });
+
+  it("does not group a WooCommerce product when a variation allows any value", async () => {
+    const red = { name: "Colour", option: "Red" };
+    const blue = { name: "Colour", option: "Blue" };
+    const small = { name: "Size", option: "S" };
+    // WooCommerce either sends an empty option or leaves the attribute out.
+    for (const any of [[red, { name: "Size", option: "" }], [red]]) {
+      const items = await wooShirt([any, [blue, small]]);
+      expect(items.every((item) => item.group === null && item.groupProblem)).toBe(true);
+    }
+    expect((await wooShirt([[red], [blue]])).every((item) => item.group === null)).toBe(true);
+    expect((await wooShirt([[red, small], [blue, small]], 101)).every((item) => item.group === null)).toBe(true);
+  });
 });
