@@ -23,6 +23,8 @@ type MerchantLink = {
   status: "ACTIVE";
 };
 
+type DeliveryLine = { label: string; amount: number };
+
 type PendingOrder = {
   id: string;
   orderNumber: string;
@@ -38,6 +40,8 @@ type PendingOrder = {
   paymentPreference?: string | null;
   expectedAdvance?: number;
   amountOnDelivery?: number;
+  sourceLabel?: string;
+  deliveryLines?: DeliveryLine[];
 };
 
 type LegacySubmission = {
@@ -215,6 +219,8 @@ function ReviewCard({
     paymentPreference?: string | null;
     expectedAdvance?: number;
     amountOnDelivery?: number;
+    sourceLabel?: string;
+    deliveryLines?: DeliveryLine[];
   };
   open: boolean;
   onToggle: () => void;
@@ -229,7 +235,7 @@ function ReviewCard({
           <p className="mt-0.5 truncate text-xs text-muted">{subtitle}</p>
           <p className="mt-1 text-xs text-muted">{meta}</p>
         </div>
-        <StatusBadge value="WHATSAPP" />
+        <StatusBadge value={item.sourceLabel ?? "WHATSAPP"} />
       </button>
       {open ? (
         <CardContent className="space-y-3 border-t border-border p-4">
@@ -282,6 +288,7 @@ function ConfirmPanel({
     paymentPreference?: string | null;
     expectedAdvance?: number;
     amountOnDelivery?: number;
+    deliveryLines?: DeliveryLine[];
   };
   confirmPath: string;
   onConfirmed: () => void;
@@ -351,6 +358,9 @@ function ConfirmPanel({
       {catalogOrder ? (
         <div className="rounded-xl border border-border bg-card p-3 text-sm">
           <p>Order total {formatCurrency(item.totalAmount ?? 0)}</p>
+          {item.deliveryLines?.map((line) => (
+            <p key={line.label} className="text-muted">{line.label} {formatCurrency(line.amount)}</p>
+          ))}
           {item.expectedAdvance ? <p>Expected advance {formatCurrency(item.expectedAdvance)}</p> : null}
           {item.amountOnDelivery ? <p>COD balance {formatCurrency(item.amountOnDelivery)}</p> : null}
         </div>

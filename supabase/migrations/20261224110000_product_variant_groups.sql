@@ -176,6 +176,7 @@ declare
   v_stock numeric;
   v_id uuid;
   v_ids uuid[] := '{}';
+  v_created uuid[] := '{}';
   v_combinations jsonb[] := '{}';
   v_skus text[] := '{}';
   v_group_id uuid := p_group_id;
@@ -372,6 +373,7 @@ begin
           length_cm = v_base.length_cm,
           width_cm = v_base.width_cm,
           height_cm = v_base.height_cm,
+          low_stock_threshold = v_base.low_stock_threshold,
           return_available = v_base.return_available,
           store_visible = v_base.store_visible,
           active = v_base.active,
@@ -384,6 +386,8 @@ begin
         select v_id, c.category_id, c.organization_id
         from public.product_category_members c
         where c.product_id = v_base.id and c.organization_id = p_organization_id;
+
+        v_created := v_created || v_id;
       end if;
     end loop;
   exception when unique_violation then
@@ -393,6 +397,18 @@ begin
     end if;
     raise;
   end;
+
+  -- A coupon for the copied product covers its new variants too. Coupons hold at most 200 products.
+  if v_created <> '{}' then
+    perform 1 from public.storefront_coupons c
+    where c.organization_id = p_organization_id and c.applies_to = 'PRODUCTS' and v_base.id = any (c.product_ids)
+    order by c.id
+    for no key update;
+
+    update public.storefront_coupons c
+    set product_ids = (c.product_ids || v_created)[1:200]
+    where c.organization_id = p_organization_id and c.applies_to = 'PRODUCTS' and v_base.id = any (c.product_ids);
+  end if;
 
   return v_group_id;
 end;

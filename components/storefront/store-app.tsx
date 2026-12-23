@@ -548,8 +548,13 @@ function StoreAppInner({
     return next;
   }
 
+  /** The next order is a new one: it gets its own id, so the server does not answer with the earlier order. */
   function forgetPendingOrder() {
     storePendingOrder(pendingOrderKey, null);
+    submissionIdRef.current = null;
+    try {
+      sessionStorage.removeItem(`postbus-store-submit:${workspaceKey}`);
+    } catch {}
     setOrderUnclear(false);
   }
 
@@ -801,8 +806,6 @@ function StoreAppInner({
                   });
                   sentAt = null;
                   forgetPendingOrder();
-                  sessionStorage.removeItem(`postbus-store-submit:${workspaceKey}`);
-                  submissionIdRef.current = null;
                   if (values.saveAddress) rememberBuyerPhone(workspaceKey, extractIndiaMobileDigits(values.phone));
                   checkoutDraft.clear();
                   setCart([]);

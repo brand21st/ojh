@@ -285,6 +285,8 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
   };
 }
 
+const MEMBER_READ = 600;
+
 /** Products for collection and video sections, keyed by section id, in one round trip per kind. */
 export async function loadLayoutSectionProducts(supabase: SupabaseClient, organizationId: string, layout: StoreLayout, activeCategoryIds: string[] = []) {
   const result: Record<string, PublicProduct[]> = {};
@@ -300,7 +302,7 @@ export async function loadLayoutSectionProducts(supabase: SupabaseClient, organi
         .select("product_id, category_id, products(group_id, active, store_visible)")
         .eq("organization_id", organizationId)
         .in("category_id", categoryIds)
-        .limit(600)
+        .limit(MEMBER_READ)
     : { data: [] };
   // One product per card, so a group with many variants does not use up the places of other products.
   const cardsByCategory = new Map<string, Map<string, string>>();
@@ -311,6 +313,27 @@ export async function loadLayoutSectionProducts(supabase: SupabaseClient, organi
     const cards = cardsByCategory.get(String(row.category_id)) ?? new Map<string, string>();
     if (!cards.has(card)) cards.set(card, productId);
     cardsByCategory.set(String(row.category_id), cards);
+  }
+  // Large groups can fill that read before other products are reached, so short categories are read again by card.
+  if (members?.length === MEMBER_READ && (members as Row[]).some((row) => ((Array.isArray(row.products) ? row.products[0] : row.products) as Row | null)?.group_id)) {
+    await Promise.all(
+      categoryIds.filter((id) => (cardsByCategory.get(id)?.size ?? 0) < 40).map(async (categoryId) => {
+        const { data, error } = await supabase.rpc("public_store_catalog_page", {
+          p_organization_id: organizationId,
+          p_query: null,
+          p_category_query: null,
+          p_category_id: categoryId,
+          p_price_min: null,
+          p_price_max: null,
+          p_in_stock: false,
+          p_sort: "newest",
+          p_limit: 40,
+          p_offset: 0,
+        });
+        if (error) return;
+        cardsByCategory.set(categoryId, new Map(((data ?? []) as Array<{ product_id: string }>).map((row) => [String(row.product_id), String(row.product_id)])));
+      })
+    );
   }
   const inCategory = (categoryId: string) => [...(cardsByCategory.get(categoryId)?.values() ?? [])];
   const wanted = [...new Set([

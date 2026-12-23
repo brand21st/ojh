@@ -539,6 +539,44 @@ describe("a store with groups", () => {
     expect(ids(sections.vid)).toEqual([S, M]);
   });
 
+  it("fills a home section whose places in the first read went to groups with many sizes", async () => {
+    const big = await category("Rings");
+    const mugs = await category("Mugs");
+    await query(`with made as (
+        insert into public.products (organization_id, name, sku, price, weight_grams)
+        select $1, 'Ring ' || g || ' ' || n, 'R-' || g || '-' || n, 100, 100 from generate_series(1, 7) g, generate_series(1, 90) n returning id
+      ) insert into public.product_category_members (product_id, category_id, organization_id) select id, $2, $1 from made`, [ORG, big]);
+    for (let g = 1; g <= 7; g += 1) {
+      const rows = await query<{ id: string }>("select id from public.products where sku like $1", [`R-${g}-%`]);
+      const [{ id }] = await query<{ id: string }>("insert into public.product_groups (organization_id, name, options) values ($1, $2, $3::jsonb) returning id", [
+        ORG, `Ring ${g}`, JSON.stringify([{ name: "Size", values: Array.from({ length: 30 }, (_, i) => `${i}`) }, { name: "Fit", values: ["a", "b", "c"] }])]);
+      await query("update public.products p set group_id = $1, variant_position = r.n, option_values = jsonb_build_object('Size', (r.n / 3)::text, 'Fit', substr('abc', (r.n % 3)::int + 1, 1)) from (select u.id, u.n - 1 as n from unnest($2::uuid[]) with ordinality u(id, n)) r where p.id = r.id",
+        [id, rows.map((row) => row.id)]);
+    }
+    const mug = await product({ name: "Mug" });
+    await query("insert into public.product_category_members (product_id, category_id, organization_id) values ($1, $2, $4), ($1, $3, $4)", [mug, big, mugs, ORG]);
+    const layout = normalizeStoreLayout({
+      sections: [
+        makeSection("collection", "rings", { categoryId: big, limit: 12 }),
+        makeSection("collection", "mugs", { categoryId: mugs, limit: 12 }),
+        makeSection("category_grid", "rows", { style: "rows", categoryIds: [big, mugs] }),
+      ],
+    }) as StoreLayout;
+    reads = [];
+    const sections = await loadLayoutSectionProducts(client, ORG, layout, [big, mugs]);
+    expect(sections.rings.map((item) => item.group?.name ?? item.name).sort()).toEqual(["Mug", "Ring 1", "Ring 2", "Ring 3", "Ring 4", "Ring 5", "Ring 6", "Ring 7"]);
+    expect(ids(sections.mugs)).toEqual([mug]);
+    expect(sections[`rows:${big}`]).toHaveLength(8);
+    expect(ids(sections[`rows:${mugs}`])).toEqual([mug]);
+    expect(reads.filter((name) => name === "public_store_catalog_page")).toHaveLength(2);
+
+    // The same number of products without groups: one read, as before.
+    await query("update public.products set group_id = null");
+    reads = [];
+    await loadLayoutSectionProducts(client, ORG, layout, [big, mugs]);
+    expect(reads).toEqual(["product_category_members", "products"]);
+  });
+
   it("keeps a sold-out size pinned to a video, and says another size is in stock", async () => {
     const S = await product({ name: "Tee S", stock: 0 });
     const M = await product({ name: "Tee M" });

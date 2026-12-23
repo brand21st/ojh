@@ -589,6 +589,47 @@ describe("StoreApp cart", () => {
       expect(cartCount()).toBe("Open cart, 1 items");
     });
 
+    const resend = async () => {
+      const before = submitted.length;
+      await press(/^Place order/);
+      await vi.waitFor(() => expect(submitted).toHaveLength(before + 1));
+      await wait();
+    };
+    const addressed = (index: number) => submitted[index].clientRequestId;
+
+    it("sends a plain retry as the same order, also after the page was reloaded", async () => {
+      submitAnswer = lost;
+      await open();
+      await order();
+      await resend();
+      await reopen();
+      await order();
+      expect([addressed(1), addressed(2)]).toEqual([addressed(0), addressed(0)]);
+    });
+
+    it("sends a new order once the shopper chooses to order anyway", async () => {
+      submitAnswer = lost;
+      await open();
+      await order();
+      await press(/^I still want to order$/);
+      expect(JSON.stringify({ ...sessionStorage })).not.toContain(addressed(0));
+      await resend();
+      expect(addressed(1)).toEqual(expect.any(String));
+      expect(addressed(1)).not.toBe(addressed(0));
+    });
+
+    it("sends a new order after the cart was emptied and filled again", async () => {
+      submitAnswer = lost;
+      await open();
+      await order();
+      await press(/^Close/);
+      const decrease = host.querySelector<HTMLButtonElement>(`[aria-label="Decrease ${second.name}"]`)!;
+      await act(async () => decrease.click());
+      await otherTab([{ product: second, quantity: 2 }]);
+      await order();
+      expect(addressed(1)).not.toBe(addressed(0));
+    });
+
     it("does not block ordering, and success leaves no marker", async () => {
       localStorage.setItem(MARKER, String(Date.now() - 60_000));
       await open();

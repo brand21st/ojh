@@ -11,7 +11,8 @@ import type { ProductOption } from "@/modules/products/variant-options";
  * ever added to it, and never taken out of another group.
  *
  * A group row without products means its store product is still being built: live sync adds the row before the
- * products, so a run that stops halfway is finished by the next one. Ungrouping deletes the row.
+ * products, so a run that stops halfway is finished by the next one. Ungrouping deletes the row. After a day an
+ * empty row is taken as left over, so products the merchant has been selling apart are not grouped by a sync.
  */
 
 const MAX_OPTIONS = 3;
@@ -80,7 +81,7 @@ type ProductRow = {
 /** Stops a save when the group changed since it was read, so it is read and planned again. */
 class ChangedGroup extends Error {}
 
-type GroupRow = { id: string; name: string; options: ProductOption[]; external_product_id: string };
+type GroupRow = { id: string; name: string; options: ProductOption[]; external_product_id: string; created_at: string };
 type StoreGroup = NonNullable<RemoteCatalogItem["group"]>;
 type StoreItem = RemoteCatalogItem & { group: StoreGroup };
 
@@ -107,7 +108,7 @@ async function storeGroups(supabase: SupabaseClient, organizationId: string, sou
         rowsOf<GroupRow>(
           await supabase
             .from("product_groups")
-            .select("id, name, options, external_product_id")
+            .select("id, name, options, external_product_id, created_at")
             .eq("organization_id", organizationId)
             .eq("source", source)
             .in("external_product_id", ids)
@@ -139,6 +140,8 @@ async function storeGroups(supabase: SupabaseClient, organizationId: string, sou
 }
 
 type StoredGroup = { group: GroupRow; members: ProductRow[] };
+const BUILDING_MS = 24 * 60 * 60 * 1000;
+const isBuilding = ({ group, members }: StoredGroup) => !members.length && Date.now() - Date.parse(group.created_at) < BUILDING_MS;
 type Member = { product: ProductRow; values: Values };
 type Linked = { item: StoreItem; product: ProductRow };
 /** `leftOut` is how many products could not join because the group already has their options. */
@@ -296,12 +299,16 @@ export async function groupStoreItems(
 
   type Wanted = { externalProductId: string; list: StoreItem[]; linked: Array<{ item: StoreItem; productId: string }> };
   const wanted: Wanted[] = [];
+  const unfit: Array<{ externalProductId: string; all: RemoteCatalogItem[]; reason: string }> = [];
+  /** Nothing is left to group when the merchant already grouped every product of a store product. */
+  const allGrouped = (products: ReadonlyMap<string, ProductRow>, ids: string[]) =>
+    ids.length > 0 && ids.every((id) => products.get(id)?.group_id);
   // Two store variants can share a SKU, and so a product; the first one keeps it.
   const claimed = new Set<string>();
   for (const [externalProductId, all] of byProduct) {
     const list = all.filter((item): item is StoreItem => item.group !== null);
     if (!list.length) {
-      if (all[0].groupProblem) skipped(externalProductId, all, all[0].groupProblem);
+      if (all[0].groupProblem) unfit.push({ externalProductId, all, reason: all[0].groupProblem });
       continue;
     }
     if (all[0].groupProblem) log(externalProductId, all[0].groupProblem);
@@ -313,6 +320,16 @@ export async function groupStoreItems(
     });
     if (linked.length < list.length) log(externalProductId, `${list.length - linked.length} variants have no product of their own in PostBus.`);
     wanted.push({ externalProductId, list, linked });
+  }
+  if (unfit.length) {
+    const idsOf = (all: RemoteCatalogItem[]) => all.flatMap((item) => productIds.get(item.externalId) ?? []);
+    const products = context.report
+      ? await productRows(supabase, organizationId, unfit.flatMap(({ all }) => idsOf(all))).catch(() => new Map<string, ProductRow>())
+      : new Map<string, ProductRow>();
+    for (const { externalProductId, all, reason } of unfit) {
+      if (allGrouped(products, idsOf(all))) log(externalProductId, reason);
+      else skipped(externalProductId, all, reason);
+    }
   }
   if (!wanted.length) return 0;
 
@@ -349,7 +366,7 @@ export async function groupStoreItems(
       plan = planExistingGroup(existing.group, existing.members, linked, canJoin, context.previousNames);
     } else {
       if (list.length < 2) return 0;
-      if (mode === "sync" && !existing && !linked.every(isNew)) {
+      if (mode === "sync" && !(existing && isBuilding(existing)) && !linked.every(isNew)) {
         log(externalProductId, "Its variants were already in PostBus without a group. Importing again groups them.");
         return 0;
       }
@@ -383,8 +400,10 @@ export async function groupStoreItems(
         grouped += await groupOne(entry, await read([entry]));
       }
     } catch (error) {
-      if (error instanceof SkippedGroup || error instanceof ChangedGroup) skipped(entry.externalProductId, entry.list, error.message);
-      else failed(entry.externalProductId, entry.list, error);
+      if (error instanceof SkippedGroup || error instanceof ChangedGroup) {
+        if (allGrouped(first.products, entry.linked.map(({ productId }) => productId))) log(entry.externalProductId, error.message);
+        else skipped(entry.externalProductId, entry.list, error.message);
+      } else failed(entry.externalProductId, entry.list, error);
     }
   }
   return grouped;
@@ -407,8 +426,11 @@ export async function beginStoreGroup(
   const { externalProductId, group } = first;
   try {
     const stored: StoredGroup | undefined = (await storeGroups(supabase, organizationId, source, [externalProductId])).get(externalProductId);
-    const building = stored && !stored.members.length;
-    if (items.length > 1 && !building && !(await anyInPostBus())) {
+    if (items.length > 1 && !(stored && isBuilding(stored)) && !(await anyInPostBus())) {
+      if (stored && !stored.members.length) {
+        await restartStoreGroup(supabase, organizationId, stored.group.id, group.name, group.options);
+        return new Map();
+      }
       if (stored) await detachStoreGroup(supabase, organizationId, stored.group.id);
       await insertStoreGroup(supabase, organizationId, source, externalProductId, group.name, group.options);
       return new Map();
@@ -430,6 +452,16 @@ async function detachStoreGroup(supabase: SupabaseClient, organizationId: string
   const { error } = await supabase
     .from("product_groups")
     .update({ source: null, external_product_id: null })
+    .eq("organization_id", organizationId)
+    .eq("id", groupId);
+  if (error) throw new Error(error.message);
+}
+
+/** Marks a left over empty group as being built from now. */
+async function restartStoreGroup(supabase: SupabaseClient, organizationId: string, groupId: string, name: string, options: ProductOption[]) {
+  const { error } = await supabase
+    .from("product_groups")
+    .update({ name, options, created_at: new Date().toISOString() })
     .eq("organization_id", organizationId)
     .eq("id", groupId);
   if (error) throw new Error(error.message);

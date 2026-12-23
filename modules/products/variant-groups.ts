@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
-import { logError } from "@/lib/logger";
+import { logError, logWarn } from "@/lib/logger";
 import { roundMoney } from "@/modules/orders/payment";
 import { mapProduct, PRODUCT_SELECT } from "@/modules/products/service";
 import type { ProductOption, VariantGroupInput, VariantGroupRecord } from "@/modules/products/variant-options";
@@ -95,8 +95,9 @@ export async function saveVariantGroup(
     p_expected: input.expected,
   });
   if (error) writeError(ctx, error, SAVE_FAILED);
+  let group: VariantGroupRecord;
   try {
-    return await getVariantGroup(supabase, ctx, String(data));
+    group = await getVariantGroup(supabase, ctx, String(data));
   } catch {
     throw new AppError(
       ERROR_CODES.VALIDATION_ERROR,
@@ -104,6 +105,40 @@ export async function saveVariantGroup(
       { saved: true }
     );
   }
+  const known = new Set(input.variants.map((variant) => variant.productId));
+  const created = group.variants.map((variant) => variant.productId).filter((id) => !known.has(id));
+  if (created.length) await copyAccountingDetails(supabase, ctx, input.baseProductId, created);
+  return group;
+}
+
+/**
+ * Gives new variants the tax rate and cost of the product they were copied from. Never fails the save: these
+ * tables belong to the accounting add-on, and only an owner or admin may write them.
+ */
+async function copyAccountingDetails(supabase: SupabaseClient, ctx: TenantContext, baseProductId: string, created: string[]) {
+  const copy = async (table: string, columns: string) => {
+    const { data, error } = await supabase
+      .from(table)
+      .select(columns)
+      .eq("organization_id", ctx.organizationId)
+      .eq("product_id", baseProductId)
+      .order("effective_from", { ascending: false })
+      .limit(20);
+    const names = columns.split(", ");
+    const rows = created.flatMap((productId) =>
+      ((data ?? []) as unknown as Record<string, unknown>[]).map((row) => ({
+        organization_id: ctx.organizationId,
+        product_id: productId,
+        ...Object.fromEntries(names.map((name) => [name, row[name]])),
+      }))
+    );
+    const failed = error ?? (rows.length ? (await supabase.from(table).insert(rows)).error : null);
+    if (failed) logWarn("products.variants.copy_failed", { organizationId: ctx.organizationId, table, code: failed.code, message: failed.message });
+  };
+  await Promise.all([
+    copy("product_tax_profiles", "hsn_sac, rate_bps, cess_bps, effective_from, created_at"),
+    copy("product_costs", "unit_cost, effective_from, created_at"),
+  ]);
 }
 
 /** Deletes the group only. The foreign key clears group_id on its products and keeps them. */

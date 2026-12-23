@@ -17,6 +17,7 @@ import { hashedCustomerOrderPublicId } from "@/modules/customer-order-links/publ
 import {
   confirmLegacyCustomerOrderLink,
   getMerchantCollectionLink,
+  listWhatsAppPendingOrders,
 } from "@/modules/customer-order-links/service";
 import { confirmWhatsAppOrder, createManualOrder } from "@/modules/orders/service";
 import { indiaPostFromRow } from "@/modules/india-post/provider";
@@ -629,6 +630,27 @@ describe("submitPublicCustomerOrderLink", () => {
       expect(reserved).toEqual([]);
       expect(createManualOrder).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("listWhatsAppPendingOrders", () => {
+  it("says which orders came from the store and what delivery they paid", async () => {
+    const row = { order_number: "WA-1", source: "WHATSAPP", total_amount: 1080, created_at: "2026-12-23T00:00:00Z", customers: null, addresses: null };
+    const storefront = { paymentPreference: "COD", delivery: { charge: 50, codFee: 30 } };
+    const query = thenable({
+      data: [
+        { ...row, id: "store", shipping_amount: 80, metadata: { storefront } },
+        { ...row, id: "link", shipping_amount: 0, metadata: {} },
+      ],
+      error: null,
+    });
+    const select = vi.fn<(columns: string) => unknown>(() => query);
+    const pending = await listWhatsAppPendingOrders({ from: () => ({ select }) } as never, ctx);
+    expect(select.mock.calls[0][0]).toContain("shipping_amount");
+    expect(pending.map(({ sourceLabel, deliveryLines }) => ({ sourceLabel, deliveryLines }))).toEqual([
+      { sourceLabel: "STORE", deliveryLines: [{ label: "Delivery", amount: 50 }, { label: "COD fee", amount: 30 }] },
+      { sourceLabel: "WHATSAPP", deliveryLines: [] },
+    ]);
   });
 });
 

@@ -96,6 +96,13 @@ function client(role: "authenticated" | "service_role", uid = ""): SupabaseClien
       eq(column: string, value: unknown) { where.push(`t.${column} = ${param(value)}`); return api; },
       neq(column: string, value: unknown) { where.push(`t.${column} <> ${param(value)}`); return api; },
       ilike(column: string, value: unknown) { where.push(`t.${column} ilike ${param(value)}`); return api; },
+      /** Only what live sync sends: `column.ilike."pattern"` entries, unquoted the way PostgREST does. */
+      or(filters: string) {
+        const entry = /(\w+)\.ilike\."((?:[^"\\]|\\.)*)"/g;
+        if (filters.replace(entry, "").replace(/,/g, "")) throw new Error(`Unreadable filter: ${filters}`);
+        where.push(`(${[...filters.matchAll(entry)].map(([, column, value]) => `t.${column} ilike ${param(value.replace(/\\(.)/g, "$1"))}`).join(" or ")})`);
+        return api;
+      },
       in(column: string, values: unknown[]) { where.push(`t.${column}::text = any(${param(values)}::text[])`); return api; },
       order(column: string) { tail += `${tail ? "," : " order by"} t.${column}`; return api; },
       limit(count: number) { tail += ` limit ${count}`; return api; },
@@ -460,6 +467,18 @@ describe("groups the merchant changed by hand", () => {
     expect(await members()).toEqual([["SKU-1", "One"]]);
   });
 
+  it("does not report a store product whose products are all in the merchant's own group", async () => {
+    await importedEarlier(SM);
+    await editGroup(null, "Mine", [{ name: "Pack", values: ["One", "Two"] }], [["SKU-1", { Pack: "One" }], ["SKU-2", { Pack: "Two" }]]);
+    store([tee(SM)]);
+    expect(await importStore()).toMatchObject({ skipped: 2, grouped: 0, notGrouped: 0, groupErrors: 0 });
+    // Options the store cannot send as a group change nothing about that.
+    store([tee([[1, "S"], [2, "x".repeat(61)]])]);
+    expect(await importStore()).toMatchObject({ skipped: 2, grouped: 0, notGrouped: 0 });
+    store([tee([[1, "S"], [2, "M"], [3, "L"]])]);
+    expect(await importStore()).toMatchObject({ created: 1, grouped: 0, notGrouped: 1 });
+  });
+
   it("groups again after an ungroup only when the merchant imports again", async () => {
     await ungroupVariants(merchant, context(), await imported());
     expect(await groups()).toEqual([]);
@@ -570,6 +589,60 @@ describe("grouping during live sync", () => {
     failOn = null;
     expect(await sync(tee(SM))).toMatchObject({ created: 0, grouped: 2 });
     expect(await groups()).toHaveLength(1);
+  });
+
+  const ageGroup = (hours: number) => query("update public.product_groups set created_at = now() - make_interval(hours => $1)", [hours]);
+
+  it("finishes a half-built group within a day, and later leaves its products alone", async () => {
+    failOn = /save_product_group/;
+    await sync(tee(SM));
+    failOn = null;
+    await ageGroup(25);
+    expect(await sync(tee(SM))).toMatchObject({ updated: 2, grouped: 0 });
+    expect(await sync(tee(SML))).toMatchObject({ created: 1, grouped: 0 });
+    expect(await members()).toEqual([]);
+    await ageGroup(23);
+    expect(await sync(tee(SML))).toMatchObject({ grouped: 3 });
+  });
+
+  it("starts the day again when an old empty group gets its first products", async () => {
+    failOn = /save_product_group/;
+    await sync(tee(SM));
+    await query("delete from public.products");
+    await ageGroup(48);
+    failOn = null;
+    mocks.failCreate.add("SKU-2");
+    await expect(sync(tee(SM))).rejects.toThrow("Could not save");
+    mocks.failCreate.clear();
+    expect(await sync(tee(SM))).toMatchObject({ created: 1, updated: 1, grouped: 2 });
+    expect(await groups()).toHaveLength(1);
+  });
+
+  it("looks for a store product's variants in a few requests, and finds SKUs in another case", async () => {
+    const many = Array.from({ length: 30 }, (_, i): Variant => [i + 1, `v${i}`]);
+    const lookups = async (find: () => Promise<unknown>) => {
+      let count = 0;
+
+      before = async (sql) => {
+        if (/^insert into public\.(product_groups|products)|create_inventory_product/.test(sql)) before = null;
+        else count += 1;
+      };
+      await find();
+      return count;
+    };
+    expect(await lookups(() => sync(tee(many)))).toBeLessThan(10);
+    await query("delete from public.product_groups");
+    await query("delete from public.products");
+    await product("sKu-30", "Mine");
+    expect(await sync(tee(many))).toMatchObject({ created: 29, updated: 1, grouped: 0 });
+    expect(await groups()).toEqual([]);
+
+    const odd = (id: number) => `A"b\\C%_,(${id})`;
+    await product(odd(102).toLowerCase(), "Mine too");
+    expect(await sync(tee([[101, "S"], [102, "M"]], { id: 2, sku: odd }))).toMatchObject({ created: 1, updated: 1, grouped: 0 });
+    // "_" and "%" are not wildcards.
+    await product("BXC-202", "Not the same");
+    expect(await sync(tee([[201, "S"], [202, "M"]], { id: 3, sku: (id) => `B_C-${id}` }))).toMatchObject({ created: 2, grouped: 2 });
   });
 
   it("still updates links the way it did", async () => {

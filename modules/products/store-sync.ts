@@ -204,6 +204,35 @@ async function findProductFor(supabase: SupabaseClient, organizationId: string, 
   return (await linkedProductId(supabase, organizationId, source, item.externalId)) ?? (await productIdBySku(supabase, organizationId, item.sku));
 }
 
+/** Whether any of these store variants is in PostBus, by the same rules as findProductFor, in a few requests. */
+async function anyProductFor(supabase: SupabaseClient, organizationId: string, source: ImportSource, items: Array<Pick<RemoteCatalogItem, "externalId" | "sku">>) {
+  const chunk = <T,>(list: T[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+  const skus = [...new Set(items.map((item) => item.sku.trim().toLowerCase()).filter(Boolean))];
+  const links = chunk(items.map((item) => item.externalId), 100).map(async (ids) => {
+    const { data, error } = await supabase
+      .from("product_store_links")
+      .select("product_id")
+      .eq("organization_id", organizationId)
+      .eq("source", source)
+      .in("external_variant_id", ids)
+      .limit(1);
+    if (error && !missingTable(error)) throw new Error(error.message);
+    return Boolean(data?.length);
+  });
+  const products = chunk(skus, 25).map(async (list) => {
+    // The pattern is escaped for ILIKE, then quoted for the filter list.
+    const quoted = list.map((sku) => `"${sku.replace(/[\\%_]/g, "\\$&").replace(/[\\"]/g, "\\$&")}"`);
+    const { data, error } = await supabase
+      .from("products")
+      .select("sku")
+      .eq("organization_id", organizationId)
+      .or(quoted.map((pattern) => `sku.ilike.${pattern}`).join(","));
+    if (error) throw new Error(error.message);
+    return (data ?? []).some((row) => list.includes(String(row.sku).trim().toLowerCase()));
+  });
+  return (await Promise.all([...links, ...products])).some(Boolean);
+}
+
 /** Sets PostBus on-hand stock to the store's quantity. Never drops below what PostBus has reserved. */
 export async function setStockFromStore(
   supabase: SupabaseClient,
@@ -285,10 +314,9 @@ export async function applyStoreItems(
   if (!items.length) return result;
   const index = await loadCategoryIndex(supabase, organizationId);
   await ensureCategories(supabase, organizationId, index, items.flatMap((item) => item.categories));
-  const previousNames = await beginStoreGroup(supabase, organizationId, source, items, async () => {
-    for (const item of items) if (await findProductFor(supabase, organizationId, source, item)) return true;
-    return false;
-  });
+  const previousNames = await beginStoreGroup(supabase, organizationId, source, items, () =>
+    anyProductFor(supabase, organizationId, source, items)
+  );
   const productIds = new Map<string, string>();
   const created = new Set<string>();
 

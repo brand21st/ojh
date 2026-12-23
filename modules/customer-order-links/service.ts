@@ -6,6 +6,8 @@ import { env } from "@/lib/env";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
 import { hashSecret } from "@/lib/security/crypto";
 import { createCustomerOrderLinkToken } from "@/modules/customer-order-links/token";
+import { displayOrderSource } from "@/lib/orders/store-order";
+import { orderDeliveryLines } from "@/modules/orders/delivery-lines";
 import { createOrderSchema } from "@/modules/orders/schema";
 import { confirmWhatsAppOrder, createManualOrder } from "@/modules/orders/service";
 import {
@@ -191,7 +193,7 @@ export async function listWhatsAppPendingOrders(supabase: SupabaseClient, ctx: T
   const { data, error } = await supabase
     .from("orders")
     .select(
-      "id, order_number, source, status, payment_status, total_amount, amount_paid, cod_amount, metadata, created_at, customers(name, phone), addresses:shipping_address_id(line1, line2, city, state, pincode)"
+      "id, order_number, source, status, payment_status, total_amount, amount_paid, cod_amount, shipping_amount, metadata, created_at, customers(name, phone), addresses:shipping_address_id(line1, line2, city, state, pincode)"
     )
     .eq("organization_id", ctx.organizationId)
     .eq("source", "WHATSAPP")
@@ -222,6 +224,8 @@ export async function listWhatsAppPendingOrders(supabase: SupabaseClient, ctx: T
       paymentPreference: metadata.storefront?.paymentPreference ?? null,
       expectedAdvance: metadata.storefront?.expectedAdvance ?? 0,
       amountOnDelivery: metadata.storefront?.amountOnDelivery ?? 0,
+      sourceLabel: displayOrderSource(row),
+      deliveryLines: orderDeliveryLines(row),
     };
   });
 }

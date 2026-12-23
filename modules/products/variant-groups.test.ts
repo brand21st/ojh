@@ -1,11 +1,15 @@
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError } from "@/lib/api/errors";
+import { logWarn } from "@/lib/logger";
 import { handleInventoryRoutes } from "@/lib/api/v1/inventory";
 import { duplicateProduct, mapProduct, PRODUCT_SELECT } from "@/modules/products/service";
 import { getVariantGroup, saveVariantGroup, ungroupVariants } from "@/modules/products/variant-groups";
 import type { VariantGroupInput } from "@/modules/products/variant-options";
+
+vi.mock("@/lib/logger", () => ({ logError: vi.fn(), logInfo: vi.fn(), logWarn: vi.fn() }));
+beforeEach(() => vi.mocked(logWarn).mockClear());
 
 const ORG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const GROUP = "99999999-9999-4999-8999-999999999999";
@@ -51,17 +55,19 @@ const input: VariantGroupInput = {
 };
 
 /** Filters rows by every eq() like the database does. */
-function client(over: { rpcError?: { code?: string; message: string }; readError?: { message: string }; readErrorAfterSave?: { message: string }; deleteError?: { code?: string; message: string }; canDelete?: boolean } = {}) {
+function client(over: { rpcError?: { code?: string; message: string }; readError?: { message: string }; readErrorAfterSave?: { message: string }; deleteError?: { code?: string; message: string }; canDelete?: boolean; tables?: Record<string, Row[] | { code: string; message: string }> } = {}) {
   const tables: Record<string, Row[]> = {
     products: [medium, small],
     product_groups: [{ id: GROUP, organization_id: ORG, name: "Tee", options }],
   };
+  const inserts: Array<{ table: string; rows: unknown }> = [];
   const rpcs: Array<{ name: string; args: Row }> = [];
   const updates: Row[] = [];
   const deletes: string[] = [];
   const reads: string[] = [];
   const failed = (deleting: boolean) => (deleting ? over.deleteError : over.readError ?? (rpcs.length ? over.readErrorAfterSave : null)) ?? null;
   return {
+    inserts,
     reads,
     rpcs,
     updates,
@@ -76,22 +82,25 @@ function client(over: { rpcError?: { code?: string; message: string }; readError
       const filters: Row = {};
       let order = "";
       let deleting = false;
+      const extra = over.tables?.[table];
+      const missing = extra && !Array.isArray(extra) ? extra : null;
       const rows = () => {
         if (deleting && over.canDelete === false) return [];
-        const found = (tables[table] ?? []).filter((row) => Object.entries(filters).every(([key, value]) => row[key] === value));
+        const found = (tables[table] ?? (Array.isArray(extra) ? extra : [])).filter((row) => Object.entries(filters).every(([key, value]) => row[key] === value));
         return order ? [...found].sort((a, b) => Number(a[order]) - Number(b[order])) : found;
       };
       const query: Row = {
         select: () => query,
         in: () => query,
+        limit: () => query,
         upsert: () => query,
-        insert: () => query,
+        insert: (rows: unknown) => { inserts.push({ table, rows }); return query; },
         eq: (key: string, value: unknown) => { filters[key] = value; return query; },
         order: (key: string) => { order ||= key; return query; },
         update: (row: Row) => { updates.push(row); return query; },
         delete: () => { deleting = true; deletes.push(table); return query; },
         maybeSingle: async () => ({ data: rows()[0] ?? null, error: failed(deleting) }),
-        then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: rows(), error: failed(deleting), count: 0 }).then(resolve),
+        then: (resolve: (value: unknown) => unknown) => Promise.resolve(missing ? { data: null, error: missing } : { data: rows(), error: failed(deleting), count: 0 }).then(resolve),
       };
       return query;
     },
@@ -146,6 +155,33 @@ describe("variant groups", () => {
         { productId: MEDIUM, name: "Tee M", values: { Size: "M", Colour: "Red" }, sku: "TEE-M", price: 499, compareAtPrice: null, stock: 0 },
       ],
     });
+  });
+
+  it("copies the tax profile and cost to variants it created, not to products that joined", async () => {
+    const profile = { hsn_sac: "6109", rate_bps: 500, cess_bps: 0, effective_from: "2026-04-01", created_at: "2026-04-01T00:00:00Z" };
+    const cost = { unit_cost: "210.00", effective_from: "2026-04-01", created_at: "2026-04-01T00:00:00Z" };
+    const own = { organization_id: ORG, product_id: SMALL };
+    const tables = { product_tax_profiles: [{ ...own, ...profile }, { ...own, ...profile, product_id: GROUP }], product_costs: [{ ...own, ...cost }] };
+    const db = client({ tables });
+    await saveVariantGroup(db as never, ctx, null, input);
+    expect(db.inserts).toEqual([
+      { table: "product_tax_profiles", rows: [{ organization_id: ORG, product_id: MEDIUM, ...profile }] },
+      { table: "product_costs", rows: [{ organization_id: ORG, product_id: MEDIUM, ...cost }] },
+    ]);
+
+    const joined = client({ tables });
+    await saveVariantGroup(joined as never, ctx, null, { ...input, variants: [input.variants[0], { ...input.variants[1], productId: MEDIUM }] });
+    expect(joined.inserts).toEqual([]);
+    expect(joined.reads).not.toContain("product_costs");
+  });
+
+  it("saves the variants when tax and cost cannot be copied", async () => {
+    const missing = { code: "PGRST205", message: "Could not find the table" };
+    const db = client({ tables: { product_tax_profiles: missing, product_costs: missing } });
+    await expect(saveVariantGroup(db as never, ctx, null, input)).resolves.toMatchObject({ id: GROUP });
+    expect(vi.mocked(logWarn).mock.calls.map(([event, fields]) => [event, fields.table])).toEqual([
+      ["products.variants.copy_failed", "product_tax_profiles"], ["products.variants.copy_failed", "product_costs"],
+    ]);
   });
 
   it("hides another workspace's group", async () => {

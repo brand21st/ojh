@@ -132,6 +132,7 @@ beforeAll(async () => {
     create table public.labels (organization_id uuid);
     create table public.customers (organization_id uuid);
     create table public.addresses (organization_id uuid);
+    create table public.storefront_events (organization_id uuid, event_type text, created_at timestamptz);
   `);
   for (const table of ["orders", "shipments", "order_line_items", "background_jobs", "labels", "customers", "addresses"]) {
     await db.exec(`create policy ${table}_tenant_all on public.${table} for all using (public.is_org_member(organization_id));`);
@@ -142,6 +143,7 @@ beforeAll(async () => {
     "20261007050000_inventory_v2.sql",
     "20261007060000_inventory_master_analytics.sql",
     "20261007140000_product_return_available.sql",
+    "20261119130000_storefront_coupons.sql",
     "20261119150000_product_box_dimensions.sql",
     "20261126180000_product_store_sync.sql",
     "20261223100000_member_check_once_per_query.sql",
@@ -224,7 +226,7 @@ describe("product groups", () => {
     await query("insert into public.product_category_members (product_id, category_id, organization_id) values ($1, $2, $3)", [base, category.id, ORG_A]);
     await query(
       `update public.products set description = 'Soft cotton', weight_grams = 180, length_cm = 30, width_cm = 20, height_cm = 3,
-         prepaid_enabled = false, cod_advance_percent = 10, return_available = false, store_visible = false where id = $1`, [base]
+         low_stock_threshold = 12, prepaid_enabled = false, cod_advance_percent = 10, return_available = false, store_visible = false where id = $1`, [base]
     );
     const groupId = await save({
       base, name: " Tee ",
@@ -241,12 +243,12 @@ describe("product groups", () => {
     expect(
       await one(
         `select description, weight_grams, length_cm::float, width_cm::float, height_cm::float, prepaid_enabled, cod_enabled,
-           cod_advance_percent::float, return_available, store_visible, active, compare_at_price::float, public_slug
+           cod_advance_percent::float, return_available, store_visible, active, compare_at_price::float, public_slug, low_stock_threshold
          from public.products where id = $1`, [medium.id]
       )
     ).toEqual({
       description: "Soft cotton", weight_grams: 180, length_cm: 30, width_cm: 20, height_cm: 3, prepaid_enabled: false, cod_enabled: true,
-      cod_advance_percent: 10, return_available: false, store_visible: false, active: true, compare_at_price: 700,
+      cod_advance_percent: 10, return_available: false, store_visible: false, active: true, compare_at_price: 700, low_stock_threshold: 12,
       public_slug: `tee-m-${medium.id.slice(-6)}`,
     });
     expect(await query("select category_id, organization_id from public.product_category_members where product_id = $1", [medium.id]))
@@ -256,6 +258,32 @@ describe("product groups", () => {
     expect(await onHand(large.id)).toBe(0);
     expect(await one("select organization_id, name, options, source from public.product_groups where id = $1", [groupId]))
       .toEqual({ organization_id: ORG_A, name: "Tee", options: sizes("S", "M", "L"), source: null });
+  });
+
+  it("puts a new variant on the coupons of the product it was copied from", async () => {
+    const base = await product({ sku: "A" });
+    const joining = await product({ sku: "B" });
+    const theirs = await product({ org: ORG_B, sku: "A" });
+    const coupon = async (code: string, appliesTo: string, productIds: string[], org = ORG_A) =>
+      query(`insert into public.storefront_coupons (organization_id, code, discount_type, value, applies_to, product_ids, status)
+        values ($1, $2, 'PERCENT', 10, $3, $4, case when $2 = 'PAUSED' then 'PAUSED' else 'ACTIVE' end)`, [org, code, appliesTo, productIds]);
+    const filler = Array.from({ length: 199 }, () => crypto.randomUUID());
+    await coupon("BOTH", "PRODUCTS", [joining, base]);
+    await coupon("PAUSED", "PRODUCTS", [base]);
+    await coupon("OTHER", "PRODUCTS", [joining]);
+    await coupon("ALL", "ALL", []);
+    await coupon("FULL", "PRODUCTS", [base, ...filler]);
+    await coupon("THEIRS", "PRODUCTS", [theirs], ORG_B);
+    const scopes = async () =>
+      Object.fromEntries((await query<{ code: string; product_ids: string[] }>("select code, product_ids from public.storefront_coupons")).map((row) => [row.code, row.product_ids]));
+
+    const before = await scopes();
+    const groupId = await save({ base, members: [member("S", { productId: base }), member("M", { productId: joining })] });
+    expect(await scopes()).toEqual(before);
+
+    await save({ base, groupId, members: [member("S", { productId: base }), member("M", { productId: joining }), member("L"), member("XL")], options: sizes("S", "M", "L", "XL") });
+    const [, , large, extra] = await members(groupId);
+    expect(await scopes()).toEqual({ ...before, BOTH: [joining, base, large.id, extra.id], PAUSED: [base, large.id, extra.id] });
   });
 
   it("names new variants in option order and keeps long names within 200 characters", async () => {
