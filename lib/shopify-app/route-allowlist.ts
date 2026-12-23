@@ -62,7 +62,10 @@ const ROUTES: ReadonlyArray<readonly [method: string, pattern: string]> = [
   ["GET", "checkout-rates"],
   ["PUT", "checkout-rates"],
   ["POST", "checkout-rates/preview"],
-  // Plan + usage (read-only; Shopify Billing arrives separately)
+  // Plans charged through Shopify (handled in handle.ts).
+  ["GET", "billing/shopify"],
+  ["POST", "billing/shopify/(subscribe|cancel)"],
+  // Plan + usage (read-only)
   ["GET", "billing/plans"],
   ["GET", "billing/subscription"],
   ["GET", "billing/usage"],

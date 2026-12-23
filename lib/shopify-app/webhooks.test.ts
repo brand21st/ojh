@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHmac } from "crypto";
 
+const billing = vi.hoisted(() => ({ markShopifyPlanCancelled: vi.fn(), syncShopifySubscription: vi.fn() }));
+vi.mock("@/lib/shopify-app/billing", () => billing);
+
 const SECRET = "public-hmac-secret";
 const CLIENT = "public-client";
 
@@ -98,6 +101,21 @@ describe("public app webhooks", () => {
     expect(result).toEqual({ ok: true, topic: "app/uninstalled" });
     expect(mock.tables).toContain("shopify_app_installations");
     expect(mock.tables).not.toContain("shopify_connections");
+    // Shopify stops charging on uninstall, so the plan must stop renewing here too.
+    expect(billing.markShopifyPlanCancelled).toHaveBeenCalledWith("org-1", "shopify_app_uninstalled");
+  });
+
+  it("reads the plan back from Shopify when a subscription changes, and retries on failure", async () => {
+    vi.resetModules();
+    vi.stubEnv("SHOPIFY_PUBLIC_APP_CLIENT_SECRET", SECRET);
+    vi.stubEnv("SHOPIFY_PUBLIC_APP_CLIENT_ID", CLIENT);
+    vi.doMock("@/lib/supabase/admin", () => ({ createAdminClient: adminMock().createAdminClient }));
+    const { handleShopifyPublicAppWebhook } = await import("@/lib/shopify-app/webhooks");
+    const send = () => handleShopifyPublicAppWebhook(signedRequest("app_subscriptions/update", "demo.myshopify.com", "{}"));
+    expect(await send()).toEqual({ ok: true, topic: "app_subscriptions/update" });
+    expect(billing.syncShopifySubscription).toHaveBeenCalledWith("org-1");
+    billing.syncShopifySubscription.mockRejectedValueOnce(new Error("Shopify is down"));
+    await expect(send()).rejects.toThrow("Shopify is down");
   });
 
   it("ignores a stale uninstall after a newer reinstall", async () => {

@@ -5,6 +5,10 @@ import type { ShopifyAppContext } from "@/lib/shopify-app/context";
 
 let connectionStatus: string | null = null;
 
+vi.mock("@/lib/shopify-app/billing", () => ({
+  shopifyPlanSummary: async () => ({ state: "trial", trialEndsAt: "2026-12-26T00:00:00.000Z", planChosen: false }),
+}));
+
 vi.mock("@/lib/shopify-app/backfill", () => ({
   startInstallBackfillOnce: async () => ({ started: false }),
 }));
