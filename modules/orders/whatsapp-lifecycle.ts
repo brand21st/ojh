@@ -159,6 +159,7 @@ async function toMessage(supabase: SupabaseClient, order: OrderRow, status: stri
     pincode: address?.pincode ?? "",
     items,
     total: Number(quote.total ?? order.total_amount ?? 0),
+    deliveryAmount: quote.delivery?.total,
     advanceAmount: advance,
     codAmount: Number(quote.amountOnDelivery ?? order.cod_amount ?? 0),
     paymentMethod,

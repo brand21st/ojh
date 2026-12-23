@@ -23,7 +23,12 @@ const catalogLine = {
   image_url: "cover.jpg",
 };
 
-function mockClient(options?: { alreadyConfirmed?: boolean }) {
+function mockClient(options?: {
+  alreadyConfirmed?: boolean;
+  shippingAmount?: number | string | null;
+  lines?: Array<Record<string, unknown>>;
+  linesError?: { message: string };
+}) {
   const updates: Record<string, unknown>[] = [];
   let deletedLines = false;
   const order = {
@@ -35,6 +40,7 @@ function mockClient(options?: { alreadyConfirmed?: boolean }) {
     shipping_address_id: "addr-1",
     metadata: {},
     total_amount: 999,
+    ...(options && "shippingAmount" in options ? { shipping_amount: options.shippingAmount } : {}),
   };
   return {
     updates,
@@ -62,7 +68,7 @@ function mockClient(options?: { alreadyConfirmed?: boolean }) {
       };
       query.then = (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) => {
         if (table === "order_line_items") {
-          return Promise.resolve({ data: [catalogLine], error: null }).then(resolve, reject);
+          return Promise.resolve({ data: options?.linesError ? null : (options?.lines ?? [catalogLine]), error: options?.linesError ?? null }).then(resolve, reject);
         }
         return Promise.resolve({ data: null, error: null }).then(resolve, reject);
       };
@@ -113,5 +119,83 @@ describe("confirmWhatsAppOrder catalog snapshot", () => {
       amount_paid: 299.7,
       cod_amount: 699.3,
     });
+  });
+});
+
+describe("confirmWhatsAppOrder delivery charge", () => {
+  const line = { ...catalogLine, unit_price: 1000 };
+
+  async function confirm(
+    amount: number,
+    options: Parameters<typeof mockClient>[0] = {},
+    input: Partial<Parameters<typeof confirmWhatsAppOrder>[3]> = {}
+  ) {
+    const client = mockClient({ shippingAmount: 60, lines: [line], ...options });
+    await confirmWhatsAppOrder(client as never, ctx, "order-1", { paymentType: "COD", amount, ...input });
+    return { update: client.updates[0], deletedLines: client.deletedLines() };
+  }
+
+  it.each([
+    [0, "COD", 0, 1060],
+    [200, "PARTIAL", 200, 860],
+    [1000, "PARTIAL", 1000, 60],
+    [1060, "PAID", 1060, 0],
+  ])("keeps delivery when %d was received", async (amount, status, paid, cod) => {
+    const { update } = await confirm(amount);
+    expect(update).toMatchObject({
+      subtotal: 1000,
+      shipping_amount: 60,
+      total_amount: 1060,
+      payment_status: status,
+      amount_paid: paid,
+      cod_amount: cod,
+    });
+  });
+
+  it("does not mark a prepaid order paid when only the goods were paid for", async () => {
+    const { update } = await confirm(1000, {}, { paymentType: "PREPAID" });
+    expect(update).toMatchObject({ payment_status: "PARTIAL", amount_paid: 1000, cod_amount: 60 });
+  });
+
+  it("reads the charge as the database returns it", async () => {
+    const { update } = await confirm(0, { shippingAmount: "60.50" });
+    expect(update).toMatchObject({ total_amount: 1060.5, cod_amount: 1060.5 });
+  });
+
+  it.each([[0], [null], [undefined]])("adds nothing when the saved charge is %s", async (shippingAmount) => {
+    const { update } = await confirm(0, { shippingAmount });
+    expect(update).toMatchObject({ subtotal: 1000, shipping_amount: 0, total_amount: 1000, cod_amount: 1000 });
+  });
+
+  it("keeps the saved lines when a product was deleted after the order", async () => {
+    const lines = [line, { ...line, id: "line-2", product_id: null, unit_price: 500 }];
+    const some = await confirm(0, { lines }, { lineItems: [{ title: "WhatsApp order", quantity: 1, unitPrice: 0 }] });
+    expect(some.update).toMatchObject({ subtotal: 1500, total_amount: 1560, cod_amount: 1560 });
+    const all = await confirm(0, { lines: [lines[1]] }, { lineItems: [{ title: "WhatsApp order", quantity: 1, unitPrice: 0 }] });
+    expect(all.update).toMatchObject({ subtotal: 500, total_amount: 560, cod_amount: 560 });
+    expect(all.deletedLines).toBe(false);
+  });
+
+  it("uses the merchant's amount as the whole total for an order without catalogue lines", async () => {
+    const placeholder = { ...line, product_id: null, unit_price: 0 };
+    const { update, deletedLines } = await confirm(750, { shippingAmount: 0, lines: [placeholder] }, {
+      lineItems: [{ title: "Saree", quantity: 1, unitPrice: 750 }],
+    });
+    expect(update).toMatchObject({ subtotal: 750, shipping_amount: 0, total_amount: 750, payment_status: "PAID", amount_paid: 750 });
+    expect(deletedLines).toBe(true);
+  });
+
+  it("does not count delivery twice when an order has no saved lines", async () => {
+    const { update } = await confirm(1060, { lines: [] });
+    expect(update).toMatchObject({ subtotal: 1060, shipping_amount: 0, total_amount: 1060, payment_status: "PAID" });
+  });
+
+  it("changes nothing when the saved lines cannot be read", async () => {
+    const client = mockClient({ shippingAmount: 60, linesError: { message: "connection lost" } });
+    await expect(
+      confirmWhatsAppOrder(client as never, ctx, "order-1", { paymentType: "COD", amount: 0 })
+    ).rejects.toThrow("connection lost");
+    expect(client.updates).toEqual([]);
+    expect(client.deletedLines()).toBe(false);
   });
 });

@@ -259,8 +259,9 @@ export async function submitPublicCustomerOrderLink(
     );
   }
   if (input.bundles?.length && !input.quoteVersion) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Review your bundle quote before placing an order.");
+  const deliveryTotal = priced?.delivery.total ?? 0;
   let quote: ReturnType<typeof quoteCatalogPayment> | null = resolved
-    ? quoteCatalogPayment({ preference, lines: resolved.lines.map((line) => ({ ...line, prepaidEnabled: line.prepaidEnabled !== false, codEnabled: line.codEnabled !== false })) })
+    ? quoteCatalogPayment({ preference, shipping: deliveryTotal, lines: resolved.lines.map((line) => ({ ...line, prepaidEnabled: line.prepaidEnabled !== false, codEnabled: line.codEnabled !== false })) })
     : null;
   // Online payment covers whatever is due now: the full prepaid total or the COD advance.
   // Fail before anything is saved when something is due and the store cannot take online payments.
@@ -378,6 +379,7 @@ export async function submitPublicCustomerOrderLink(
     quote = quoteCatalogPayment({
       preference: input.paymentPreference === "COD" ? "COD" : "PREPAID",
       lines,
+      shipping: deliveryTotal,
     });
     returnSummary = summarizeReturnPolicy(lines.map((line) => line.returnAvailable));
   }
@@ -423,6 +425,9 @@ export async function submitPublicCustomerOrderLink(
             bundles: resolved?.bundles ?? [],
             quoteVersion: resolved?.quoteVersion,
             ...(onlinePayment ? { onlinePayment } : {}),
+            ...(priced && deliveryTotal > 0
+              ? { delivery: { charge: priced.delivery.charge, codFee: priced.delivery.codFee, total: deliveryTotal } }
+              : {}),
             ...(priced?.coupon?.applied
               ? {
                   coupon: {
@@ -466,7 +471,8 @@ export async function submitPublicCustomerOrderLink(
       supabase,
       { organizationId: row.organization_id, userId: null },
       { ...orderInput, status: "IMPORTED" },
-      resolved?.lines
+      resolved?.lines,
+      { shippingAmount: deliveryTotal }
     );
   } catch (error) {
     if (redemptionId) await releaseCouponRedemption(supabase, row.organization_id, redemptionId);
@@ -566,6 +572,7 @@ export async function submitPublicCustomerOrderLink(
       pincode: input.pincode.trim(),
       items: messageItems,
       total,
+      deliveryAmount: deliveryTotal,
       advanceAmount,
       codAmount,
       paymentMethod,

@@ -255,7 +255,8 @@ export async function createManualOrder(
   supabase: SupabaseClient,
   ctx: OrderActor,
   input: CreateInput,
-  serverResolvedLines?: ResolvedOrderLine[]
+  serverResolvedLines?: ResolvedOrderLine[],
+  options: { shippingAmount?: number } = {}
 ) {
   const { data: customer, error: customerError } = await supabase
     .from("customers")
@@ -301,12 +302,14 @@ export async function createManualOrder(
     return resolveLineFromCatalog(product, item.quantity);
   });
   const subtotal = resolvedLines.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+  const shippingAmount = roundMoney(options.shippingAmount ?? 0);
   const payment = applyManualExtraCodCharge({
     requestedPaymentStatus: input.paymentStatus,
     settled: settleResolvedOrderPayment({
       lines: resolvedLines,
       paymentStatus: input.paymentStatus,
       amountPaid: input.amountPaid,
+      shippingAmount,
     }),
     extraCodCharge: input.extraCodCharge,
   });
@@ -327,7 +330,8 @@ export async function createManualOrder(
         shipping_address_id: shipping.id,
         billing_address_id: billing.id,
         subtotal,
-        total_amount: subtotal,
+        shipping_amount: shippingAmount,
+        total_amount: roundMoney(subtotal + shippingAmount),
         payment_status: payment.paymentStatus,
         amount_paid: payment.amountPaid,
         cod_amount: payment.codAmount,
@@ -1073,7 +1077,7 @@ export async function confirmWhatsAppOrder(
   orderId = await canonicalOrderId(supabase, ctx, orderId);
   const { data: order, error } = await supabase
     .from("orders")
-    .select("id, source, status, payment_status, customer_id, shipping_address_id, metadata, total_amount")
+    .select("id, source, status, payment_status, customer_id, shipping_address_id, metadata, total_amount, shipping_amount")
     .eq("organization_id", ctx.organizationId)
     .eq("id", orderId)
     .maybeSingle();
@@ -1086,18 +1090,20 @@ export async function confirmWhatsAppOrder(
     throw new AppError(ERROR_CODES.CONFLICT, "This WhatsApp order has already been confirmed.");
   }
 
-  const { data: existingLines } = await supabase
+  const { data: existingLines, error: linesError } = await supabase
     .from("order_line_items")
     .select("id, product_id, title, sku, quantity, unit_price, weight_grams, image_url")
     .eq("organization_id", ctx.organizationId)
     .eq("order_id", orderId);
-  const catalogLines = (existingLines ?? []).filter((line) => line.product_id);
+  if (linesError) throw new AppError(ERROR_CODES.VALIDATION_ERROR, linesError.message);
+  const savedShipping = roundMoney(Number(order.shipping_amount ?? 0));
+  // Only store orders carry a delivery charge. Their lines stay even if a product was deleted since.
+  const catalogLines = (existingLines ?? []).filter((line) => line.product_id || savedShipping > 0);
   const keepCatalog = catalogLines.length > 0;
 
   const lineItems =
     keepCatalog
       ? catalogLines.map((line) => ({
-          productId: String(line.product_id),
           title: String(line.title),
           sku: (line.sku as string | null) ?? undefined,
           quantity: Number(line.quantity),
@@ -1108,16 +1114,17 @@ export async function confirmWhatsAppOrder(
         ? input.lineItems
         : [{ title: "WhatsApp order", quantity: 1, unitPrice: input.amount }];
 
-  const subtotal = keepCatalog
-    ? lineItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
-    : lineItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+  const subtotal = lineItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+  // Lines typed by the merchant are the whole total, so delivery is only added to the saved ones.
+  const shippingAmount = keepCatalog ? savedShipping : 0;
+  const total = roundMoney(subtotal + shippingAmount);
 
   const payment =
-    input.amount >= subtotal && subtotal > 0
-      ? settleOrderPayment({ paymentStatus: "PAID", totalAmount: subtotal })
+    input.amount >= total && total > 0
+      ? settleOrderPayment({ paymentStatus: "PAID", totalAmount: total })
       : settleOrderPayment({
           paymentStatus: input.amount > 0 ? "PARTIAL" : "COD",
-          totalAmount: subtotal,
+          totalAmount: total,
           amountPaid: input.amount > 0 ? input.amount : undefined,
         });
 
@@ -1125,7 +1132,8 @@ export async function confirmWhatsAppOrder(
     .from("orders")
     .update({
       subtotal,
-      total_amount: subtotal,
+      shipping_amount: shippingAmount,
+      total_amount: total,
       payment_status: payment.paymentStatus,
       amount_paid: payment.amountPaid,
       cod_amount: payment.codAmount,

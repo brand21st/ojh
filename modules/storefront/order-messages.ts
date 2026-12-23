@@ -20,6 +20,8 @@ export type StorefrontOrderMessage = {
   pincode: string;
   items: StorefrontOrderMessageLine[];
   total: number;
+  /** Delivery and COD fee, already included in `total`. */
+  deliveryAmount?: number;
   advanceAmount: number;
   codAmount: number;
   paymentMethod: string;
@@ -64,6 +66,7 @@ function orderBody(input: StorefrontOrderMessage) {
     itemLines(input.items),
     "",
     "PAYMENT",
+    ...(input.deliveryAmount ? [`Delivery: ${money(input.deliveryAmount)}`] : []),
     `Order Total: ${money(input.total)}`,
     `Advance: ${money(input.advanceAmount)}`,
     `COD Amount: ${money(input.codAmount)}`,

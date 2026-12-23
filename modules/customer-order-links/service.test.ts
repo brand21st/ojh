@@ -21,6 +21,8 @@ import {
 import { confirmWhatsAppOrder, createManualOrder } from "@/modules/orders/service";
 import { indiaPostFromRow } from "@/modules/india-post/provider";
 import { loadCatalogProducts } from "@/modules/products/service";
+import { notifyStorefrontOrderCreated } from "@/modules/storefront/order-notify";
+import { quotePublicStorePayment } from "@/modules/storefront/quote";
 
 vi.mock("@/modules/storefront/order-notify", () => ({
   notifyStorefrontOrderCreated: vi.fn(async () => {}),
@@ -254,7 +256,8 @@ describe("submitPublicCustomerOrderLink", () => {
         paymentStatus: "PENDING",
         customer: expect.objectContaining({ name: "Rahul", phone: "9876543210" }),
       }),
-      undefined
+      undefined,
+      { shippingAmount: 0 }
     );
   });
 
@@ -347,7 +350,8 @@ describe("submitPublicCustomerOrderLink", () => {
           storefront: expect.objectContaining({ paymentPreference: "COD" }),
         }),
       }),
-      expect.any(Array)
+      expect.any(Array),
+      { shippingAmount: 0 }
     );
   });
 
@@ -375,6 +379,107 @@ describe("submitPublicCustomerOrderLink", () => {
     ).rejects.toBeInstanceOf(AppError);
     expect(createManualOrder).not.toHaveBeenCalled();
   });
+
+  describe("delivery charge", () => {
+    const productId = "11111111-1111-4111-8111-111111111111";
+    const items = [{ productId, quantity: 1 }];
+    const DELIVERY = { version: 1, charge: 60, freeAbove: null, codFee: 0 };
+
+    beforeEach(() => {
+      vi.mocked(notifyStorefrontOrderCreated).mockClear();
+    });
+
+    function store(delivery: unknown, price = 1000, codAdvancePercent = 0) {
+      vi.mocked(loadCatalogProducts).mockResolvedValueOnce([
+        {
+          id: productId,
+          name: "Lamp",
+          price,
+          active: true,
+          store_visible: true,
+          prepaid_enabled: true,
+          cod_enabled: true,
+          cod_advance_percent: codAdvancePercent,
+          inventory_balances: { on_hand: 5 },
+        },
+      ] as never);
+      return {
+        from: (table: string) => {
+          if (table === "customer_order_links") return thenable({ data: activeLink, error: null });
+          if (table === "storefront_settings") return thenable({ data: { delivery }, error: null });
+          if (table === "products") return thenable({ data: [], error: null });
+          return thenable({ data: null, error: null });
+        },
+      } as never;
+    }
+
+    const cod = { ...payload, paymentPreference: "COD" as const, items };
+    const savedOrder = () => {
+      const call = vi.mocked(createManualOrder).mock.calls[0];
+      return { storefront: (call[2].metadata as { storefront: Record<string, unknown> }).storefront, options: call[4] };
+    };
+
+    it("saves the store's charge on the order, its quote and the shopper's message", async () => {
+      const result = await submitPublicCustomerOrderLink(store({ ...DELIVERY, codFee: 40 }), PATH_REF, cod);
+      expect(savedOrder()).toMatchObject({
+        options: { shippingAmount: 100 },
+        storefront: { total: 1100, amountOnDelivery: 1100, expectedAdvance: 0, delivery: { charge: 60, codFee: 40, total: 100 } },
+      });
+      expect(result).toMatchObject({ total: 1100, codAmount: 1100, advanceAmount: 0 });
+      expect(notifyStorefrontOrderCreated).toHaveBeenCalledWith(
+        expect.anything(),
+        "org-1",
+        "order-1",
+        expect.objectContaining({ total: 1100, codAmount: 1100, deliveryAmount: 100 })
+      );
+    });
+
+    it("keeps the advance on goods and leaves delivery for the door", async () => {
+      await submitPublicCustomerOrderLink(store(DELIVERY, 1000, 20), PATH_REF, cod);
+      expect(savedOrder().storefront).toMatchObject({ total: 1060, expectedAdvance: 200, amountOnDelivery: 860 });
+    });
+
+    it("saves nothing about delivery for a store that does not charge", async () => {
+      await submitPublicCustomerOrderLink(store({}), PATH_REF, cod);
+      expect(savedOrder().options).toEqual({ shippingAmount: 0 });
+      expect(savedOrder().storefront).toMatchObject({ total: 1000, amountOnDelivery: 1000 });
+      expect(savedOrder().storefront).not.toHaveProperty("delivery");
+    });
+
+    it("ignores a delivery amount sent by the browser", async () => {
+      const extra = { shippingAmount: 0, shipping_amount: 0, delivery: { total: 0 } };
+      expect(submitCustomerOrderLinkSchema.parse({ ...cod, ...extra })).toEqual(submitCustomerOrderLinkSchema.parse(cod));
+      await submitPublicCustomerOrderLink(store(DELIVERY), PATH_REF, { ...cod, ...extra });
+      expect(savedOrder().options).toEqual({ shippingAmount: 60 });
+    });
+
+    it("needs online payment when only delivery is due on a free item", async () => {
+      await expect(
+        submitPublicCustomerOrderLink(store(DELIVERY, 0), PATH_REF, { ...payload, paymentPreference: "PREPAID", payOnline: true, items })
+      ).rejects.toThrow("Online payment is not available");
+      expect(createManualOrder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["is added", {}, DELIVERY],
+      ["is raised", DELIVERY, { ...DELIVERY, charge: 80 }],
+      ["is removed", DELIVERY, {}],
+      ["gets a COD fee", {}, { ...DELIVERY, charge: 0, codFee: 40 }],
+    ])("asks for review when the charge %s after the quote", async (_name, before, after) => {
+      const { quoteVersion } = await quotePublicStorePayment(store(before), "org-1", items, "COD");
+      await expect(
+        submitPublicCustomerOrderLink(store(after), PATH_REF, { ...cod, quoteVersion })
+      ).rejects.toMatchObject({ code: "CONFLICT", message: "Prices changed. Review the updated quote before placing your order." });
+      expect(createManualOrder).not.toHaveBeenCalled();
+    });
+
+    it("accepts the quote the shopper reviewed", async () => {
+      const quote = await quotePublicStorePayment(store(DELIVERY), "org-1", items, "COD");
+      const result = await submitPublicCustomerOrderLink(store(DELIVERY), PATH_REF, { ...cod, quoteVersion: quote.quoteVersion });
+      expect(result).toMatchObject({ total: quote.total, codAmount: quote.amountOnDelivery });
+    });
+  });
+
   describe("online payment without a usable gateway", () => {
     const productId = "11111111-1111-4111-8111-111111111111";
 

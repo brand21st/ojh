@@ -185,6 +185,72 @@ describe("createManualOrder catalog lines", () => {
     });
   });
 
+  describe("delivery charge", () => {
+    const lineItems = [{ productId: catalog.id, quantity: 1 }];
+
+    async function create(
+      input: Record<string, unknown>,
+      options?: { shippingAmount?: number },
+      product: Partial<typeof catalog> = {}
+    ) {
+      const client = mockClient({ product: { ...catalog, price: 1000, cod_advance_percent: 0, ...product } });
+      const parsed = createOrderSchema.parse({ ...basePayload, lineItems, ...input });
+      await createManualOrder(client as never, ctx, { ...parsed, ...input } as typeof parsed, undefined, options);
+      return client.inserts.orders;
+    }
+
+    it("saves the delivery charge and collects it on delivery", async () => {
+      expect(await create({ paymentStatus: "COD" }, { shippingAmount: 60 })).toMatchObject({
+        subtotal: 1000,
+        shipping_amount: 60,
+        total_amount: 1060,
+        payment_status: "COD",
+        amount_paid: 0,
+        cod_amount: 1060,
+      });
+    });
+
+    it("includes delivery in a paid order", async () => {
+      expect(await create({ paymentStatus: "PAID" }, { shippingAmount: 60 })).toMatchObject({
+        total_amount: 1060,
+        amount_paid: 1060,
+        cod_amount: 0,
+      });
+    });
+
+    it("saves a pending store order with delivery in the total", async () => {
+      expect(await create({ source: "WHATSAPP", paymentStatus: "PENDING" }, { shippingAmount: 60.5 })).toMatchObject({
+        subtotal: 1000,
+        shipping_amount: 60.5,
+        total_amount: 1060.5,
+        payment_status: "PENDING",
+        cod_amount: 0,
+      });
+    });
+
+    it("takes the COD advance on goods only and collects delivery at the door", async () => {
+      expect(await create({ paymentStatus: "COD" }, { shippingAmount: 60 }, { cod_advance_percent: 30 })).toMatchObject({
+        payment_status: "PARTIAL",
+        amount_paid: 300,
+        cod_amount: 760,
+      });
+      expect(await create({ paymentStatus: "COD" }, { shippingAmount: 60 }, { cod_advance_percent: 100 })).toMatchObject({
+        payment_status: "PARTIAL",
+        amount_paid: 1000,
+        cod_amount: 60,
+      });
+    });
+
+    it("ignores a delivery charge sent in the order input", async () => {
+      expect(await create({ paymentStatus: "COD", shippingAmount: 60, shipping_amount: 60 })).toMatchObject({
+        subtotal: 1000,
+        shipping_amount: 0,
+        total_amount: 1000,
+        cod_amount: 1000,
+      });
+    });
+  });
+
   it("blocks a product from another organization", async () => {
     const client = mockClient({ product: null });
     await expect(

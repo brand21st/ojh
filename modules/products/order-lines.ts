@@ -98,8 +98,10 @@ export function settleResolvedOrderPayment(input: {
   lines: ResolvedOrderLine[];
   paymentStatus?: PaymentStatus | null;
   amountPaid?: number | null;
+  shippingAmount?: number;
 }): SettledOrderPayment {
-  const total = roundMoney(input.lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0));
+  const goodsTotal = input.lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+  const total = roundMoney(goodsTotal + (input.shippingAmount ?? 0));
   const status = input.paymentStatus ?? "PENDING";
   const catalogLines = input.lines.filter((line) => line.productId);
   const allCatalog = catalogLines.length > 0 && catalogLines.length === input.lines.length;
