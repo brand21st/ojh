@@ -14,10 +14,17 @@ const [first, second] = marketplaceFixture.products.items;
 let answers: Record<string, StoreProduct | Error>;
 let hold: Promise<void> | null;
 let refreshed: string[];
+let submitted: Array<Record<string, unknown>>;
 
 vi.mock("@/lib/hooks/use-api", async (original) => ({
   ...(await original<typeof import("@/lib/hooks/use-api")>()),
-  api: vi.fn(async (path: string) => {
+  api: vi.fn(async (path: string, init?: { body?: string }) => {
+    if (path.endsWith("/checkout")) return { status: "ready", addresses: [{ id: "address-1", customerName: "Rahul", line1: "12 ABC House", line2: null, city: "Kochi", state: "Kerala", pincode: "682001" }] };
+    if (path.endsWith("/quote")) return { total: 450, amountDueNow: 0, amountOnDelivery: 450, expectedAdvance: 0, quoteVersion: "v1" };
+    if (path.includes("/submit?")) {
+      submitted.push(JSON.parse(init!.body!));
+      return { status: "SUBMITTED", orderId: "order-1", orderNumber: "WA-PB-1", total: 450, items: [] };
+    }
     if (!path.startsWith("/api/v1/public/store/product?")) return {};
     const id = new URLSearchParams(path.split("?")[1]).get("id")!;
     refreshed.push(id);
@@ -65,6 +72,7 @@ describe("StoreApp cart", () => {
     answers = { [first.id]: first, [second.id]: second };
     hold = null;
     refreshed = [];
+    submitted = [];
   });
   afterEach(async () => {
     await act(async () => root.unmount());
@@ -124,5 +132,38 @@ describe("StoreApp cart", () => {
     await act(async () => decrease.click());
     expect(cartCount()).toBe("Open cart, 0 items");
     expect(saved()).toEqual([]);
+  });
+
+  it("takes the saved cart when the browser brings the page back", async () => {
+    await open();
+    writeCart(localStorage, KEY, [{ product: second, quantity: 3 }], Date.now());
+    const show = (persisted: boolean) => act(async () => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted })));
+    await show(false);
+    expect(cartCount()).toBe("Open cart, 0 items");
+    await show(true);
+    expect(cartCount()).toBe("Open cart, 3 items");
+  });
+
+  it("empties the saved cart and the submit id after an order", async () => {
+    localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
+    writeCart(localStorage, KEY, [{ product: second, quantity: 1 }], Date.now());
+    await open();
+    const press = async (name: RegExp) => {
+      const button = await vi.waitFor(async () => {
+        await wait();
+        const found = [...document.querySelectorAll("button")].find((item) => !item.disabled && name.test(item.getAttribute("aria-label") ?? item.textContent ?? ""));
+        if (!found) throw new Error(`No button ${name}`);
+        return found;
+      }, { timeout: 3000 });
+      await act(async () => button.click());
+    };
+    await press(/^Open cart/);
+    await press(/^Proceed to checkout/);
+    await press(/^Place order/);
+    await vi.waitFor(() => expect(submitted).toHaveLength(1));
+    await wait();
+    expect(submitted[0]).toMatchObject({ clientRequestId: expect.any(String), items: [{ productId: second.id, quantity: 1 }] });
+    expect(saved()).toEqual([]);
+    expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain(submitted[0].clientRequestId);
   });
 });

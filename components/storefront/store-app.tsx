@@ -268,9 +268,15 @@ function StoreAppInner({
     const onStorage = (event: StorageEvent) => {
       if (event.key === cartStorageKey) adopt();
     };
+    // A page kept in the back cache misses storage events while it is away.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) adopt();
+    };
     window.addEventListener("storage", onStorage);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       window.clearTimeout(task);
+      window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("storage", onStorage);
     };
   }, [cartStorageKey, isPreview, refreshCart]);

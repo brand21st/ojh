@@ -37,15 +37,16 @@ function usableLines(lines: CartLine[]) {
 export function readCart(local: Storage, session: Storage, key: string, now: number): CartLine[] {
   const saved = getItem(local, key);
   const old = getItem(session, key);
-  // Removed even when unused, so an old cart can never return after a newer one is emptied.
-  if (old !== null) removeItem(session, key);
   if (saved === null) {
-    const lines = old === null ? null : parse(old);
-    if (!Array.isArray(lines)) return [];
-    const moved = usableLines(lines);
-    writeCart(local, key, moved, now);
+    if (old === null) return [];
+    const lines = parse(old);
+    const moved = Array.isArray(lines) ? usableLines(lines) : [];
+    if (moved.length) writeCart(local, key, moved, now);
+    if (!moved.length || getItem(local, key) !== null) removeItem(session, key);
     return moved;
   }
+  // Removed even when unused, so an old cart can never return after a newer one is emptied.
+  if (old !== null) removeItem(session, key);
   const cart = parse(saved) as Partial<SavedCart> | null;
   if (cart?.v !== 1 || typeof cart.savedAt !== "number" || !Array.isArray(cart.lines) || now - cart.savedAt > CART_TTL_MS) {
     removeItem(local, key);

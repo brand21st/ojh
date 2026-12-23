@@ -68,6 +68,13 @@ describe("saved cart", () => {
     expect(readCart(local, session, KEY, NOW)).toEqual([line("a", 3)]);
   });
 
+  it("keeps the old session cart when it cannot be moved", () => {
+    session.setItem(KEY, JSON.stringify([line("a", 3)]));
+    const full = { ...memoryStorage(), setItem: () => { throw new Error("Storage is full"); } };
+    expect(readCart(full, session, KEY, NOW)).toEqual([line("a", 3)]);
+    expect(readCart(full, session, KEY, NOW)).toEqual([line("a", 3)]);
+  });
+
   it("does not bring back an old session cart once a cart is saved", () => {
     session.setItem(KEY, JSON.stringify([line("old")]));
     writeCart(local, KEY, [], NOW);
