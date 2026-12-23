@@ -56,6 +56,7 @@ export type SubscriptionRow = {
   razorpay_subscription_id: string | null;
   razorpay_customer_id: string | null;
   razorpay_order_id: string | null;
+  shopify_subscription_id?: string | null;
   plans?: PlanRow | PlanRow[] | null;
 };
 

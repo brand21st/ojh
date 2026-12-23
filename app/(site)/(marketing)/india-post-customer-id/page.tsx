@@ -180,6 +180,16 @@ export default function IndiaPostCustomerIdPage() {
           label: "Ask about your setup",
           description: "Send us a question about connecting your India Post account.",
         },
+        {
+          href: "/guides/india-post-parcel-rates",
+          label: "India Post parcel rates 2026",
+          description: "Retail and contract prices for both parcel services.",
+        },
+        {
+          href: "/guides/india-post-cod-charges",
+          label: "India Post COD charges",
+          description: "The fee, the limit and how you are paid.",
+        },
       ]}
     />
   );

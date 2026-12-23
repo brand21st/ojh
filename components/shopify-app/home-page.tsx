@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useShopifyApi, useShopifyAppRoute } from "@/components/shopify-app/api";
 import { useAppNavigate } from "@/components/shopify-app/app-bridge";
+import { homePlanBanner } from "@/components/shopify-app/billing";
 import { setupChecklist } from "@/components/shopify-app/setup";
 import type { IndiaPostSettings, Kpis } from "@/components/shopify-app/types";
 import { ErrorBanner, SectionSkeleton } from "@/components/shopify-app/ui";
@@ -48,6 +49,7 @@ export function ShopifyHomePage() {
   }
 
   const needsReauth = bootstrap.data?.shippingReadiness === "authorization_required";
+  const planBanner = homePlanBanner(bootstrap.data?.plan);
   const steps = indiaPost.data ? setupChecklist(indiaPost.data, kpis.data?.booked.value ?? 0) : null;
   const done = steps?.filter((step) => step.done).length ?? 0;
   const setupDone = Boolean(steps) && done === steps!.length;
@@ -72,6 +74,15 @@ export function ShopifyHomePage() {
             PostBus lost access to your store. Close and reopen the app from Shopify Admin to reconnect. Orders won&apos;t
             sync until then.
           </s-paragraph>
+        </s-banner>
+      ) : null}
+
+      {planBanner ? (
+        <s-banner tone={planBanner.tone} heading={planBanner.heading}>
+          <s-paragraph>{planBanner.text}</s-paragraph>
+          <s-button slot="secondary-actions" onClick={() => navigate("/shopify/billing")}>
+            See plans
+          </s-button>
         </s-banner>
       ) : null}
 

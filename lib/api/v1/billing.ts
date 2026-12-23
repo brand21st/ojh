@@ -38,6 +38,14 @@ const verifySchema = z.object({
   razorpaySubscriptionId: z.string().min(1).optional(),
 });
 
+/** A plan charged by Shopify must never be paid a second time, or half-cancelled, from the website. */
+const SELF_SERVE_PLAN_KEYS = new Set([
+  "POST billing/subscribe",
+  "POST billing/change-plan",
+  "POST billing/cancel",
+  "POST billing/resume",
+]);
+
 function clientIp(request: NextRequest) {
   return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
 }
@@ -171,6 +179,16 @@ export async function handleBillingRoutes(
       packageId: body.packageId,
       credits: body.credits,
     });
+  }
+
+  if (SELF_SERVE_PLAN_KEYS.has(key)) {
+    const live = await getLiveSubscription(supabase, ctx.organizationId);
+    if (live?.shopify_subscription_id && !subscriptionCoverageEnded(live)) {
+      throw new AppError(
+        ERROR_CODES.VALIDATION_ERROR,
+        "This plan is paid through Shopify. Change or cancel it on the Billing page of the PostBus app in Shopify."
+      );
+    }
   }
 
   if (key === "POST billing/subscribe") {

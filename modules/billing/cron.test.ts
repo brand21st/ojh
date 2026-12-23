@@ -6,6 +6,9 @@ vi.mock("@/lib/notifications/billing", () => ({ insertBillingNotification: vi.fn
 vi.mock("@/modules/razorpay/config", () => ({ isBillingConfiguredAsync: async () => false }));
 vi.mock("@/modules/razorpay/client", () => ({ fetchRazorpaySubscription: vi.fn() }));
 
+const sync = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/shopify-app/billing", () => ({ syncShopifySubscription: sync }));
+
 import { runBillingSweep } from "@/modules/billing/cron";
 
 type Row = Record<string, unknown>;
@@ -72,6 +75,16 @@ describe("runBillingSweep", () => {
     ];
     await runBillingSweep(fakeDb(rows));
     expect(rows[0].status).toBe("TRIAL");
+  });
+
+  it("asks Shopify about a plan it renews, and expires it only once cancelled", async () => {
+    const row = { id: "s1", organization_id: "o1", status: "ACTIVE", cancel_at_period_end: false, current_period_end: ended, razorpay_subscription_id: null, shopify_subscription_id: "gid://1" };
+    await runBillingSweep(fakeDb([row]));
+    expect(sync).toHaveBeenCalledWith("o1");
+    expect(row.status).toBe("ACTIVE");
+    row.cancel_at_period_end = true;
+    await runBillingSweep(fakeDb([row]));
+    expect(row.status).toBe("EXPIRED");
   });
 
   it("leaves a Razorpay recurring subscription to renew", async () => {

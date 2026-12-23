@@ -200,6 +200,16 @@ export default function ShopifyIndiaPostPage() {
           label: "India Post for WooCommerce",
           description: "Selling on WordPress instead? See the WooCommerce setup.",
         },
+        {
+          href: "/guides/india-post-parcel-rates",
+          label: "India Post parcel rates 2026",
+          description: "Retail and contract prices for both parcel services.",
+        },
+        {
+          href: "/guides/india-post-cod-charges",
+          label: "India Post COD charges",
+          description: "The fee, the limit and how you are paid.",
+        },
       ]}
     />
   );

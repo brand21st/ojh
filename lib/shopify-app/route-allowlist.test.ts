@@ -22,11 +22,16 @@ describe("Shopify app v1 route allowlist", () => {
     ["PATCH", "integrations/india-post/parcel-defaults"],
     ["PATCH", "automation"],
     ["get", "billing/usage"],
+    ["GET", "billing/shopify"],
+    ["POST", "billing/shopify/subscribe"],
+    ["POST", "billing/shopify/cancel"],
   ])("allows %s %s", (method, path) => {
     expect(isShopifyAppRouteAllowed(method, path)).toBe(true);
   });
 
   it.each([
+    ["GET", "billing/shopify/subscribe"],
+    ["POST", "billing/shopify"],
     ["POST", "billing/subscribe"],
     ["POST", "billing/ai-credits/checkout"],
     ["POST", "api-keys"],

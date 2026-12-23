@@ -155,3 +155,28 @@ export function videoJsonLd(video: VideoEntry) {
     publisher: { "@id": entityIds.organization },
   };
 }
+
+export function articleJsonLd(input: {
+  title: string;
+  description: string;
+  path: string;
+  published: string;
+  updated: string;
+}) {
+  const url = absoluteUrl(input.path);
+
+  return {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    "@id": `${url}#article`,
+    headline: input.title,
+    description: input.description,
+    image: absoluteUrl(siteConfig.ogImage),
+    datePublished: input.published,
+    dateModified: input.updated,
+    inLanguage: siteConfig.language,
+    mainEntityOfPage: url,
+    author: { "@id": entityIds.organization },
+    publisher: { "@id": entityIds.organization },
+  };
+}

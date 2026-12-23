@@ -105,6 +105,10 @@ export async function handleShopifyAppApi(request: NextRequest, slugs: string[])
       const { handleCheckoutRatesSettings } = await import("@/lib/shopify-app/checkout-rates");
       return handleCheckoutRatesSettings(request, v1Path, ctx, shop);
     }
+    if (v1Path === "billing/shopify" || v1Path.startsWith("billing/shopify/")) {
+      const { handleShopifyBilling } = await import("@/lib/shopify-app/billing");
+      return handleShopifyBilling(request, v1Path, ctx, shop);
+    }
     return dispatchTenantRoutes(request, supabase, ctx, {
       key: `${method} ${v1Path}`,
       path: v1Path,
