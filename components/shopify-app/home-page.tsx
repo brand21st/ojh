@@ -56,9 +56,10 @@ export function ShopifyHomePage() {
 
   return (
     <s-page heading="PostBus">
-      {/* While setup is open, the guide's next step is the one primary action on the page. */}
+      {/* The title bar always draws primary-action dark, so during setup Book orders moves to a
+          secondary action and the guide's next step stays the one primary button on the page. */}
       <s-button
-        slot="primary-action"
+        slot={setupDone ? "primary-action" : "secondary-actions"}
         variant={setupDone ? "primary" : "secondary"}
         onClick={() => navigate("/shopify/orders")}
       >
