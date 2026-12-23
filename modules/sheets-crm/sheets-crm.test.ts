@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { insertOnceUpsert } from "@/lib/supabase/insert-once.testkit";
 import { encryptSecret } from "@/lib/security/crypto";
 import {
   abandonReason,
@@ -230,6 +231,7 @@ describe("Google Sheets CRM delivery", () => {
         builder.update = chain;
         builder.maybeSingle = async () => steps.shift();
         builder.insert = async () => steps.shift();
+        builder.upsert = insertOnceUpsert(builder);
         builder.then = (resolve: (value: unknown) => void) => resolve(steps.shift());
         return builder;
       },

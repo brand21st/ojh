@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logInfo } from "@/lib/logger";
+import { insertOnce } from "@/lib/supabase/insert-once";
 import { mapIndiaPostEventToShipmentUpdate, planTrackingUpdate, type TrackingWhatsAppEvent } from "@/modules/india-post/event-mapper";
 import {
   civilIndiaPostDate,
@@ -192,7 +193,7 @@ export async function applyIndiaPostTracking(
     rts: event.rts,
   });
   const storedDescription = event.eventDescription;
-  const { error: eventError } = await supabase.from("tracking_events").insert({
+  const { error: eventError } = await insertOnce(supabase, "tracking_events", {
     organization_id: snapshot.organizationId,
     shipment_id: snapshot.id,
     event_code: mapped.eventCode,
@@ -202,7 +203,7 @@ export async function applyIndiaPostTracking(
     occurred_at: event.occurredAt,
     raw: event.raw,
     classification: mapped.classification,
-  });
+  }, "organization_id,shipment_id,event_code,occurred_at");
   if (eventError && eventError.code !== "23505") {
     throw Object.assign(new Error(eventError.message), { code: "TEMPORARY_PROVIDER_FAILURE" });
   }

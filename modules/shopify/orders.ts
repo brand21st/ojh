@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptSecret } from "@/lib/security/crypto";
+import { insertOnce } from "@/lib/supabase/insert-once";
 import { AUTOMATION_DEFAULTS, getAutomationSettings } from "@/modules/automation/service";
 import { isIndiaPostAcceptedStatus } from "@/modules/india-post/booking-status";
 import { parcelDefaultsFromConnection, type WorkspaceParcelDefaults } from "@/modules/india-post/parcel-defaults";
@@ -3112,22 +3113,18 @@ async function upsertShopifyOrderRecord(supabase: SupabaseClient, input: UpsertS
     0
   );
 
-  const { data: order, error: orderError } = await supabase
-    .from("orders")
-    .insert({
-      organization_id: input.organizationId,
-      source: "SHOPIFY",
-      source_order_id: sourceId,
-      order_number: shopifyOrderNumber(input.remote, sourceId),
-      customer_id: customer.id,
-      shipping_address_id: shippingId,
-      billing_address_id: billingId,
-      ...totals,
-      subtotal: totals.subtotal || fallbackTotal,
-      total_amount: totals.total_amount || fallbackTotal,
-    })
-    .select("id")
-    .single();
+  const { data: order, error: orderError } = await insertOnce(supabase, "orders", {
+    organization_id: input.organizationId,
+    source: "SHOPIFY",
+    source_order_id: sourceId,
+    order_number: shopifyOrderNumber(input.remote, sourceId),
+    customer_id: customer.id,
+    shipping_address_id: shippingId,
+    billing_address_id: billingId,
+    ...totals,
+    subtotal: totals.subtotal || fallbackTotal,
+    total_amount: totals.total_amount || fallbackTotal,
+  }, "organization_id,order_number");
 
   if (orderError?.code === "23505") {
     const { data: byNumber } = await supabase
@@ -3182,13 +3179,13 @@ async function upsertShopifyOrderRecord(supabase: SupabaseClient, input: UpsertS
     }).catch(() => undefined);
   }
 
-  const { error: refError } = await supabase.from("external_order_references").insert({
+  const { error: refError } = await insertOnce(supabase, "external_order_references", {
     organization_id: input.organizationId,
     order_id: order.id,
     source: "SHOPIFY",
     source_order_id: sourceId,
     shop_domain: normalizeShopDomain(input.shopDomain),
-  });
+  }, "organization_id,source,source_order_id");
   if (refError && refError.code !== "23505") throw new Error(refError.message);
 
   await enqueueSalesInvoiceQuietly(supabase, input.organizationId, order.id, "ORDER_CREATED", input.userId);

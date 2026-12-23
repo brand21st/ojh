@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { insertOnceUpsert } from "@/lib/supabase/insert-once.testkit";
 import { CEPT_SAMPLE_WEBHOOK_PAYLOAD } from "@/modules/india-post/webhook-parser";
 import {
   acceptIndiaPostWebhook,
@@ -162,6 +163,9 @@ function processClient(input: {
             events.push(row);
           }
           return Promise.resolve({ error: null });
+        },
+        upsert(row: Record<string, unknown>, options: { ignoreDuplicates?: boolean }) {
+          return insertOnceUpsert(api)(row, options);
         },
         update(patch: Record<string, unknown>) {
           state.patch = patch;

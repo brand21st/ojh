@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { insertOnceUpsert } from "@/lib/supabase/insert-once.testkit";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   applyIndiaPostTracking,
@@ -42,6 +43,9 @@ function memorySupabase() {
           if (duplicate) return Promise.resolve({ error: { code: "23505", message: "duplicate" } });
           events.push(row);
           return Promise.resolve({ error: null });
+        },
+        upsert(row: Record<string, unknown>, options: { ignoreDuplicates?: boolean }) {
+          return insertOnceUpsert(api)(row, options);
         },
         update(patch: Record<string, unknown>) {
           state.patch = patch;
