@@ -11,7 +11,7 @@ import {
   type CashfreeCheckoutSession,
 } from "./cashfree/payments";
 import type { merchantCashfreeClient } from "./cashfree/client";
-import { resolveCheckoutProvider } from "./gateway";
+import { resolveCheckoutProvider, resolveShopperProvider } from "./gateway";
 import { ONLINE_PAYMENT_UNAVAILABLE, type MerchantPaymentProvider } from "./integration";
 import {
   confirmStorefrontPayment as confirmRazorpayPayment,
@@ -51,7 +51,7 @@ export type PendingOnlinePayment = {
 
 /** Fails before an order is created when the store cannot take online payments. */
 export async function assertOnlinePaymentAvailable(admin: SupabaseClient, organizationId: string): Promise<MerchantPaymentProvider> {
-  const provider = await resolveCheckoutProvider(admin, organizationId);
+  const provider = await resolveShopperProvider(admin, organizationId);
   if (!provider) throw new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, ONLINE_PAYMENT_UNAVAILABLE);
   return provider;
 }
@@ -59,7 +59,7 @@ export async function assertOnlinePaymentAvailable(admin: SupabaseClient, organi
 /** Public storefront flag: which gateway's checkout to show, or null. Says nothing about keys. */
 export async function storefrontOnlinePaymentProvider(admin: SupabaseClient, organizationId: string) {
   try {
-    return await resolveCheckoutProvider(admin, organizationId);
+    return await resolveShopperProvider(admin, organizationId);
   } catch {
     return null;
   }

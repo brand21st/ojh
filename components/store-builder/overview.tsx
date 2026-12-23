@@ -39,7 +39,7 @@ export function StoreOverview() {
       {(settings) => {
         const state = builder.data;
         const liveCovers = settings.slides.filter((slide) => slide.status !== "ARCHIVED" && coverLifecycle(slide) === "live").length;
-        const hasGateway = Boolean(gateway.data?.activeProvider);
+        const hasGateway = Boolean(gateway.data?.activeProvider && !gateway.data.notice);
         const checklist = [
           { label: "Choose your business category", done: Boolean(state?.businessCategory), href: "/dashboard/store-builder/themes" },
           { label: "Add your logo", done: Boolean(settings.logoUrl), href: "/dashboard/store-builder/settings" },

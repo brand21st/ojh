@@ -6,6 +6,7 @@ import { saveMerchantRazorpay, setMerchantRazorpayEnabled } from "../integration
 import { newPaymentToken } from "../payments";
 import {
   assertOnlinePaymentAvailable,
+  storefrontOnlinePaymentProvider,
   createStorefrontPayment,
   pendingOnlinePaymentMeta,
   resumeStorefrontPayment,
@@ -361,7 +362,21 @@ describe("merchant cashfree payments (service + real schema)", () => {
       await connectCashfree(actorA);
       expect(await resolveCheckoutProvider(admin, orgA)).toBe("RAZORPAY");
       await setDefaultProvider(admin, actorA, "CASHFREE");
+      expect(await resolveCheckoutProvider(admin, orgA)).toBe("CASHFREE");
+    });
+
+    it("never offers or accepts a shopper's payment on test keys", async () => {
+      await connectCashfree(actorA);
+      expect(await storefrontOnlinePaymentProvider(admin, orgA)).toBeNull();
+      await expect(assertOnlinePaymentAvailable(admin, orgA)).rejects.toThrow(/not available/);
+      expect((await gatewayOverview(admin, orgA)).notice).toMatch(/Cashfree is in test mode/);
+    });
+
+    it("offers online payment once live keys are connected", async () => {
+      await connectCashfree(actorA, CF_LIVE, true, "LIVE");
+      expect(await storefrontOnlinePaymentProvider(admin, orgA)).toBe("CASHFREE");
       expect(await assertOnlinePaymentAvailable(admin, orgA)).toBe("CASHFREE");
+      expect((await gatewayOverview(admin, orgA)).notice).toBeNull();
     });
 
     it("never switches gateways silently when the chosen one is unavailable", async () => {

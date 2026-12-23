@@ -56,6 +56,17 @@ export async function resolveCheckoutProvider(admin: SupabaseClient, organizatio
   return enabled.length === 1 ? enabled[0] : null;
 }
 
+/**
+ * The gateway shoppers can pay with, or null. A gateway on test keys never counts: a sandbox payment
+ * moves no money but would mark a real order as paid.
+ */
+export async function resolveShopperProvider(admin: SupabaseClient, organizationId: string): Promise<MerchantPaymentProvider | null> {
+  const provider = await resolveCheckoutProvider(admin, organizationId);
+  if (!provider) return null;
+  const rows = await loadBoth(admin, organizationId);
+  return rows[provider]?.payment_mode === "LIVE" ? provider : null;
+}
+
 async function upsertDefault(admin: SupabaseClient, actor: Actor, provider: MerchantPaymentProvider | null) {
   const { data: existing } = await admin
     .from("merchant_payment_settings")
@@ -131,6 +142,9 @@ export async function gatewayOverview(admin: SupabaseClient, organizationId: str
     } else {
       notice = "Online payments are off. Connect and enable Razorpay or Cashfree.";
     }
+  }
+  if (activeProvider && providers[activeProvider].mode !== "LIVE") {
+    notice = `${NAMES[activeProvider]} is in test mode, so shoppers can't pay online yet. Connect your live keys to turn on online payments.`;
   }
   return { available, defaultProvider, activeProvider, providers, notice };
 }
