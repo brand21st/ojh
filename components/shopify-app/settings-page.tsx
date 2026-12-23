@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { errorMessage, useShopifyApi } from "@/components/shopify-app/api";
 import { showToast } from "@/components/shopify-app/app-bridge";
 import { bookableServices } from "@/components/shopify-app/booking";
+import { CheckoutRatesSection } from "@/components/shopify-app/checkout-rates-section";
 import { formatDate, positiveNumber, SERVICE_OPTIONS } from "@/components/shopify-app/format";
 import type { AutomationSettings, IndiaPostSettings } from "@/components/shopify-app/types";
 import { ErrorBanner, SectionSkeleton, StatusBadge } from "@/components/shopify-app/ui";
@@ -71,7 +72,10 @@ export function ShopifySettingsPage() {
     queryKey: ["automation"],
     queryFn: () => api<AutomationSettings>("automation"),
   });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["india-post"] });
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["checkout-rates"] });
+    return queryClient.invalidateQueries({ queryKey: ["india-post"] });
+  };
 
   // Home links straight to #contract / #parcel; scroll there once the sections exist.
   useEffect(() => {
@@ -106,6 +110,7 @@ export function ShopifySettingsPage() {
       <ContractsSection settings={data} disabled={!data.hasPassword} onSaved={refresh} />
       <PickupSection settings={data} disabled={!data.hasPassword} onSaved={refresh} />
       <ParcelSection settings={data} onSaved={refresh} />
+      <CheckoutRatesSection />
       <Section id="automation" heading="Automation">
         {automation.isError ? (
           <ErrorBanner heading="Couldn't load automation" error={automation.error} onRetry={() => automation.refetch()} />

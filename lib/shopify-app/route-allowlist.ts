@@ -58,6 +58,10 @@ const ROUTES: ReadonlyArray<readonly [method: string, pattern: string]> = [
   // Settings
   ["GET", "automation"],
   ["PATCH", "automation"],
+  // Live India Post prices at Shopify checkout (handled in handle.ts).
+  ["GET", "checkout-rates"],
+  ["PUT", "checkout-rates"],
+  ["POST", "checkout-rates/preview"],
   // Plan + usage (read-only; Shopify Billing arrives separately)
   ["GET", "billing/plans"],
   ["GET", "billing/subscription"],

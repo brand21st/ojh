@@ -1,3 +1,4 @@
+import type { CheckoutRatesConfig } from "@/modules/shopify/checkout-rates";
 import type { BarcodeStock } from "@/modules/india-post/barcode";
 
 /** Client-side shapes of the PostBus v1 responses the embedded app reads (only the fields it uses). */
@@ -89,6 +90,17 @@ export type IndiaPostSettings = {
   pickupOfficeName?: string | null;
   pickupOfficePincode?: string | null;
 };
+
+/** GET/PUT checkout-rates. `live` is what Shopify is really doing, not just the saved switch. */
+export type CheckoutRatesSettings =
+  | { available: false }
+  | {
+      available: true;
+      config: CheckoutRatesConfig;
+      live: boolean;
+      permissionGranted: boolean;
+      setup: { account: boolean; pickup: boolean; parcel: boolean };
+    };
 
 export type KpiMetric = { key: string; label: string; value: number };
 export type Kpis = Record<"readyToShip" | "booked" | "inTransit" | "delivered" | "failed", KpiMetric>;
