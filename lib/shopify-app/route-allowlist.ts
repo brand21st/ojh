@@ -13,6 +13,8 @@ const ROUTES: ReadonlyArray<readonly [method: string, pattern: string]> = [
   ["GET", "dashboard/analytics"],
   // Orders + booking inputs
   ["GET", "orders"],
+  // Imports new Shopify orders when Orders opens (handled in handle.ts, throttled per store).
+  ["POST", "orders/refresh"],
   ["GET", `orders/${ID}`],
   ["PATCH", `orders/${ID}/(service|weights|address|dimensions)`],
   ["POST", `orders/${ID}/tariff-quote`],

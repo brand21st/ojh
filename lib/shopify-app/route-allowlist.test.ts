@@ -5,6 +5,7 @@ describe("Shopify app v1 route allowlist", () => {
   it.each([
     ["GET", "orders"],
     ["GET", "orders/ord-1"],
+    ["POST", "orders/refresh"],
     ["PATCH", "orders/ord-1/weights"],
     ["POST", "orders/ord-1/tariff-quote"],
     ["POST", "bookings/queue"],
