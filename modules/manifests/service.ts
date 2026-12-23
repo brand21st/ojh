@@ -13,7 +13,7 @@ import {
   type ManifestStatus,
 } from "@/modules/manifests/schema";
 import { getAutomationSettings } from "@/modules/automation/service";
-import { createBackgroundJob } from "@/modules/jobs/service";
+import { enqueueShipmentFulfillment } from "@/modules/shopify/fulfillment-jobs";
 import { organizationLabelSender } from "@/modules/organizations/label-sender";
 import { latestManifestEmailStatuses } from "@/modules/manifest-email/list-status";
 import type { DeliveryStatus } from "@/modules/manifest-email/types";
@@ -307,12 +307,7 @@ export async function enqueueFulfillmentForManifested(
     const automation = await getAutomationSettings(supabase, organizationId);
     if (!automation.autoShopifyFulfillment) return;
     for (const shipmentId of shipmentIds) {
-      await createBackgroundJob(supabase, {
-        organizationId,
-        jobType: "shopify-fulfillment",
-        entityType: "shipment",
-        entityId: shipmentId,
-      });
+      await enqueueShipmentFulfillment(supabase, { organizationId, shipmentId });
     }
   } catch (error) {
     logError("MANIFEST_FULFILLMENT_ENQUEUE_FAILED", {

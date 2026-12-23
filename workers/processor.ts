@@ -528,11 +528,10 @@ async function bookShipment(supabase: ReturnType<typeof createAdminClient>, payl
       });
     }
     if (automation.autoShopifyFulfillment) {
-      await createBackgroundJob(supabase, {
+      const { enqueueShipmentFulfillment } = await import("@/modules/shopify/fulfillment-jobs");
+      await enqueueShipmentFulfillment(supabase, {
         organizationId: payload.organizationId,
-        jobType: "shopify-fulfillment",
-        entityType: "shipment",
-        entityId: shipment.id,
+        shipmentId: shipment.id,
       });
     }
     if (automation.autoTrackingSync) {
@@ -722,15 +721,10 @@ async function generateManifest(supabase: ReturnType<typeof createAdminClient>, 
 
   const automation = await loadAutomation(supabase, payload.organizationId);
   if (automation.autoShopifyFulfillment) {
-    const { createBackgroundJob } = await import("@/modules/jobs/service");
-    // Only newly manifested shipments: re-runs must not fan out fulfillment again.
+    const { enqueueShipmentFulfillment } = await import("@/modules/shopify/fulfillment-jobs");
+    // Only newly manifested shipments, and only when booking has not already covered them.
     for (const shipmentId of added) {
-      await createBackgroundJob(supabase, {
-        organizationId: payload.organizationId,
-        jobType: "shopify-fulfillment",
-        entityType: "shipment",
-        entityId: shipmentId,
-      });
+      await enqueueShipmentFulfillment(supabase, { organizationId: payload.organizationId, shipmentId });
     }
   }
 }

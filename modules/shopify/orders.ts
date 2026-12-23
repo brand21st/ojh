@@ -10,7 +10,7 @@ import {
   type ShopifyCredentialRow,
 } from "@/modules/shopify/oauth";
 import { buildPostBusTrackingUrl } from "@/modules/tracking-pages/host";
-import { logError } from "@/lib/logger";
+import { logError, logInfo } from "@/lib/logger";
 import {
   correctShopifyShippingAddress,
   enqueueShopifyAddressCorrection,
@@ -165,6 +165,8 @@ export const SHOPIFY_ORDER_FULFILLMENTS = `
       fulfillments(first: 50) {
         id
         createdAt
+        status
+        trackingInfo { company number url }
       }
     }
   }
@@ -1811,6 +1813,15 @@ function isAlreadyFulfilledShopifyMessage(message: string) {
   return /already fulfilled|already closed|closed|no remaining|fulfillment order.*closed/i.test(message);
 }
 
+/** Shopify's answer when nothing is left to fulfill, but also for a genuinely wrong quantity. */
+function isShopifyQuantityMessage(message: string) {
+  return /invalid fulfillment order line item quantity/i.test(message);
+}
+
+function isShopifyOrderFulfilled(displayStatus?: string | null) {
+  return ["FULFILLED", "SHIPPED"].includes(String(displayStatus ?? "").toUpperCase());
+}
+
 export function shopifyTrackingInfo(articleId: string): ShopifyTrackingInfo | null {
   const number = articleId.trim();
   if (!number) return null;
@@ -1896,15 +1907,51 @@ function restShopifyFulfillmentBody(payload: ReturnType<typeof shopifyFulfillmen
   };
 }
 
-async function latestShopifyFulfillmentGid(shop: string, token: string, sourceOrderId: string) {
+type RemoteShopifyFulfillment = {
+  id: string;
+  createdAt: string;
+  tracking: Array<{ company: string; number: string; url: string }>;
+};
+
+const normalizeTrackingNumber = (value?: string | null) => String(value ?? "").trim().toUpperCase();
+
+/** The order's fulfillments that are still in force, newest first. Null when Shopify could not be read. */
+async function loadShopifyFulfillments(
+  shop: string,
+  token: string,
+  sourceOrderId: string
+): Promise<RemoteShopifyFulfillment[] | null> {
+  const newestFirst = (rows: RemoteShopifyFulfillment[]) =>
+    rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const inForce = (status?: string | null) =>
+    !["CANCELLED", "ERROR", "FAILURE"].includes(String(status ?? "").toUpperCase());
+
   const result = await shopifyGraphql<{
-    order?: { fulfillments?: Array<{ id?: string | null; createdAt?: string | null }> | null };
+    order?: {
+      fulfillments?: Array<{
+        id?: string | null;
+        createdAt?: string | null;
+        status?: string | null;
+        trackingInfo?: Array<{ company?: string | null; number?: string | null; url?: string | null }> | null;
+      }> | null;
+    } | null;
   }>(shop, token, SHOPIFY_ORDER_FULFILLMENTS, { id: shopifyOrderGid(sourceOrderId) });
-  if (result.ok) {
-    const latest = [...(result.json.data?.order?.fulfillments ?? [])]
-      .filter((row): row is { id: string; createdAt?: string | null } => Boolean(row?.id))
-      .sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))[0];
-    if (latest?.id) return latest.id;
+  if (result.ok && result.json.data?.order?.fulfillments) {
+    return newestFirst(
+      result.json.data.order.fulfillments
+        .filter((row) => Boolean(row?.id) && inForce(row.status))
+        .map((row) => ({
+          id: row.id as string,
+          createdAt: row.createdAt ?? "",
+          tracking: (row.trackingInfo ?? [])
+            .map((info) => ({
+              company: info.company ?? "",
+              number: normalizeTrackingNumber(info.number),
+              url: info.url ?? "",
+            }))
+            .filter((info) => info.number),
+        }))
+    );
   }
 
   if (isGraphqlOnlyShop(shop)) return null;
@@ -1914,24 +1961,110 @@ async function latestShopifyFulfillmentGid(shop: string, token: string, sourceOr
     `/orders/${encodeURIComponent(sourceOrderId)}/fulfillments.json`
   );
   if (!listRes.ok) return null;
-  const json = (await listRes.json()) as { fulfillments?: Array<{ id?: number | string }> };
-  const latestNumeric = [...(json.fulfillments ?? [])]
-    .map((row) => shopifyNumericId(row.id ?? ""))
-    .filter((id): id is number => id != null)
-    .sort((a, b) => b - a)[0];
-  return latestNumeric ? shopifyFulfillmentGid(latestNumeric) : null;
+  const json = (await listRes.json()) as {
+    fulfillments?: Array<{
+      id?: number | string;
+      created_at?: string | null;
+      status?: string | null;
+      tracking_company?: string | null;
+      tracking_number?: string | null;
+      tracking_numbers?: string[] | null;
+      tracking_url?: string | null;
+    }>;
+  };
+  return newestFirst(
+    (json.fulfillments ?? [])
+      .filter((row) => shopifyNumericId(row.id ?? "") != null && inForce(row.status))
+      .map((row) => ({
+        id: shopifyFulfillmentGid(row.id as number | string),
+        createdAt: row.created_at ?? "",
+        tracking: (row.tracking_numbers?.length ? row.tracking_numbers : [row.tracking_number])
+          .map((number) => ({
+            company: row.tracking_company ?? "",
+            number: normalizeTrackingNumber(number),
+            url: row.tracking_url ?? "",
+          }))
+          .filter((info) => info.number),
+      }))
+  );
 }
 
-async function updateExistingShopifyTracking(
-  shop: string,
-  token: string,
-  sourceOrderId: string,
-  articleId: string
-) {
+function hasTrackingNumber(fulfillments: RemoteShopifyFulfillment[], articleId: string) {
+  const number = normalizeTrackingNumber(articleId);
+  return fulfillments.some((row) => row.tracking.some((info) => info.number === number));
+}
+
+/**
+ * - `matched`: Shopify already has this tracking number, so nothing is sent.
+ * - `updated`: the number was added, or replaced an old PostBus one.
+ * - `other`: Shopify has tracking that is not ours to change.
+ * - `none`: there was nothing to update, or Shopify could not be read or updated.
+ */
+type ShopifyTrackingOutcome = "matched" | "updated" | "other" | "none";
+
+/**
+ * Puts this shipment's tracking number on an order Shopify has already fulfilled. Every update
+ * emails the customer, so it never repeats a number and never overwrites another courier's
+ * number or that of another parcel in the same order.
+ */
+async function reconcileShopifyTracking(
+  supabase: SupabaseClient,
+  input: {
+    shop: string;
+    token: string;
+    sourceOrderId: string;
+    organizationId: string;
+    orderId: string;
+    shipmentId: string;
+    articleId: string;
+    /** False when part of the order is open: a fulfillment without tracking may be for other items. */
+    allowUntracked: boolean;
+  }
+): Promise<ShopifyTrackingOutcome> {
+  const fulfillments = await loadShopifyFulfillments(input.shop, input.token, input.sourceOrderId);
+  if (!fulfillments?.length) return "none";
+  if (hasTrackingNumber(fulfillments, input.articleId)) return "matched";
+
+  const isPostBus = (info: { company: string; url: string }) =>
+    info.company === POSTBUS_TRACKING_COMPANY || info.url.startsWith("https://www.postbus.in/track");
+  let target: RemoteShopifyFulfillment | undefined;
+  const postbus = fulfillments.filter((row) => row.tracking.length && row.tracking.every(isPostBus));
+  if (postbus.length) {
+    const { data: siblings, error } = await supabase
+      .from("shipments")
+      .select("id, barcode, tracking_number, status")
+      .eq("organization_id", input.organizationId)
+      .eq("order_id", input.orderId);
+    if (error) throw new Error(error.message);
+    const inUse = new Set(
+      ((siblings ?? []) as Array<{
+        id: string;
+        barcode?: string | null;
+        tracking_number?: string | null;
+        status?: string | null;
+      }>)
+        .filter((row) => row.id !== input.shipmentId && row.status !== "CANCELLED")
+        .flatMap((row) => [normalizeTrackingNumber(row.barcode), normalizeTrackingNumber(row.tracking_number)])
+        .filter(Boolean)
+    );
+    target = postbus.find((row) => row.tracking.every((info) => !inUse.has(info.number)));
+  }
+  if (!target && input.allowUntracked) target = fulfillments.find((row) => !row.tracking.length);
+  if (!target) {
+    if (!fulfillments.some((row) => row.tracking.length)) return "none";
+    logInfo("shopify.tracking_left_unchanged", {
+      organizationId: input.organizationId,
+      orderId: input.orderId,
+      shipmentId: input.shipmentId,
+    });
+    return "other";
+  }
+  return (await updateShopifyTracking(input.shop, input.token, target.id, input.articleId)) ? "updated" : "none";
+}
+
+async function updateShopifyTracking(shop: string, token: string, fulfillmentId: string, articleId: string) {
   const trackingInfo = shopifyTrackingInfo(articleId);
   if (!trackingInfo) return false;
-  const fulfillmentId = await latestShopifyFulfillmentGid(shop, token, sourceOrderId);
-  if (!fulfillmentId) return false;
 
   const result = await shopifyGraphql<{
     fulfillmentTrackingInfoUpdate?: {
@@ -2402,6 +2535,18 @@ export async function fulfillShopifyShipment(
   const shopDomain = shop;
   const adminToken = token;
 
+  const reconcileTracking = (allowUntracked: boolean) =>
+    reconcileShopifyTracking(supabase, {
+      shop: shopDomain,
+      token: adminToken,
+      sourceOrderId,
+      organizationId: input.organizationId,
+      orderId: linkedOrderId,
+      shipmentId: input.shipmentId,
+      articleId: tracking,
+      allowUntracked,
+    });
+
   async function finishShopifyFulfillment(updated: boolean, reason?: string) {
     await markOrderFulfilled(supabase, linkedOrderId);
     await tagShopifyOrderStage(shopDomain, adminToken, sourceOrderId, "booked").catch(() => null);
@@ -2410,12 +2555,23 @@ export async function fulfillShopifyShipment(
       : { skipped: true, reason: reason ?? "already_fulfilled_remote", fulfilled: true };
   }
 
+  function finishReconciled(outcome: ShopifyTrackingOutcome, fallbackReason: string) {
+    if (outcome === "matched") return finishShopifyFulfillment(false, "tracking_already_on_shopify");
+    if (outcome === "other") return finishShopifyFulfillment(false, "shopify_has_other_tracking");
+    return finishShopifyFulfillment(outcome === "updated", fallbackReason);
+  }
+
+  // Booking and manifesting both ask for this update. Without this check a repeat would fail, or
+  // create a second fulfillment with the same tracking number when part of the order is still open.
+  if (String(context.displayFulfillmentStatus ?? "").toUpperCase() !== "UNFULFILLED") {
+    const existing = await loadShopifyFulfillments(shop, token, sourceOrderId);
+    if (existing && hasTrackingNumber(existing, tracking)) return finishReconciled("matched", "");
+  }
+
   if (!payload.fulfillment.lineItemsByFulfillmentOrder.length) {
-    const displayStatus = String(context.displayFulfillmentStatus ?? "").toUpperCase();
-    const alreadyFulfilled = displayStatus === "FULFILLED" || displayStatus === "SHIPPED";
-    const updated = await updateExistingShopifyTracking(shop, token, sourceOrderId, tracking);
-    if (updated || alreadyFulfilled) {
-      return finishShopifyFulfillment(updated, "no_open_fulfillment_orders");
+    const outcome = await reconcileTracking(true);
+    if (outcome === "matched" || outcome === "updated" || isShopifyOrderFulfilled(context.displayFulfillmentStatus)) {
+      return finishReconciled(outcome, "no_open_fulfillment_orders");
     }
     return { skipped: true, reason: "no_open_fulfillment_orders" };
   }
@@ -2440,8 +2596,17 @@ export async function fulfillShopifyShipment(
   }
 
   if (userErrors.length && userErrors.every((error) => isAlreadyFulfilledShopifyMessage(error.message ?? ""))) {
-    const updated = await updateExistingShopifyTracking(shop, token, sourceOrderId, tracking);
-    return finishShopifyFulfillment(updated, "already_fulfilled_remote");
+    return finishReconciled(await reconcileTracking(true), "already_fulfilled_remote");
+  }
+
+  if (userErrors.length && userErrors.every((error) => isShopifyQuantityMessage(error.message ?? ""))) {
+    // Read the status again: another job or the merchant may have fulfilled it since the first read.
+    const latest = await loadShopifyOrderFulfillmentContext(shop, token, sourceOrderId);
+    const fulfilled = isShopifyOrderFulfilled(latest.displayFulfillmentStatus);
+    const outcome = await reconcileTracking(fulfilled);
+    if (outcome === "matched" || outcome === "updated" || (outcome === "other" && fulfilled)) {
+      return finishReconciled(outcome, "already_fulfilled_remote");
+    }
   }
 
   if (!createResult.ok || userErrors.length) {
@@ -2462,8 +2627,7 @@ export async function fulfillShopifyShipment(
       }
       const body = await createRes.text();
       if (createRes.status === 422 && isAlreadyFulfilledShopifyMessage(body)) {
-        const updated = await updateExistingShopifyTracking(shop, token, sourceOrderId, tracking);
-        return finishShopifyFulfillment(updated, "already_fulfilled_remote");
+        return finishReconciled(await reconcileTracking(true), "already_fulfilled_remote");
       }
     }
     const message =
