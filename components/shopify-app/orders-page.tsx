@@ -25,7 +25,8 @@ export type { OrdersTab } from "@/components/shopify-app/orders-view";
  * or partial); a PostBus status can't be used because synced orders wait as READY or PROCESSING, not IMPORTED.
  */
 export function ordersQuery(tab: OrdersTab, search: string, page: number) {
-  const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
+  // Newest order number first, like Shopify: import time doesn't follow the order dates shown.
+  const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE), sort: "-order_number" });
   if (tab === "unfulfilled") params.set("fulfillment", "unfulfilled");
   // Booked keeps a parcel listed after India Post moves it on. SHIPPED is left out: those orders were
   // fulfilled in Shopify without a PostBus booking.
@@ -206,7 +207,7 @@ export function ShopifyOrdersPage({ initialTab = "unfulfilled" }: { initialTab?:
                       {order.orderNumber}
                     </s-link>
                   </s-table-cell>
-                  <s-table-cell>{formatDate(order.createdAt)}</s-table-cell>
+                  <s-table-cell>{formatDate(order.sourceCreatedAt ?? order.createdAt)}</s-table-cell>
                   <s-table-cell>{order.customerName ?? "—"}</s-table-cell>
                   <s-table-cell>{order.shipping_address?.pincode ?? "—"}</s-table-cell>
                   <s-table-cell>

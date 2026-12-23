@@ -31,7 +31,7 @@ const LINE_ITEM_FIELDS = `
 // No `customer` here: it needs the read_customers scope, which the app does not request, and Shopify
 // rejects the whole query without it. Email, phone and both addresses on the order cover the contact.
 const ORDER_FIELDS = `
-  id legacyResourceId name email phone cancelledAt updatedAt edited
+  id legacyResourceId name email phone createdAt cancelledAt updatedAt edited
   displayFinancialStatus displayFulfillmentStatus
   currencyCode sourceName tags paymentGatewayNames
   subtotalPriceSet { ${MONEY} }
@@ -108,6 +108,7 @@ export type GraphqlOrder = {
   name?: string | null;
   email?: string | null;
   phone?: string | null;
+  createdAt?: string | null;
   cancelledAt?: string | null;
   updatedAt?: string | null;
   edited?: boolean | null;
@@ -220,6 +221,7 @@ export function mapGraphqlOrder(node: GraphqlOrder, extraLineItems: GraphqlLineI
     name: node.name ?? undefined,
     email: node.email ?? null,
     phone: node.phone ?? null,
+    created_at: node.createdAt ?? null,
     cancelled_at: node.cancelledAt ?? null,
     updated_at: node.updatedAt ?? null,
     edited: node.edited === true,

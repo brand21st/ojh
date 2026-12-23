@@ -169,9 +169,9 @@ describe("booking form", () => {
 
 describe("orders list", () => {
   it("maps tabs and search to the orders query", () => {
-    expect(ordersQuery("unfulfilled", "", 1)).toBe("orders?page=1&pageSize=25&fulfillment=unfulfilled");
-    expect(ordersQuery("booked", "", 1)).toBe("orders?page=1&pageSize=25&statuses=BOOKED%2CIN_TRANSIT%2CDELIVERED");
-    expect(ordersQuery("all", " asha ", 2)).toBe("orders?page=2&pageSize=25&q=asha");
+    expect(ordersQuery("unfulfilled", "", 1)).toBe("orders?page=1&pageSize=25&sort=-order_number&fulfillment=unfulfilled");
+    expect(ordersQuery("booked", "", 1)).toBe("orders?page=1&pageSize=25&sort=-order_number&statuses=BOOKED%2CIN_TRANSIT%2CDELIVERED");
+    expect(ordersQuery("all", " asha ", 2)).toBe("orders?page=2&pageSize=25&sort=-order_number&q=asha");
   });
 
   it("lets merchants select only orders that still need booking", () => {

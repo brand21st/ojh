@@ -78,6 +78,7 @@ describe("GraphQL order mapping", () => {
     const remote = mapGraphqlOrder(order);
     expect(remote.id).toBe("5551234");
     expect(remote.name).toBe("#1042");
+    expect(mapGraphqlOrder({ ...order, createdAt: "2026-12-22T16:39:00Z" }).created_at).toBe("2026-12-22T16:39:00Z");
     expect(remote.shipping_address).toMatchObject({
       first_name: "Asha",
       address1: "12 MG Road",
