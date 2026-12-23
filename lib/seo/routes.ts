@@ -6,7 +6,7 @@ export const publicRoutes = [
   { path: "/india-post-shipping", changeFrequency: "monthly", priority: 0.8, lastModified: "2026-12-23" },
   { path: "/shopify-india-post", changeFrequency: "monthly", priority: 0.8, lastModified: "2026-11-04" },
   { path: "/woocommerce-india-post", changeFrequency: "monthly", priority: 0.8, lastModified: "2026-12-23" },
-  { path: "/india-post-customer-id", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-11-04" },
+  { path: "/india-post-customer-id", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-12-23" },
   { path: "/india-post-shipping-label", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-12-23" },
   { path: "/india-post-tracking", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-12-23" },
   { path: "/track", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-12-23" },
