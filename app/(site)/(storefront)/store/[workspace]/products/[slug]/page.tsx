@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { StoreApp } from "@/components/storefront/store-app";
-import type { StorePayload, StoreProduct } from "@/components/storefront/store-types";
+import type { StorePayload } from "@/components/storefront/store-types";
 import {
   assertStorePublished,
   getPublicProductBySlug,
@@ -13,7 +13,7 @@ import {
 
 import { canonicalProductSlug, productStructuredData } from "@/modules/storefront/host-seo";
 import { storeCanonicalUrl, storeRequestBasePath } from "@/modules/storefront/host-server";
-import { cardIds } from "@/modules/storefront/variants";
+import { cardIds, summaryCard } from "@/modules/storefront/variants";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +36,7 @@ async function loadProductPage(workspace: string, slug: string) {
       ...extra.filter((item) => !seen.has(item.id)).map((item) => ({ ...item, bestSeller: false })),
     ];
   }
-  return { store, product: product as StoreProduct };
+  return { store, product };
 }
 
 export async function generateMetadata({
@@ -80,7 +80,7 @@ export default async function StoreProductPage({
   }
   const { store, product } = data;
   if (!store.products.items.some((item) => cardIds(item).includes(product.id))) {
-    store.products.items = [product, ...store.products.items];
+    store.products.items = [summaryCard(product), ...store.products.items];
     store.products.total += 1;
   }
   const structuredData = productStructuredData(product, slug, (path) => storeCanonicalUrl(workspace, `/products/${path}`));

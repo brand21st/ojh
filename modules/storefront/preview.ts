@@ -1,10 +1,10 @@
-import type { StoreBundle, StoreCategory, StoreGroup, StorePayload, StoreProduct } from "@/components/storefront/store-types";
+import type { StoreBundle, StoreCategory, StoreGroup, StorePayload, StoreProduct, StoreProductDetail } from "@/components/storefront/store-types";
 import { allocateBundlePrices, type BundleInput } from "@/modules/storefront/bundle-pricing";
 import { DEFAULT_STORE_THEME, DEFAULT_STORE_TRACKING, type StoreTheme, type StoreTrackingConfig } from "@/modules/storefront/config";
 import type { DeliverySettings } from "@/modules/storefront/delivery";
 import { eligibleCovers, type CoverRecord } from "@/modules/storefront/cover-model";
 import { assembleStoreFooter, DEFAULT_FOOTER_CONFIG, type StoreFooterSources, type StorefrontFooterConfig } from "@/modules/storefront/footer";
-import { cardIds, catalogCard, collapseGroups, inStockCard, storeGroup, withGroup } from "@/modules/storefront/variants";
+import { cardIds, cartProduct, catalogCard, collapseGroups, inStockCard, storeGroup, withGroup } from "@/modules/storefront/variants";
 import type { ProductRecord } from "@/types/api";
 import { layoutCategoryRowIds, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
 
@@ -132,7 +132,7 @@ function previewBundles(rows: PreviewBundle[], items: StoreProduct[]): StoreBund
 }
 
 /** Collection and video products from the loaded preview catalog, keyed by section id. */
-function previewSectionProducts(layout: StoreLayout, items: StoreProduct[], categoryIds: string[]) {
+function previewSectionProducts(layout: StoreLayout, items: StoreProductDetail[], categoryIds: string[]) {
   const byId = new Map(items.map((item) => [item.id, item]));
   const result: Record<string, StoreProduct[]> = {};
   const inCategory = (id: string, limit: number) =>
@@ -202,7 +202,7 @@ export function buildStorefrontPreview(input: {
     coverAutoplay: settings.coverAutoplay === true,
     categories,
     featuredProductIds: featuredIds,
-    bundles: previewBundles(input.bundles, products),
+    bundles: previewBundles(input.bundles, variants.map(cartProduct)),
     products: {
       items,
       featured,

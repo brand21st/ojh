@@ -7,11 +7,13 @@ import {
   catalogCard,
   collapseGroups,
   findVariant,
+  hasVariants,
   inStockCard,
   optionState,
   priceRange,
   selectVariant,
   storeGroup,
+  summaryCard,
   withGroup,
 } from "@/modules/storefront/variants";
 
@@ -38,6 +40,7 @@ const group = storeGroup({ id: "tee", name: "Tee", options: OPTIONS }, [
 ]) as StoreGroup;
 const [small, medium, large] = group.variants;
 const card = withGroup(teeS, group);
+const listCard = summaryCard(card);
 const mug = product("mug", { price: 250 });
 
 describe("store groups", () => {
@@ -47,6 +50,17 @@ describe("store groups", () => {
       "prepaidEnabled", "price", "returnAvailable", "sku", "slug", "values", "weightGrams",
     ]);
     expect(medium).toMatchObject({ id: "tee-M", price: 599, values: { Size: "M", Colour: "Red" }, imageUrls: [] });
+  });
+
+  it("shortens a card for lists, keeping what a card shows", () => {
+    expect(listCard).toEqual({ ...teeS, group: { id: "tee", name: "Tee", minPrice: 499, maxPrice: 599, variantIds: ["tee-S", "tee-M", "tee-L"] } });
+    expect(summaryCard(listCard)).toEqual(listCard);
+    expect(summaryCard(mug)).toBe(mug);
+    expect(card.group.variants).toHaveLength(3);
+    expect([hasVariants(card), hasVariants(listCard), hasVariants(mug)]).toEqual([true, false, false]);
+    expect([cardName(listCard), cardIds(listCard), priceRange(listCard)]).toEqual([cardName(card), cardIds(card), priceRange(card)]);
+    expect(collapseGroups([listCard, card, mug]).map((item) => item.id)).toEqual(["tee-S", "mug"]);
+    expect(cartProduct(listCard)).toEqual(teeS);
   });
 
   it("makes no group from fewer than two visible variants", () => {

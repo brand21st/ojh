@@ -147,6 +147,7 @@ describe("storefront preview payload", () => {
     expect(store.sectionProducts?.col.map((item) => item.id)).toEqual(["tee-M", "mug"]);
     expect(store.bundles?.[0].components[0].product).toMatchObject({ id: "tee-L" });
     expect(store.bundles?.[0].components[0].product).not.toHaveProperty("group");
+    expect(store.bundles?.[0].components[0].product.imageUrls).toEqual(["m.jpg"]);
   });
 
   it("hides bundles the live store would hide", () => {

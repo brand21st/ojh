@@ -1,7 +1,7 @@
 import type { MetadataRoute } from "next";
 import { parseTrackingSubdomain } from "@/modules/tracking-pages/host";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
-import type { StoreProduct } from "@/components/storefront/store-types";
+import type { StoreProductDetail } from "@/components/storefront/store-types";
 import { storeSubdomainUrl, storeSubdomainsEnabled } from "./host";
 import { resolveStoreHost } from "./host-resolver";
 import { cardName, priceRange } from "./variants";
@@ -24,12 +24,12 @@ export function storeRobots(workspace: string): MetadataRoute.Robots {
 }
 
 /** Every variant of a group points search engines at one address: its first visible variant's. */
-export function canonicalProductSlug(product: StoreProduct, slug: string) {
+export function canonicalProductSlug(product: StoreProductDetail, slug: string) {
   return product.group?.variants.find((variant) => variant.slug)?.slug ?? slug;
 }
 
 /** schema.org Product. One offer for the product on the page, or the price range when its variants cost different amounts. */
-export function productStructuredData(product: StoreProduct, slug: string, urlFor: (slug: string) => string) {
+export function productStructuredData(product: StoreProductDetail, slug: string, urlFor: (slug: string) => string) {
   const { min, max } = priceRange(product);
   const variants = product.group?.variants ?? [];
   const ranged = min !== max;

@@ -6,6 +6,7 @@ import { ProductCard } from "@/components/storefront/product-card";
 import { StoreImage } from "@/components/storefront/store-image";
 import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
 import { formatStorePrice } from "@/modules/storefront/pricing";
+import { cardIds } from "@/modules/storefront/variants";
 import { cn } from "@/lib/utils";
 import { useDialogFocus } from "@/components/storefront/use-dialog-focus";
 import { onAccent, readableAccent } from "@/modules/storefront/config";
@@ -157,6 +158,9 @@ export function ProductDetailSheet({
   onOpenProduct: (product: StoreProduct) => void;
 }) {
   const dialogRef = useDialogFocus<HTMLDivElement>(onClose, product.id);
+  const picked = (item: StoreProduct, ids: string[] = []) => cardIds(item).some((id) => ids.includes(id));
+  const upsells = related.filter((item) => picked(item, product.upsellIds));
+  const crossSells = related.filter((item) => picked(item, product.crossSellIds) && !upsells.includes(item));
 
   return (
     <div ref={dialogRef} className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label={product.name}>
@@ -217,9 +221,9 @@ export function ProductDetailSheet({
             <p className="mt-1">{product.returnAvailable === false ? "No returns on this item" : "Returns accepted"}</p>
           </div>
         </div>
-        <OfferRail title="Upgrade your order" note="Picked to go with this product." products={related.filter((item) => product.upsellIds?.includes(item.id))} cart={cart} accent={accent} onOpenProduct={onOpenProduct} onAdd={onAdd} onDecrease={onDecrease} />
-        <OfferRail title="Frequently bought together" note="Customers often order these together." products={related.filter((item) => product.crossSellIds?.includes(item.id) && !product.upsellIds?.includes(item.id))} cart={cart} accent={accent} onOpenProduct={onOpenProduct} onAdd={onAdd} onDecrease={onDecrease} />
-        <OfferRail title="You may also like" products={related.filter((item) => !product.upsellIds?.includes(item.id) && !product.crossSellIds?.includes(item.id))} cart={cart} accent={accent} onOpenProduct={onOpenProduct} onAdd={onAdd} onDecrease={onDecrease} />
+        <OfferRail title="Upgrade your order" note="Picked to go with this product." products={upsells} cart={cart} accent={accent} onOpenProduct={onOpenProduct} onAdd={onAdd} onDecrease={onDecrease} />
+        <OfferRail title="Frequently bought together" note="Customers often order these together." products={crossSells} cart={cart} accent={accent} onOpenProduct={onOpenProduct} onAdd={onAdd} onDecrease={onDecrease} />
+        <OfferRail title="You may also like" products={related.filter((item) => !upsells.includes(item) && !crossSells.includes(item))} cart={cart} accent={accent} onOpenProduct={onOpenProduct} onAdd={onAdd} onDecrease={onDecrease} />
         </div>
         <div className="flex shrink-0 gap-3 border-t border-zinc-100 bg-white p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-4">
             {quantity > 0 ? (

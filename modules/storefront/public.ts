@@ -3,7 +3,7 @@ import { findAutoApplyCoupon, publicCouponSummary } from "@/modules/storefront/c
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { sanitizePostgrestValue } from "@/lib/api/filters";
 import { logError } from "@/lib/logger";
-import type { StoreGroup, StoreProduct, StoreVariant } from "@/components/storefront/store-types";
+import type { StoreGroup, StoreGroupSummary, StoreProduct, StoreVariant } from "@/components/storefront/store-types";
 import type { ProductOption } from "@/modules/products/variant-options";
 import { mapProductImageUrls } from "@/modules/products/images";
 import { discountPercent } from "@/modules/storefront/pricing";
@@ -19,7 +19,7 @@ import { env } from "@/lib/env";
 import { listStoreBundles } from "./bundles";
 import { allocateBundlePrices } from "./bundle-pricing";
 import { storefrontOnlinePaymentProvider } from "@/modules/merchant-payments/checkout";
-import { cardIds, catalogCard, collapseGroups, inStockCard, storeGroup, withGroup } from "./variants";
+import { cardIds, cartProduct, catalogCard, collapseGroups, inStockCard, storeGroup, summaryCard, withGroup } from "./variants";
 import { layoutCategoryRowIds, layoutCollectionCategoryIds, layoutProductIds, type LayoutSection, type StoreLayout } from "./layout/schema";
 
 export function publicStoreClient() {
@@ -102,7 +102,7 @@ export function mapPublicProduct(row: Record<string, unknown>) {
 }
 
 type Row = Record<string, unknown>;
-type PublicProduct = ReturnType<typeof mapPublicProduct> & { group?: StoreGroup };
+type PublicProduct = ReturnType<typeof mapPublicProduct> & { group?: StoreGroupSummary };
 
 const PUBLIC_PRODUCT_SELECT =
   "id, name, sku, public_slug, price, compare_at_price, description, weight_grams, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, low_stock_threshold, image_urls, created_at, group_id, inventory_balances(on_hand)";
@@ -200,8 +200,8 @@ function decodeValues(values: unknown): StoreVariant["values"] {
   );
 }
 
-function toCard(row: Row, groups: Map<string, StoreGroup>): PublicProduct {
-  return withGroup<PublicProduct>(mapPublicProduct(row), groups.get(String(row.group_id)));
+function toDetail(row: Row, groups: Map<string, StoreGroup>) {
+  return withGroup(mapPublicProduct(row), groups.get(String(row.group_id)));
 }
 
 export async function loadPublicStorefront(supabase: SupabaseClient, ref: PublicLinkRef) {
@@ -318,9 +318,9 @@ export async function loadLayoutSectionProducts(supabase: SupabaseClient, organi
   ])];
   const { rows } = await readPublicRows(supabase, organizationId, wanted.slice(0, 300));
   const groups = await readStoreGroups(supabase, organizationId, rows);
-  const byId = new Map(rows.map((row) => [String(row.id), toCard(row, groups)]));
+  const byId = new Map(rows.map((row) => [String(row.id), toDetail(row, groups)]));
   const categoryCards = (categoryId: string) =>
-    collapseGroups(inCategory(categoryId).flatMap((id) => byId.get(id) ?? [])).map(catalogCard);
+    collapseGroups(inCategory(categoryId).flatMap((id) => byId.get(id) ?? [])).map((card): PublicProduct => summaryCard(catalogCard(card)));
   for (const section of collections) {
     result[section.id] = categoryCards(section.settings.categoryId!).slice(0, section.settings.limit);
   }
@@ -334,7 +334,7 @@ export async function loadLayoutSectionProducts(supabase: SupabaseClient, organi
     if (!section.visible || section.type !== "video_shopping") continue;
     const ids = (section as LayoutSection<"video_shopping">).settings.videos.flatMap((video) => video.productIds);
     // Each video finds its own products in here by id, so variants stay; the page shows one card per group for a video.
-    result[section.id] = [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
+    result[section.id] = [...new Set(ids)].flatMap((id) => byId.get(id) ?? []).map((card): PublicProduct => summaryCard(card));
   }
   return result;
 }
@@ -346,8 +346,9 @@ export async function listPublicProducts(
 ) {
   const search = {
     p_organization_id: organizationId,
-    // The characters a search has always ignored.
+    // The characters a search has always ignored: more of them in names and SKUs than in category names.
     p_query: query.q ? sanitizePostgrestValue(query.q) : null,
+    p_category_query: query.q ? query.q.replace(/[%_,]/g, "") : null,
     p_category_id: query.categoryId ?? null,
     p_price_min: query.priceMin ?? null,
     p_price_max: query.priceMax ?? null,
@@ -401,7 +402,7 @@ export async function listPublicProducts(
   const bestSellerSet = new Set(bestSellerRows.map((row) => String(row.id)));
   const isBestSeller = (card: StoreProduct) => cardIds(card).some((id) => bestSellerSet.has(id));
   return {
-    items: rows.map((row) => toCard(row, groups)).map((item) => ({
+    items: rows.map((row): PublicProduct => summaryCard(toDetail(row, groups))).map((item) => ({
       ...item,
       bestSeller: isBestSeller(item),
       upsellIds: recs.get(item.id)?.upsellProductIds ?? [],
@@ -417,13 +418,16 @@ export async function listPublicProducts(
 }
 
 function toCards(rows: Row[], groups: Map<string, StoreGroup>) {
-  return collapseGroups(rows.map((row) => toCard(row, groups))).map(inStockCard);
+  return collapseGroups(rows.map((row) => toDetail(row, groups))).map((card): PublicProduct => summaryCard(inStockCard(card)));
 }
 
 /** Exact products, for bundles: a size is never swapped for another one, and no group comes along. */
 export async function loadPublicProductsByIds(supabase: SupabaseClient, organizationId: string, ids: string[], limit = MAX_CARDS) {
   const { rows } = await readPublicRows(supabase, organizationId, [...new Set(ids)].slice(0, limit));
-  return rows.map((row) => mapPublicProduct(row));
+  // A variant without photos still borrows its group's.
+  const bare = rows.filter((row) => !mapProductImageUrls(row.image_urls).imageUrls.length);
+  const groups = await readStoreGroups(supabase, organizationId, bare);
+  return rows.map((row): ReturnType<typeof mapPublicProduct> => cartProduct(toDetail(row, groups)));
 }
 
 /** Up to 24 cards for products someone picked, one per group, in the order they were picked. */
@@ -446,7 +450,7 @@ export async function getPublicProduct(supabase: SupabaseClient, organizationId:
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
   if (!data) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Product not found.", { productId: id });
   const row = data as Row;
-  const mapped = toCard(row, await readStoreGroups(supabase, organizationId, [row]));
+  const mapped = toDetail(row, await readStoreGroups(supabase, organizationId, [row]));
   const recs = await listProductRecommendations(supabase, organizationId, [id]);
   const { data: members } = await supabase
     .from("product_category_members")

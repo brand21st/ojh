@@ -399,6 +399,7 @@ end;
 $$;
 
 -- One product per card: a group is represented by its first in-stock variant that matches the filters.
+-- p_category_query is the search text for category names, when it differs from p_query.
 create or replace function public.public_store_catalog_page(
   p_organization_id uuid,
   p_query text,
@@ -408,7 +409,8 @@ create or replace function public.public_store_catalog_page(
   p_in_stock boolean,
   p_sort text,
   p_limit integer,
-  p_offset integer
+  p_offset integer,
+  p_category_query text default null
 )
 returns table (product_id uuid, total_count bigint)
 language sql
@@ -419,6 +421,16 @@ as $$
   with search as (
     select '%' || replace(replace(replace(btrim(p_query), '\', '\\'), '%', '\%'), '_', '\_') || '%' as pattern
     where btrim(p_query) <> ''
+  ), category_search as (
+    select '%' || replace(replace(replace(btrim(t.q), '\', '\\'), '%', '\%'), '_', '\_') || '%' as pattern
+    from (select coalesce(p_category_query, p_query) as q) t
+    where btrim(t.q) <> ''
+  ), category_matches as (
+    select m.product_id
+    from public.product_categories c
+    join category_search s on c.name ilike s.pattern
+    join public.product_category_members m on m.category_id = c.id
+    where c.organization_id = p_organization_id and m.organization_id = p_organization_id
   ), matching as (
     select
       p.id,
@@ -446,18 +458,11 @@ as $$
         )
       )
       and (
-        not exists (select 1 from search)
+        (not exists (select 1 from search) and not exists (select 1 from category_matches))
         or p.name ilike (select pattern from search)
         or p.sku ilike (select pattern from search)
         or g.name ilike (select pattern from search)
-        or p.id in (
-          select m.product_id
-          from public.product_categories c
-          join public.product_category_members m on m.category_id = c.id
-          where c.organization_id = p_organization_id
-            and m.organization_id = p_organization_id
-            and c.name ilike (select pattern from search)
-        )
+        or p.id in (select m.product_id from category_matches m)
       )
   ), cards as (
     select distinct on (card_id) *, max(created_at) over (partition by card_id) as card_created
@@ -482,7 +487,7 @@ grant execute on function public.product_options_problem(jsonb) to authenticated
 revoke all on function public.save_product_group(uuid, uuid, uuid, text, jsonb, jsonb, jsonb) from public, anon;
 grant execute on function public.save_product_group(uuid, uuid, uuid, text, jsonb, jsonb, jsonb) to authenticated, service_role;
 
-revoke all on function public.public_store_catalog_page(uuid, text, uuid, numeric, numeric, boolean, text, integer, integer)
+revoke all on function public.public_store_catalog_page(uuid, text, uuid, numeric, numeric, boolean, text, integer, integer, text)
   from public, anon, authenticated;
-grant execute on function public.public_store_catalog_page(uuid, text, uuid, numeric, numeric, boolean, text, integer, integer)
+grant execute on function public.public_store_catalog_page(uuid, text, uuid, numeric, numeric, boolean, text, integer, integer, text)
   to service_role;

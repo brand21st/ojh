@@ -31,7 +31,7 @@ import { summarizeReturnPolicy } from "@/modules/products/return-policy";
 import { createCheckoutDraft } from "@/modules/storefront/checkout-draft";
 import { onlinePaymentFields } from "@/modules/storefront/online-checkout";
 import { pickStoreRecommendations } from "@/modules/storefront/recommendations";
-import { cardIds, cartProduct, selectVariant } from "@/modules/storefront/variants";
+import { cartProduct } from "@/modules/storefront/variants";
 import { trendingProducts } from "@/modules/storefront/trending";
 
 type StoreRef = { workspace?: string; publicId?: string; token?: string };
@@ -382,12 +382,10 @@ function StoreAppInner({
 
   function trackEvent(
     eventType: "PRODUCT_VIEW" | "PRODUCT_CLICK" | "ADD_TO_CART" | "CART_OPENED" | "CHECKOUT_STARTED" | "PURCHASE" | "COVER_IMPRESSION" | "COVER_CLICK",
-    details?: { productId?: string; quantity?: number; value?: number; slideId?: string }
+    details?: { quantity?: number; value?: number; slideId?: string },
+    item?: StoreProduct
   ) {
     const names = { PRODUCT_VIEW: "view_item", PRODUCT_CLICK: "select_item", ADD_TO_CART: "add_to_cart", CART_OPENED: "view_cart", CHECKOUT_STARTED: "begin_checkout", PURCHASE: "purchase" } as const;
-    const card = catalogPool.find((candidate) => details?.productId && cardIds(candidate).includes(details.productId));
-    const variant = card?.group?.variants.find(({ id }) => id === details?.productId);
-    const item = card && variant ? selectVariant(card, variant) : card;
     if (eventType !== "PURCHASE" && eventType !== "COVER_IMPRESSION" && eventType !== "COVER_CLICK") {
       emitStoreEvent(workspaceKey, commerceEvent(names[eventType], { value: details?.value, items: item ? [{ item_id: item.id, item_name: item.name, price: item.price, quantity: details?.quantity ?? 1 }] : cart.map((line) => ({ item_id: line.product.id, item_name: line.product.name, price: line.product.price, quantity: line.quantity })) }));
     }
@@ -406,6 +404,7 @@ function StoreAppInner({
         sessionId,
         eventType,
         device: window.matchMedia("(max-width: 767px)").matches ? "mobile" : "desktop",
+        productId: item?.id,
         ...details,
       }),
     }).catch(() => undefined);
@@ -444,8 +443,8 @@ function StoreAppInner({
       onProductPath.current = true;
     }
     setProduct(next);
-    trackEvent("PRODUCT_CLICK", { productId: next.id });
-    trackEvent("PRODUCT_VIEW", { productId: next.id });
+    trackEvent("PRODUCT_CLICK", undefined, next);
+    trackEvent("PRODUCT_VIEW", undefined, next);
   }
 
   function openCart() {
@@ -457,7 +456,7 @@ function StoreAppInner({
   function addToCart(chosen: StoreProduct) {
     if (!chosen.inStock) return;
     const next = cartProduct(chosen);
-    trackEvent("ADD_TO_CART", { productId: next.id, quantity: 1, value: next.price });
+    trackEvent("ADD_TO_CART", { quantity: 1, value: next.price }, next);
     setCart((current) => {
       const existing = current.find((line) => line.product.id === next.id);
       if (!existing) return [...current, { product: next, quantity: 1 }];

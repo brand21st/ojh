@@ -7,7 +7,7 @@ import { StoreApp } from "@/components/storefront/store-app";
 import { saveStoredCoupon, setSkipAutoCoupon } from "@/components/storefront/coupon-storage";
 import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
 import { ApiError } from "@/lib/hooks/use-api";
-import { storeGroup, withGroup } from "@/modules/storefront/variants";
+import { storeGroup, summaryCard, withGroup } from "@/modules/storefront/variants";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { readCart, writeCart } from "@/modules/storefront/cart-storage";
 
@@ -70,7 +70,7 @@ describe("StoreApp cart", () => {
   const press = async (name: RegExp) => {
     const button = await vi.waitFor(async () => {
       await wait();
-      const found = [...document.querySelectorAll("button")].find((item) => !item.disabled && name.test(item.getAttribute("aria-label") ?? item.textContent ?? ""));
+      const found = [...document.querySelectorAll<HTMLElement>("button:not(:disabled), a")].find((item) => name.test(item.getAttribute("aria-label") ?? item.textContent ?? ""));
       if (!found) throw new Error(`No button ${name}`);
       return found;
     }, { timeout: 3000 });
@@ -126,30 +126,68 @@ describe("StoreApp cart", () => {
     expect(saved()).toEqual([[second.id, 1, second.price]]);
   });
 
-  it("keeps the exact variant, without its group, when a grouped product is added or refreshed", async () => {
-    const sizes = [first, { ...first, id: "p1-large", name: "Large stole" }];
-    const group = storeGroup({ id: "stole", name: "Stole", options: [{ name: "Size", values: ["S", "L"] }] }, sizes.map((item, i) => ({ product: item, values: { Size: "SL"[i] } })));
-    const [small, large] = sizes.map((item) => withGroup(item, group));
-    writeCart(localStorage, KEY, [{ product: sizes[1], quantity: 1 }], Date.now());
-    answers[large.id] = { ...large, price: 950 };
-    await open({ ...marketplaceFixture, products: { ...marketplaceFixture.products, items: [small, second], featured: [], bestSellers: [] } });
-    await press(/^Add to cart/);
-    await wait();
-    expect(saved()).toEqual([[large.id, 1, 950], [small.id, 1, small.price]]);
-    expect(localStorage.getItem(KEY)).not.toContain('"group"');
-  });
-
-  it("reports the variant that was added, even when the list shows another one of its group", async () => {
+  describe("with a grouped product", () => {
     const sizes = [first, { ...first, id: "p1-large", name: "Large stole", price: 950 }];
     const group = storeGroup({ id: "stole", name: "Stole", options: [{ name: "Size", values: ["S", "L"] }] }, sizes.map((item, i) => ({ product: item, values: { Size: "SL"[i] } })));
     const [small, large] = sizes.map((item) => withGroup(item, group));
-    const events: Array<{ name: string; items?: unknown }> = [];
-    const listen = (event: Event) => events.push((event as CustomEvent).detail.event);
-    window.addEventListener("postbus:commerce", listen);
-    await open({ ...marketplaceFixture, products: { ...marketplaceFixture.products, items: [small], related: [], featured: [], bestSellers: [] } }, large);
-    await press(/^Add to cart/);
-    window.removeEventListener("postbus:commerce", listen);
-    expect(events.find((event) => event.name === "add_to_cart")?.items).toEqual([{ item_id: "p1-large", item_name: "Large stole", price: 950, quantity: 1 }]);
+    const card = summaryCard(small);
+    const only = (items: StoreProduct[], more: Partial<typeof marketplaceFixture> = {}) =>
+      ({ ...marketplaceFixture, ...more, products: { ...marketplaceFixture.products, items, related: [], featured: [], bestSellers: [] } });
+    async function eventsFrom(run: () => Promise<void>) {
+      const events: Array<[string, unknown]> = [];
+      const listen = (event: Event) => {
+        const { name, items } = (event as CustomEvent).detail.event;
+        events.push([name, items]);
+      };
+      window.addEventListener("postbus:commerce", listen);
+      await run();
+      window.removeEventListener("postbus:commerce", listen);
+      return events;
+    }
+
+    it("puts the card's exact variant in the cart, and keeps the group out of saved lines", async () => {
+      writeCart(localStorage, KEY, [{ product: sizes[1], quantity: 1 }], Date.now());
+      answers[large.id] = { ...large, price: 975 };
+      await open(only([card, second]));
+      await press(/^Add to cart/);
+      await wait();
+      expect(saved()).toEqual([[large.id, 1, 975], [small.id, 1, small.price]]);
+      expect(localStorage.getItem(KEY)).not.toContain('"group"');
+    });
+
+    it("opens a card and adds from its page", async () => {
+      await open(only([card]));
+      await press(/^View Handloom/);
+      expect(document.querySelector("h1")?.textContent).toBe(small.name);
+      await press(/^Add to cart/);
+      await wait();
+      expect(saved()).toEqual([[small.id, 1, small.price]]);
+    });
+
+    it("reports the product that was viewed or added, not what the list holds", async () => {
+      const events = await eventsFrom(async () => {
+        await open(only([card]), large);
+        await press(/^Add to cart/);
+      });
+      expect(events).toEqual([["add_to_cart", [{ item_id: "p1-large", item_name: "Large stole", price: 950, quantity: 1 }]]]);
+      await act(async () => root.unmount());
+      host.remove();
+
+      const opened = await eventsFrom(async () => {
+        const store = only([]);
+        await open({ ...store, products: { ...store.products, bestSellers: [second] } });
+        await press(/^View Brass diya/);
+      });
+      const line = [{ item_id: second.id, item_name: second.name, price: second.price, quantity: 1 }];
+      expect(opened).toEqual([["select_item", line], ["view_item", line]]);
+    });
+
+    it("offers a recommended size under the right heading in the classic store", async () => {
+      const viewed = { ...second, upsellIds: ["p1-large"], crossSellIds: [] };
+      await open(only([card, viewed], { marketplace: false }), viewed);
+      await vi.waitFor(async () => { await wait(); expect(document.body.textContent).toContain("Upgrade your order"); });
+      expect(document.body.textContent).not.toContain("You may also like");
+    });
   });
 
   it("does not write or refresh when the cart is empty", async () => {

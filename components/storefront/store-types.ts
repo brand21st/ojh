@@ -28,9 +28,12 @@ export type StoreProduct = {
   categoryIds?: string[];
   upsellIds?: string[];
   crossSellIds?: string[];
-  /** Set when this product is one of several sizes or colours the shopper can choose from. */
-  group?: StoreGroup;
+  /** Set when this product is one of several sizes or colours. Lists carry only this summary; see StoreProductDetail. */
+  group?: StoreGroupSummary;
 };
+
+/** Enough for a card. `variantIds` are the variants the store shows, in the merchant's order. */
+export type StoreGroupSummary = { id: string; name: string; minPrice: number; maxPrice: number; variantIds: string[] };
 
 export type StoreVariant = Pick<
   StoreProduct,
@@ -38,8 +41,11 @@ export type StoreVariant = Pick<
   | "prepaidEnabled" | "codEnabled" | "codAdvancePercent" | "returnAvailable"
 > & { values: Record<string, string> };
 
-/** Only variants the store shows, in the merchant's order. `options` lists only values those variants use. */
-export type StoreGroup = { id: string; name: string; options: ProductOption[]; variants: StoreVariant[] };
+/** Everything needed to choose a variant. `options` lists only values that `variants` use. */
+export type StoreGroup = StoreGroupSummary & { options: ProductOption[]; variants: StoreVariant[] };
+
+/** What GET /api/v1/public/store/product and the product page load. */
+export type StoreProductDetail = StoreProduct & { group?: StoreGroup };
 
 export type StoreCategory = {
   id: string;

@@ -22,6 +22,7 @@ vi.mock("@/lib/supabase/admin", () => ({ hasAdminClient: () => true, createAdmin
 vi.mock("@/lib/logger", () => ({ logError: vi.fn(), logInfo: vi.fn(), logWarn: vi.fn() }));
 vi.mock("@/modules/customer-order-links/public", () => ({ findPublicCollectionLink: async () => ({ organization_id: ORG, status: "ACTIVE" }) }));
 vi.mock("@/modules/storefront/service", () => ({ getStorefrontSettings: async () => state.settings }));
+vi.mock("@/modules/storefront/bundles", () => ({ listStoreBundles: async () => [] }));
 vi.mock("@/modules/storefront/coupons/service", () => ({ findAutoApplyCoupon: async () => null, publicCouponSummary: () => null }));
 vi.mock("@/modules/merchant-payments/checkout", () => ({ storefrontOnlinePaymentProvider: async () => null }));
 
@@ -36,6 +37,44 @@ const query = async <T = Row>(sql: string, params: unknown[] = []) => (await db.
 
 const BALANCE = "jsonb_build_object('inventory_balances', (select jsonb_build_object('on_hand', b.on_hand) from public.inventory_balances b where b.product_id = p.id))";
 
+let columns: Map<string, Set<string>>;
+type Selection = { names: string[]; embeds: Array<{ table: string; fields: Selection }> };
+
+/** Reads a select list as PostgREST would, so a misspelt or missing column fails here too. */
+function parseSelect(table: string, text: string): Selection {
+  const parts: string[] = [];
+  let depth = 0;
+  let part = "";
+  for (const char of `${text},`) {
+    if (char === "," && !depth) {
+      parts.push(part.trim());
+      part = "";
+      continue;
+    }
+    if (char === "(") depth += 1;
+    if (char === ")") depth -= 1;
+    part += char;
+  }
+  const selection: Selection = { names: [], embeds: [] };
+  for (const item of parts) {
+    const embed = /^(\w+)(?:!\w+)?\((.*)\)$/.exec(item);
+    if (embed) selection.embeds.push({ table: embed[1], fields: parseSelect(embed[1], embed[2]) });
+    else if (columns.get(table)?.has(item)) selection.names.push(item);
+    else throw new Error(`column ${table}.${item} does not exist`);
+  }
+  return selection;
+}
+
+function pick(value: unknown, fields: Selection): unknown {
+  if (Array.isArray(value)) return value.map((entry) => pick(entry, fields));
+  if (!value) return value;
+  const row = value as Row;
+  return Object.fromEntries([
+    ...fields.names.map((name) => [name, row[name]]),
+    ...fields.embeds.map((embed) => [embed.table, pick(row[embed.table], embed.fields)]),
+  ]);
+}
+
 /** The few PostgREST calls the store makes, against PGlite. Embedded rows come back as PostgREST nests them. */
 class Query implements PromiseLike<{ data: unknown; error: { message: string } | null }> {
   private where: string[] = [];
@@ -45,8 +84,9 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   private max = 1000;
   private params: unknown[] = [];
   private single = false;
+  private fields: Selection = { names: [], embeds: [] };
   constructor(private table: string) {}
-  select() { return this; }
+  select(text: string) { this.fields = parseSelect(this.table, text); return this; }
   private test(column: string, sql: (name: string, value: string) => string, value: unknown) {
     this.params.push(value);
     const nested = column.startsWith("products.");
@@ -75,7 +115,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     if (failing === this.table) return { data: null, error: { message: "boom" } };
     const sql = `select to_jsonb(t) ${this.embed()} as row from public.${this.table} t where ${this.where.join(" and ") || "true"}
       ${this.sort.length ? `order by ${this.sort.join(", ")}` : ""} limit ${this.max}`;
-    const rows = (await query<{ row: Row }>(sql, this.params)).map(({ row }) => row);
+    const rows = (await query<{ row: Row }>(sql, this.params)).map(({ row }) => pick(row, this.fields));
     return { data: this.single ? rows[0] ?? null : rows, error: null };
   }
   then<A, B>(ok?: ((value: { data: unknown; error: { message: string } | null }) => A | PromiseLike<A>) | null, bad?: ((reason: unknown) => B | PromiseLike<B>) | null) {
@@ -190,6 +230,11 @@ beforeAll(async () => {
   }
   // From 20261007030000_product_images.sql, which also needs the storage schema.
   await db.exec("alter table public.products add column image_urls text[] not null default '{}'");
+  columns = new Map();
+  for (const { table_name, column_name } of await query<{ table_name: string; column_name: string }>(
+    "select table_name, column_name from information_schema.columns where table_schema = 'public'")) {
+    columns.set(table_name, (columns.get(table_name) ?? new Set()).add(column_name));
+  }
   state.client = client;
 }, 60000);
 
@@ -200,6 +245,11 @@ beforeEach(async () => {
   reads = [];
   failing = null;
   state.settings = { published: true, storeName: "Demo", slides: [], featuredProductIds: [], workspace: "demo", publishedLayout: null };
+});
+
+it("the test client refuses columns that do not exist", () => {
+  expect(() => client.from("products").select("id, grup_id")).toThrow("column products.grup_id does not exist");
+  expect(() => client.from("product_groups").select("id, products!products_group_fk(id, inventory_balances(onhand))")).toThrow("column inventory_balances.onhand does not exist");
 });
 
 describe("a store without groups", () => {
@@ -252,7 +302,7 @@ describe("a store without groups", () => {
 
   it("lists the same products in the same order with the same total", async () => {
     const { gifts, empty } = await catalogue();
-    const searches = [undefined, "brass", "BRASS", "jam", "99", "പുസ്തകം", "t,shirt", "T.Shirt", "1.5 kg", "50% off", "b_ass", "(comb)", "...", "none"];
+    const searches = [undefined, "brass", "BRASS", "jam", "99", "പുസ്തകം", "t,shirt", "T.Shirt", "1.5 kg", "50% off", "b_ass", "(comb)", "(brass)", "...", "none"];
     for (const sort of [undefined, "newest", "priceAsc", "priceDesc", "name"]) {
       for (const q of searches) {
         for (const filter of [{}, { inStock: "true" }, { inStock: "false" }, { priceMin: 120.5, priceMax: 450 }, { priceMin: 0 }, { categoryId: gifts }, { categoryId: empty }]) {
@@ -265,16 +315,21 @@ describe("a store without groups", () => {
     }
   }, 60000);
 
-  // The catalogue function takes one search text, where the old query cleaned the category search differently.
-  it("differs only for categories whose name is searched with . ( ) \\ or *, and for a lone % or _", async () => {
+  it("finds a category by its exact name, as before", async () => {
     const { all } = await catalogue();
     await category("Dr. Care", [all[0]]);
-    expect(await before({ q: "Dr. Care" })).toEqual([all[0]]);
-    expect((await list({ q: "Dr. Care" })).items).toEqual([]);
-    expect(ids((await list({ q: "Care" })).items)).toEqual([all[0]]);
-    expect([(await before({ q: "(brass)" })).length, (await list({ q: "(brass)" })).total]).toEqual([3, 5]);
-    expect((await before({ q: "%" })).length).toBe(4);
-    expect((await list({ q: "%" })).total).toBe(7);
+    for (const q of ["Dr. Care", "dr.", "(brass)", ".", "()"]) {
+      const expected = await before({ q });
+      expect({ q, ids: ids((await list({ q })).items) }).toEqual({ q, ids: expected });
+    }
+    expect(ids((await list({ q: "Dr. Care" })).items)).toEqual([all[0]]);
+    expect((await list({ q: "(brass)" })).total).toBe(3);
+  });
+
+  // Before, these listed only products that have a category.
+  it("treats a lone % or _ as no search", async () => {
+    await catalogue();
+    for (const q of ["%", "_"]) expect((await list({ q })).total).toBe(7);
   });
 
   it("sends the same fields as before, without variant fields", async () => {
@@ -322,17 +377,40 @@ describe("a store without groups", () => {
 });
 
 describe("a store with groups", () => {
-  it("shows one card per group with every visible variant", async () => {
+  it("shows one card per group with a short summary", async () => {
     const { S, M, L, group } = await tee();
     const mug = await product({ name: "Mug" });
     const result = await list();
     expect(ids(result.items)).toEqual([mug, S]);
     expect(result.total).toBe(2);
     expect(result.items[0]).not.toHaveProperty("group");
-    expect(result.items[1].group).toMatchObject({ id: group, name: "Tee", options: [{ name: "Size", values: ["S", "M", "L"] }] });
-    expect(result.items[1].group?.variants.map(({ id, price, slug, values }) => [id, price, slug, values.Size])).toEqual([
-      [S, 499, "slug-tee-s", "S"], [M, 599, "slug-tee-m", "M"], [L, 499, "slug-tee-l", "L"],
-    ]);
+    expect(result.items[1].group).toEqual({ id: group, name: "Tee", minPrice: 499, maxPrice: 599, variantIds: [S, M, L] });
+  });
+
+  it("keeps variants and options out of every list", async () => {
+    const { S, M, L, group } = await tee();
+    const mug = await product({ name: "Mug" });
+    const tops = await category("Tops", [S, M, L]);
+    await recommend(mug, [M]);
+    await sell(L, 5);
+    state.settings.featuredProductIds = [S];
+    state.settings.publishedLayout = normalizeStoreLayout({
+      sections: [
+        makeSection("collection", "col", { categoryId: tops }),
+        makeSection("category_grid", "rows", { style: "rows", categoryIds: [tops] }),
+        makeSection("video_shopping", "vid", { videos: [{ url: "https://youtu.be/aaaaaaaaaaa", caption: "", productIds: [S, M] }] }),
+      ],
+    });
+    const store = await loadPublicStorefront(client, { kind: "path", workspace: "demo" });
+    const { products, sectionProducts } = store;
+    if (!("related" in products)) throw new Error("The store is not published.");
+    const lists = [products.items, products.related, products.bestSellers, products.featured, ...Object.values(sectionProducts)];
+    expect(lists).toHaveLength(7);
+    for (const items of lists) {
+      const card = items.find((item) => item.group);
+      expect(card?.group).toEqual({ id: group, name: "Tee", minPrice: 499, maxPrice: 599, variantIds: [S, M, L] });
+    }
+    expect(JSON.stringify(store)).not.toContain('"variants"');
   });
 
   it("never shows hidden or inactive variants anywhere", async () => {
@@ -342,11 +420,14 @@ describe("a store with groups", () => {
     const check = (item: { id: string; imageUrls: string[]; group?: unknown }) => {
       expect(JSON.stringify(item)).not.toContain(S);
       expect(JSON.stringify(item)).not.toContain("s.jpg");
-      expect(item.group).toMatchObject({ options: [{ name: "Size", values: ["M", "L"] }] });
+      expect(item.group).toMatchObject({ minPrice: 499, maxPrice: 599, variantIds: [M, L] });
       expect(item.imageUrls[0]).toContain("l.jpg");
     };
     check((await list()).items[0]);
-    check(await getPublicProduct(client, ORG, M));
+    const detail = await getPublicProduct(client, ORG, M);
+    check(detail);
+    expect(detail.group?.options).toEqual([{ name: "Size", values: ["M", "L"] }]);
+    expect(detail.group?.variants.map((variant) => variant.id)).toEqual([M, L]);
     check((await loadPublicProductCards(client, ORG, [S, M]))[0]);
 
     await query("update public.products set active = false where id = $1", [L]);
@@ -359,10 +440,13 @@ describe("a store with groups", () => {
   });
 
   it("gives the product page the exact variant with its group", async () => {
-    const { S, M } = await tee();
+    const { S, M, L, group } = await tee();
     const page = await getPublicProductBySlug(client, ORG, "slug-tee-m");
     expect(page).toMatchObject({ id: M, name: "Tee - M", price: 599, group: { name: "Tee" } });
-    expect(page.group?.variants[0].id).toBe(S);
+    expect(page.group).toMatchObject({ id: group, minPrice: 499, maxPrice: 599, variantIds: [S, M, L], options: [{ name: "Size", values: ["S", "M", "L"] }] });
+    expect(page.group?.variants.map(({ id, price, slug, values }) => [id, price, slug, values.Size])).toEqual([
+      [S, 499, "slug-tee-s", "S"], [M, 599, "slug-tee-m", "M"], [L, 499, "slug-tee-l", "L"],
+    ]);
     expect(groupReads()).toBe(1);
   });
 
@@ -397,6 +481,11 @@ describe("a store with groups", () => {
     const exact = await loadPublicProductsByIds(client, ORG, [M, S]);
     expect(ids(exact)).toEqual([M, S]);
     expect(exact[0]).not.toHaveProperty("group");
+    // The medium has no photo of its own.
+    expect(exact[0].imageUrls[0]).toContain("s.jpg");
+    reads = [];
+    await loadPublicProductsByIds(client, ORG, [S, await product({ name: "Mug" })]);
+    expect(groupReads()).toBe(0);
   });
 
   it("features one card per group in the merchant's order", async () => {

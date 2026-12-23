@@ -14,7 +14,7 @@ const SUSPENDED = "55555555-5555-4555-8555-555555555555";
 const MIGRATION = "20261223130000_product_variant_groups.sql";
 const SAVE = "public.save_product_group(uuid, uuid, uuid, text, jsonb, jsonb, jsonb)";
 const CATALOG =
-  "public.public_store_catalog_page(uuid, text, uuid, numeric, numeric, boolean, text, integer, integer)";
+  "public.public_store_catalog_page(uuid, text, uuid, numeric, numeric, boolean, text, integer, integer, text)";
 
 type Member = {
   productId?: string | null;

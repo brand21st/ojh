@@ -1,4 +1,4 @@
-import type { StoreGroup, StoreProduct, StoreVariant } from "@/components/storefront/store-types";
+import type { StoreGroup, StoreProduct, StoreProductDetail, StoreVariant } from "@/components/storefront/store-types";
 
 /** Shared by the server, the dashboard preview and the store pages. Keep it free of server imports. */
 
@@ -43,7 +43,16 @@ export function storeGroup(
       values: option.values.filter((value) => variants.some((variant) => variant.values[option.name] === value)),
     }))
     .filter((option) => option.values.length);
-  return { id, name, options: used, variants };
+  const prices = variants.map((variant) => variant.price);
+  return {
+    id,
+    name,
+    minPrice: Math.min(...prices),
+    maxPrice: Math.max(...prices),
+    variantIds: variants.map((variant) => variant.id),
+    options: used,
+    variants,
+  };
 }
 
 /** Photos stay out of variants that have none, so a list does not repeat the same ones for every variant. */
@@ -51,11 +60,23 @@ function photosFor(group: StoreGroup | undefined, own: string[]) {
   return own.length ? own : group?.variants.find((variant) => variant.imageUrls.length)?.imageUrls ?? own;
 }
 
-export function withGroup<T extends StoreProduct>(product: T, group: StoreGroup | null | undefined): T {
-  return group ? { ...product, imageUrls: photosFor(group, product.imageUrls), group } : product;
+export function withGroup<T extends StoreProduct>(product: T, group: StoreGroup | null | undefined): T & { group?: StoreGroup } {
+  return group ? { ...product, imageUrls: photosFor(group, product.imageUrls), group } : (product as T & { group?: StoreGroup });
 }
 
-export function selectVariant<T extends StoreProduct>(product: T, variant: StoreVariant): T {
+/** False for a card from a list: load the product by id to get its options and variants. */
+export function hasVariants<T extends StoreProduct>(product: T): product is T & { group: StoreGroup } {
+  return Boolean(product.group && "variants" in product.group);
+}
+
+/** The same product with only the group summary, for lists. */
+export function summaryCard<T extends StoreProduct>(product: T): T {
+  if (!product.group) return product;
+  const { id, name, minPrice, maxPrice, variantIds } = product.group;
+  return { ...product, group: { id, name, minPrice, maxPrice, variantIds } };
+}
+
+export function selectVariant<T extends StoreProduct & { group: StoreGroup }>(product: T, variant: StoreVariant): T {
   const chosen: T & Partial<StoreVariant> = { ...product, ...variant, imageUrls: photosFor(product.group, variant.imageUrls) };
   delete chosen.values;
   return chosen;
@@ -75,12 +96,11 @@ export function cardName(product: StoreProduct) {
 
 /** Every product this card stands for. */
 export function cardIds(product: StoreProduct) {
-  return product.group?.variants.map((variant) => variant.id) ?? [product.id];
+  return product.group?.variantIds ?? [product.id];
 }
 
 export function priceRange(product: StoreProduct) {
-  const prices = product.group?.variants.map((variant) => variant.price) ?? [product.price];
-  return { min: Math.min(...prices), max: Math.max(...prices) };
+  return { min: product.group?.minPrice ?? product.price, max: product.group?.maxPrice ?? product.price };
 }
 
 export function collapseGroups<T extends StoreProduct>(products: T[]): T[] {
@@ -94,14 +114,15 @@ export function collapseGroups<T extends StoreProduct>(products: T[]): T[] {
 }
 
 /** The variant public_store_catalog_page shows: the first in stock, or the first when all are sold out. */
-export function catalogCard<T extends StoreProduct>(product: T): T {
-  const variants = product.group?.variants;
-  const shown = variants?.find((variant) => variant.inStock) ?? variants?.[0];
-  return shown && shown.id !== product.id ? selectVariant(product, shown) : product;
+export function catalogCard<T extends StoreProductDetail>(product: T): T {
+  if (!hasVariants(product)) return product;
+  const { variants } = product.group;
+  const shown = variants.find((variant) => variant.inStock) ?? variants[0];
+  return shown.id === product.id ? product : selectVariant(product, shown);
 }
 
 /** Keeps a variant someone chose, unless it is sold out and another one is not. */
-export function inStockCard<T extends StoreProduct>(product: T): T {
+export function inStockCard<T extends StoreProductDetail>(product: T): T {
   return !product.inStock && product.group?.variants.some((variant) => variant.inStock) ? catalogCard(product) : product;
 }
 
