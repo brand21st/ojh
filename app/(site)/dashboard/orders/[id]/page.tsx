@@ -389,13 +389,13 @@ export default function OrderDetailPage() {
             <Row
               label="Source"
               value={
-                String(record.source ?? "").toUpperCase() === "WHATSAPP" ? (
+                (record.sourceLabel ?? record.source) === "WHATSAPP" ? (
                   <span className="inline-flex items-center gap-2">
                     <WhatsAppLogo />
                     WhatsApp Order
                   </span>
                 ) : (
-                  <StatusBadge value={record.source} />
+                  <StatusBadge value={record.sourceLabel ?? record.source} />
                 )
               }
             />

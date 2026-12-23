@@ -374,6 +374,8 @@ export type OrderRecord = {
   orderNumber?: string;
   order_number?: string;
   source?: OrderSource | string;
+  /** For display only: "STORE" for online store orders, otherwise the source. */
+  sourceLabel?: string;
   status?: OrderStatus | string;
   paymentStatus?: PaymentStatus | string;
   payment_status?: PaymentStatus | string;

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { orIlike } from "@/lib/api/filters";
+import { displayOrderSource, STORE_ORDER_COLUMN } from "@/lib/orders/store-order";
 import type { OrderStatus } from "@/types/domain";
 import type { TenantContext } from "@/lib/api/context";
 import type { z } from "zod";
@@ -51,6 +52,7 @@ export const OPEN_WEIGHT_SHIPMENT_STATUSES = new Set(["DRAFT", "QUEUED", "FAILED
 
 // Fingerprint stays off this query until the migration is applied. The other address fields already exist.
 const ORDER_LIST_SELECT =
+  `storefront_payment:${STORE_ORDER_COLUMN}, ` +
   "id, order_number, source, status, payment_status, total_amount, currency, created_at, india_post_service, india_post_estimate_amount, india_post_estimated_at, india_post_estimate_key, parcel_weight_mode, parcel_weight_grams, customers(name, phone), shipping_address:addresses!shipping_address_id(name, phone, line1, line2, line3, city, state, pincode, country, address_validation_status, address_validation_errors), order_line_items(id, title, quantity, weight_grams, image_url, length_cm, width_cm, height_cm, dimension_status), shipments(id, status, barcode, tracking_number, weight_grams, length_cm, width_cm, height_cm, service_code, created_at, updated_at, metadata, last_error, last_error_code)";
 
 function wantsOrderCounts(query: OrderListQuery) {
@@ -99,6 +101,15 @@ async function nextOrderNumber(supabase: SupabaseClient, organizationId: string,
   return whatsapp ? nextWaPbOrderNumber(numbers) : nextPbOrderNumber(numbers);
 }
 
+/** Store orders are saved as WHATSAPP, so STORE and WHATSAPP split that source between them. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function applyOrderSourceFilter(builder: any, source: OrderListQuery["source"]) {
+  if (!source) return builder;
+  if (source === "STORE") return builder.eq("source", "WHATSAPP").not(STORE_ORDER_COLUMN, "is", null);
+  if (source === "WHATSAPP") return builder.eq("source", "WHATSAPP").is(STORE_ORDER_COLUMN, null);
+  return builder.eq("source", source);
+}
+
 type OrderDateRange = "list" | "none" | { from?: string; to?: string };
 
 function applyOrderListFilters(
@@ -112,7 +123,7 @@ function applyOrderListFilters(
   builder = builder.eq("organization_id", ctx.organizationId);
   if (query.status) builder = builder.eq("status", query.status);
   if (query.statuses?.length) builder = builder.in("status", query.statuses);
-  if (query.source) builder = builder.eq("source", query.source);
+  builder = applyOrderSourceFilter(builder, query.source);
   if (query.paymentStatus) builder = builder.eq("payment_status", query.paymentStatus);
   if (query.fulfillment === "unfulfilled") builder = builder.in("fulfillment_status", ["UNFULFILLED", "PARTIAL"]);
   const from = dates === "list" ? query.from : dates === "none" ? undefined : dates.from;
@@ -945,6 +956,7 @@ function mapOrder(row: Record<string, unknown>) {
       : [];
   return {
     ...row,
+    sourceLabel: displayOrderSource(row),
     orderNumber: row.order_number,
     paymentStatus: row.payment_status,
     fulfillmentStatus: row.fulfillment_status,
@@ -1013,7 +1025,7 @@ export async function exportOrdersCsv(
     query.sort
   ).limit(5000);
   if (query.status) builder = builder.eq("status", query.status);
-  if (query.source) builder = builder.eq("source", query.source);
+  builder = applyOrderSourceFilter(builder, query.source);
   if (query.paymentStatus) builder = builder.eq("payment_status", query.paymentStatus);
   if (query.from) builder = builder.gte("created_at", orderDateBoundary(query.from, false));
   if (query.to) builder = builder.lte("created_at", orderDateBoundary(query.to, true));

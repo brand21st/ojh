@@ -116,7 +116,7 @@ import {
 import { isIndiaPostBookingInFlight } from "@/modules/india-post/booking-status";
 import { tariffListState, type TariffListState } from "@/modules/india-post/tariff-list";
 import type { TariffQuote } from "@/modules/india-post/tariff-contract";
-import { ORDER_SOURCE_LABELS, ORDER_SOURCES, ORDER_STATUSES, PAYMENT_STATUSES, PAYMENT_STATUS_LABELS } from "@/types/domain";
+import { ORDER_SOURCE_FILTER_LABELS, ORDER_SOURCE_FILTERS, ORDER_STATUSES, PAYMENT_STATUSES, PAYMENT_STATUS_LABELS } from "@/types/domain";
 import type { AutomationSettings, BulkOrderStatusResult, DashboardKpis, IndiaPostConfig, IntegrationsResponse, OrderRecord, Paginated } from "@/types/api";
 
 const COLUMN_STORAGE = "postbus.orders.columns";
@@ -965,7 +965,7 @@ export default function OrdersPage() {
             className: "w-16 px-1.5 text-center tracking-normal",
             cell: (row: OrderRecord) => (
               <div className="flex justify-center">
-                <StatusBadge value={row.source} />
+                <StatusBadge value={row.sourceLabel ?? row.source} />
               </div>
             ),
           } satisfies DataTableColumn<OrderRecord>,
@@ -1092,8 +1092,8 @@ export default function OrdersPage() {
         <SelectTrigger className={FILTER_SELECT_CLASS}><SelectValue placeholder="Source" /></SelectTrigger>
         <SelectContent>
           <SelectItem value="all">All sources</SelectItem>
-          {ORDER_SOURCES.map((item) => (
-            <SelectItem key={item} value={item}>{ORDER_SOURCE_LABELS[item]}</SelectItem>
+          {ORDER_SOURCE_FILTERS.map((item) => (
+            <SelectItem key={item} value={item}>{ORDER_SOURCE_FILTER_LABELS[item]}</SelectItem>
           ))}
         </SelectContent>
       </Select>
@@ -1493,7 +1493,7 @@ export default function OrdersPage() {
                         onClick={(event) => event.stopPropagation()}
                         onPointerDown={(event) => event.stopPropagation()}
                       >
-                        <StatusBadge value={row.source} />
+                        <StatusBadge value={row.sourceLabel ?? row.source} />
                         {visibleColumns.error ? (
                           <BookingErrorCell
                             order={row}

@@ -1,8 +1,10 @@
+import { Store } from "lucide-react";
 import { ShopifyLogo } from "@/components/brand/shopify-logo";
 import { WhatsAppLogo } from "@/components/brand/whatsapp-logo";
 import { WooCommerceLogo } from "@/components/brand/woocommerce-logo";
 import { Badge } from "@/components/ui/badge";
 import { titleCase } from "@/lib/format";
+import { ORDER_SOURCE_FILTER_LABELS } from "@/types/domain";
 
 const SUCCESS = new Set([
   "DELIVERED",
@@ -125,6 +127,14 @@ export function StatusBadge({ value }: { value?: string | null }) {
   }
   if (key === "WHATSAPP") {
     return <WhatsAppLogo />;
+  }
+  if (key === "STORE") {
+    return (
+      <span className="inline-flex flex-wrap items-center justify-center gap-x-1.5 text-center text-xs font-medium leading-tight text-foreground">
+        <Store className="size-4 shrink-0 text-brand" aria-hidden />
+        {ORDER_SOURCE_FILTER_LABELS.STORE}
+      </span>
+    );
   }
   const variant = SUCCESS.has(key)
     ? "success"
