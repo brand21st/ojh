@@ -10,6 +10,7 @@ import type { ShopifyAppContext } from "@/lib/shopify-app/context";
 import { SHOPIFY_WEBHOOK_MAX_BODY_BYTES } from "@/lib/shopify-app/constants";
 import { loadShopifyAppInstallation } from "@/lib/shopify-app/provision";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { FEATURE, getOrganizationEntitlements, hasPlanFeature } from "@/modules/billing/entitlements";
 import {
   executeTariff,
   loadTariffConnection,
@@ -146,7 +147,11 @@ export async function handleCarrierRates(request: Request) {
 
   const organizationId = installation.organization_id as string;
   try {
-    const rates = await ratesFor(admin, organizationId, body.data, config, CHECKOUT_DEADLINE_MS);
+    const [rates, plan] = await Promise.all([
+      ratesFor(admin, organizationId, body.data, config, CHECKOUT_DEADLINE_MS),
+      getOrganizationEntitlements(admin, organizationId),
+    ]);
+    if (!hasPlanFeature(plan.features, FEATURE.indiaPost)) throw new CheckoutRatesUnavailable("no_plan");
     logInfo("shopify_app.checkout_rates", { organizationId, rates: rates.length, durationMs: Date.now() - started });
     return Response.json({ rates }, { headers: { "Cache-Control": "no-store" } });
   } catch (caught) {
@@ -162,21 +167,25 @@ export async function handleCarrierRates(request: Request) {
 type CarrierNode = { id: string; callbackUrl: string | null; active: boolean };
 type UserErrors = { userErrors: Array<{ message: string }> };
 
-/** Shopify returns callbackUrl only to the app that owns the service, so other carriers never match. */
+/**
+ * Asked in two steps: Shopify rejects the whole request when a store without the shipping permission
+ * asks for carrier services, and stores only get that permission when they turn live rates on.
+ */
 async function shopifyCarrierState(shopDomain: string, token: string) {
-  const { data } = await shopifyAdminGraphql<{
+  const { data: access } = await shopifyAdminGraphql<{
     currentAppInstallation: { accessScopes: Array<{ handle: string }> };
-    carrierServices: { nodes: CarrierNode[] };
-  }>(
+  }>(shopDomain, token, `query CheckoutRatesScopes { currentAppInstallation { accessScopes { handle } } }`);
+  if (!access.currentAppInstallation.accessScopes.some((scope) => scope.handle === SHIPPING_SCOPE)) {
+    return { permissionGranted: false, carrier: null };
+  }
+  const { data } = await shopifyAdminGraphql<{ carrierServices: { nodes: CarrierNode[] } }>(
     shopDomain,
     token,
-    `query CheckoutRatesState {
-      currentAppInstallation { accessScopes { handle } }
-      carrierServices(first: 50) { nodes { id callbackUrl active } }
-    }`
+    `query CheckoutRatesCarriers { carrierServices(first: 50) { nodes { id callbackUrl active } } }`
   );
+  // Shopify returns callbackUrl only to the app that owns the service, so other carriers never match.
   return {
-    permissionGranted: data.currentAppInstallation.accessScopes.some((scope) => scope.handle === SHIPPING_SCOPE),
+    permissionGranted: true,
     carrier: data.carrierServices.nodes.find((node) => node.callbackUrl?.startsWith(callbackBase())) ?? null,
   };
 }
