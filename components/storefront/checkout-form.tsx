@@ -263,7 +263,7 @@ export function CheckoutForm({
       form.setError("root", { message: "Prices changed. Review the updated total and place your order again." });
       return;
     }
-    await onSubmit({ ...values, quoteVersion: fresh.data.quoteVersion, amountDueNow: fresh.data.amountDueNow, quotedTotal: fresh.data.total, quotedDelivery: fresh.data.delivery });
+    await onSubmit({ ...values, quoteVersion: fresh.data.quoteVersion, amountDueNow: fresh.data.amountDueNow });
   }, (errors) => {
     // The number lives on the first screen; send the buyer back there to fix it.
     if (errors.phone) onStepChange("details");

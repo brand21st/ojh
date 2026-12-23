@@ -259,7 +259,10 @@ export async function submitPublicCustomerOrderLink(
     );
   }
   if (input.bundles?.length && !input.quoteVersion) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Review your bundle quote before placing an order.");
-  const deliveryTotal = priced?.delivery.total ?? 0;
+  const delivery = priced
+    ? { charge: priced.delivery.charge, codFee: priced.delivery.codFee, total: priced.delivery.total }
+    : null;
+  const deliveryTotal = delivery?.total ?? 0;
   let quote: ReturnType<typeof quoteCatalogPayment> | null = resolved
     ? quoteCatalogPayment({ preference, shipping: deliveryTotal, lines: resolved.lines.map((line) => ({ ...line, prepaidEnabled: line.prepaidEnabled !== false, codEnabled: line.codEnabled !== false })) })
     : null;
@@ -425,9 +428,7 @@ export async function submitPublicCustomerOrderLink(
             bundles: resolved?.bundles ?? [],
             quoteVersion: resolved?.quoteVersion,
             ...(onlinePayment ? { onlinePayment } : {}),
-            ...(priced && deliveryTotal > 0
-              ? { delivery: { charge: priced.delivery.charge, codFee: priced.delivery.codFee, total: deliveryTotal } }
-              : {}),
+            ...(delivery && delivery.total > 0 ? { delivery } : {}),
             ...(priced?.coupon?.applied
               ? {
                   coupon: {
@@ -542,6 +543,7 @@ export async function submitPublicCustomerOrderLink(
     codAmount,
     paymentMethod,
     returnPolicy: returnSummary.label,
+    ...(delivery ? { delivery } : {}),
     ...(onlinePayment && paymentToken
       ? { onlinePayment: { orderId: order.id as string, token: paymentToken, session: payment, error: paymentError } }
       : {}),

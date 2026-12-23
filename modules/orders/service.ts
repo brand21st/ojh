@@ -1097,7 +1097,7 @@ export async function confirmWhatsAppOrder(
     .eq("order_id", orderId);
   if (linesError) throw new AppError(ERROR_CODES.VALIDATION_ERROR, linesError.message);
   const savedShipping = roundMoney(Number(order.shipping_amount ?? 0));
-  // Only store orders carry a delivery charge. Their lines stay even if a product was deleted since.
+  // Only store WhatsApp orders carry a delivery charge. Their lines stay even if a product was deleted since.
   const catalogLines = (existingLines ?? []).filter((line) => line.product_id || savedShipping > 0);
   const keepCatalog = catalogLines.length > 0;
 

@@ -45,13 +45,13 @@ describe("StoreApp cart", () => {
   let host: HTMLDivElement;
   let root: Root;
 
-  async function open() {
+  async function open(store = marketplaceFixture) {
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
     await act(async () => {
       root.render(
         <QueryClientProvider client={new QueryClient()}>
-          <StoreApp workspace="demo" basePath="/store/demo" initialStore={{ ...marketplaceFixture, workspace: "demo" }} />
+          <StoreApp workspace="demo" basePath="/store/demo" initialStore={{ ...store, workspace: "demo" }} />
         </QueryClientProvider>
       );
     });
@@ -187,19 +187,43 @@ describe("StoreApp cart", () => {
   it("shows delivery on the receipt, and sends no prices to the server", async () => {
     localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
     writeCart(localStorage, KEY, [{ product: second, quantity: 1 }], Date.now());
+    submitAnswer = async () => ({ status: "SUBMITTED", orderId: "order-1", orderNumber: "WA-PB-1", total: 550, items: [], delivery: { charge: 60, codFee: 40, total: 100 } });
     await open();
     await order();
     expect(receiptRows()).toMatchObject({ Delivery: "₹60", "COD fee": "₹40", Total: "₹550" });
     expect(Object.keys(submitted[0]).filter((key) => /total|delivery|amount/i.test(key))).toEqual([]);
   });
 
-  it("leaves delivery off the receipt when the server answers with an earlier order", async () => {
+  it.each([
+    ["the server's charge, not the quote's", { charge: 80, codFee: 0, total: 80 }, "₹80"],
+    ["a waived charge as free", { charge: 0, codFee: 0, total: 0 }, "Free"],
+  ])("shows %s", async (_name, delivery, shown) => {
     localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
     writeCart(localStorage, KEY, [{ product: second, quantity: 1 }], Date.now());
-    submitAnswer = async () => ({ status: "SUBMITTED", orderId: "order-0", orderNumber: "WA-PB-0", total: 900, items: [] });
+    submitAnswer = async () => ({ status: "SUBMITTED", orderId: "order-0", orderNumber: "WA-PB-0", total: 550, items: [], delivery });
     await open();
     await order();
-    expect(receiptRows()).toMatchObject({ Total: "₹900" });
+    expect(receiptRows()).toMatchObject({ Delivery: shown });
+    expect(receiptRows()).not.toHaveProperty("COD fee");
+  });
+
+  it("shows no delivery rows for a store that never charges", async () => {
+    localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
+    writeCart(localStorage, KEY, [{ product: second, quantity: 1 }], Date.now());
+    submitAnswer = async () => ({ status: "SUBMITTED", orderId: "order-0", orderNumber: "WA-PB-0", total: 450, items: [], delivery: { charge: 0, codFee: 0, total: 0 } });
+    await open({ ...marketplaceFixture, delivery: undefined });
+    await order();
+    expect(receiptRows()).not.toHaveProperty("Delivery");
+    expect(receiptRows()).not.toHaveProperty("COD fee");
+  });
+
+  it("leaves delivery off the receipt when a stored answer from before has none", async () => {
+    localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
+    writeCart(localStorage, KEY, [{ product: second, quantity: 1 }], Date.now());
+    submitAnswer = async () => ({ status: "SUBMITTED", orderId: "order-0", orderNumber: "WA-PB-0", total: 550, items: [] });
+    await open();
+    await order();
+    expect(receiptRows()).toMatchObject({ Total: "₹550" });
     expect(receiptRows()).not.toHaveProperty("Delivery");
   });
 

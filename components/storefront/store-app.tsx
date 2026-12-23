@@ -699,7 +699,7 @@ function StoreAppInner({
               delivery={store.delivery}
               onlinePayment={Boolean(store.onlinePayment)}
               onlinePaymentProvider={store.onlinePaymentProvider ?? null}
-              onSubmit={async ({ amountDueNow, quotedTotal, quotedDelivery, ...values }) => {
+              onSubmit={async ({ amountDueNow, ...values }) => {
                 const path = publicOrderLinkApiPath(apiRef, "submit");
                 if (!path) {
                   setSubmitError("This store link is not valid.");
@@ -730,6 +730,8 @@ function StoreAppInner({
                     codAmount?: number;
                     paymentMethod?: string;
                     returnPolicy?: string;
+                    /** Missing when a repeated submit answers with an order saved before delivery charges. */
+                    delivery?: { charge: number; codFee: number };
                     onlinePayment?: OnlinePaymentHandle;
                   }>(path, {
                     method: "POST",
@@ -747,8 +749,7 @@ function StoreAppInner({
                   // A coupon is used once per order; the next visit starts clean.
                   storeCoupon.clear();
                   storeCoupon.skipAutomatic(false);
-                  // A repeated submit answers with the earlier order, whose delivery this quote does not describe.
-                  const charged = result.total === quotedTotal ? quotedDelivery : undefined;
+                  const charged = result.delivery;
                   const receipt: StoreOrderReceipt = {
                     orderNumber: result.orderNumber ?? "",
                     total: Number(result.total ?? 0),

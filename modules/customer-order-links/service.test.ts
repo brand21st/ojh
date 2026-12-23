@@ -20,6 +20,7 @@ import {
 } from "@/modules/customer-order-links/service";
 import { confirmWhatsAppOrder, createManualOrder } from "@/modules/orders/service";
 import { indiaPostFromRow } from "@/modules/india-post/provider";
+import { assertOnlinePaymentAvailable, createStorefrontPayment } from "@/modules/merchant-payments/checkout";
 import { loadCatalogProducts } from "@/modules/products/service";
 import { notifyStorefrontOrderCreated } from "@/modules/storefront/order-notify";
 import { quotePublicStorePayment } from "@/modules/storefront/quote";
@@ -27,6 +28,15 @@ import { quotePublicStorePayment } from "@/modules/storefront/quote";
 vi.mock("@/modules/storefront/order-notify", () => ({
   notifyStorefrontOrderCreated: vi.fn(async () => {}),
 }));
+
+vi.mock("@/modules/merchant-payments/checkout", async (original) => {
+  const actual = await original<typeof import("@/modules/merchant-payments/checkout")>();
+  return {
+    ...actual,
+    assertOnlinePaymentAvailable: vi.fn(actual.assertOnlinePaymentAvailable),
+    createStorefrontPayment: vi.fn(actual.createStorefrontPayment),
+  };
+});
 
 vi.mock("@/modules/orders/service", () => ({
   createManualOrder: vi.fn(async () => ({ id: "order-1", order_number: "WA-PB-10001", totalAmount: 1499 })),
@@ -444,6 +454,59 @@ describe("submitPublicCustomerOrderLink", () => {
       expect(savedOrder().options).toEqual({ shippingAmount: 0 });
       expect(savedOrder().storefront).toMatchObject({ total: 1000, amountOnDelivery: 1000 });
       expect(savedOrder().storefront).not.toHaveProperty("delivery");
+    });
+
+    it.each([
+      ["the full total of a prepaid order", "PREPAID", 0, { kind: "FULL", amountDue: 1060, orderTotal: 1060 }],
+      ["the goods advance of a COD order", "COD", 20, { kind: "COD_ADVANCE", amountDue: 200, orderTotal: 1060 }],
+    ] as const)("charges %s online", async (_name, paymentPreference, advancePercent, amounts) => {
+      const session = { provider: "RAZORPAY" } as unknown as Awaited<ReturnType<typeof createStorefrontPayment>>;
+      vi.mocked(assertOnlinePaymentAvailable).mockResolvedValueOnce("RAZORPAY");
+      vi.mocked(createStorefrontPayment).mockClear().mockResolvedValueOnce(session);
+      const result = await submitPublicCustomerOrderLink(store(DELIVERY, 1000, advancePercent), PATH_REF, {
+        ...cod,
+        paymentPreference,
+        payOnline: true,
+      });
+      expect(createStorefrontPayment).toHaveBeenCalledTimes(1);
+      expect(createStorefrontPayment).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ provider: "RAZORPAY", orderId: "order-1", ...amounts })
+      );
+      expect(savedOrder()).toMatchObject({ options: { shippingAmount: 60 }, storefront: { onlinePayment: amounts } });
+      expect(result).toMatchObject({ total: 1060, delivery: { charge: 60, codFee: 0, total: 60 }, onlinePayment: { session, error: null } });
+    });
+
+    it("answers with the delivery saved on the order, and 0 when none was charged", async () => {
+      const charged = await submitPublicCustomerOrderLink(store({ ...DELIVERY, codFee: 40 }), PATH_REF, cod);
+      expect(charged).toMatchObject({ delivery: savedOrder().storefront.delivery });
+      expect(charged).toMatchObject({ delivery: { charge: 60, codFee: 40, total: 100 } });
+      const waived = await submitPublicCustomerOrderLink(store({ ...DELIVERY, freeAbove: 500 }), PATH_REF, cod);
+      expect(waived).toMatchObject({ total: 1000, delivery: { charge: 0, codFee: 0, total: 0 } });
+    });
+
+    it("repeats the first order's delivery for the same request id after the charge changed", async () => {
+      let stored: unknown = null;
+      const withKeys = (client: { from: (table: string) => unknown }) => ({
+        from: (table: string) => {
+          if (table !== "idempotency_keys") return client.from(table);
+          const query = thenable({ data: stored ? { request_hash: "hash", response: stored } : null, error: null });
+          query.update = (patch: { response: unknown }) => {
+            stored = patch.response;
+            return query;
+          };
+          return query;
+        },
+      });
+      const input = { ...cod, clientRequestId: "33333333-3333-4333-8333-333333333333" };
+      const first = await submitPublicCustomerOrderLink(withKeys(store(DELIVERY)) as never, PATH_REF, input);
+      const again = await submitPublicCustomerOrderLink(withKeys(store({ ...DELIVERY, charge: 80 })) as never, PATH_REF, input);
+      vi.mocked(loadCatalogProducts).mockReset().mockResolvedValue([]);
+      expect(first).toMatchObject({ delivery: { charge: 60, codFee: 0, total: 60 } });
+      expect(again).toEqual(first);
+      stored = { status: "SUBMITTED", orderNumber: "#WA-PB-9", total: 900 };
+      expect(await submitPublicCustomerOrderLink(withKeys(store(DELIVERY)) as never, PATH_REF, input)).toEqual(stored);
+      vi.mocked(loadCatalogProducts).mockReset().mockResolvedValue([]);
     });
 
     it("ignores a delivery amount sent by the browser", async () => {

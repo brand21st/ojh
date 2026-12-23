@@ -233,7 +233,7 @@ describe("CheckoutForm prices", () => {
     await act(async () => placeOrder().click());
     await wait();
     expect(quoteRequests.map((request) => request.paymentPreference)).toEqual(["COD"]);
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ paymentPreference: "COD", quoteVersion: "cod-1", amountDueNow: 0, quotedTotal: 599, quotedDelivery: codQuote.delivery }));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ paymentPreference: "COD", quoteVersion: "cod-1", amountDueNow: 0 }));
   });
 
   it("asks for a review when the fresh quote differs", async () => {

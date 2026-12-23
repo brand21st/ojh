@@ -15,7 +15,6 @@ import { INDIAN_STATE_OPTIONS } from "@/lib/indian-states";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
 import type { AddressChoice } from "@/modules/storefront/checkout-draft";
 import { onAccent, readableAccent } from "@/modules/storefront/config";
-import type { DeliveryQuote } from "@/modules/storefront/delivery";
 
 export const checkoutSchema = z.object({
   customerName: z.string().trim().min(2, "Enter your full name."),
@@ -32,9 +31,6 @@ export const checkoutSchema = z.object({
 export type CheckoutValues = z.infer<typeof checkoutSchema> & {
   quoteVersion?: string;
   amountDueNow?: number;
-  /** What the shopper agreed to, for the receipt only. Never sent to the server. */
-  quotedTotal?: number;
-  quotedDelivery?: DeliveryQuote;
 };
 type StoreRef = { workspace?: string; publicId?: string; token?: string };
 type SavedAddress = { id: string; customerName: string; line1: string; line2: string | null; city: string; state: string; pincode: string };
