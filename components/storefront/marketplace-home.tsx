@@ -11,6 +11,7 @@ import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory }
 import { defaultSections, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat } from "./store-sections";
 import { formatStorePrice } from "@/modules/storefront/pricing";
+import { cardIds, collapseGroups } from "@/modules/storefront/variants";
 import s from "./marketplace.module.css";
 import { useStoreHref } from "./store-base";
 
@@ -73,7 +74,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const quantities = useMemo(() => new Map(cart.map((line) => [line.product.id, line.quantity])), [cart]);
   const cartCount = cart.reduce((n, l) => n + l.quantity, 0);
   const featured = (store.products.featured ?? store.products.items.filter((p) => store.featuredProductIds.includes(p.id))).slice(0, 10);
-  const featuredIds = new Set(featured.map((p) => p.id));
+  const featuredIds = new Set(featured.flatMap(cardIds));
   const best = (store.products.bestSellers ?? []).filter((p) => !featuredIds.has(p.id)).slice(0, 10);
   const filtered = filters.priceMin !== "" || filters.priceMax !== "" || filters.inStock;
   const home = !query && categoryId === "all" && !filtered;
@@ -104,7 +105,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const sections = layout?.sections ?? DEFAULT_SECTIONS;
   const sectionProducts = (ids: string[]) => {
     const known = new Map([...(store.sectionProducts ? Object.values(store.sectionProducts).flat() : []), ...store.products.items, ...featured, ...best].map((p) => [p.id, p]));
-    return ids.map((id) => known.get(id)).filter((p): p is StoreProduct => Boolean(p));
+    return collapseGroups(ids.map((id) => known.get(id)).filter((p): p is StoreProduct => Boolean(p)));
   };
   /** Merchant links: "/x" is relative to the store home, "#x" an anchor, anything else absolute. */
   const linkFor = (href: string) => (href.startsWith("/") ? storeHref(`/store/${store.workspace}${href === "/" ? "" : href}`) : href);
@@ -272,7 +273,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
       }
       case "upsell": {
         const title = (section as LayoutSection<"upsell">).settings.title;
-        const shown = new Set([...featuredIds, ...best.map((p) => p.id)]);
+        const shown = new Set([...featuredIds, ...best.flatMap(cardIds)]);
         const related = (store.products.related ?? []).filter((p) => !shown.has(p.id)).slice(0, 10);
         return related.length ? <section className={s.section} aria-labelledby="upsell-head"><SectionHead id="upsell-head" title={title} /><Rail label={title || "You may also like"}>{related.map(card)}</Rail></section> : null;
       }

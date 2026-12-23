@@ -2,6 +2,7 @@ import type { StoreFooter } from "@/modules/storefront/footer";
 import type { StoreTheme, StoreTrackingConfig } from "@/modules/storefront/config";
 import type { DeliverySettings } from "@/modules/storefront/delivery";
 import type { StoreLayout } from "@/modules/storefront/layout/schema";
+import type { ProductOption } from "@/modules/products/variant-options";
 
 export type { StoreFooter };
 export type StoreProduct = {
@@ -27,7 +28,18 @@ export type StoreProduct = {
   categoryIds?: string[];
   upsellIds?: string[];
   crossSellIds?: string[];
+  /** Set when this product is one of several sizes or colours the shopper can choose from. */
+  group?: StoreGroup;
 };
+
+export type StoreVariant = Pick<
+  StoreProduct,
+  | "id" | "slug" | "name" | "sku" | "price" | "compareAtPrice" | "discountPercent" | "weightGrams" | "imageUrls" | "onHand" | "inStock"
+  | "prepaidEnabled" | "codEnabled" | "codAdvancePercent" | "returnAvailable"
+> & { values: Record<string, string> };
+
+/** Only variants the store shows, in the merchant's order. `options` lists only values those variants use. */
+export type StoreGroup = { id: string; name: string; options: ProductOption[]; variants: StoreVariant[] };
 
 export type StoreCategory = {
   id: string;

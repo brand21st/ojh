@@ -5,13 +5,15 @@ import type { StorePayload, StoreProduct } from "@/components/storefront/store-t
 import {
   assertStorePublished,
   getPublicProductBySlug,
-  loadPublicProductsByIds,
+  loadPublicProductCards,
   loadPublicStorefront,
   organizationFromLink,
   publicStoreClient,
 } from "@/modules/storefront/public";
 
+import { canonicalProductSlug, productStructuredData } from "@/modules/storefront/host-seo";
 import { storeCanonicalUrl, storeRequestBasePath } from "@/modules/storefront/host-server";
+import { cardIds } from "@/modules/storefront/variants";
 
 export const dynamic = "force-dynamic";
 
@@ -20,20 +22,21 @@ async function loadProductPage(workspace: string, slug: string) {
   const ref = { kind: "path" as const, workspace };
   const organizationId = await organizationFromLink(supabase, ref);
   await assertStorePublished(supabase, organizationId);
-  const [store, product] = await Promise.all([
+  const [loaded, product] = await Promise.all([
     loadPublicStorefront(supabase, ref),
     getPublicProductBySlug(supabase, organizationId, slug),
   ]);
+  const store = loaded as StorePayload;
   const recommendationIds = [...new Set([...(product.upsellIds ?? []), ...(product.crossSellIds ?? [])])];
   if (recommendationIds.length) {
-    const extra = await loadPublicProductsByIds(supabase, organizationId, recommendationIds);
-    const seen = new Set((store.products.related ?? []).map((item) => item.id));
+    const extra = await loadPublicProductCards(supabase, organizationId, recommendationIds);
+    const seen = new Set((store.products.related ?? []).flatMap(cardIds));
     store.products.related = [
       ...(store.products.related ?? []),
       ...extra.filter((item) => !seen.has(item.id)).map((item) => ({ ...item, bestSeller: false })),
     ];
   }
-  return { store: store as StorePayload, product: product as StoreProduct };
+  return { store, product: product as StoreProduct };
 }
 
 export async function generateMetadata({
@@ -44,16 +47,17 @@ export async function generateMetadata({
   const { workspace, slug } = await params;
   try {
     const { store, product } = await loadProductPage(workspace, slug);
+    const url = storeCanonicalUrl(workspace, `/products/${canonicalProductSlug(product, slug)}`);
     const description = product.description || `Buy ${product.name} from ${store.storeName}.`;
     return {
       title: `${product.name} · ${store.storeName}`,
       description,
-      alternates: { canonical: storeCanonicalUrl(workspace, `/products/${slug}`) },
+      alternates: { canonical: url },
       openGraph: {
         title: product.name,
         description,
         type: "website",
-        url: storeCanonicalUrl(workspace, `/products/${slug}`),
+        url,
         images: product.imageUrls[0] ? [{ url: product.imageUrls[0] }] : undefined,
       },
     };
@@ -75,25 +79,11 @@ export default async function StoreProductPage({
     notFound();
   }
   const { store, product } = data;
-  if (!store.products.items.some((item) => item.id === product.id)) {
+  if (!store.products.items.some((item) => cardIds(item).includes(product.id))) {
     store.products.items = [product, ...store.products.items];
     store.products.total += 1;
   }
-  const structuredData = {
-    "@context": "https://schema.org",
-    "@type": "Product",
-    name: product.name,
-    description: product.description || undefined,
-    image: product.imageUrls,
-    sku: product.sku,
-    offers: {
-      "@type": "Offer",
-      priceCurrency: "INR",
-      price: product.price,
-      availability: product.inStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
-      url: storeCanonicalUrl(workspace, `/products/${slug}`),
-    },
-  };
+  const structuredData = productStructuredData(product, slug, (path) => storeCanonicalUrl(workspace, `/products/${path}`));
   return (
     <>
       <script

@@ -1,0 +1,142 @@
+import { describe, expect, it } from "vitest";
+import type { StoreGroup, StoreProduct } from "@/components/storefront/store-types";
+import {
+  cardIds,
+  cardName,
+  cartProduct,
+  catalogCard,
+  collapseGroups,
+  findVariant,
+  inStockCard,
+  optionState,
+  priceRange,
+  selectVariant,
+  storeGroup,
+  withGroup,
+} from "@/modules/storefront/variants";
+
+const OPTIONS = [
+  { name: "Size", values: ["S", "M", "L"] },
+  { name: "Colour", values: ["Red", "Blue"] },
+];
+
+function product(id: string, patch: Partial<StoreProduct> = {}): StoreProduct {
+  return {
+    id, slug: id, name: id, sku: id.toUpperCase(), description: `About ${id}`, price: 499, compareAtPrice: null, discountPercent: null,
+    weightGrams: 200, imageUrls: [`${id}.jpg`], onHand: 5, inStock: true, prepaidEnabled: true, codEnabled: true,
+    codAdvancePercent: 0, returnAvailable: true, lowStockThreshold: 3, categoryIds: ["tops"], upsellIds: ["mug"], ...patch,
+  };
+}
+
+const teeS = product("tee-S");
+const teeM = product("tee-M", { price: 599, compareAtPrice: 799, discountPercent: 25, onHand: 0, inStock: false, imageUrls: [], codEnabled: false, codAdvancePercent: 20, categoryIds: ["other"] });
+const teeL = product("tee-L");
+const group = storeGroup({ id: "tee", name: "Tee", options: OPTIONS }, [
+  { product: teeS, values: { Size: "S", Colour: "Red" } },
+  { product: teeM, values: { Size: "M", Colour: "Red" } },
+  { product: teeL, values: { Size: "L", Colour: "Blue" } },
+]) as StoreGroup;
+const [small, medium, large] = group.variants;
+const card = withGroup(teeS, group);
+const mug = product("mug", { price: 250 });
+
+describe("store groups", () => {
+  it("carries only the fields a variant needs", () => {
+    expect(Object.keys(small).sort()).toEqual([
+      "codAdvancePercent", "codEnabled", "compareAtPrice", "discountPercent", "id", "imageUrls", "inStock", "name", "onHand",
+      "prepaidEnabled", "price", "returnAvailable", "sku", "slug", "values", "weightGrams",
+    ]);
+    expect(medium).toMatchObject({ id: "tee-M", price: 599, values: { Size: "M", Colour: "Red" }, imageUrls: [] });
+  });
+
+  it("makes no group from fewer than two visible variants", () => {
+    expect(storeGroup({ id: "tee", name: "Tee", options: OPTIONS }, [{ product: teeS, values: { Size: "S", Colour: "Red" } }])).toBeNull();
+    expect(storeGroup({ id: "tee", name: "Tee", options: OPTIONS }, [])).toBeNull();
+    expect(withGroup(teeS, null)).toBe(teeS);
+    expect("group" in withGroup(teeS, undefined)).toBe(false);
+  });
+
+  it("drops option values no variant uses and values of options the group no longer has", () => {
+    const two = storeGroup({ id: "tee", name: "Tee", options: [...OPTIONS, { name: "Fit", values: ["Slim"] }] }, [
+      { product: teeS, values: { Size: "S", Colour: "Red", Old: "x" } },
+      { product: teeL, values: { Size: "L", Colour: "Red" } },
+    ]);
+    expect(two?.options).toEqual([{ name: "Size", values: ["S", "L"] }, { name: "Colour", values: ["Red"] }]);
+    expect(two?.variants[0].values).toEqual({ Size: "S", Colour: "Red" });
+  });
+
+  it("keeps one card per group, in the first place it appears", () => {
+    expect(collapseGroups([card, mug, withGroup(teeM, group)]).map((item) => item.id)).toEqual(["tee-S", "mug"]);
+    const plain = [mug, teeS, mug];
+    expect(collapseGroups(plain)).toEqual(plain);
+  });
+
+  it("names the card after the group and gives its price range", () => {
+    expect([cardName(card), cardName(mug)]).toEqual(["Tee", "mug"]);
+    expect(priceRange(card)).toEqual({ min: 499, max: 599 });
+    expect(priceRange(mug)).toEqual({ min: 250, max: 250 });
+  });
+
+  it("knows every product a card stands for", () => {
+    expect(cardIds(card)).toEqual(["tee-S", "tee-M", "tee-L"]);
+    expect(cardIds(mug)).toEqual(["mug"]);
+  });
+
+  it("switches a card to a variant but keeps its description, categories and group", () => {
+    const chosen = selectVariant(card, large);
+    expect(chosen).toMatchObject({ id: "tee-L", slug: "tee-L", name: "tee-L", sku: "TEE-L", description: "About tee-S", categoryIds: ["tops"], upsellIds: ["mug"], imageUrls: ["tee-L.jpg"] });
+    expect(chosen.group).toBe(group);
+    expect(chosen).not.toHaveProperty("values");
+    expect(selectVariant(card, medium)).toMatchObject({ price: 599, compareAtPrice: 799, discountPercent: 25, onHand: 0, inStock: false, codEnabled: false, codAdvancePercent: 20 });
+  });
+
+  it("shows a variant without photos with the first photos of its group", () => {
+    expect(selectVariant(card, medium).imageUrls).toEqual(["tee-S.jpg"]);
+    expect(withGroup(teeM, group).imageUrls).toEqual(["tee-S.jpg"]);
+    const bare = { ...group, variants: group.variants.map((variant) => ({ ...variant, imageUrls: [] })) };
+    expect(selectVariant(withGroup(teeM, bare), bare.variants[0]).imageUrls).toEqual([]);
+  });
+
+  it("shows an in-stock variant when the card's own is sold out", () => {
+    expect(inStockCard(withGroup(teeM, group)).id).toBe("tee-S");
+    expect(inStockCard(withGroup(teeL, group)).id).toBe("tee-L");
+    const soldOut = { ...group, variants: group.variants.map((variant) => ({ ...variant, inStock: false })) };
+    expect(inStockCard(withGroup(teeM, soldOut)).id).toBe("tee-M");
+    expect(inStockCard(mug)).toBe(mug);
+  });
+
+  it("shows the first in-stock variant where nobody chose one, like the catalogue", () => {
+    expect(catalogCard(withGroup(teeL, group)).id).toBe("tee-S");
+    const from = (stock: boolean[]) => catalogCard(withGroup(teeS, { ...group, variants: group.variants.map((variant, i) => ({ ...variant, inStock: stock[i] })) })).id;
+    expect(from([false, false, true])).toBe("tee-L");
+    expect(from([false, false, false])).toBe("tee-S");
+    expect(catalogCard(mug)).toBe(mug);
+  });
+
+  it("puts a plain product in the cart", () => {
+    const line = cartProduct(selectVariant(card, large));
+    expect(line).toMatchObject({ id: "tee-L", price: 499 });
+    expect("group" in line).toBe(false);
+    expect(card.group).toBe(group);
+  });
+
+  it("finds a variant only when every option matches", () => {
+    expect(findVariant(group, { Size: "M", Colour: "Red" })?.id).toBe("tee-M");
+    expect(findVariant(group, { Size: "M", Colour: "Blue" })).toBeNull();
+    expect(findVariant(group, { Size: "M" })).toBeNull();
+  });
+
+  it("marks missing combinations and sold-out ones", () => {
+    expect(optionState(group, { Size: "S", Colour: "Red" }, "Size")).toEqual([
+      { value: "S", exists: true, inStock: true },
+      { value: "M", exists: true, inStock: false },
+      { value: "L", exists: false, inStock: false },
+    ]);
+    expect(optionState(group, { Size: "L" }, "Colour")).toEqual([
+      { value: "Red", exists: false, inStock: false },
+      { value: "Blue", exists: true, inStock: true },
+    ]);
+    expect(optionState(group, {}, "Colour").map((state) => state.inStock)).toEqual([true, true]);
+    expect(optionState(group, {}, "Fit")).toEqual([]);
+  });
+});

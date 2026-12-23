@@ -1,4 +1,5 @@
 import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
+import { cardIds } from "@/modules/storefront/variants";
 
 /** Checkout suggestions: only items the shopper can still buy with the chosen payment method. */
 export function pickCheckoutRecommendations(source: StoreProduct[], cart: CartLine[], preference: "PREPAID" | "COD") {
@@ -19,13 +20,14 @@ export function pickStoreRecommendations(
   const limit = Math.min(8, Math.max(1, options?.limit ?? 3));
   const inCart = new Set(cart.map((line) => line.product.id));
   if (options?.excludeId) inCart.add(options.excludeId);
-  const byId = new Map(source.map((item) => [item.id, item]));
+  const byId = new Map<string, StoreProduct>();
+  for (const item of source) for (const id of cardIds(item)) if (!byId.has(id)) byId.set(id, item);
   const seen = new Set<string>();
   const picked: StoreProduct[] = [];
 
   function push(item: StoreProduct | undefined) {
-    if (!item || !item.inStock || inCart.has(item.id) || seen.has(item.id)) return;
-    seen.add(item.id);
+    if (!item || !item.inStock || cardIds(item).some((id) => inCart.has(id) || seen.has(id))) return;
+    for (const id of cardIds(item)) seen.add(id);
     picked.push(item);
   }
 

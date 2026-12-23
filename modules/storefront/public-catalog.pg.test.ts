@@ -1,0 +1,461 @@
+/** What the public store shows, read through the real SQL on in-process PGlite. Never connects to a hosted project. */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { orIlike } from "@/lib/api/filters";
+import { makeSection, normalizeStoreLayout, type StoreLayout } from "@/modules/storefront/layout/schema";
+import {
+  getPublicProduct,
+  getPublicProductBySlug,
+  listPublicProducts,
+  loadLayoutSectionProducts,
+  loadPublicProductCards,
+  loadPublicProductsByIds,
+  loadPublicStorefront,
+} from "@/modules/storefront/public";
+import { storeSitemap } from "@/modules/storefront/host-seo";
+
+const state = vi.hoisted(() => ({ client: null as unknown, settings: {} as Record<string, unknown> }));
+vi.mock("@/lib/supabase/admin", () => ({ hasAdminClient: () => true, createAdminClient: () => state.client }));
+vi.mock("@/lib/logger", () => ({ logError: vi.fn(), logInfo: vi.fn(), logWarn: vi.fn() }));
+vi.mock("@/modules/customer-order-links/public", () => ({ findPublicCollectionLink: async () => ({ organization_id: ORG, status: "ACTIVE" }) }));
+vi.mock("@/modules/storefront/service", () => ({ getStorefrontSettings: async () => state.settings }));
+vi.mock("@/modules/storefront/coupons/service", () => ({ findAutoApplyCoupon: async () => null, publicCouponSummary: () => null }));
+vi.mock("@/modules/merchant-payments/checkout", () => ({ storefrontOnlinePaymentProvider: async () => null }));
+
+const ORG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const OTHER_ORG = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+type Row = Record<string, unknown>;
+let db: PGlite;
+let reads: string[];
+let failing: string | null;
+const query = async <T = Row>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, params)).rows;
+
+const BALANCE = "jsonb_build_object('inventory_balances', (select jsonb_build_object('on_hand', b.on_hand) from public.inventory_balances b where b.product_id = p.id))";
+
+/** The few PostgREST calls the store makes, against PGlite. Embedded rows come back as PostgREST nests them. */
+class Query implements PromiseLike<{ data: unknown; error: { message: string } | null }> {
+  private where: string[] = [];
+  private inner: string[] = [];
+  private sort: string[] = [];
+  private innerSort: string[] = [];
+  private max = 1000;
+  private params: unknown[] = [];
+  private single = false;
+  constructor(private table: string) {}
+  select() { return this; }
+  private test(column: string, sql: (name: string, value: string) => string, value: unknown) {
+    this.params.push(value);
+    const nested = column.startsWith("products.");
+    (nested ? this.inner : this.where).push(sql(nested ? `p.${column.slice(9)}` : `t.${column}`, `$${this.params.length}`));
+    return this;
+  }
+  eq(column: string, value: unknown) { return this.test(column, (name, at) => `${name} = ${at}`, value); }
+  in(column: string, values: unknown[]) { return this.test(column, (name, at) => `${name} = any (${at})`, values); }
+  not(column: string) { this.where.push(`t.${column} is not null`); return this; }
+  order(column: string, options: { ascending?: boolean; referencedTable?: string } = {}) {
+    const by = `${options.referencedTable ? "p" : "t"}.${column} ${options.ascending === false ? "desc" : "asc"}`;
+    (options.referencedTable ? this.innerSort : this.sort).push(by);
+    return this;
+  }
+  limit(count: number) { this.max = Math.min(count, 1000); return this; }
+  maybeSingle() { this.single = true; return this; }
+  private embed() {
+    if (this.table === "products") return `|| ${BALANCE.replace("p.id", "t.id")}`;
+    if (this.table === "product_category_members") return "|| jsonb_build_object('products', (select to_jsonb(p) from public.products p where p.id = t.product_id))";
+    if (this.table !== "product_groups") return "";
+    return `|| jsonb_build_object('products', (select coalesce(jsonb_agg(to_jsonb(p) || ${BALANCE} order by ${this.innerSort.join(", ")}), '[]') from public.products p
+      where ${["p.group_id = t.id", ...this.inner].join(" and ")}))`;
+  }
+  private async run() {
+    reads.push(this.table);
+    if (failing === this.table) return { data: null, error: { message: "boom" } };
+    const sql = `select to_jsonb(t) ${this.embed()} as row from public.${this.table} t where ${this.where.join(" and ") || "true"}
+      ${this.sort.length ? `order by ${this.sort.join(", ")}` : ""} limit ${this.max}`;
+    const rows = (await query<{ row: Row }>(sql, this.params)).map(({ row }) => row);
+    return { data: this.single ? rows[0] ?? null : rows, error: null };
+  }
+  then<A, B>(ok?: ((value: { data: unknown; error: { message: string } | null }) => A | PromiseLike<A>) | null, bad?: ((reason: unknown) => B | PromiseLike<B>) | null) {
+    return this.run().then(ok, bad);
+  }
+}
+
+const client = {
+  from: (table: string) => new Query(table),
+  rpc: async (name: string, args: Row) => {
+    reads.push(name);
+    if (failing === name) return { data: null, error: { message: "boom" } };
+    const keys = Object.keys(args);
+    await db.exec("set role service_role");
+    try {
+      return { data: await query(`select * from public.${name}(${keys.map((key, i) => `${key} => $${i + 1}`).join(", ")})`, Object.values(args)), error: null };
+    } finally {
+      await db.exec("reset role");
+    }
+  },
+} as unknown as SupabaseClient;
+
+let clock = 0;
+async function product(over: { org?: string; name: string; sku?: string; price?: number; stock?: number; photos?: string[] }) {
+  clock += 1;
+  const org = over.org ?? ORG;
+  const [{ id }] = await query<{ id: string }>("select public.create_inventory_product($1, $2, $3, $4, 200, true, true, 0, $5) as id", [
+    org, over.name, over.sku ?? over.name, over.price ?? 499, over.stock ?? 5,
+  ]);
+  await query("update public.products set public_slug = $2, image_urls = $3, created_at = $4, updated_at = $4 where id = $1", [
+    id, `slug-${over.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, over.photos ?? [], new Date(Date.UTC(2026, 0, 1, 0, clock)).toISOString(),
+  ]);
+  return id;
+}
+async function category(name: string, productIds: string[] = [], org = ORG) {
+  const [{ id }] = await query<{ id: string }>(
+    "insert into public.product_categories (organization_id, name, slug) values ($1, $2::text, md5($2::text)) returning id", [org, name]);
+  for (const productId of productIds) {
+    await query("insert into public.product_category_members (product_id, category_id, organization_id) values ($1, $2, $3)", [productId, id, org]);
+  }
+  return id;
+}
+async function groupUp(name: string, members: Array<[string, string]>, sizes = members.map(([size]) => size)) {
+  const [{ id }] = await query<{ id: string }>(
+    "insert into public.product_groups (organization_id, name, options) values ($1, $2, $3::jsonb) returning id",
+    [ORG, name, JSON.stringify([{ name: "Size", values: sizes }])]);
+  for (const [position, [size, productId]] of members.entries()) {
+    await query("update public.products set group_id = $1, option_values = $2::jsonb, variant_position = $3 where id = $4", [id, JSON.stringify({ Size: size }), position, productId]);
+  }
+  return id;
+}
+async function tee(stock: Record<"S" | "M" | "L", number> = { S: 5, M: 5, L: 5 }) {
+  const S = await product({ name: "Tee - S", price: 499, stock: stock.S, photos: ["org/s.jpg"] });
+  const M = await product({ name: "Tee - M", price: 599, stock: stock.M });
+  const L = await product({ name: "Tee - L", price: 499, stock: stock.L });
+  return { S, M, L, group: await groupUp("Tee", [["S", S], ["M", M], ["L", L]]) };
+}
+const hide = (id: string) => query("update public.products set store_visible = false where id = $1", [id]);
+async function recommend(from: string, to: string[], kind = "UPSELL") {
+  for (const [index, id] of to.entries()) {
+    await query("insert into public.product_recommendations (product_id, related_product_id, organization_id, kind, sort_order) values ($1, $2, $3, $4, $5)", [from, id, ORG, kind, index]);
+  }
+}
+async function sell(id: string, quantity: number) {
+  const [order] = await query<{ id: string }>("insert into public.orders (organization_id, status, created_at) values ($1, 'BOOKED', now()) returning id", [ORG]);
+  await query("insert into public.order_line_items (organization_id, order_id, product_id, quantity, unit_price) values ($1, $2, $3, $4, 100)", [ORG, order.id, id, quantity]);
+}
+const list = (input: Partial<Parameters<typeof listPublicProducts>[2]> = {}) => listPublicProducts(client, ORG, { page: 1, pageSize: 24, ...input });
+const ids = (items: Array<{ id: string }>) => items.map((item) => item.id);
+const groupReads = () => reads.filter((name) => name === "product_groups").length;
+
+beforeAll(async () => {
+  db = new PGlite();
+  await db.exec(`
+    set check_function_bodies = off;
+    create role anon; create role authenticated; create role service_role bypassrls;
+    grant usage on schema public to service_role;
+    alter default privileges in schema public grant all on tables to service_role;
+    create schema auth;
+    grant usage on schema auth to service_role;
+    create table auth.users (id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
+    create function public.set_updated_at() returns trigger language plpgsql as $$ begin return new; end $$;
+    create type public.member_role as enum ('OWNER', 'ADMIN', 'MANAGER', 'OPERATOR', 'VIEWER');
+    create table public.organizations (id uuid primary key);
+    create table public.organization_members (organization_id uuid, user_id uuid, role public.member_role, status text default 'ACTIVE');
+    create function public.is_org_member(org_id uuid) returns boolean language sql stable as $$ select false $$;
+    create function public.has_org_role(org_id uuid, roles public.member_role[]) returns boolean language sql stable as $$ select false $$;
+    create table public.orders (id uuid primary key default gen_random_uuid(), organization_id uuid, status text, created_at timestamptz);
+    create table public.order_line_items (id uuid primary key default gen_random_uuid(), organization_id uuid, order_id uuid, quantity integer, unit_price numeric);
+    create table public.shipments (organization_id uuid);
+    create table public.background_jobs (organization_id uuid);
+    create table public.labels (organization_id uuid);
+    create table public.customers (organization_id uuid);
+    create table public.addresses (organization_id uuid);
+  `);
+  for (const table of ["orders", "shipments", "order_line_items", "background_jobs", "labels", "customers", "addresses"]) {
+    await db.exec(`create policy ${table}_tenant_all on public.${table} for all using (public.is_org_member(organization_id));`);
+  }
+  for (const file of [
+    "20261007020000_inventory_products.sql",
+    "20261007040000_storefront_and_stock_commit.sql",
+    "20261007050000_inventory_v2.sql",
+    "20261007060000_inventory_master_analytics.sql",
+    "20261007140000_product_return_available.sql",
+    "20261119150000_product_box_dimensions.sql",
+    "20261126180000_product_store_sync.sql",
+    "20261223100000_member_check_once_per_query.sql",
+    "20261223130000_product_variant_groups.sql",
+  ]) {
+    await db.exec(`begin; ${readFileSync(path.join(process.cwd(), "supabase/migrations", file), "utf8")} commit;`);
+  }
+  // From 20261007030000_product_images.sql, which also needs the storage schema.
+  await db.exec("alter table public.products add column image_urls text[] not null default '{}'");
+  state.client = client;
+}, 60000);
+
+afterAll(async () => { await db?.close(); });
+
+beforeEach(async () => {
+  await db.exec(`truncate public.organizations, public.orders, public.order_line_items cascade; insert into public.organizations values ('${ORG}'), ('${OTHER_ORG}');`);
+  reads = [];
+  failing = null;
+  state.settings = { published: true, storeName: "Demo", slides: [], featuredProductIds: [], workspace: "demo", publishedLayout: null };
+});
+
+describe("a store without groups", () => {
+  /** The rules listPublicProducts sent to PostgREST before groups existed. */
+  async function before(input: { q?: string; categoryId?: string; sort?: string; priceMin?: number; priceMax?: number; inStock?: string }) {
+    const params: unknown[] = [ORG];
+    const at = (value: unknown) => `$${params.push(value)}`;
+    const where = ["p.organization_id = $1", "p.active", "p.store_visible"];
+    if (input.priceMin !== undefined) where.push(`p.price >= ${at(input.priceMin)}`);
+    if (input.priceMax !== undefined) where.push(`p.price <= ${at(input.priceMax)}`);
+    if (input.inStock === "true") where.push("b.on_hand > 0");
+    if (input.q) {
+      const clauses: string[] = [];
+      const pattern = orIlike(["name"], input.q)?.slice("name.ilike.".length);
+      if (pattern) clauses.push(`p.name ilike ${at(pattern)}`, `p.sku ilike $${params.length}`);
+      const members = await query<{ product_id: string }>(
+        "select m.product_id from public.product_category_members m join public.product_categories c on c.id = m.category_id where c.organization_id = $1 and c.name ilike $2",
+        // PostgREST reads * as %.
+        [ORG, `%${input.q.replace(/[%_,]/g, "")}%`.replaceAll("*", "%")]);
+      if (members.length) clauses.push(`p.id = any (${at(members.map((row) => row.product_id))})`);
+      if (clauses.length) where.push(`(${clauses.join(" or ")})`);
+    }
+    if (input.categoryId) where.push(`p.id in (select product_id from public.product_category_members where category_id = ${at(input.categoryId)})`);
+    const order = { priceAsc: "p.price asc", priceDesc: "p.price desc", name: "p.name asc" }[input.sort ?? ""] ?? "p.created_at desc";
+    return (await query<{ id: string }>(
+      `select p.id from public.products p left join public.inventory_balances b on b.product_id = p.id where ${where.join(" and ")} order by ${order}, p.id`, params)).map((row) => row.id);
+  }
+
+  async function catalogue() {
+    const all = [
+      await product({ name: "Brass diya", price: 450 }),
+      await product({ name: "brass bell", price: 120.5, stock: 0 }),
+      await product({ name: "Äpple jam", price: 450 }),
+      await product({ name: "Neem comb", sku: "BRASS-99", price: 0 }),
+      await product({ name: "TShirt", price: 999.99 }),
+      await product({ name: "Rice 15 kg", price: 450 }),
+      await product({ name: "മലയാളം പുസ്തകം", price: 300 }),
+      await product({ name: "Hidden brass", price: 10 }),
+      await product({ name: "Old brass", price: 10 }),
+    ];
+    await query("update public.products set created_at = '2026-03-01' where id = any ($1)", [all.slice(0, 3)]);
+    await hide(all[7]);
+    await query("update public.products set active = false where id = $1", [all[8]]);
+    await query("delete from public.inventory_balances where product_id = $1", [all[3]]);
+    await product({ org: OTHER_ORG, name: "Their brass" });
+    const gifts = await category("Gifts & brass", [all[4], all[5], all[7]]);
+    await query("update public.product_categories set active = false where id = $1", [await category("Retired jam", [all[6]])]);
+    return { all, gifts, empty: await category("Empty") };
+  }
+
+  it("lists the same products in the same order with the same total", async () => {
+    const { gifts, empty } = await catalogue();
+    const searches = [undefined, "brass", "BRASS", "jam", "99", "പുസ്തകം", "t,shirt", "T.Shirt", "1.5 kg", "50% off", "b_ass", "(comb)", "...", "none"];
+    for (const sort of [undefined, "newest", "priceAsc", "priceDesc", "name"]) {
+      for (const q of searches) {
+        for (const filter of [{}, { inStock: "true" }, { inStock: "false" }, { priceMin: 120.5, priceMax: 450 }, { priceMin: 0 }, { categoryId: gifts }, { categoryId: empty }]) {
+          const input = { sort, q, ...filter };
+          const expected = await before(input);
+          const result = await list(input);
+          expect({ input, ids: ids(result.items), total: result.total }).toEqual({ input, ids: expected, total: expected.length });
+        }
+      }
+    }
+  }, 60000);
+
+  // The catalogue function takes one search text, where the old query cleaned the category search differently.
+  it("differs only for categories whose name is searched with . ( ) \\ or *, and for a lone % or _", async () => {
+    const { all } = await catalogue();
+    await category("Dr. Care", [all[0]]);
+    expect(await before({ q: "Dr. Care" })).toEqual([all[0]]);
+    expect((await list({ q: "Dr. Care" })).items).toEqual([]);
+    expect(ids((await list({ q: "Care" })).items)).toEqual([all[0]]);
+    expect([(await before({ q: "(brass)" })).length, (await list({ q: "(brass)" })).total]).toEqual([3, 5]);
+    expect((await before({ q: "%" })).length).toBe(4);
+    expect((await list({ q: "%" })).total).toBe(7);
+  });
+
+  it("sends the same fields as before, without variant fields", async () => {
+    const id = await product({ name: "Mug", photos: ["org/mug.jpg"] });
+    const gifts = await category("Gifts", [id]);
+    const [item] = (await list()).items;
+    expect(Object.keys(item).sort()).toEqual([
+      "bestSeller", "categoryIds", "codAdvancePercent", "codEnabled", "compareAtPrice", "createdAt", "crossSellIds", "description", "discountPercent",
+      "id", "imageUrls", "inStock", "lowStockThreshold", "name", "onHand", "prepaidEnabled", "price", "returnAvailable", "sku", "slug", "upsellIds", "weightGrams",
+    ]);
+    expect(item).toMatchObject({ id, categoryIds: [gifts], bestSeller: false });
+    expect(await getPublicProduct(client, ORG, id)).not.toHaveProperty("group");
+    expect(groupReads()).toBe(0);
+  });
+
+  it("keeps the first three best sellers and the first 24 related products", async () => {
+    const made: string[] = [];
+    for (let i = 0; i < 30; i += 1) made.push(await product({ name: `P${i}` }));
+    for (const [i, id] of made.slice(0, 5).entries()) await sell(id, 10 - i);
+    await hide(made[1]);
+    await recommend(made[29], made.slice(0, 28));
+    const result = await list({ pageSize: 48 });
+    expect(ids(result.bestSellers)).toEqual([made[0], made[2]]);
+    expect(result.items.filter((item) => item.bestSeller).map((item) => item.id)).toEqual([made[2], made[0]]);
+    expect(ids(result.related)).toEqual(made.slice(0, 24).filter((id) => id !== made[1]));
+  });
+
+  it("keeps the total on a page past the end", async () => {
+    for (let i = 0; i < 5; i += 1) await product({ name: `P${i}` });
+    expect(await list({ page: 2, pageSize: 5 })).toMatchObject({ items: [], page: 2, total: 5 });
+    expect(await list({ page: 9, pageSize: 5 })).toMatchObject({ items: [], page: 9, total: 5 });
+    expect(await list({ page: 2, pageSize: 5, q: "none" })).toMatchObject({ items: [], total: 0 });
+    reads = [];
+    await list({ q: "none" });
+    expect(reads.filter((name) => name === "public_store_catalog_page")).toHaveLength(1);
+  });
+
+  it("reports a failed read instead of showing an empty store", async () => {
+    await product({ name: "Mug" });
+    for (const name of ["public_store_catalog_page", "products"]) {
+      failing = name;
+      await expect(list()).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    }
+  });
+});
+
+describe("a store with groups", () => {
+  it("shows one card per group with every visible variant", async () => {
+    const { S, M, L, group } = await tee();
+    const mug = await product({ name: "Mug" });
+    const result = await list();
+    expect(ids(result.items)).toEqual([mug, S]);
+    expect(result.total).toBe(2);
+    expect(result.items[0]).not.toHaveProperty("group");
+    expect(result.items[1].group).toMatchObject({ id: group, name: "Tee", options: [{ name: "Size", values: ["S", "M", "L"] }] });
+    expect(result.items[1].group?.variants.map(({ id, price, slug, values }) => [id, price, slug, values.Size])).toEqual([
+      [S, 499, "slug-tee-s", "S"], [M, 599, "slug-tee-m", "M"], [L, 499, "slug-tee-l", "L"],
+    ]);
+  });
+
+  it("never shows hidden or inactive variants anywhere", async () => {
+    const { S, M, L } = await tee();
+    await hide(S);
+    await query("update public.products set image_urls = array['org/l.jpg'] where id = $1", [L]);
+    const check = (item: { id: string; imageUrls: string[]; group?: unknown }) => {
+      expect(JSON.stringify(item)).not.toContain(S);
+      expect(JSON.stringify(item)).not.toContain("s.jpg");
+      expect(item.group).toMatchObject({ options: [{ name: "Size", values: ["M", "L"] }] });
+      expect(item.imageUrls[0]).toContain("l.jpg");
+    };
+    check((await list()).items[0]);
+    check(await getPublicProduct(client, ORG, M));
+    check((await loadPublicProductCards(client, ORG, [S, M]))[0]);
+
+    await query("update public.products set active = false where id = $1", [L]);
+    const alone = await getPublicProduct(client, ORG, M);
+    expect(alone).toMatchObject({ id: M, imageUrls: [] });
+    expect(alone).not.toHaveProperty("group");
+    expect((await list()).items[0]).not.toHaveProperty("group");
+    expect((await storeSitemap("demo", ORG)).map((entry) => entry.url).filter((url) => url.includes("/products/"))).toEqual([expect.stringMatching(/\/products\/slug-tee-m$/)]);
+    await expect(getPublicProduct(client, ORG, S)).rejects.toMatchObject({ code: "RESOURCE_NOT_FOUND", details: { productId: S } });
+  });
+
+  it("gives the product page the exact variant with its group", async () => {
+    const { S, M } = await tee();
+    const page = await getPublicProductBySlug(client, ORG, "slug-tee-m");
+    expect(page).toMatchObject({ id: M, name: "Tee - M", price: 599, group: { name: "Tee" } });
+    expect(page.group?.variants[0].id).toBe(S);
+    expect(groupReads()).toBe(1);
+  });
+
+  it("reads groups once for items, related products and best sellers together", async () => {
+    const { S, M, L } = await tee({ S: 5, M: 0, L: 5 });
+    const mug = await product({ name: "Mug" });
+    const bowl = await product({ name: "Bowl" });
+    await recommend(mug, [M, L, bowl]);
+    for (const [id, quantity] of [[S, 9], [M, 8], [L, 7], [mug, 6], [bowl, 5]] as const) await sell(id, quantity);
+    reads = [];
+    const result = await list();
+    expect(groupReads()).toBe(1);
+    // The sold-out medium gives way to a size the shopper can buy.
+    expect(ids(result.related)).toEqual([S, bowl]);
+    expect(ids(result.bestSellers)).toEqual([S, mug, bowl]);
+    expect(result.items.map((item) => [item.id, item.bestSeller])).toEqual([[bowl, true], [mug, true], [S, true]]);
+  });
+
+  it("collapses related products before counting them", async () => {
+    const mug = await product({ name: "Mug" });
+    const sizes: Array<[string, string]> = [];
+    for (let i = 0; i < 26; i += 1) sizes.push([`${i}`, await product({ name: `Ring ${i}` })]);
+    await groupUp("Ring", sizes);
+    const bowl = await product({ name: "Bowl" });
+    await recommend(mug, [...sizes.map(([, id]) => id), bowl]);
+    expect(ids(await loadPublicProductCards(client, ORG, [...sizes.map(([, id]) => id), bowl]))).toEqual([sizes[0][1], bowl]);
+    expect(ids((await list()).related)).toEqual([sizes[0][1], bowl]);
+  });
+
+  it("keeps exact variants when loading by id for bundles", async () => {
+    const { S, M } = await tee();
+    const exact = await loadPublicProductsByIds(client, ORG, [M, S]);
+    expect(ids(exact)).toEqual([M, S]);
+    expect(exact[0]).not.toHaveProperty("group");
+  });
+
+  it("features one card per group in the merchant's order", async () => {
+    const { S, M, L } = await tee({ S: 0, M: 5, L: 5 });
+    const mug = await product({ name: "Mug" });
+    state.settings.featuredProductIds = [S, mug, L];
+    const store = await loadPublicStorefront(client, { kind: "path", workspace: "demo" });
+    expect(ids(store.products.featured)).toEqual([M, mug]);
+    // The classic home finds its featured cards by these ids.
+    expect(store.featuredProductIds).toEqual([M, mug]);
+  });
+
+  it("fills collections and category rows with cards, not variants", async () => {
+    const sizes: Array<[string, string]> = [];
+    for (let i = 0; i < 45; i += 1) sizes.push([`${i}`.padStart(2, "0"), await product({ name: `Ring ${i}`, stock: i === 3 ? 5 : 0 })]);
+    await hide(sizes[0][1]);
+    const { S, M, L } = await tee();
+    const mug = await product({ name: "Mug", stock: 0 });
+    // Members arrive in table order: every ring, then the tee, then the mug.
+    const gifts = await category("Gifts", [...sizes.map(([, id]) => id), L, M, S, mug]);
+    await groupUp("Ring", sizes.slice(0, 30));
+    const layout = normalizeStoreLayout({
+      sections: [
+        makeSection("collection", "col", { categoryId: gifts, limit: 2 }),
+        makeSection("category_grid", "rows", { style: "rows", categoryIds: [gifts] }),
+        makeSection("video_shopping", "vid", { videos: [
+          { url: "https://youtu.be/aaaaaaaaaaa", caption: "", productIds: [S, M] },
+          { url: "https://youtu.be/bbbbbbbbbbb", caption: "", productIds: [M] },
+        ] }),
+      ],
+    }) as StoreLayout;
+    reads = [];
+    const sections = await loadLayoutSectionProducts(client, ORG, layout, [gifts]);
+    expect(groupReads()).toBe(1);
+    expect(ids(sections.col)).toEqual([sizes[3][1], sizes[30][1]]);
+    expect(sections[`rows:${gifts}`]).toHaveLength(8);
+    expect(ids(sections[`rows:${gifts}`]).slice(0, 2)).toEqual([sizes[3][1], S]);
+    // A lookup by id for each video, so the second video still finds the medium.
+    expect(ids(sections.vid)).toEqual([S, M]);
+  });
+
+  it("still sells the product when its group cannot be read", async () => {
+    const { S } = await tee();
+    failing = "product_groups";
+    const [item] = (await list()).items;
+    expect(item.id).toBe(S);
+    expect(item).not.toHaveProperty("group");
+    expect(await getPublicProduct(client, ORG, S)).toMatchObject({ id: S });
+  });
+
+  it("lists one sitemap address per group, the first visible variant's", async () => {
+    const { S, M } = await tee();
+    await product({ name: "Mug" });
+    await query("update public.products set updated_at = '2026-06-01T12:00:00Z' where id = $1", [M]);
+    const products = async () => (await storeSitemap("demo", ORG)).filter((entry) => entry.url.includes("/products/"));
+    expect((await products()).map(({ url, lastModified }) => [url.split("/products/")[1], (lastModified as Date).toISOString().slice(0, 10)])).toEqual([
+      ["slug-tee-s", "2026-06-01"], ["slug-mug", "2026-01-01"],
+    ]);
+    await hide(S);
+    expect((await products()).map((entry) => entry.url.split("/products/")[1])).toEqual(["slug-tee-m", "slug-mug"]);
+  });
+});

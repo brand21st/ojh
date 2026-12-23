@@ -16,6 +16,7 @@ import type {
 import { cn } from "@/lib/utils";
 import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import { onAccent } from "@/modules/storefront/config";
+import { cardIds } from "@/modules/storefront/variants";
 
 function HeroSlider({
   slides,
@@ -355,7 +356,7 @@ export function StoreHome({
             {featured.length ? (
               <ProductRow
                 title="New arrivals"
-                products={arrivals.filter((product) => !store.featuredProductIds.includes(product.id))}
+                products={arrivals.filter((product) => !cardIds(product).some((id) => store.featuredProductIds.includes(id)))}
                 cart={cart}
                 accent={store.accentColor}
                 onOpen={onOpenProduct}

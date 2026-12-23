@@ -31,6 +31,7 @@ import { summarizeReturnPolicy } from "@/modules/products/return-policy";
 import { createCheckoutDraft } from "@/modules/storefront/checkout-draft";
 import { onlinePaymentFields } from "@/modules/storefront/online-checkout";
 import { pickStoreRecommendations } from "@/modules/storefront/recommendations";
+import { cardIds, cartProduct, selectVariant } from "@/modules/storefront/variants";
 import { trendingProducts } from "@/modules/storefront/trending";
 
 type StoreRef = { workspace?: string; publicId?: string; token?: string };
@@ -264,7 +265,7 @@ function StoreAppInner({
         try {
           const params = catalogParams(apiRef, 1, 1, "", "all");
           params.set("id", id);
-          fresh.set(id, await api<StoreProduct>(`/api/v1/public/store/product?${params}`));
+          fresh.set(id, cartProduct(await api<StoreProduct>(`/api/v1/public/store/product?${params}`)));
         } catch (error) {
           if (isMissingProduct(error, id)) fresh.set(id, null);
         }
@@ -384,7 +385,9 @@ function StoreAppInner({
     details?: { productId?: string; quantity?: number; value?: number; slideId?: string }
   ) {
     const names = { PRODUCT_VIEW: "view_item", PRODUCT_CLICK: "select_item", ADD_TO_CART: "add_to_cart", CART_OPENED: "view_cart", CHECKOUT_STARTED: "begin_checkout", PURCHASE: "purchase" } as const;
-    const item = catalogPool.find((candidate) => candidate.id === details?.productId);
+    const card = catalogPool.find((candidate) => details?.productId && cardIds(candidate).includes(details.productId));
+    const variant = card?.group?.variants.find(({ id }) => id === details?.productId);
+    const item = card && variant ? selectVariant(card, variant) : card;
     if (eventType !== "PURCHASE" && eventType !== "COVER_IMPRESSION" && eventType !== "COVER_CLICK") {
       emitStoreEvent(workspaceKey, commerceEvent(names[eventType], { value: details?.value, items: item ? [{ item_id: item.id, item_name: item.name, price: item.price, quantity: details?.quantity ?? 1 }] : cart.map((line) => ({ item_id: line.product.id, item_name: line.product.name, price: line.product.price, quantity: line.quantity })) }));
     }
@@ -451,8 +454,9 @@ function StoreAppInner({
     void refreshCart(cart);
   }
 
-  function addToCart(next: StoreProduct) {
-    if (!next.inStock) return;
+  function addToCart(chosen: StoreProduct) {
+    if (!chosen.inStock) return;
+    const next = cartProduct(chosen);
     trackEvent("ADD_TO_CART", { productId: next.id, quantity: 1, value: next.price });
     setCart((current) => {
       const existing = current.find((line) => line.product.id === next.id);

@@ -8,6 +8,7 @@ import {
   STORE_PREVIEW_MESSAGE,
   type StorefrontPreviewSettings,
 } from "@/modules/storefront/preview";
+import { makeSection, normalizeStoreLayout } from "@/modules/storefront/layout/schema";
 import type { ProductRecord } from "@/types/api";
 
 const NOW = new Date("2026-10-26T10:00:00.000Z");
@@ -110,6 +111,42 @@ describe("storefront preview payload", () => {
     expect(store.products.featured?.map((item) => item.id)).toEqual(["c", "a"]);
     expect(store.products.bestSellers?.map((item) => item.id)).toEqual(["b"]);
     expect(store.categories.map((category) => category.id)).toEqual(["cat-1"]);
+  });
+
+  it("shows one card per group, like the live store", () => {
+    const group = { id: "tee", name: "Tee", options: [{ name: "Size", values: ["S", "M", "L", "XL"] }] };
+    const size = (value: string, variantPosition: number, patch: Partial<ProductRecord> = {}) =>
+      product(`tee-${value}`, { group, optionValues: { Size: value }, variantPosition, ...patch });
+    const tops = "11111111-1111-4111-8111-111111111111";
+    const layout = normalizeStoreLayout({ sections: [makeSection("collection", "col", { categoryId: tops, limit: 2 })] });
+    const store = buildStorefrontPreview({
+      settings: settings({ featuredProductIds: ["tee-L", "mug", "tee-M"] }),
+      // Newest first, as the dashboard loads them.
+      products: [
+        size("L", 2, { categoryIds: [tops], bestSeller: true }),
+        product("mug", { categoryIds: [tops], bestSeller: true }),
+        size("M", 1, { categoryIds: [tops], imageUrls: ["m.jpg"] }),
+        size("S", 0, { categoryIds: [tops], onHand: 0 }),
+        product("cap", { bestSeller: true, categoryIds: [tops] }),
+        product("solo", { group: { id: "solo", name: "Solo", options: group.options }, optionValues: { Size: "S" } }),
+      ],
+      productTotal: 120,
+      categories: [{ id: tops, name: "Tops", slug: "tops", active: true }],
+      bundles: [{ id: "set", name: "Set", pricingMode: "PERCENT", priceValue: 10, published: true, sortOrder: 0, items: [{ productId: "tee-L", quantity: 1 }, { productId: "mug", quantity: 1 }] }],
+      drafts: { layout },
+    });
+    expect(store.products.items.map((item) => item.id)).toEqual(["tee-M", "mug", "cap", "solo"]);
+    expect(store.products.total).toBe(118);
+    expect(store.products.items[0].group).toMatchObject({ id: "tee", name: "Tee", options: [{ name: "Size", values: ["S", "M", "L"] }] });
+    expect(store.products.items[0].group?.variants.map((variant) => variant.id)).toEqual(["tee-S", "tee-M", "tee-L"]);
+    expect(store.products.items[0].bestSeller).toBe(true);
+    expect(store.products.items[3]).not.toHaveProperty("group");
+    expect(store.products.featured?.map((item) => item.id)).toEqual(["tee-L", "mug"]);
+    expect(store.products.featured?.[0].imageUrls).toEqual(["m.jpg"]);
+    expect(store.products.bestSellers?.map((item) => item.id)).toEqual(["cap"]);
+    expect(store.sectionProducts?.col.map((item) => item.id)).toEqual(["tee-M", "mug"]);
+    expect(store.bundles?.[0].components[0].product).toMatchObject({ id: "tee-L" });
+    expect(store.bundles?.[0].components[0].product).not.toHaveProperty("group");
   });
 
   it("hides bundles the live store would hide", () => {

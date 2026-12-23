@@ -1,8 +1,10 @@
 import type { MetadataRoute } from "next";
 import { parseTrackingSubdomain } from "@/modules/tracking-pages/host";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
+import type { StoreProduct } from "@/components/storefront/store-types";
 import { storeSubdomainUrl, storeSubdomainsEnabled } from "./host";
 import { resolveStoreHost } from "./host-resolver";
+import { cardName, priceRange } from "./variants";
 
 /** The store served on this Host header, when subdomain stores are live. */
 export async function storeForHost(host: string | null) {
@@ -21,6 +23,54 @@ export function storeRobots(workspace: string): MetadataRoute.Robots {
   };
 }
 
+/** Every variant of a group points search engines at one address: its first visible variant's. */
+export function canonicalProductSlug(product: StoreProduct, slug: string) {
+  return product.group?.variants.find((variant) => variant.slug)?.slug ?? slug;
+}
+
+/** schema.org Product. One offer for the product on the page, or the price range when its variants cost different amounts. */
+export function productStructuredData(product: StoreProduct, slug: string, urlFor: (slug: string) => string) {
+  const { min, max } = priceRange(product);
+  const variants = product.group?.variants ?? [];
+  const ranged = min !== max;
+  const inStock = ranged ? variants.some((variant) => variant.inStock) : product.inStock;
+  const availability = inStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock";
+  return {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: ranged ? cardName(product) : product.name,
+    description: product.description || undefined,
+    image: product.imageUrls,
+    sku: ranged ? undefined : product.sku,
+    offers: ranged
+      ? {
+          "@type": "AggregateOffer",
+          priceCurrency: "INR",
+          lowPrice: min,
+          highPrice: max,
+          offerCount: variants.length,
+          availability,
+          url: urlFor(canonicalProductSlug(product, slug)),
+        }
+      : { "@type": "Offer", priceCurrency: "INR", price: product.price, availability, url: urlFor(slug) },
+  };
+}
+
+type SitemapProduct = { id: string; public_slug: string; updated_at: string | null; group_id: string | null; variant_position: number };
+
+/** One row per group: its first variant, with the latest change of any of them. Rows arrive newest change first. */
+function sitemapProducts(rows: SitemapProduct[]) {
+  const cards = new Map<string, SitemapProduct>();
+  for (const row of rows) {
+    const key = row.group_id ?? row.id;
+    const card = cards.get(key);
+    const first =
+      !card || row.variant_position < card.variant_position || (row.variant_position === card.variant_position && row.id < card.id) ? row : card;
+    cards.set(key, { ...first, updated_at: card ? card.updated_at : row.updated_at });
+  }
+  return [...cards.values()];
+}
+
 /** Home, active categories and visible products of one published store; nothing for another tenant. */
 export async function storeSitemap(workspace: string, organizationId: string): Promise<MetadataRoute.Sitemap> {
   const origin = storeSubdomainUrl(workspace);
@@ -36,7 +86,7 @@ export async function storeSitemap(workspace: string, organizationId: string): P
     supabase.from("product_categories").select("slug, updated_at").eq("organization_id", organizationId).eq("active", true).limit(200),
     supabase
       .from("products")
-      .select("public_slug, updated_at")
+      .select("id, public_slug, updated_at, group_id, variant_position")
       .eq("organization_id", organizationId)
       .eq("active", true)
       .eq("store_visible", true)
@@ -52,7 +102,7 @@ export async function storeSitemap(workspace: string, organizationId: string): P
       changeFrequency: "weekly" as const,
       priority: 0.7,
     })),
-    ...(products ?? []).map((row) => ({
+    ...sitemapProducts((products ?? []) as SitemapProduct[]).map((row) => ({
       url: `${origin}/products/${row.public_slug}`,
       lastModified: row.updated_at ? new Date(String(row.updated_at)) : undefined,
       changeFrequency: "weekly" as const,

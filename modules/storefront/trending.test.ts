@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatOrderWindow, orderWindowRemaining, searchMatches, trendingProducts } from "@/modules/storefront/trending";
+import { storeGroup, withGroup } from "@/modules/storefront/variants";
 import type { StoreProduct } from "@/components/storefront/store-types";
 
 function product(partial: Partial<StoreProduct> & { id: string; name: string }): StoreProduct {
@@ -20,6 +21,12 @@ describe("trending search", () => {
     expect(trendingProducts(items, 3).map((item) => item.id)).toEqual(["b", "a"]);
     expect(searchMatches(items, "alp").map((item) => item.id)).toEqual(["a"]);
   });
+});
+
+it("suggests a group once, whichever of its sizes come up", () => {
+  const sizes = [product({ id: "s", name: "Tee S" }), product({ id: "m", name: "Tee M" })];
+  const group = storeGroup({ id: "tee", name: "Tee", options: [{ name: "Size", values: ["s", "m"] }] }, sizes.map((item) => ({ product: item, values: { Size: item.id } })));
+  expect(trendingProducts([...sizes.map((item) => withGroup(item, group)), product({ id: "a", name: "Zinc" })]).map((item) => item.id)).toEqual(["m", "a"]);
 });
 
 describe("order window", () => {

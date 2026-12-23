@@ -1,9 +1,10 @@
-import type { StoreBundle, StoreCategory, StorePayload, StoreProduct } from "@/components/storefront/store-types";
+import type { StoreBundle, StoreCategory, StoreGroup, StorePayload, StoreProduct } from "@/components/storefront/store-types";
 import { allocateBundlePrices, type BundleInput } from "@/modules/storefront/bundle-pricing";
 import { DEFAULT_STORE_THEME, DEFAULT_STORE_TRACKING, type StoreTheme, type StoreTrackingConfig } from "@/modules/storefront/config";
 import type { DeliverySettings } from "@/modules/storefront/delivery";
 import { eligibleCovers, type CoverRecord } from "@/modules/storefront/cover-model";
 import { assembleStoreFooter, DEFAULT_FOOTER_CONFIG, type StoreFooterSources, type StorefrontFooterConfig } from "@/modules/storefront/footer";
+import { cardIds, catalogCard, collapseGroups, inStockCard, storeGroup, withGroup } from "@/modules/storefront/variants";
 import type { ProductRecord } from "@/types/api";
 import { layoutCategoryRowIds, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
 
@@ -88,6 +89,21 @@ export function previewProduct(product: ProductRecord): StoreProduct {
   };
 }
 
+/** Groups made of the loaded products only, so a group split across pages shows the variants that are here. */
+function previewGroups(products: ProductRecord[]) {
+  const members = new Map<string, ProductRecord[]>();
+  for (const product of products) {
+    if (product.group) members.set(product.group.id, [...(members.get(product.group.id) ?? []), product]);
+  }
+  const groups = new Map<string, StoreGroup>();
+  for (const [id, list] of members) {
+    const ordered = [...list].sort((a, b) => a.variantPosition - b.variantPosition || (a.id < b.id ? -1 : 1));
+    const group = storeGroup(ordered[0].group!, ordered.map((product) => ({ product: previewProduct(product), values: product.optionValues })));
+    if (group) groups.set(id, group);
+  }
+  return groups;
+}
+
 /** Same eligibility rules as loadPublicStorefront: every component in stock, 2-8 components. */
 function previewBundles(rows: PreviewBundle[], items: StoreProduct[]): StoreBundle[] {
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -119,14 +135,16 @@ function previewBundles(rows: PreviewBundle[], items: StoreProduct[]): StoreBund
 function previewSectionProducts(layout: StoreLayout, items: StoreProduct[], categoryIds: string[]) {
   const byId = new Map(items.map((item) => [item.id, item]));
   const result: Record<string, StoreProduct[]> = {};
+  const inCategory = (id: string, limit: number) =>
+    collapseGroups(items.filter((item) => item.categoryIds?.includes(id))).map(catalogCard).slice(0, limit);
   for (const [sectionId, ids] of Object.entries(layoutCategoryRowIds(layout, categoryIds))) {
-    for (const categoryId of ids) result[`${sectionId}:${categoryId}`] = items.filter((item) => item.categoryIds?.includes(categoryId)).slice(0, 8);
+    for (const categoryId of ids) result[`${sectionId}:${categoryId}`] = inCategory(categoryId, 8);
   }
   for (const section of layout.sections) {
     if (!section.visible) continue;
     if (section.type === "collection") {
       const { categoryId, limit } = (section as LayoutSection<"collection">).settings;
-      result[section.id] = categoryId ? items.filter((item) => item.categoryIds?.includes(categoryId)).slice(0, limit) : [];
+      result[section.id] = categoryId ? inCategory(categoryId, limit) : [];
     } else if (section.type === "video_shopping") {
       const ids = (section as LayoutSection<"video_shopping">).settings.videos.flatMap((video) => video.productIds);
       result[section.id] = [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
@@ -149,10 +167,16 @@ export function buildStorefrontPreview(input: {
   now?: Date;
 }): StorePayload {
   const { settings, drafts = {} } = input;
-  const items = input.products.map(previewProduct);
-  const featuredIds = drafts.featuredProductIds ?? settings.featuredProductIds ?? [];
-  const featuredSet = new Set(featuredIds);
-  const byId = new Map(items.map((item) => [item.id, item]));
+  const products = input.products.map(previewProduct);
+  const groups = previewGroups(input.products);
+  const variants = products.map((item, index) => withGroup(item, groups.get(input.products[index].group?.id ?? "")));
+  const byId = new Map(variants.map((item) => [item.id, item]));
+  const isBestSeller = (item: StoreProduct) => cardIds(item).some((id) => byId.get(id)?.bestSeller);
+  const items = collapseGroups(variants).map((item) => (item.group ? { ...catalogCard(item), bestSeller: isBestSeller(item) } : item));
+  const pickedIds = drafts.featuredProductIds ?? settings.featuredProductIds ?? [];
+  const featured = collapseGroups(pickedIds.flatMap((id) => byId.get(id) ?? [])).map(inStockCard);
+  const featuredIds = [...new Set(pickedIds.map((id) => featured.find((item) => cardIds(item).includes(id))?.id ?? id))];
+  const featuredSet = new Set(featured.flatMap(cardIds));
   const categories = input.categories
     .filter((category) => category.active)
     .map(({ id, name, slug, imageUrl, description }) => ({ id, name, slug, imageUrl, description }));
@@ -163,7 +187,7 @@ export function buildStorefrontPreview(input: {
   return {
     marketplace: Boolean(layout) || settings.marketplace !== false,
     layout,
-    sectionProducts: layout ? previewSectionProducts(layout, items, categories.map((c) => c.id)) : undefined,
+    sectionProducts: layout ? previewSectionProducts(layout, variants, categories.map((c) => c.id)) : undefined,
     whatsappPhone: layout?.whatsappButton.enabled ? settings.whatsappPhone ?? null : null,
     published: true,
     theme: drafts.theme ?? settings.theme ?? DEFAULT_STORE_THEME,
@@ -178,14 +202,14 @@ export function buildStorefrontPreview(input: {
     coverAutoplay: settings.coverAutoplay === true,
     categories,
     featuredProductIds: featuredIds,
-    bundles: previewBundles(input.bundles, items),
+    bundles: previewBundles(input.bundles, products),
     products: {
       items,
-      featured: featuredIds.flatMap((id) => byId.get(id) ?? []),
+      featured,
       bestSellers: items.filter((item) => item.bestSeller && !featuredSet.has(item.id)),
       page: 1,
       pageSize: STORE_PREVIEW_PAGE_SIZE,
-      total: input.productTotal ?? items.length,
+      total: input.productTotal === undefined ? items.length : input.productTotal - (products.length - items.length),
     },
     workspace: settings.workspace,
     footer: assembleStoreFooter(drafts.footer ?? settings.footer ?? DEFAULT_FOOTER_CONFIG, {

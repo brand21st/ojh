@@ -7,6 +7,7 @@ import { StoreApp } from "@/components/storefront/store-app";
 import { saveStoredCoupon, setSkipAutoCoupon } from "@/components/storefront/coupon-storage";
 import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
 import { ApiError } from "@/lib/hooks/use-api";
+import { storeGroup, withGroup } from "@/modules/storefront/variants";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { readCart, writeCart } from "@/modules/storefront/cart-storage";
 
@@ -46,13 +47,13 @@ describe("StoreApp cart", () => {
   let host: HTMLDivElement;
   let root: Root;
 
-  async function open(store = marketplaceFixture) {
+  async function open(store = marketplaceFixture, product?: StoreProduct) {
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
     await act(async () => {
       root.render(
         <QueryClientProvider client={new QueryClient()}>
-          <StoreApp workspace="demo" basePath="/store/demo" initialStore={{ ...store, workspace: "demo" }} />
+          <StoreApp workspace="demo" basePath="/store/demo" initialStore={{ ...store, workspace: "demo" }} initialProduct={product} />
         </QueryClientProvider>
       );
     });
@@ -123,6 +124,32 @@ describe("StoreApp cart", () => {
     answers[second.id] = new ApiError("Store temporarily unavailable.", 404, [{ code: "RESOURCE_NOT_FOUND", details: null }]);
     await open();
     expect(saved()).toEqual([[second.id, 1, second.price]]);
+  });
+
+  it("keeps the exact variant, without its group, when a grouped product is added or refreshed", async () => {
+    const sizes = [first, { ...first, id: "p1-large", name: "Large stole" }];
+    const group = storeGroup({ id: "stole", name: "Stole", options: [{ name: "Size", values: ["S", "L"] }] }, sizes.map((item, i) => ({ product: item, values: { Size: "SL"[i] } })));
+    const [small, large] = sizes.map((item) => withGroup(item, group));
+    writeCart(localStorage, KEY, [{ product: sizes[1], quantity: 1 }], Date.now());
+    answers[large.id] = { ...large, price: 950 };
+    await open({ ...marketplaceFixture, products: { ...marketplaceFixture.products, items: [small, second], featured: [], bestSellers: [] } });
+    await press(/^Add to cart/);
+    await wait();
+    expect(saved()).toEqual([[large.id, 1, 950], [small.id, 1, small.price]]);
+    expect(localStorage.getItem(KEY)).not.toContain('"group"');
+  });
+
+  it("reports the variant that was added, even when the list shows another one of its group", async () => {
+    const sizes = [first, { ...first, id: "p1-large", name: "Large stole", price: 950 }];
+    const group = storeGroup({ id: "stole", name: "Stole", options: [{ name: "Size", values: ["S", "L"] }] }, sizes.map((item, i) => ({ product: item, values: { Size: "SL"[i] } })));
+    const [small, large] = sizes.map((item) => withGroup(item, group));
+    const events: Array<{ name: string; items?: unknown }> = [];
+    const listen = (event: Event) => events.push((event as CustomEvent).detail.event);
+    window.addEventListener("postbus:commerce", listen);
+    await open({ ...marketplaceFixture, products: { ...marketplaceFixture.products, items: [small], related: [], featured: [], bestSellers: [] } }, large);
+    await press(/^Add to cart/);
+    window.removeEventListener("postbus:commerce", listen);
+    expect(events.find((event) => event.name === "add_to_cart")?.items).toEqual([{ item_id: "p1-large", item_name: "Large stole", price: 950, quantity: 1 }]);
   });
 
   it("does not write or refresh when the cart is empty", async () => {

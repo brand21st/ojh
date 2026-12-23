@@ -1,4 +1,5 @@
 import type { StoreProduct } from "@/components/storefront/store-types";
+import { cardIds } from "@/modules/storefront/variants";
 
 export function trendingProducts(products: StoreProduct[], limit = 5) {
   const seen = new Set<string>();
@@ -6,7 +7,7 @@ export function trendingProducts(products: StoreProduct[], limit = 5) {
   const picked: StoreProduct[] = [];
   for (const product of ranked) {
     if (!product.inStock || seen.has(product.id)) continue;
-    seen.add(product.id);
+    for (const id of cardIds(product)) seen.add(id);
     picked.push(product);
     if (picked.length >= limit) break;
   }
