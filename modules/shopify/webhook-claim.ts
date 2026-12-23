@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
+import { insertOnce } from "@/lib/supabase/insert-once";
 
 /** Longer than a slow import. After this a delivery still marked processing is treated as dead. */
 const STALE_CLAIM_MS = 10 * 60 * 1000;
@@ -16,12 +17,12 @@ export async function claimShopifyWebhook(
   admin: SupabaseClient,
   input: Claim & { requestHash: string }
 ): Promise<boolean> {
-  const { error } = await admin.from("idempotency_keys").insert({
+  const { error } = await insertOnce(admin, "idempotency_keys", {
     organization_id: input.organizationId,
     key: input.key,
     request_hash: input.requestHash,
     processing_state: "processing",
-  });
+  }, "organization_id,key");
   if (!error) return true;
   if (error.code !== "23505") throw new Error(error.message);
 

@@ -53,7 +53,7 @@ export const OPEN_WEIGHT_SHIPMENT_STATUSES = new Set(["DRAFT", "QUEUED", "FAILED
 // Fingerprint stays off this query until the migration is applied. The other address fields already exist.
 const ORDER_LIST_SELECT =
   `storefront_payment:${STORE_ORDER_COLUMN}, ` +
-  "id, order_number, source, status, payment_status, total_amount, currency, created_at, india_post_service, india_post_estimate_amount, india_post_estimated_at, india_post_estimate_key, parcel_weight_mode, parcel_weight_grams, customers(name, phone), shipping_address:addresses!shipping_address_id(name, phone, line1, line2, line3, city, state, pincode, country, address_validation_status, address_validation_errors), order_line_items(id, title, quantity, weight_grams, image_url, length_cm, width_cm, height_cm, dimension_status), shipments(id, status, barcode, tracking_number, weight_grams, length_cm, width_cm, height_cm, service_code, created_at, updated_at, metadata, last_error, last_error_code)";
+  "id, order_number, source, status, payment_status, total_amount, currency, created_at, source_created_at:metadata->>source_created_at, india_post_service, india_post_estimate_amount, india_post_estimated_at, india_post_estimate_key, parcel_weight_mode, parcel_weight_grams, customers(name, phone), shipping_address:addresses!shipping_address_id(name, phone, line1, line2, line3, city, state, pincode, country, address_validation_status, address_validation_errors), order_line_items(id, title, quantity, weight_grams, image_url, length_cm, width_cm, height_cm, dimension_status), shipments(id, status, barcode, tracking_number, weight_grams, length_cm, width_cm, height_cm, service_code, created_at, updated_at, metadata, last_error, last_error_code)";
 
 function wantsOrderCounts(query: OrderListQuery) {
   const value = (query.includeCounts ?? "").toLowerCase();
@@ -974,6 +974,8 @@ function mapOrder(row: Record<string, unknown>) {
     codAmountMode: isManualCodAmount(row.cod_amount_mode) ? "manual" : "auto",
     cod_amount_mode: isManualCodAmount(row.cod_amount_mode) ? "manual" : "auto",
     createdAt: row.created_at,
+    // When the customer ordered in the source store; null until the order is next imported.
+    sourceCreatedAt: row.source_created_at ?? null,
     indiaPostService: row.india_post_service ?? null,
     indiaPostEstimateAmount: row.india_post_estimate_amount ?? null,
     india_post_estimate_amount: row.india_post_estimate_amount ?? null,

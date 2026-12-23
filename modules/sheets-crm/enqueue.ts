@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { insertOnce } from "@/lib/supabase/insert-once";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logError } from "@/lib/logger";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
@@ -71,7 +72,7 @@ export async function enqueueSheetsCrmEvent(supabase: SupabaseClient, input: Enq
 
   const eventId = `evt_${randomUUID()}`;
   const dedupeKey = openDedupeKey(customerId);
-  const { error } = await supabase.from("sheets_crm_outbox").insert({
+  const { error } = await insertOnce(supabase, "sheets_crm_outbox", {
     event_id: eventId,
     event_type: input.eventType,
     customer_id: customerId,
@@ -79,7 +80,7 @@ export async function enqueueSheetsCrmEvent(supabase: SupabaseClient, input: Enq
     dedupe_key: dedupeKey,
     status: "PENDING",
     force: Boolean(input.force),
-  });
+  }, "dedupe_key");
   if (error?.code === "23505") {
     if (input.force) {
       await supabase

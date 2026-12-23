@@ -19,8 +19,9 @@ export function Footer() {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-8 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-8 sm:grid-cols-4">
             <FooterColumn title="Product" links={footerLinks.product} />
+            <FooterColumn title="India Post" links={footerLinks.indiaPost} />
             <FooterColumn title="Company" links={footerLinks.company} />
             <FooterColumn title="Legal" links={footerLinks.legal} />
           </div>

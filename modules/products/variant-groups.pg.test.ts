@@ -11,7 +11,7 @@ const VIEWER = "22222222-2222-4222-8222-222222222222";
 const OWNER_B = "33333333-3333-4333-8333-333333333333";
 const OPERATOR = "44444444-4444-4444-8444-444444444444";
 const SUSPENDED = "55555555-5555-4555-8555-555555555555";
-const MIGRATION = "20261223130000_product_variant_groups.sql";
+const MIGRATION = "20261224110000_product_variant_groups.sql";
 const SAVE = "public.save_product_group(uuid, uuid, uuid, text, jsonb, jsonb, jsonb)";
 const CATALOG =
   "public.public_store_catalog_page(uuid, text, uuid, numeric, numeric, boolean, text, integer, integer, text)";

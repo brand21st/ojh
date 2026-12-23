@@ -90,7 +90,7 @@ The live and committed checkout is the old one. The redesigned single-page check
 ### Task 4: Delivery settings and maths
 
 **Files:**
-- Create: `supabase/migrations/20261223120000_store_delivery_charges.sql`, `modules/storefront/delivery.ts`, `modules/storefront/delivery.test.ts`
+- Create: `supabase/migrations/20261224100000_store_delivery_charges.sql`, `modules/storefront/delivery.ts`, `modules/storefront/delivery.test.ts`
 - Modify: `modules/storefront/quote.ts`, `modules/storefront/quote.test.ts`, `modules/storefront/schema.ts`, `modules/storefront/service.ts`
 
 **Interfaces:**
@@ -164,7 +164,7 @@ The live and committed checkout is the old one. The redesigned single-page check
 ### Task 7: Variant groups in the database
 
 **Files:**
-- Create: `supabase/migrations/20261223130000_product_variant_groups.sql`, `modules/products/variant-groups.pg.test.ts`
+- Create: `supabase/migrations/20261224110000_product_variant_groups.sql`, `modules/products/variant-groups.pg.test.ts`
 
 **Interfaces:**
 - Produces:

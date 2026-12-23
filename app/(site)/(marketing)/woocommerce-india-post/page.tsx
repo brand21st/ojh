@@ -3,16 +3,16 @@ import { IntentPage } from "@/components/marketing/intent-page";
 import { marketingMetadata } from "@/lib/seo/metadata";
 
 const description =
-  "Connect your WooCommerce store to India Post with PostBus. Import orders automatically, book with your existing Customer ID, print labels and sync AWB tracking back to WooCommerce.";
+  "Connect WooCommerce to India Post without a plugin. Import orders, book with your own Customer ID, print labels and send tracking back to WooCommerce.";
 
 export const metadata: Metadata = marketingMetadata({
-  title: "WooCommerce India Post Shipping Integration",
+  title: "India Post WooCommerce Integration, No Plugin",
   description,
   path: "/woocommerce-india-post",
   keywords: [
-    "India Post WooCommerce shipping",
-    "WooCommerce India Post integration",
     "India Post WooCommerce plugin",
+    "India Post WooCommerce integration",
+    "WooCommerce India Post integration",
     "WooCommerce India Post shipping plugin",
     "WooCommerce Speed Post integration",
     "India Post tracking for WooCommerce",
@@ -23,36 +23,40 @@ export const metadata: Metadata = marketingMetadata({
 
 const faqs = [
   {
-    q: "Does PostBus have a WooCommerce integration?",
-    a: "Yes. Connect your WooCommerce store with REST API keys and PostBus imports orders automatically, then books them through your existing India Post Customer ID.",
+    q: "Is there an India Post plugin for WooCommerce?",
+    a: "PostBus does the job without a plugin. It connects through the WooCommerce REST API with a key you create in WooCommerce settings, so there is nothing to install or update on your WordPress site.",
   },
   {
-    q: "Do I need to install a WordPress plugin?",
-    a: "No. PostBus connects through the WooCommerce REST API using a consumer key and secret you create in WooCommerce settings, so there is nothing extra to install or update on your WordPress site.",
+    q: "How do I connect WooCommerce to India Post?",
+    a: "Create a Read/Write REST API key in WooCommerce, then paste your store URL, consumer key and consumer secret into PostBus. Add your India Post Customer ID and you can book orders from one screen.",
   },
   {
     q: "Which WooCommerce orders are imported?",
-    a: "You choose the order statuses to import, such as Processing and On hold. New and updated orders arrive automatically through WooCommerce webhooks, and you can also run an import on demand.",
+    a: "The first import brings in Processing and On hold orders from the last 30 days. You can change the statuses and choose 7, 30 or 90 days. New and updated orders then arrive automatically.",
   },
   {
     q: "Are COD orders supported?",
-    a: "Yes. Orders paid with WooCommerce Cash on Delivery are imported as COD with the collectable amount, and refunds are taken into account so the amount to collect stays accurate.",
+    a: "Yes. Orders paid with WooCommerce Cash on Delivery are imported as COD, and refunds are taken off the amount to collect. Your India Post account must be set up for COD.",
   },
   {
-    q: "Will I need an India Post Customer ID?",
-    a: "Yes. PostBus books shipments through the India Post Customer ID you already have. It does not create a separate India Post account or charge India Post postage.",
+    q: "Do I need an India Post Customer ID?",
+    a: "Yes. PostBus books shipments through your own India Post Customer ID. It does not create an India Post account for you or charge India Post postage.",
   },
   {
-    q: "Does tracking show up in WooCommerce?",
-    a: "Yes. After booking, the India Post AWB and a tracking link are saved to the WooCommerce order. You can also add an order note and let PostBus update the order status as the shipment moves.",
+    q: "Does the tracking number go back to WooCommerce?",
+    a: "Yes, if you turn it on. Send AWB to WooCommerce saves the tracking number to the order, and Add a customer tracking note adds a note with the tracking link that you and the customer can see. Both are off by default.",
+  },
+  {
+    q: "Does PostBus change the WooCommerce order status?",
+    a: "No. Booking a parcel does not mark the WooCommerce order as Completed. You stay in charge of when an order is completed in your store.",
+  },
+  {
+    q: "The connection fails. What should I check?",
+    a: "Check that the store URL starts with https:// and that the API key has Read/Write permission. A read-only key cannot set up instant order updates. Then use Test connection before connecting.",
   },
   {
     q: "Can I use WooCommerce and Shopify together?",
-    a: "Yes. Orders from WooCommerce, Shopify and manual entry are managed in the same PostBus workspace, so one team can book and track every India Post shipment from one queue.",
-  },
-  {
-    q: "What if an order is missing weight or address details?",
-    a: "PostBus converts product weights from your store’s weight unit and checks addresses and pincodes before booking, so issues can be fixed in PostBus before the shipment reaches India Post.",
+    a: "Yes. A PostBus workspace can connect one WooCommerce store and one Shopify store, and you can add orders by hand. They all appear in the same Orders list.",
   },
 ] as const;
 
@@ -60,72 +64,119 @@ export default function WooCommerceIndiaPostPage() {
   return (
     <IntentPage
       eyebrow="WooCommerce integration"
-      title="India Post shipping for WooCommerce stores"
+      title="India Post shipping for WooCommerce, without a plugin"
       description={description}
-      directAnswer="PostBus is a WooCommerce India Post shipping integration. Add your store URL and WooCommerce REST API keys, choose which order statuses to import, and orders flow into PostBus automatically. Book them with your existing India Post Customer ID, print shipping labels, and the AWB and tracking link are saved back to each WooCommerce order."
+      directAnswer="You don’t need an India Post plugin for WooCommerce. Create a Read/Write REST API key in WooCommerce and paste it into PostBus. Your orders are imported, you book them with your own India Post Customer ID and print the labels, and PostBus can add the tracking number to each WooCommerce order."
       path="/woocommerce-india-post"
+      video={{
+        name: "Watch: connect WooCommerce to India Post",
+        description:
+          "A 90-second walkthrough of creating the API key, connecting the store, booking an order and sending tracking back to WooCommerce. It uses sample data.",
+        src: "/videos/postbus-woocommerce-setup.mp4",
+        poster: "/videos/postbus-woocommerce-setup-poster.webp",
+        duration: "PT1M29S",
+        uploadDate: "2026-12-23",
+      }}
       sections={[
         {
-          title: "Stop copying WooCommerce orders by hand",
+          title: "What you need before you start",
           paragraphs: [
-            "Typing customer names, addresses, pincodes and weights from WooCommerce into a separate India Post booking screen is slow and error-prone. PostBus pulls those details in for you, so the shipping team starts from a ready-to-book queue.",
+            "Creating the WooCommerce key takes a few minutes. The India Post account takes longer, so start there if you don’t have one.",
           ],
           bullets: [
-            "Automatic order import for the statuses you choose",
+            "An India Post Customer ID, its password and at least one Contract ID",
+            "A barcode (AWB) range from India Post for the services you use",
+            "A WordPress login that can open WooCommerce settings",
+            "A store address that starts with https://",
+          ],
+        },
+        {
+          title: "Orders arrive ready to check",
+          paragraphs: [
+            "PostBus brings in the customer, products, variations, shipping address and totals, so nobody retypes an address or pincode into a booking form.",
+          ],
+          bullets: [
+            "You choose which order statuses to import",
             "Weights converted from your store’s unit setting",
-            "COD amounts and refunds carried over correctly",
+            "The billing address is used when shipping is empty",
           ],
         },
         {
-          title: "Book India Post shipments in bulk",
+          title: "COD amounts that match the order",
           paragraphs: [
-            "Select WooCommerce orders and book them through your existing India Post Customer ID, with barcodes allocated and shipping labels generated in the same workflow.",
+            "WooCommerce Cash on Delivery orders are imported as COD, and paid orders as Paid. If you refund part of an order, the refund is taken off the amount India Post collects.",
           ],
           bullets: [
-            "Book with the Customer ID you already use",
-            "Speed Post and other services on your contract",
-            "Bulk booking and label printing on eligible plans",
+            "COD read from the WooCommerce payment method",
+            "Refunds taken off the amount to collect",
+            "The same order is never imported twice",
           ],
         },
         {
-          title: "Tracking that customers can see in WooCommerce",
+          title: "A simple, secure connection",
           paragraphs: [
-            "Once a shipment is booked, PostBus writes the India Post AWB and a tracking link back to the WooCommerce order, so your team and your customers are not left asking where a parcel is.",
-          ],
-          bullets: [
-            "AWB and tracking link saved to the order",
-            "Optional order notes with the tracking link",
-            "Optional order status updates as shipments move",
-          ],
-        },
-        {
-          title: "Simple, secure connection",
-          paragraphs: [
-            "PostBus connects through the official WooCommerce REST API. There is no WordPress plugin to install, and incoming webhooks are signed so only your store can send order updates.",
+            "PostBus uses the official WooCommerce REST API. Your consumer secret is stored encrypted and is not shown again after you connect.",
           ],
           bullets: [
             "No plugin to install or keep updated",
-            "Signed WooCommerce webhooks",
+            "Signed order updates from your store",
             "Imported orders stay in PostBus if you disconnect",
           ],
         },
       ]}
+      tables={[
+        {
+          title: "What syncs between WooCommerce and India Post",
+          intro: "What PostBus does at each stage, and what stays under your control.",
+          columns: ["Stage", "What happens", "Automatic?"],
+          rows: [
+            ["Import orders", "Orders in your chosen statuses appear in PostBus", "Yes, on by default"],
+            ["Book the parcel", "India Post booking with your Customer ID and contract", "Off by default"],
+            ["Create the label", "India Post label with barcode, ready to print", "Yes, on by default"],
+            ["Save the tracking number", "AWB and tracking link saved to the WooCommerce order", "Off by default"],
+            ["Tell the customer", "Order note with the tracking link", "Off by default"],
+            ["Complete the order", "The WooCommerce status stays as it is", "No, you choose"],
+          ],
+          note: "Turn on both tracking options to see the number in WooCommerce. The saved AWB is a hidden order field, and the note is the part you and the customer can read.",
+        },
+      ]}
+      stepsTitle="How to connect WooCommerce to India Post"
       steps={[
         {
-          title: "Create WooCommerce API keys",
-          description: "In WooCommerce → Settings → Advanced → REST API, create a Read/Write key.",
+          title: "Add your India Post account",
+          description:
+            "In PostBus, enter your Customer ID, password and Contract ID, then add your barcode range and pickup address.",
         },
         {
-          title: "Connect your store",
-          description: "Paste your store URL, consumer key and secret into PostBus integrations.",
+          title: "Create a WooCommerce API key",
+          description:
+            "In WordPress, go to WooCommerce → Settings → Advanced → REST API. Add a key and set its permission to Read/Write.",
         },
         {
-          title: "Import orders",
-          description: "Pick the order statuses to import. New orders then arrive automatically.",
+          title: "Connect the store",
+          description:
+            "In PostBus, open Integrations → WooCommerce. Paste the store URL, consumer key and consumer secret, click Test connection, then Connect store.",
         },
         {
-          title: "Book, label and track",
-          description: "Book with your India Post Customer ID; the AWB and tracking link sync back to WooCommerce.",
+          title: "Choose what to import",
+          description:
+            "Pick the order statuses and how far back to go. The import starts straight away, and new orders arrive automatically after that.",
+        },
+        {
+          title: "Check and book",
+          description:
+            "Select an order, check the weight, size and service, and click Ship. For several orders, select them and use Bulk book.",
+        },
+        {
+          title: "Print and share tracking",
+          description:
+            "Print the label and hand the parcel to India Post. With both tracking options on, the customer gets a note with the tracking link.",
+        },
+      ]}
+      sources={[
+        {
+          label: "WooCommerce: how to create REST API keys",
+          href: "https://woocommerce.com/document/woocommerce-rest-api/",
         },
       ]}
       faqs={faqs}
@@ -133,17 +184,22 @@ export default function WooCommerceIndiaPostPage() {
         {
           href: "/india-post-customer-id",
           label: "India Post Customer ID",
-          description: "Learn which existing account details connect to PostBus.",
+          description: "What it is, which documents you need and how to get one.",
+        },
+        {
+          href: "/india-post-shipping",
+          label: "India Post rates and services",
+          description: "Compare Speed Post and parcel prices, weight limits and discounts.",
         },
         {
           href: "/india-post-shipping-label",
           label: "India Post shipping labels",
-          description: "Learn how labels and barcode allocation work.",
+          description: "How labels and barcodes work for each parcel.",
         },
         {
-          href: "/india-post-tracking",
-          label: "India Post tracking management",
-          description: "Keep AWB status attached to every WooCommerce order.",
+          href: "/shopify-india-post",
+          label: "India Post for Shopify",
+          description: "Selling on Shopify too? See the Shopify setup.",
         },
       ]}
     />

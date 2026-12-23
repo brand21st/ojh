@@ -224,7 +224,7 @@ beforeAll(async () => {
     "20261119150000_product_box_dimensions.sql",
     "20261126180000_product_store_sync.sql",
     "20261223100000_member_check_once_per_query.sql",
-    "20261223130000_product_variant_groups.sql",
+    "20261224110000_product_variant_groups.sql",
   ]) {
     await db.exec(`begin; ${readFileSync(path.join(process.cwd(), "supabase/migrations", file), "utf8")} commit;`);
   }

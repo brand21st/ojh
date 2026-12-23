@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { insertOnceUpsert } from "@/lib/supabase/insert-once.testkit";
 import { createHmac } from "node:crypto";
 
 const importOrder = vi.fn();
@@ -43,6 +44,7 @@ function keyTable() {
     maybeSingle: async () => run(),
     then: (resolve: (value: unknown) => unknown) => Promise.resolve(run()).then(resolve),
   };
+  query.upsert = insertOnceUpsert(query);
   return query;
 }
 

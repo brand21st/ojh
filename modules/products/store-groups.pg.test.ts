@@ -255,7 +255,7 @@ beforeAll(async () => {
     await db.exec(`begin; ${readMigration(file)} commit;`);
   }
   await db.exec("set check_function_bodies = on;");
-  await db.exec(`begin; ${readMigration("20261223130000_product_variant_groups.sql")} commit;`);
+  await db.exec(`begin; ${readMigration("20261224110000_product_variant_groups.sql")} commit;`);
 }, 60000);
 
 afterAll(async () => { await db?.close(); });

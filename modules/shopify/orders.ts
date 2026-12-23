@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptSecret } from "@/lib/security/crypto";
+import { insertOnce } from "@/lib/supabase/insert-once";
 import { AUTOMATION_DEFAULTS, getAutomationSettings } from "@/modules/automation/service";
 import { isIndiaPostAcceptedStatus } from "@/modules/india-post/booking-status";
 import { parcelDefaultsFromConnection, type WorkspaceParcelDefaults } from "@/modules/india-post/parcel-defaults";
@@ -194,6 +195,8 @@ export type ShopifyConnectionRow = ShopifyCredentialRow & {
 };
 
 export type ShopifyRemoteOrder = {
+  /** When the customer placed the order in Shopify. */
+  created_at?: string | null;
   id?: number | string;
   name?: string;
   order_number?: number | string;
@@ -1025,6 +1028,13 @@ function attachShopifyTax(metadata: Record<string, unknown>, remote: ShopifyRemo
   return { ...metadata, shopify_tax: tax };
 }
 
+/** Keeps when the customer ordered; orders.created_at is when PostBus imported it. */
+export function attachShopifyOrderedAt(metadata: Record<string, unknown>, remote: ShopifyRemoteOrder) {
+  const placed = Date.parse(String(remote.created_at ?? ""));
+  if (!Number.isFinite(placed)) return metadata;
+  return { ...metadata, source_created_at: new Date(placed).toISOString() };
+}
+
 function attachShopifyTotals(
   metadata: Record<string, unknown>,
   remote: ShopifyRemoteOrder,
@@ -1636,6 +1646,7 @@ export function mergeShopifyRemoteOrder(base: ShopifyRemoteOrder, fresh: Shopify
     billing_address: mergeShopifyAddress(base.billing_address, fresh.billing_address),
     customer: mergeShopifyCustomer(base.customer, fresh.customer),
     transactions: fresh.transactions ?? base.transactions,
+    created_at: fresh.created_at || base.created_at,
     updated_at: fresh.updated_at || fresh.updatedAt || base.updated_at || base.updatedAt,
     updatedAt: fresh.updatedAt || fresh.updated_at || base.updatedAt || base.updated_at,
   };
@@ -2925,6 +2936,7 @@ async function upsertShopifyOrderRecord(supabase: SupabaseClient, input: UpsertS
     attachShopifyTotals(mergeShopifyPaymentMetadata(existingOrder?.metadata, snapshot), remote, originalTotal, operationalTotal),
     input.remote
   );
+  auditMetadata = attachShopifyOrderedAt(auditMetadata, remote);
   if (bookingLocked) {
     auditMetadata = attachShopifyLockedReconciliation(auditMetadata, {
       storedTotal: existingOrder?.total_amount == null ? null : Number(existingOrder.total_amount),
@@ -3112,22 +3124,18 @@ async function upsertShopifyOrderRecord(supabase: SupabaseClient, input: UpsertS
     0
   );
 
-  const { data: order, error: orderError } = await supabase
-    .from("orders")
-    .insert({
-      organization_id: input.organizationId,
-      source: "SHOPIFY",
-      source_order_id: sourceId,
-      order_number: shopifyOrderNumber(input.remote, sourceId),
-      customer_id: customer.id,
-      shipping_address_id: shippingId,
-      billing_address_id: billingId,
-      ...totals,
-      subtotal: totals.subtotal || fallbackTotal,
-      total_amount: totals.total_amount || fallbackTotal,
-    })
-    .select("id")
-    .single();
+  const { data: order, error: orderError } = await insertOnce(supabase, "orders", {
+    organization_id: input.organizationId,
+    source: "SHOPIFY",
+    source_order_id: sourceId,
+    order_number: shopifyOrderNumber(input.remote, sourceId),
+    customer_id: customer.id,
+    shipping_address_id: shippingId,
+    billing_address_id: billingId,
+    ...totals,
+    subtotal: totals.subtotal || fallbackTotal,
+    total_amount: totals.total_amount || fallbackTotal,
+  }, "organization_id,order_number");
 
   if (orderError?.code === "23505") {
     const { data: byNumber } = await supabase
@@ -3182,13 +3190,13 @@ async function upsertShopifyOrderRecord(supabase: SupabaseClient, input: UpsertS
     }).catch(() => undefined);
   }
 
-  const { error: refError } = await supabase.from("external_order_references").insert({
+  const { error: refError } = await insertOnce(supabase, "external_order_references", {
     organization_id: input.organizationId,
     order_id: order.id,
     source: "SHOPIFY",
     source_order_id: sourceId,
     shop_domain: normalizeShopDomain(input.shopDomain),
-  });
+  }, "organization_id,source,source_order_id");
   if (refError && refError.code !== "23505") throw new Error(refError.message);
 
   await enqueueSalesInvoiceQuietly(supabase, input.organizationId, order.id, "ORDER_CREATED", input.userId);

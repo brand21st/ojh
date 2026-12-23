@@ -40,6 +40,28 @@ function client(): SupabaseClient {
               })
             );
         },
+        upsert(row: Record<string, unknown>, options: { onConflict: string; ignoreDuplicates: boolean }) {
+          if (!options.ignoreDuplicates) throw new Error("only insert-or-skip is supported here");
+          const columns = Object.keys(row);
+          const values = columns.map((column) => (column === "raw" ? JSON.stringify(row[column]) : row[column]));
+          const placeholders = columns.map((column, index) => (column === "raw" ? `$${index + 1}::jsonb` : `$${index + 1}`));
+          return {
+            select: () =>
+              db
+                .query(
+                  `insert into public.${table} (${columns.join(", ")}) values (${placeholders.join(", ")})
+                   on conflict (${options.onConflict}) do nothing returning id`,
+                  values
+                )
+                .then(
+                  (result) => ({ data: result.rows, error: null }),
+                  (error: { code?: string; message?: string }) => ({
+                    data: null,
+                    error: { code: error.code ?? "ERROR", message: error.message ?? "insert failed" },
+                  })
+                ),
+          };
+        },
         update(patch: Record<string, unknown>) {
           state.patch = patch;
           return api;

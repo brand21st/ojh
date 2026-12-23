@@ -10,7 +10,8 @@ const description =
   "About PostBus, an India Post shipping management platform for ecommerce businesses using an existing India Post Customer ID.";
 
 export const metadata: Metadata = marketingMetadata({
-  title: "About",
+  title: "About PostBus: India Post Shipping Software",
+  absoluteTitle: true,
   description,
   path: "/about",
 });

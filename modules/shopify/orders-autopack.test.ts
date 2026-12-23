@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { insertOnceUpsert } from "@/lib/supabase/insert-once.testkit";
 import { buildShipmentComposition } from "@/modules/autopack/composition";
 import type { PackagingHistoryRecord } from "@/modules/autopack/history";
 import { upsertShopifyOrder } from "@/modules/shopify/orders";
@@ -105,13 +106,14 @@ function client(options: { shipments: Shipment[]; autoSelection: boolean }) {
       else if (table === "automation_settings") data = { auto_package_selection: options.autoSelection };
       const payload = { data, error: null };
       const self: Record<string, unknown> = {};
-      for (const method of ["select", "eq", "in", "is", "upsert", "delete", "order", "limit", "filter"]) {
+      for (const method of ["select", "eq", "in", "is", "delete", "order", "limit", "filter"]) {
         self[method] = () => self;
       }
       self.insert = (row: unknown) => {
         inserts.push({ table, payload: row });
         return self;
       };
+      self.upsert = insertOnceUpsert(self);
       self.update = (row: Record<string, unknown>) => {
         updates.push({ table, payload: row });
         return self;

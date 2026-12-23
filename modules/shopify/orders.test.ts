@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { insertOnceUpsert } from "@/lib/supabase/insert-once.testkit";
 import { encryptSecret } from "@/lib/security/crypto";
 import {
   canReportShopifyFulfillmentProgress,
@@ -68,7 +69,7 @@ function query(data: unknown) {
   self.is = () => self;
   self.insert = () => self;
   self.update = () => self;
-  self.upsert = () => self;
+  self.upsert = insertOnceUpsert(self);
   self.delete = () => self;
   self.maybeSingle = async () => payload;
   self.single = async () => payload;
@@ -993,7 +994,7 @@ function trackedOrderClient(options: {
         options.updates?.push({ table, payload: row });
         return self;
       };
-      self.upsert = () => self;
+      self.upsert = insertOnceUpsert(self);
       self.delete = () => {
         options.deletes.push(table);
         return self;

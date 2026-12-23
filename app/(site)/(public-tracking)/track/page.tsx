@@ -18,7 +18,7 @@ export async function generateMetadata(): Promise<Metadata> {
     return { title: "Shipment tracking", ...noIndexMetadata };
   }
   return marketingMetadata({
-    title: "Track your shipment",
+    title: "Track an India Post Shipment",
     description:
       "Track India Post shipments booked through PostBus. Enter your article number or barcode to see the latest scan events.",
     path: "/track",

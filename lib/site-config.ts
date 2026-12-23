@@ -4,7 +4,7 @@ export const siteConfig = {
   tagline: "India Post Shipping Management for Ecommerce",
   seoTitle: "India Post Shipping Software for Ecommerce | PostBus",
   description:
-    "Connect your existing India Post Customer ID and manage orders, shipping labels, tracking and invoices from one dashboard. Built for merchants who already ship with India Post — including Shopify, WooCommerce and manual orders.",
+    "India Post shipping software for ecommerce. Use your own Customer ID to book Shopify, WooCommerce and manual orders, print labels and track parcels.",
   url: "https://www.postbus.in",
   contactEmail: "hello@postbus.in",
   supportWhatsapp: "918848772371",
@@ -44,11 +44,16 @@ export const footerLinks = {
     { label: "Features", href: "/features" },
     { label: "Track shipment", href: "/track" },
     { label: "Pricing", href: "/pricing" },
-    { label: "India Post shipping", href: "/india-post-shipping" },
     { label: "Shopify integration", href: "/shopify-india-post" },
     { label: "WooCommerce integration", href: "/woocommerce-india-post" },
     { label: "Print Agent download", href: "/print-agent" },
     { label: "Developers", href: "/developers" },
+  ],
+  indiaPost: [
+    { label: "India Post shipping", href: "/india-post-shipping" },
+    { label: "Customer ID guide", href: "/india-post-customer-id" },
+    { label: "Shipping labels", href: "/india-post-shipping-label" },
+    { label: "Parcel tracking", href: "/india-post-tracking" },
   ],
   company: [
     { label: "About", href: "/about" },
