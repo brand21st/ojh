@@ -15,6 +15,7 @@ import { ProductAiStudioLauncher } from "@/components/dashboard/product-ai-studi
 import { emptyPhotoSlots, padPhotoSlots, ProductImageSlots } from "@/components/dashboard/product-image-slots";
 import { SideSheet } from "@/components/dashboard/side-sheet";
 import { ProductEditorFields } from "@/app/(site)/dashboard/inventory/product-editor";
+import { VariantEditorDialog } from "@/app/(site)/dashboard/inventory/variant-editor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -47,6 +48,7 @@ import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import { api, toSearchParams } from "@/lib/hooks/use-api";
 import { optimizeImageFile } from "@/lib/images/optimize-client";
 import { createProductSchema, editProductFormSchema } from "@/modules/products/schema";
+import { cn } from "@/lib/utils";
 import { formatParcelSize } from "@/modules/shopify/dimensions";
 import type { InventoryMovementRecord, Paginated, ProductRecord } from "@/types/api";
 
@@ -60,6 +62,24 @@ function stockBadge(product: ProductRecord) {
   if (product.onHand <= 0) return <Badge variant="outline">Out of stock</Badge>;
   if (product.onHand <= threshold) return <Badge variant="warning">Low · {product.onHand}</Badge>;
   return <span className="tabular-nums">{product.onHand}</span>;
+}
+
+/** This product's options, such as "S / Red". Opens the editor for people who can change products. */
+function VariantLabel({ product, id, className, onOpen }: { product: ProductRecord; id: string; className?: string; onOpen?: () => void }) {
+  const text = Object.values(product.optionValues ?? {}).join(" / ");
+  if (!product.group || !text) return null;
+  if (!onOpen) return <Badge variant="outline" className="max-w-full"><span className="truncate">{text}</span></Badge>;
+  return (
+    <button
+      id={id}
+      type="button"
+      aria-label={`${text}: change sizes and colours of ${product.group.name}`}
+      className={cn("inline-flex max-w-full items-center rounded-md text-xs font-medium text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand", className)}
+      onClick={onOpen}
+    >
+      <span className="truncate">{text}</span>
+    </button>
+  );
 }
 
 const FILTER_LABELS: Record<string, string> = {
@@ -198,6 +218,7 @@ export function InventoryProducts({
   const [editProduct, setEditProduct] = useState<ProductRecord | null>(null);
   const [adjustProduct, setAdjustProduct] = useState<ProductRecord | null>(null);
   const [historyProduct, setHistoryProduct] = useState<ProductRecord | null>(null);
+  const [variantEditor, setVariantEditor] = useState<{ product: ProductRecord; returnFocusId: string } | null>(null);
   const [adjustDelta, setAdjustDelta] = useState("0");
   const [adjustNote, setAdjustNote] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -557,6 +578,11 @@ export function InventoryProducts({
                 ) : null}
               </div>
               <p className="text-xs text-muted">{row.sku}</p>
+              <VariantLabel
+                product={row}
+                id={`variants-${row.id}`}
+                onOpen={canWrite ? () => setVariantEditor({ product: row, returnFocusId: `variants-${row.id}` }) : undefined}
+              />
               {row.lengthCm && row.widthCm && row.heightCm ? (
                 <p className="text-xs text-muted">{formatParcelSize(Number(row.lengthCm), Number(row.widthCm), Number(row.heightCm))}</p>
               ) : null}
@@ -643,13 +669,18 @@ export function InventoryProducts({
         cell: (row) => (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" size="icon-xs" variant="ghost" aria-label={`Actions for ${row.name}`}>
+              <Button id={`product-actions-${row.id}`} type="button" size="icon-xs" variant="ghost" aria-label={`Actions for ${row.name}`}>
                 <MoreHorizontal className="size-4" />
               </Button>
             </DropdownMenuTrigger>
             {/* Portal events still bubble through React to the row's click-to-edit handler. */}
             <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
               {canWrite ? <DropdownMenuItem onClick={() => openEdit(row)}>Edit</DropdownMenuItem> : null}
+              {canWrite ? (
+                <DropdownMenuItem onClick={() => setVariantEditor({ product: row, returnFocusId: `product-actions-${row.id}` })}>
+                  Sizes and colours
+                </DropdownMenuItem>
+              ) : null}
               {canWrite ? <DropdownMenuItem onClick={() => setAdjustProduct(row)}>Adjust stock</DropdownMenuItem> : null}
               <DropdownMenuItem onClick={() => setHistoryProduct(row)}>Stock history</DropdownMenuItem>
               {productStoreUrl(row) ? (
@@ -929,6 +960,12 @@ export function InventoryProducts({
                       {row.bestSeller ? <Badge variant="warning">Best seller</Badge> : null}
                     </div>
                     <p className="text-xs text-muted">{row.sku}</p>
+                    <VariantLabel
+                      product={row}
+                      id={`variants-card-${row.id}`}
+                      className="min-h-11"
+                      onOpen={canWrite ? () => setVariantEditor({ product: row, returnFocusId: `variants-card-${row.id}` }) : undefined}
+                    />
                     {row.lengthCm && row.widthCm && row.heightCm ? (
                       <p className="text-xs text-muted">{formatParcelSize(Number(row.lengthCm), Number(row.widthCm), Number(row.heightCm))}</p>
                     ) : null}
@@ -943,6 +980,16 @@ export function InventoryProducts({
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {canWrite ? <Button size="sm" variant="secondary" onClick={() => openEdit(row)}>Edit</Button> : null}
+                  {canWrite ? (
+                    <Button
+                      id={`variants-action-${row.id}`}
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setVariantEditor({ product: row, returnFocusId: `variants-action-${row.id}` })}
+                    >
+                      Sizes and colours
+                    </Button>
+                  ) : null}
                   {canWrite ? <Button size="sm" variant="secondary" onClick={() => setAdjustProduct(row)}>Adjust</Button> : null}
                   <Button size="sm" variant="secondary" onClick={() => setHistoryProduct(row)}>History</Button>
                   {canWrite ? (
@@ -1270,6 +1317,18 @@ export function InventoryProducts({
           </form>
         ) : null}
       </SideSheet>
+
+      <VariantEditorDialog
+        product={variantEditor?.product ?? null}
+        open={variantEditor !== null}
+        returnFocusId={variantEditor?.returnFocusId}
+        onOpenChange={(open) => !open && setVariantEditor(null)}
+        onSaved={() => {
+          queryClient.invalidateQueries({ queryKey: ["products"] });
+          queryClient.invalidateQueries({ queryKey: ["inventory-analytics"] });
+          queryClient.invalidateQueries({ queryKey: ["product-categories"] });
+        }}
+      />
 
       <Dialog open={Boolean(adjustProduct)} onOpenChange={(open) => !open && setAdjustProduct(null)}>
         <DialogContent>
