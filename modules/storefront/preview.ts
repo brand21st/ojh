@@ -1,6 +1,7 @@
 import type { StoreBundle, StoreCategory, StorePayload, StoreProduct } from "@/components/storefront/store-types";
 import { allocateBundlePrices, type BundleInput } from "@/modules/storefront/bundle-pricing";
 import { DEFAULT_STORE_THEME, DEFAULT_STORE_TRACKING, type StoreTheme, type StoreTrackingConfig } from "@/modules/storefront/config";
+import type { DeliverySettings } from "@/modules/storefront/delivery";
 import { eligibleCovers, type CoverRecord } from "@/modules/storefront/cover-model";
 import { assembleStoreFooter, DEFAULT_FOOTER_CONFIG, type StoreFooterSources, type StorefrontFooterConfig } from "@/modules/storefront/footer";
 import type { ProductRecord } from "@/types/api";
@@ -14,6 +15,7 @@ export const STORE_PREVIEW_PAGE_SIZE = 100;
 export type StorefrontPreviewSettings = {
   theme?: StoreTheme;
   tracking?: StoreTrackingConfig;
+  delivery?: DeliverySettings;
   marketplace?: boolean;
   storeName: string;
   logoUrl: string | null;
@@ -166,6 +168,7 @@ export function buildStorefrontPreview(input: {
     published: true,
     theme: drafts.theme ?? settings.theme ?? DEFAULT_STORE_THEME,
     tracking: settings.tracking ?? DEFAULT_STORE_TRACKING,
+    delivery: settings.delivery,
     storeName,
     logoUrl: settings.logoUrl,
     accentColor,

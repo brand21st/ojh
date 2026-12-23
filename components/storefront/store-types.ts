@@ -1,5 +1,6 @@
 import type { StoreFooter } from "@/modules/storefront/footer";
 import type { StoreTheme, StoreTrackingConfig } from "@/modules/storefront/config";
+import type { DeliverySettings } from "@/modules/storefront/delivery";
 import type { StoreLayout } from "@/modules/storefront/layout/schema";
 
 export type { StoreFooter };
@@ -87,6 +88,8 @@ export type StorePayload = {
   };
   workspace: string;
   footer?: StoreFooter | null;
+  /** What the store charges for delivery. The server still works out every order's charge. */
+  delivery?: DeliverySettings;
   /** Checkout can take payment through the merchant's own gateway account. */
   onlinePayment?: boolean;
   /** Which of the merchant's gateways checkout uses. */

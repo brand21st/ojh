@@ -26,18 +26,22 @@ import type { CartLine, StoreProduct } from "@/components/storefront/store-types
 import { api } from "@/lib/hooks/use-api";
 import { returnPolicyLabel, summarizeReturnPolicy } from "@/modules/products/return-policy";
 import { cartRequest } from "@/modules/storefront/cart";
+import { checkoutPrices, type QuotedGoods } from "@/modules/storefront/checkout-prices";
 import { checkoutDefaults, type CheckoutDraftStore } from "@/modules/storefront/checkout-draft";
 import { onAccent, readableAccent } from "@/modules/storefront/config";
+import type { DeliveryQuote, DeliverySettings } from "@/modules/storefront/delivery";
 import { formatStorePrice } from "@/modules/storefront/pricing";
 import { pickCheckoutRecommendations } from "@/modules/storefront/recommendations";
 
 type StoreRef = { workspace?: string; publicId?: string; token?: string };
 export type CheckoutStep = "details" | "summary";
 
-type Quote = {
+type PaymentMethod = "PREPAID" | "COD";
+
+type Quote = QuotedGoods & {
   total: number;
-  subtotal?: number;
-  discount?: number;
+  discount: number;
+  delivery: DeliveryQuote;
   amountDueNow: number;
   amountOnDelivery: number;
   expectedAdvance: number;
@@ -84,6 +88,23 @@ function TrustRow() {
   );
 }
 
+/** A quoted amount: a grey block while the quote loads, a dash when there is no quote. */
+function Amount({ value, loading, sign = "" }: { value: number | undefined; loading: boolean; sign?: string }) {
+  if (value !== undefined) return <>{`${sign}${formatStorePrice(value)}`}</>;
+  if (!loading) return <>—</>;
+  return (
+    <span className="inline-block h-[0.8em] w-14 rounded bg-zinc-200 align-baseline motion-safe:animate-pulse">
+      <span className="sr-only">Updating</span>
+    </span>
+  );
+}
+
+/** A payment method's own total. Left out when its quote failed; the selected method's error shows by the button. */
+function MethodTotal({ quote }: { quote: { data?: Quote; isFetching: boolean; isError: boolean } }) {
+  if (!quote.isFetching && (quote.isError || !quote.data)) return null;
+  return <span className="shrink-0 font-bold tabular-nums"><Amount value={quote.data?.total} loading /></span>;
+}
+
 /**
  * Phone-first, single-page checkout: the buyer enters a WhatsApp number (saved
  * addresses fill in by themselves), then reviews everything on one page.
@@ -106,6 +127,7 @@ export function CheckoutForm({
   draft,
   catalog = [],
   onAdd,
+  delivery,
   onlinePayment = false,
   onlinePaymentProvider = null,
 }: {
@@ -128,6 +150,8 @@ export function CheckoutForm({
   /** Products the "Items you may like" row picks from. */
   catalog?: StoreProduct[];
   onAdd?: (product: StoreProduct) => void;
+  /** Decides which delivery rows to show; the amounts come from the quote. */
+  delivery?: DeliverySettings;
   /** The store takes payment through its own Razorpay account. */
   onlinePayment?: boolean;
   /** Which of the store's own gateways takes the payment, for the "secured by" line. */
@@ -152,47 +176,60 @@ export function CheckoutForm({
   }, [addressChoice, draft, form]);
   const preference = useWatch({ control: form.control, name: "paymentPreference" }) ?? (cod ? "COD" : "PREPAID");
   const itemCount = cart.reduce((sum, line) => sum + line.quantity, 0);
-  const productAmount = cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0);
-  const mrpTotal = cart.reduce((sum, line) => sum + Math.max(line.product.compareAtPrice ?? 0, line.product.price) * line.quantity, 0);
-  const mrpSavings = Math.max(0, mrpTotal - productAmount);
   const returns = summarizeReturnPolicy(cart.map((line) => line.product.returnAvailable !== false));
   // Set by the explicit Apply action so only that quote counts toward the coupon funnel.
   const trackApply = useRef(false);
   const [couponError, setCouponError] = useState<string | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
 
-  const quote = useQuery({
-    queryKey: ["store-quote", apiRef, preference, cart.map((line) => `${line.product.id}:${line.quantity}`).join(","), couponCode, skipAutoCoupon],
-    enabled: !preview && Boolean(cart.length && (preference === "PREPAID" || preference === "COD") && (prepaid || cod)),
+  // A typed code that doesn't fit this cart is dropped so it can't block the order; the reason stays visible.
+  function dropRejectedCoupon(result: Quote | undefined) {
+    if (!result?.couponError || !couponCode) return;
+    setCouponError(result.couponError);
+    onCouponRemove?.(false);
+  }
+
+  const quoteFor = (method: PaymentMethod, enabled: boolean) => ({
+    queryKey: ["store-quote", apiRef, method, cart.map((line) => `${line.product.id}:${line.quantity}`).join(","), couponCode, skipAutoCoupon],
+    enabled: !preview && cart.length > 0 && enabled,
     queryFn: async () => {
-      const track = trackApply.current;
-      trackApply.current = false;
+      const track = method === preference && trackApply.current;
+      if (track) trackApply.current = false;
       const result = await api<Quote>("/api/v1/public/store/quote", {
         method: "POST",
         body: JSON.stringify({
           workspace: apiRef.workspace,
           code: apiRef.publicId,
           token: apiRef.token,
-          paymentPreference: preference,
+          paymentPreference: method,
           ...cartRequest(cart),
           couponCode,
           skipAutoCoupon,
           trackCouponApply: track,
         }),
       });
-      // A typed code that doesn't fit this cart is dropped so it can't block the order; the reason stays visible.
-      if (result.couponError && couponCode) {
-        setCouponError(result.couponError);
-        onCouponRemove?.(false);
-      }
+      if (form.getValues("paymentPreference") === method) dropRejectedCoupon(result);
       return result;
     },
   });
+  const quote = useQuery(quoteFor(preference, prepaid || cod));
+  // Quoted too, so its card can show its own total: a COD fee or a prepaid-only coupon makes them differ.
+  const otherQuote = useQuery(quoteFor(preference === "COD" ? "PREPAID" : "COD", prepaid && cod));
+  const prepaidQuote = preference === "PREPAID" ? quote : otherQuote;
+  const codQuote = preference === "COD" ? quote : otherQuote;
+  const quoting = !preview && quote.isPending && quote.isFetching;
   const quotedCoupon = quote.data?.coupon ?? null;
   const couponDiscount = quotedCoupon?.applied ? quotedCoupon.discount : 0;
-  const total = quote.data?.total ?? productAmount;
+  const { lines: linePrices, subtotal, mrpTotal, mrpSavings } = checkoutPrices(cart, quote.data);
+  // Goods prices are known in a preview, which has no quote.
+  const goodsAmount = (value: number) => (quote.data || preview ? value : undefined);
+  const total = quote.data?.total;
   const totalSavings = mrpSavings + couponDiscount;
-  const codAdvance = preference === "COD" ? (quote.data?.amountDueNow ?? 0) : 0;
+  const chargesDelivery = (delivery?.charge ?? 0) > 0 || (quote.data?.delivery.charge ?? 0) > 0;
+  const chargesCodFee = preference === "COD" && (quote.data ? quote.data.delivery.codFee > 0 : (delivery?.codFee ?? 0) > 0);
+  const wantsCodAdvance = cart.some((line) => [line.product, ...(line.bundle?.components.map((item) => item.product) ?? [])].some((product) => (product.codAdvancePercent ?? 0) > 0));
+  const codAdvance = codQuote.data ? codQuote.data.amountDueNow > 0 : codQuote.isFetching && wantsCodAdvance;
+  const paymentField = form.register("paymentPreference", { onChange: () => dropRejectedCoupon(otherQuote.data) });
 
   // A buyer this browser already knows skips the number screen, once per number.
   const autoAdvancedFor = useRef<string | null>(null);
@@ -222,10 +259,11 @@ export function CheckoutForm({
     const fresh = await quote.refetch();
     if (!fresh.data || fresh.error) return;
     if (fresh.data.quoteVersion !== quote.data?.quoteVersion) {
+      void otherQuote.refetch();
       form.setError("root", { message: "Prices changed. Review the updated total and place your order again." });
       return;
     }
-    await onSubmit({ ...values, quoteVersion: fresh.data.quoteVersion, amountDueNow: fresh.data.amountDueNow });
+    await onSubmit({ ...values, quoteVersion: fresh.data.quoteVersion, amountDueNow: fresh.data.amountDueNow, quotedTotal: fresh.data.total, quotedDelivery: fresh.data.delivery });
   }, (errors) => {
     // The number lives on the first screen; send the buyer back there to fix it.
     if (errors.phone) onStepChange("details");
@@ -259,10 +297,10 @@ export function CheckoutForm({
                 ))}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-xs text-zinc-500">{itemCount} {itemCount === 1 ? "item" : "items"}</span>
+                <span className="block text-xs text-zinc-500">{itemCount} {itemCount === 1 ? "item" : "items"} · Subtotal</span>
                 <span className="block text-sm font-bold text-zinc-900">
                   {mrpSavings > 0 ? <s className="mr-1.5 font-normal text-zinc-400">{formatStorePrice(mrpTotal)}</s> : null}
-                  {formatStorePrice(productAmount)}
+                  {formatStorePrice(subtotal)}
                 </span>
               </span>
               {mrpSavings > 0 ? <span className="rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700">Save {formatStorePrice(mrpSavings)}</span> : null}
@@ -320,14 +358,14 @@ export function CheckoutForm({
                 <span className="min-w-0 flex-1 text-[15px] font-bold text-zinc-900">
                   Order summary <span className="text-xs font-medium text-zinc-500">({String(itemCount).padStart(2, "0")} {itemCount === 1 ? "item" : "items"})</span>
                 </span>
-                {totalSavings > 0 ? <s className="text-xs text-zinc-400 tabular-nums">{formatStorePrice(mrpTotal)}</s> : null}
-                <span className="text-sm font-bold tabular-nums text-zinc-900">{formatStorePrice(total)}</span>
+                {total !== undefined && mrpTotal > total ? <s className="text-xs text-zinc-400 tabular-nums">{formatStorePrice(mrpTotal)}</s> : null}
+                <span className="text-sm font-bold tabular-nums text-zinc-900"><Amount value={total} loading={quoting} /></span>
                 <ChevronDown className={`size-4 text-zinc-500 transition-transform ${summaryOpen ? "rotate-180" : ""}`} aria-hidden />
               </button>
               {summaryOpen ? (
                 <ul id="checkout-order-lines" className="space-y-3 border-t border-zinc-100 px-4 py-3">
-                  {cart.map((line) => {
-                    const compare = line.product.compareAtPrice && line.product.compareAtPrice > line.product.price ? line.product.compareAtPrice : null;
+                  {cart.map((line, index) => {
+                    const { amount, compareAmount } = linePrices[index];
                     return (
                       <li key={line.product.id} className="flex gap-3">
                         <span className="relative size-14 shrink-0 overflow-hidden rounded-xl bg-zinc-100">
@@ -340,8 +378,8 @@ export function CheckoutForm({
                           <span className="block text-xs text-zinc-500">{returnPolicyLabel(line.product.returnAvailable !== false)}</span>
                         </span>
                         <span className="shrink-0 text-right text-sm">
-                          <span className="block font-semibold tabular-nums">{formatStorePrice(line.product.price * line.quantity)}</span>
-                          {compare ? <s className="block text-xs text-zinc-400 tabular-nums">{formatStorePrice(compare * line.quantity)}</s> : null}
+                          <span className="block font-semibold tabular-nums"><Amount value={goodsAmount(amount)} loading={quoting} /></span>
+                          {compareAmount ? <s className="block text-xs text-zinc-400 tabular-nums">{formatStorePrice(compareAmount)}</s> : null}
                         </span>
                       </li>
                     );
@@ -351,7 +389,7 @@ export function CheckoutForm({
               {totalSavings > 0 ? (
                 <p className="flex items-center justify-center gap-1.5 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800" role="status">
                   <Sparkles className="size-3.5" aria-hidden />
-                  Yay! You&apos;ve saved {formatStorePrice(totalSavings)} so far
+                  <span>Yay! You&apos;ve saved <Amount value={goodsAmount(totalSavings)} loading={quoting} /> so far</span>
                   <Sparkles className="size-3.5" aria-hidden />
                 </p>
               ) : null}
@@ -425,7 +463,7 @@ export function CheckoutForm({
                       className="flex min-h-14 cursor-pointer items-center gap-3 rounded-xl border bg-white px-3 py-2.5 text-sm transition"
                       style={preference === "PREPAID" ? { borderColor: ink, boxShadow: `0 0 0 1px ${ink}` } : { borderColor: "#e4e4e7" }}
                     >
-                      <input type="radio" value="PREPAID" className="size-4 shrink-0" style={{ accentColor: ink }} {...form.register("paymentPreference")} />
+                      <input type="radio" value="PREPAID" className="size-4 shrink-0" style={{ accentColor: ink }} {...paymentField} />
                       <Wallet className="size-5 shrink-0 text-zinc-500" aria-hidden />
                       <span className="min-w-0 flex-1">
                         <span className="block font-semibold text-zinc-900">{onlinePayment ? "Pay online" : "Prepaid"}</span>
@@ -433,7 +471,7 @@ export function CheckoutForm({
                           {onlinePayment ? `UPI, cards, net banking or wallets · secured by ${onlinePaymentProvider === "CASHFREE" ? "Cashfree" : "Razorpay"}` : "You pay the merchant directly. This website does not take the payment."}
                         </span>
                       </span>
-                      <span className="shrink-0 font-bold tabular-nums">{formatStorePrice(preference === "PREPAID" ? total : productAmount - couponDiscount)}</span>
+                      <MethodTotal quote={prepaidQuote} />
                     </label>
                   ) : null}
                   {cod ? (
@@ -441,22 +479,23 @@ export function CheckoutForm({
                       className="flex min-h-14 cursor-pointer items-center gap-3 rounded-xl border bg-white px-3 py-2.5 text-sm transition"
                       style={preference === "COD" ? { borderColor: ink, boxShadow: `0 0 0 1px ${ink}` } : { borderColor: "#e4e4e7" }}
                     >
-                      <input type="radio" value="COD" className="size-4 shrink-0" style={{ accentColor: ink }} {...form.register("paymentPreference")} />
+                      <input type="radio" value="COD" className="size-4 shrink-0" style={{ accentColor: ink }} {...paymentField} />
                       <Banknote className="size-5 shrink-0 text-zinc-500" aria-hidden />
                       <span className="min-w-0 flex-1">
                         <span className="block font-semibold text-zinc-900">Cash on delivery</span>
-                        <span className="block text-xs text-zinc-500">
-                          {quote.data && preference === "COD" && quote.data.amountDueNow > 0
-                            ? `Advance ${formatStorePrice(quote.data.amountDueNow)} · pay ${formatStorePrice(quote.data.amountOnDelivery)} on delivery`
-                            : "Pay when your parcel arrives"}
+                        <span className={`block text-xs text-zinc-500 ${wantsCodAdvance ? "min-h-8" : ""}`}>
+                          {codQuote.data && codAdvance
+                            ? `Advance ${formatStorePrice(codQuote.data.amountDueNow)} · pay ${formatStorePrice(codQuote.data.amountOnDelivery)} on delivery`
+                            : codAdvance ? "Part paid now, the rest on delivery" : "Pay when your parcel arrives"}
                         </span>
                       </span>
+                      <MethodTotal quote={codQuote} />
                     </label>
                   ) : null}
                 </div>
-                {quote.data && preference === "COD" && quote.data.amountDueNow > 0 ? (
+                {preference === "COD" && codAdvance ? (
                   <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950">
-                    An advance of {formatStorePrice(quote.data.amountDueNow)} is needed to confirm a COD order.
+                    An advance of <Amount value={quote.data?.amountDueNow} loading={quoting} /> is needed to confirm a COD order.
                     {onlinePayment ? " You'll pay it online right after placing the order." : " You pay it to the merchant directly."}
                   </p>
                 ) : null}
@@ -469,37 +508,50 @@ export function CheckoutForm({
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between gap-3">
                   <dt className="text-zinc-500">Item total{mrpSavings > 0 ? " (MRP)" : ""}</dt>
-                  <dd className="tabular-nums">{formatStorePrice(mrpTotal)}</dd>
+                  <dd className="tabular-nums"><Amount value={goodsAmount(mrpTotal)} loading={quoting} /></dd>
                 </div>
                 {mrpSavings > 0 ? (
                   <div className="flex justify-between gap-3 text-emerald-700">
                     <dt>Discount on MRP</dt>
-                    <dd className="tabular-nums">−{formatStorePrice(mrpSavings)}</dd>
+                    <dd className="tabular-nums"><Amount value={goodsAmount(mrpSavings)} loading={quoting} sign="−" /></dd>
                   </div>
                 ) : null}
-                {quotedCoupon?.applied ? (
+                {quotedCoupon?.applied || (couponCode && quoting) ? (
                   <div className="flex justify-between gap-3 text-emerald-700">
-                    <dt>Coupon <span className="font-mono">{quotedCoupon.code}</span></dt>
-                    <dd className="tabular-nums">−{formatStorePrice(quotedCoupon.discount)}</dd>
+                    <dt>Coupon <span className="font-mono">{quotedCoupon?.code ?? couponCode}</span></dt>
+                    <dd className="tabular-nums"><Amount value={quotedCoupon?.discount} loading={quoting} sign="−" /></dd>
                   </div>
                 ) : null}
-                {preference === "COD" && codAdvance > 0 ? (
-                  <>
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-zinc-500">Advance to pay now</dt>
-                      <dd className="tabular-nums">{formatStorePrice(codAdvance)}</dd>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-zinc-500">Pay on delivery</dt>
-                      <dd className="tabular-nums">{formatStorePrice(quote.data?.amountOnDelivery ?? total)}</dd>
-                    </div>
-                  </>
+                {chargesDelivery ? (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-zinc-500">Delivery</dt>
+                    <dd className="tabular-nums">{quote.data?.delivery.charge === 0 ? <span className="font-semibold text-emerald-700">Free</span> : <Amount value={quote.data?.delivery.charge} loading={quoting} />}</dd>
+                  </div>
+                ) : null}
+                {chargesCodFee ? (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-zinc-500">COD fee</dt>
+                    <dd className="tabular-nums"><Amount value={quote.data?.delivery.codFee} loading={quoting} /></dd>
+                  </div>
                 ) : null}
                 <div className="flex justify-between gap-3 border-t border-dashed border-zinc-200 pt-2.5 text-base font-bold text-zinc-900">
                   <dt>Total</dt>
-                  <dd className="tabular-nums">{formatStorePrice(total)}</dd>
+                  <dd className="tabular-nums"><Amount value={total} loading={quoting} /></dd>
                 </div>
+                {preference === "COD" && codAdvance ? (
+                  <>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-500">Advance to pay now</dt>
+                      <dd className="tabular-nums"><Amount value={quote.data?.amountDueNow} loading={quoting} /></dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-500">Pay on delivery</dt>
+                      <dd className="tabular-nums"><Amount value={quote.data?.amountOnDelivery} loading={quoting} /></dd>
+                    </div>
+                  </>
+                ) : null}
               </dl>
+              {preview ? <p className="mt-2 text-xs text-zinc-500">Delivery and the total are worked out on your live store.</p> : null}
             </Card>
 
             <Card>
@@ -554,7 +606,7 @@ export function CheckoutForm({
           ) : (
             <div className="flex items-center gap-3">
               <div className="min-w-0 flex-1">
-                <p className="text-lg font-bold leading-6 tabular-nums text-zinc-900">{formatStorePrice(total)}</p>
+                <p className="text-lg font-bold leading-6 tabular-nums text-zinc-900"><Amount value={total} loading={quoting} /></p>
                 <button
                   type="button"
                   className="text-xs font-semibold underline underline-offset-2"

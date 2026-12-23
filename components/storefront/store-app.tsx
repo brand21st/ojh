@@ -674,6 +674,7 @@ function StoreAppInner({
           suggestions={trendingProducts([...(store.products.bestSellers ?? []), ...(store.products.featured ?? []), ...catalogPool])}
           orderUnclear={orderUnclear && !submitting}
           onOrderAnyway={forgetPendingOrder}
+          delivery={store.delivery}
           checkoutForm={
             <CheckoutForm
               apiRef={apiRef}
@@ -695,9 +696,10 @@ function StoreAppInner({
               draft={checkoutDraft}
               catalog={catalogPool}
               onAdd={addToCart}
+              delivery={store.delivery}
               onlinePayment={Boolean(store.onlinePayment)}
               onlinePaymentProvider={store.onlinePaymentProvider ?? null}
-              onSubmit={async ({ amountDueNow, ...values }) => {
+              onSubmit={async ({ amountDueNow, quotedTotal, quotedDelivery, ...values }) => {
                 const path = publicOrderLinkApiPath(apiRef, "submit");
                 if (!path) {
                   setSubmitError("This store link is not valid.");
@@ -745,6 +747,8 @@ function StoreAppInner({
                   // A coupon is used once per order; the next visit starts clean.
                   storeCoupon.clear();
                   storeCoupon.skipAutomatic(false);
+                  // A repeated submit answers with the earlier order, whose delivery this quote does not describe.
+                  const charged = result.total === quotedTotal ? quotedDelivery : undefined;
                   const receipt: StoreOrderReceipt = {
                     orderNumber: result.orderNumber ?? "",
                     total: Number(result.total ?? 0),
@@ -752,6 +756,8 @@ function StoreAppInner({
                     codAmount: Number(result.codAmount ?? 0),
                     paymentMethod: result.paymentMethod ?? "Prepaid",
                     returnPolicy: result.returnPolicy ?? summarizeReturnPolicy(cart.map((line) => line.product.returnAvailable !== false)).label,
+                    delivery: charged && (charged.charge > 0 || (store.delivery?.charge ?? 0) > 0) ? charged.charge : undefined,
+                    codFee: charged?.codFee || undefined,
                     onlinePayment: result.onlinePayment ?? null,
                     customer: { name: values.customerName, phone: extractIndiaMobileDigits(values.phone) ?? values.phone },
                   };

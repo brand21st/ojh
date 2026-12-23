@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { INDIAN_MOBILE, UPI_ID } from "@/modules/storefront/schema";
 import { DEFAULT_STORE_TRACKING } from "@/modules/storefront/config";
 import { PaymentGatewayDefault } from "@/components/integrations/payment-gateway-default";
+import { DeliveryPanel } from "./delivery-panel";
 import { AssetField, CharCount } from "./parts";
 import { StoreAddressField } from "./store-address-field";
 import { TrackingSettings } from "./marketplace-settings";
@@ -390,6 +391,7 @@ export function CheckoutPanel() {
                 <Fact icon={<MessageCircle className="size-4" />} title="Order updates on WhatsApp" body="Buyers get confirmation and tracking messages automatically." href="/dashboard/automation" linkLabel="Automation" />
               </ul>
             </Panel>
+            <DeliveryPanel delivery={settings.delivery} />
             <Panel id="payment-modes" title="Payment options" description="Set per product in Inventory, so each product can allow COD, prepaid, or COD with an advance.">
               <ul className="grid gap-2 sm:grid-cols-3">
                 <Fact icon={<Banknote className="size-4" />} title={payments?.cod ? "Cash on delivery: on" : "Cash on delivery: off"} body="Enabled on at least one product." />

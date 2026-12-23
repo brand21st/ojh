@@ -85,6 +85,12 @@ describe("storefront preview payload", () => {
     expect(store.published).toBe(true);
   });
 
+  it("carries the saved delivery charges", () => {
+    const delivery = { version: 1 as const, charge: 60, freeAbove: 999, codFee: 40 };
+    const store = buildStorefrontPreview({ settings: settings({ delivery }), products: [], categories: [], bundles: [] });
+    expect(store.delivery).toEqual(delivery);
+  });
+
   it("drops compare-at prices that are not above the price, like the public catalog", () => {
     expect(previewProduct(product("a", { price: 500, compareAtPrice: 400 }))).toMatchObject({ compareAtPrice: null, discountPercent: null });
     expect(previewProduct(product("b", { price: 750, compareAtPrice: 1000 }))).toMatchObject({ compareAtPrice: 1000, discountPercent: 25 });

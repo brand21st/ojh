@@ -35,3 +35,21 @@ export function quoteDelivery(settings: DeliverySettings, input: { goodsTotal: n
     amountToFree: charge > 0 && settings.freeAbove !== null ? roundMoney(settings.freeAbove - input.goodsTotal) : null,
   };
 }
+
+export type DeliveryForm = Record<"charge" | "freeAbove" | "codFee", string>;
+
+/** Reads the dashboard fields. An empty charge or fee is 0; an empty free delivery amount turns free delivery off. */
+export function parseDeliveryForm(form: DeliveryForm): { value: DeliverySettings | null; errors: Partial<DeliveryForm> } {
+  const errors: Partial<DeliveryForm> = {};
+  const amount = (field: keyof DeliveryForm, empty: number | null) => {
+    const text = form[field].replace(/[\s,]/g, "");
+    if (!text) return empty;
+    const value = Number(text);
+    if (/^-?\d+(\.\d*)?$/.test(text) && Number.isFinite(value)) return value;
+    errors[field] = "Enter an amount in rupees, like 60.";
+    return empty;
+  };
+  const parsed = deliverySettingsSchema.safeParse({ charge: amount("charge", 0), freeAbove: amount("freeAbove", null), codFee: amount("codFee", 0) });
+  for (const issue of parsed.error?.issues ?? []) errors[issue.path[0] as keyof DeliveryForm] ??= issue.message;
+  return { value: parsed.success && !Object.keys(errors).length ? parsed.data : null, errors };
+}

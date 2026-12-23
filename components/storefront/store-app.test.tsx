@@ -23,7 +23,7 @@ vi.mock("@/lib/hooks/use-api", async (original) => ({
   ...(await original<typeof import("@/lib/hooks/use-api")>()),
   api: vi.fn(async (path: string, init?: { body?: string }) => {
     if (path.endsWith("/checkout")) return { status: "ready", addresses: [{ id: "address-1", customerName: "Rahul", line1: "12 ABC House", line2: null, city: "Kochi", state: "Kerala", pincode: "682001" }] };
-    if (path.endsWith("/quote")) return { total: 450, amountDueNow: 0, amountOnDelivery: 450, expectedAdvance: 0, quoteVersion: "v1" };
+    if (path.endsWith("/quote")) return { subtotal: 450, discount: 0, total: 550, amountDueNow: 0, amountOnDelivery: 550, expectedAdvance: 0, quoteVersion: "v1", coupon: null, couponError: null, delivery: { charge: 60, codFee: 40, total: 100, amountToFree: 549 }, items: [], bundles: [] };
     if (path.includes("/submit?")) {
       submitted.push(JSON.parse(init!.body!));
       return submitAnswer();
@@ -99,7 +99,7 @@ describe("StoreApp cart", () => {
     hold = null;
     refreshed = [];
     submitted = [];
-    submitAnswer = async () => ({ status: "SUBMITTED", orderId: "order-1", orderNumber: "WA-PB-1", total: 450, items: [] });
+    submitAnswer = async () => ({ status: "SUBMITTED", orderId: "order-1", orderNumber: "WA-PB-1", total: 550, items: [] });
   });
   afterEach(async () => {
     await act(async () => root.unmount());
@@ -180,6 +180,34 @@ describe("StoreApp cart", () => {
     expect(submitted[0]).toMatchObject({ clientRequestId: expect.any(String), items: [{ productId: second.id, quantity: 1 }] });
     expect(saved()).toEqual([]);
     expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain(submitted[0].clientRequestId);
+  });
+
+  const receiptRows = () => Object.fromEntries([...document.querySelectorAll("dl > div")].map((row) => [row.querySelector("dt")!.textContent, row.querySelector("dd")!.textContent]));
+
+  it("shows delivery on the receipt, and sends no prices to the server", async () => {
+    localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
+    writeCart(localStorage, KEY, [{ product: second, quantity: 1 }], Date.now());
+    await open();
+    await order();
+    expect(receiptRows()).toMatchObject({ Delivery: "₹60", "COD fee": "₹40", Total: "₹550" });
+    expect(Object.keys(submitted[0]).filter((key) => /total|delivery|amount/i.test(key))).toEqual([]);
+  });
+
+  it("leaves delivery off the receipt when the server answers with an earlier order", async () => {
+    localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
+    writeCart(localStorage, KEY, [{ product: second, quantity: 1 }], Date.now());
+    submitAnswer = async () => ({ status: "SUBMITTED", orderId: "order-0", orderNumber: "WA-PB-0", total: 900, items: [] });
+    await open();
+    await order();
+    expect(receiptRows()).toMatchObject({ Total: "₹900" });
+    expect(receiptRows()).not.toHaveProperty("Delivery");
+  });
+
+  it("still restores a receipt saved before delivery was shown", async () => {
+    sessionStorage.setItem("postbus-store-receipt:demo", JSON.stringify({ orderNumber: "WA-PB-9", total: 450, advanceAmount: 0, codAmount: 0, paymentMethod: "Prepaid", returnPolicy: "Returns", onlinePayment: { orderId: "order-9", token: "t", session: null, error: null } }));
+    await open();
+    expect(document.body.textContent).toContain("WA-PB-9");
+    expect(receiptRows()).not.toHaveProperty("Delivery");
   });
 
   describe("an order without an answer", () => {

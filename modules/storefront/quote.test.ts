@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { catalogCodAdvancePaid } from "@/modules/products/payment";
 import { priceStoreCart, quoteCatalogPayment, quotePublicStorePayment } from "@/modules/storefront/quote";
 
@@ -116,15 +116,12 @@ describe("priceStoreCart delivery", () => {
     expect(without.delivery.total).toBe(0);
   });
 
-  it("returns the delivery total for both ways to pay", async () => {
-    const priced = await priceStoreCart(fakeDb(settingsRow(DELIVERY)), ORG, cart(500), "PREPAID");
-    expect(priced.deliveryOptions).toEqual({ PREPAID: 60, COD: 100 });
-  });
+  afterEach(() => vi.restoreAllMocks());
 
-  it("uses the goods total of the requested payment method for both options", async () => {
+  it("prices each payment method on its own goods total", async () => {
     const db = fakeDb({ ...settingsRow(DELIVERY), ...couponRow({ prepaid_only: true, auto_apply: true }) });
-    expect((await priceStoreCart(db, ORG, cart(1050), "PREPAID")).deliveryOptions).toEqual({ PREPAID: 60, COD: 100 });
-    expect((await priceStoreCart(db, ORG, cart(1050), "COD")).deliveryOptions).toEqual({ PREPAID: 0, COD: 40 });
+    expect((await priceStoreCart(db, ORG, cart(1050), "PREPAID")).delivery.total).toBe(60);
+    expect((await priceStoreCart(db, ORG, cart(1050), "COD")).delivery.total).toBe(40);
   });
 
   it.each([[{}], [null], ["x"], [{ charge: -5 }]])("charges nothing when the saved setting is %j", async (delivery) => {
@@ -133,13 +130,22 @@ describe("priceStoreCart delivery", () => {
     expect(priced.quoteVersion).toBe("base-version");
   });
 
+  it.each([[{}, 0], [null, 0], ["x", 1], [{ charge: -5 }, 1]])("logs a warning only when the saved setting is there but invalid: %j", async (delivery, warnings) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await priceStoreCart(fakeDb(settingsRow(delivery)), ORG, cart(500), "COD");
+    expect(warn).toHaveBeenCalledTimes(warnings);
+    if (warnings) expect(warn.mock.calls[0][0]).toContain(ORG);
+  });
+
   it("charges nothing for a store that has no settings row", async () => {
     expect((await priceStoreCart(fakeDb({}), ORG, cart(500), "COD")).delivery.total).toBe(0);
   });
 
-  it("refuses to price the cart when the setting cannot be read", async () => {
+  it("refuses to price the cart when the setting cannot be read, in plain words", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const db = fakeDb({ storefront_settings: { data: null, error: { message: "connection lost" } } });
-    await expect(priceStoreCart(db, ORG, cart(500), "COD")).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(priceStoreCart(db, ORG, cart(500), "COD")).rejects.toMatchObject({ code: "VALIDATION_ERROR", message: "We could not work out delivery. Try again." });
+    expect(log.mock.calls[0][0]).toContain("connection lost");
   });
 
   it("changes the quote version only when delivery costs something", async () => {
@@ -167,12 +173,12 @@ describe("quotePublicStorePayment delivery", () => {
     expect(quote).toMatchObject({
       subtotal: 500, discount: 0, total: 600, amountDueNow: 0, amountOnDelivery: 600,
       delivery: { charge: 60, codFee: 40, total: 100, amountToFree: 499 },
-      deliveryOptions: { PREPAID: 60, COD: 100 },
     });
+    expect(quote).not.toHaveProperty("deliveryOptions");
   });
 
   it("quotes a store without delivery charges as before", async () => {
     const quote = await quotePublicStorePayment(fakeDb({ ...products, ...settingsRow({}) }), ORG, items, "COD");
-    expect(quote).toMatchObject({ subtotal: 500, total: 500, amountOnDelivery: 500, deliveryOptions: { PREPAID: 0, COD: 0 } });
+    expect(quote).toMatchObject({ subtotal: 500, total: 500, amountOnDelivery: 500, delivery: { charge: 0, codFee: 0, total: 0 } });
   });
 });

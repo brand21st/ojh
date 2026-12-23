@@ -42,6 +42,7 @@ export const marketplaceFixture: StorePayload = {
   published: true,
   theme: { ...DEFAULT_STORE_THEME, font: "manrope", secondaryColor: "#0f766e" },
   tracking: DEFAULT_STORE_TRACKING,
+  delivery: { version: 1, charge: 60, freeAbove: 999, codFee: 40 },
   storeName: "Samanga",
   logoUrl: null,
   accentColor: "#9f1239",

@@ -80,6 +80,8 @@ export function CouponField({
           className="flex gap-2"
           onSubmit={(event) => {
             event.preventDefault();
+            // This form sits inside the checkout form, which would otherwise place the order.
+            event.stopPropagation();
             const code = value.trim().toUpperCase().replace(/\s+/g, "");
             if (code) onApply(code);
           }}

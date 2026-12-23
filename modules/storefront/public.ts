@@ -163,6 +163,7 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
     theme: settings.theme,
     tracking: settings.published && marketplace ? settings.tracking : undefined,
     bundles,
+    delivery: settings.delivery,
     published: settings.published,
     storeName: settings.storeName,
     logoUrl: settings.logoUrl,

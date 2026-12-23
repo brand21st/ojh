@@ -3,8 +3,9 @@ import { createHash } from "node:crypto";
 import { applyStoreCoupon, recordCouponEvent } from "./coupons/service";
 import { resolveStoreCart } from "./resolve-cart";
 import type { BundleSelection } from "./bundle-pricing";
-import { normalizeDelivery, quoteDelivery } from "./delivery";
+import { DEFAULT_DELIVERY, deliverySettingsSchema, quoteDelivery } from "./delivery";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
+import { logError, logWarn } from "@/lib/logger";
 import { roundMoney } from "@/modules/orders/payment";
 import { catalogCodAdvancePaid } from "@/modules/products/payment";
 
@@ -84,8 +85,17 @@ async function loadDeliverySettings(supabase: SupabaseClient, organizationId: st
     .eq("organization_id", organizationId)
     .maybeSingle();
   // Falling back to defaults here would give away delivery the store charges for.
-  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
-  return normalizeDelivery(data?.delivery);
+  if (error) {
+    logError("storefront.delivery_read_failed", { organizationId, code: error.code, message: error.message, details: error.details });
+    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "We could not work out delivery. Try again.");
+  }
+  const saved: unknown = data?.delivery ?? {};
+  const parsed = deliverySettingsSchema.safeParse(saved);
+  if (parsed.success) return parsed.data;
+  if (typeof saved !== "object" || Object.keys(saved as object).length) {
+    logWarn("storefront.delivery_invalid", { organizationId, delivery: saved });
+  }
+  return DEFAULT_DELIVERY;
 }
 
 /**
@@ -140,12 +150,7 @@ export async function priceStoreCart(
   const quoteVersion = delivery.total > 0
     ? createHash("sha256").update(JSON.stringify({ base: goodsVersion, delivery: { charge: delivery.charge, codFee: delivery.codFee } })).digest("hex")
     : goodsVersion;
-  /** Delivery total per payment method, both on this method's goods total (some coupons are prepaid only). */
-  const deliveryOptions = {
-    PREPAID: quoteDelivery(deliverySettings, { goodsTotal, preference: "PREPAID" }).total,
-    COD: quoteDelivery(deliverySettings, { goodsTotal, preference: "COD" }).total,
-  };
-  return { lines, coupon, couponError, quoteVersion, delivery, deliveryOptions };
+  return { lines, coupon, couponError, quoteVersion, delivery };
 }
 
 export async function quotePublicStorePayment(
@@ -171,7 +176,6 @@ export async function quotePublicStorePayment(
     coupon: priced.coupon ? (coupon as Omit<QuotedCoupon, "couponId">) : null,
     couponError: priced.couponError,
     delivery: priced.delivery,
-    deliveryOptions: priced.deliveryOptions,
     quoteVersion: priced.quoteVersion,
     bundles: resolved.bundles,
     items: resolved.lines.map((line) => ({ productId: line.productId, name: line.title, quantity: line.quantity, unitPrice: line.unitPrice })),

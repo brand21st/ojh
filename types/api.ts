@@ -383,6 +383,7 @@ export type OrderRecord = {
   fulfillment_status?: FulfillmentStatus | string;
   totalAmount?: number | string;
   total_amount?: number | string;
+  shipping_amount?: number | string | null;
   amountPaid?: number | string;
   amount_paid?: number | string;
   codAmount?: number | string;

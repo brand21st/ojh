@@ -2,12 +2,14 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, Lock, Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
+import { FreeDeliveryBar } from "@/components/storefront/free-delivery-bar";
 import { StoreImage } from "@/components/storefront/store-image";
 import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
 import { formatStorePrice } from "@/modules/storefront/pricing";
 import { formatOrderWindow, orderWindowRemaining } from "@/modules/storefront/trending";
 import { useDialogFocus } from "@/components/storefront/use-dialog-focus";
 import { onAccent, readableAccent } from "@/modules/storefront/config";
+import type { DeliverySettings } from "@/modules/storefront/delivery";
 
 export function CartSheet({
   cart,
@@ -19,6 +21,7 @@ export function CartSheet({
   checkoutForm,
   orderUnclear = false,
   onOrderAnyway,
+  delivery,
   onClose,
   onCheckout,
   onBack,
@@ -37,6 +40,7 @@ export function CartSheet({
   /** An earlier order was sent but its answer never arrived. */
   orderUnclear?: boolean;
   onOrderAnyway?: () => void;
+  delivery?: DeliverySettings;
   onClose: () => void;
   onCheckout: () => void;
   onBack: () => void;
@@ -60,6 +64,7 @@ export function CartSheet({
     0
   );
   const savings = Math.max(0, compareTotal - subtotal);
+  const chargesDelivery = Boolean(delivery && (delivery.charge > 0 || delivery.codFee > 0));
   const codEligible = cart.length > 0 && cart.every((line) => line.product.codEnabled);
   const estimatedAdvance = codEligible
     ? Math.round(
@@ -152,6 +157,7 @@ export function CartSheet({
             </div>
           ) : (
             <>
+              <FreeDeliveryBar delivery={delivery} subtotal={subtotal} accent={accent} />
               <div className="space-y-3">
                 {cart.map((line) => (
                   <article key={line.product.id} className="flex gap-3 rounded-2xl border border-zinc-100 bg-white p-2.5 shadow-sm">
@@ -223,10 +229,6 @@ export function CartSheet({
 
               {!checkout ? (
               <section className="mt-6 space-y-2 rounded-2xl bg-zinc-50 p-4 text-sm">
-                <div className="flex justify-between text-zinc-600">
-                  <span>Subtotal</span>
-                  <span>{formatStorePrice(subtotal)}</span>
-                </div>
                 {savings > 0 ? (
                   <div className="flex justify-between font-medium text-emerald-700">
                     <span>You save</span>
@@ -239,16 +241,19 @@ export function CartSheet({
                       <span>COD advance</span>
                       <span>{formatStorePrice(estimatedAdvance)}</span>
                     </div>
-                    <div className="flex justify-between text-zinc-600">
-                      <span>Pay on delivery</span>
-                      <span>{formatStorePrice(Math.max(0, subtotal - estimatedAdvance))}</span>
-                    </div>
+                    {chargesDelivery ? null : (
+                      <div className="flex justify-between text-zinc-600">
+                        <span>Pay on delivery</span>
+                        <span>{formatStorePrice(Math.max(0, subtotal - estimatedAdvance))}</span>
+                      </div>
+                    )}
                   </>
                 ) : null}
-                <div className="flex justify-between border-t border-zinc-200 pt-2 text-base font-bold">
-                  <span>Total</span>
+                <div className="flex justify-between border-t border-zinc-200 pt-2 text-base font-bold first:border-t-0 first:pt-0">
+                  <span>Subtotal</span>
                   <span>{formatStorePrice(subtotal)}</span>
                 </div>
+                {chargesDelivery ? <p className="text-xs text-zinc-500">Delivery calculated at checkout</p> : null}
               </section>
               ) : null}
             </>

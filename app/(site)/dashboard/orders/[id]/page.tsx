@@ -399,6 +399,9 @@ export default function OrderDetailPage() {
                 )
               }
             />
+            {Number(record.shipping_amount ?? 0) > 0 ? (
+              <Row label="Delivery" value={formatCurrency(record.shipping_amount, record.currency)} />
+            ) : null}
             <Row
               label={showExtraCod ? "Product / base amount" : "Total"}
               value={formatCurrency(codBreakdown.baseOrderAmount, record.currency)}

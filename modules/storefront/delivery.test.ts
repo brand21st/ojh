@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deliverySettingsSchema, normalizeDelivery, quoteDelivery, type DeliverySettings } from "@/modules/storefront/delivery";
+import { deliverySettingsSchema, normalizeDelivery, parseDeliveryForm, quoteDelivery, type DeliverySettings } from "@/modules/storefront/delivery";
 
 const settings: DeliverySettings = { version: 1, charge: 60, freeAbove: 999, codFee: 40 };
 const none: DeliverySettings = { version: 1, charge: 0, freeAbove: null, codFee: 0 };
@@ -65,5 +65,26 @@ describe("deliverySettingsSchema", () => {
 
   it("refuses a partial update instead of resetting the missing charge", () => {
     expect(deliverySettingsSchema.safeParse({ charge: 60 }).success).toBe(false);
+  });
+});
+
+describe("parseDeliveryForm", () => {
+  const form = { charge: "60", freeAbove: "999", codFee: "40" };
+
+  it("reads typed amounts, with an empty free delivery amount meaning none", () => {
+    expect(parseDeliveryForm(form)).toEqual({ value: settings, errors: {} });
+    expect(parseDeliveryForm({ charge: " 1,250.50 ", freeAbove: " ", codFee: "" })).toEqual({ value: { version: 1, charge: 1250.5, freeAbove: null, codFee: 0 }, errors: {} });
+  });
+
+  it.each([
+    ["charge", "abc", "Enter an amount in rupees, like 60."],
+    ["charge", "1e3", "Enter an amount in rupees, like 60."],
+    ["codFee", "9".repeat(400), "Enter an amount in rupees, like 60."],
+    ["charge", "-5", "Enter 0 or more."],
+    ["codFee", "5001", "Enter ₹5,000 or less."],
+    ["codFee", "10.005", "Use at most 2 decimal places."],
+    ["freeAbove", "0", "Enter an amount above 0, or leave it empty."],
+  ])("explains a wrong %s of %s", (field, value, message) => {
+    expect(parseDeliveryForm({ ...form, [field]: value })).toEqual({ value: null, errors: { [field]: message } });
   });
 });
