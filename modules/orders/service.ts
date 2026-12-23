@@ -111,8 +111,10 @@ function applyOrderListFilters(
 ) {
   builder = builder.eq("organization_id", ctx.organizationId);
   if (query.status) builder = builder.eq("status", query.status);
+  if (query.statuses?.length) builder = builder.in("status", query.statuses);
   if (query.source) builder = builder.eq("source", query.source);
   if (query.paymentStatus) builder = builder.eq("payment_status", query.paymentStatus);
+  if (query.fulfillment === "unfulfilled") builder = builder.in("fulfillment_status", ["UNFULFILLED", "PARTIAL"]);
   const from = dates === "list" ? query.from : dates === "none" ? undefined : dates.from;
   const to = dates === "list" ? query.to : dates === "none" ? undefined : dates.to;
   if (from) builder = builder.gte("created_at", orderDateBoundary(from, false));

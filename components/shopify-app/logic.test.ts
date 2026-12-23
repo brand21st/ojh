@@ -169,7 +169,8 @@ describe("booking form", () => {
 
 describe("orders list", () => {
   it("maps tabs and search to the orders query", () => {
-    expect(ordersQuery("to-book", "", 1)).toBe("orders?page=1&pageSize=25&status=IMPORTED");
+    expect(ordersQuery("unfulfilled", "", 1)).toBe("orders?page=1&pageSize=25&fulfillment=unfulfilled");
+    expect(ordersQuery("booked", "", 1)).toBe("orders?page=1&pageSize=25&statuses=BOOKED%2CIN_TRANSIT%2CDELIVERED");
     expect(ordersQuery("all", " asha ", 2)).toBe("orders?page=2&pageSize=25&q=asha");
   });
 
@@ -272,8 +273,9 @@ describe("ordersTabFromShow", () => {
     expect(ordersTabFromShow("booked")).toBe("booked");
     expect(ordersTabFromShow(["all", "booked"])).toBe("all");
   });
-  it("falls back to To book for a missing or unknown view", () => {
-    expect(ordersTabFromShow(undefined)).toBe("to-book");
-    expect(ordersTabFromShow("archived")).toBe("to-book");
+  it("falls back to Unfulfilled for a missing or unknown view", () => {
+    expect(ordersTabFromShow(undefined)).toBe("unfulfilled");
+    expect(ordersTabFromShow("archived")).toBe("unfulfilled");
+    expect(ordersTabFromShow("unfulfilled")).toBe("unfulfilled");
   });
 });

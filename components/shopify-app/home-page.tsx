@@ -10,7 +10,7 @@ import type { ShopifyBootstrapPayload } from "@/lib/shopify-app/bootstrap";
 
 /** Each stat opens the Orders view that lists those orders. "Needs attention" turns red when above zero. */
 const KPI_CARDS: Array<{ key: keyof Kpis; label: string; href: string; alert?: boolean }> = [
-  { key: "readyToShip", label: "Ready to ship", href: "/shopify/orders?show=to-book" },
+  { key: "readyToShip", label: "Ready to ship", href: "/shopify/orders?show=unfulfilled" },
   { key: "booked", label: "Booked", href: "/shopify/orders?show=booked" },
   { key: "inTransit", label: "In transit", href: "/shopify/orders?show=all" },
   { key: "delivered", label: "Delivered", href: "/shopify/orders?show=all" },
