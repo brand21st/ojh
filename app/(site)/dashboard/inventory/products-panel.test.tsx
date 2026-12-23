@@ -16,6 +16,7 @@ const group = { id: id(9), name: "Tee", options, variants: [{ productId: id(2), 
 
 const api = vi.fn(async (path: string) => {
   if (path.includes("variant-groups")) return group;
+  if (path === `/api/v1/products/${id(2)}`) return items[1];
   if (path.includes("categories")) return [];
   if (path.includes("storefront")) return { storeUrl: "" };
   return { items, page: 1, pageSize: 20, total: 2 };

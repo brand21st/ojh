@@ -17,6 +17,7 @@ const input = (over: Record<string, unknown> = {}) => ({
   name: "Cotton tee",
   options: [{ name: "Size", values: ["S", "M"] }],
   variants: [variant({ Size: "S" }, { productId: BASE }), variant({ Size: "M" })],
+  expected: [{ productId: BASE, sku: "TEE", price: 499, compareAtPrice: null }],
   ...over,
 });
 const messages = (value: unknown) => {
@@ -76,6 +77,8 @@ describe("variantGroupInputSchema", () => {
     ["the same combination twice", { variants: [variant({ Size: "S" }), variant({ Size: "S " }, { sku: "B" })] }, "Two variants have the same options."],
     ["the same SKU twice", { variants: [variant({ Size: "S" }, { sku: "a" }), variant({ Size: "M" }, { sku: "A " })] }, "Two variants have the same SKU."],
     ["the same product twice", { variants: [variant({ Size: "S" }, { productId: BASE }), variant({ Size: "M" }, { productId: BASE.toUpperCase() })] }, "The same product is listed twice."],
+    ["a request that does not say what was loaded", { expected: undefined }, "Refresh the page and try again."],
+    ["a loaded product without its price", { expected: [{ productId: BASE, sku: "TEE", compareAtPrice: null }] }, "Refresh the page and try again."],
     ["a blank SKU", { variants: [variant({ Size: "S" }, { sku: " " })] }, "Enter a SKU of 1 to 64 characters for every variant."],
     ["a missing price", { variants: [variant({ Size: "S" }, { price: null })] }, "Enter a price of 0 or more for every variant."],
     ["a negative compare-at price", { variants: [variant({ Size: "S" }, { compareAtPrice: -1 })] }, "The compare-at price must be 0 or more."],

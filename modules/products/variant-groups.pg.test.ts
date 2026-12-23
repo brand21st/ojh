@@ -12,7 +12,7 @@ const OWNER_B = "33333333-3333-4333-8333-333333333333";
 const OPERATOR = "44444444-4444-4444-8444-444444444444";
 const SUSPENDED = "55555555-5555-4555-8555-555555555555";
 const MIGRATION = "20261223130000_product_variant_groups.sql";
-const SAVE = "public.save_product_group(uuid, uuid, uuid, text, jsonb, jsonb)";
+const SAVE = "public.save_product_group(uuid, uuid, uuid, text, jsonb, jsonb, jsonb)";
 const CATALOG =
   "public.public_store_catalog_page(uuid, text, uuid, numeric, numeric, boolean, text, integer, integer)";
 
@@ -51,15 +51,16 @@ const member = (size: string, over: Partial<Member> = {}): Member => ({
   ...over,
 });
 
-type SaveInput = { org?: string; groupId?: string | null; base: string | null; name?: unknown; options?: unknown; members: unknown };
+type SaveInput = { org?: string; groupId?: string | null; base: string | null; name?: unknown; options?: unknown; members: unknown; expected?: unknown };
 async function callSave(input: SaveInput) {
-  const row = await one<{ id: string }>(`select public.save_product_group($1, $2, $3, $4, $5::jsonb, $6::jsonb) as id`, [
+  const row = await one<{ id: string }>(`select public.save_product_group($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb) as id`, [
     input.org ?? ORG_A,
     input.groupId ?? null,
     input.base,
     input.name === undefined ? "Tee" : input.name,
     JSON.stringify(input.options ?? sizes("S", "M", "L")),
     JSON.stringify(input.members),
+    input.expected === undefined ? null : JSON.stringify(input.expected),
   ]);
   return row.id;
 }
@@ -77,6 +78,11 @@ const members = (groupId: string) =>
     "select id, name, sku, price, option_values, variant_position from public.products where group_id = $1 order by variant_position",
     [groupId]
   );
+/** What an editor that loads the group now would send back. */
+const loaded = async (groupId: string) =>
+  (await query<{ id: string; sku: string; price: string; compare: string | null }>(
+    "select id, sku, price, compare_at_price as compare from public.products where group_id = $1", [groupId]
+  )).map((row) => ({ productId: row.id, sku: row.sku, price: Number(row.price), compareAtPrice: row.compare === null ? null : Number(row.compare) }));
 const onHand = async (id: string) =>
   (await one<{ on_hand: number }>("select on_hand from public.inventory_balances where product_id = $1", [id])).on_hand;
 const count = async (table: string) => (await one<{ n: number }>(`select count(*)::int as n from public.${table}`)).n;
@@ -409,6 +415,73 @@ describe("product groups", () => {
     await insert("woocommerce", "1");
     await expect(insert("shopify", "1")).rejects.toMatchObject({ code: "23505" });
     await expect(insert("shopify", null)).rejects.toMatchObject({ code: "23514" });
+  });
+});
+
+describe("saves from an old screen", () => {
+  const CHANGED = "These variants were changed by someone else. Refresh the page and try again.";
+  async function openGroup() {
+    const base = await product({ sku: "A" });
+    const groupId = await save({ base, members: [member("S", { productId: base, price: 499.5, compareAtPrice: 699 }), member("M")] });
+    const [small, medium] = await members(groupId);
+    const mine = [member("S", { productId: small.id, price: 550 }), member("M", { productId: medium.id })];
+    return { base, groupId, small, medium, mine, expected: await loaded(groupId) };
+  }
+
+  it("saves when nothing changed, whatever the order and letter case of the ids", async () => {
+    const { base, groupId, small, mine, expected } = await openGroup();
+    const shuffled = [...expected].reverse().map((item) => ({ ...item, productId: item.productId.toUpperCase() }));
+    await save({ base, groupId, members: mine, expected: shuffled });
+    expect(Number((await members(groupId)).find((row) => row.id === small.id)!.price)).toBe(550);
+  });
+
+  it("stops when someone added a variant, and keeps theirs", async () => {
+    const { base, groupId, mine, expected } = await openGroup();
+    await save({ base, groupId, members: [...mine, member("L")] });
+    await expect(save({ base, groupId, members: mine, expected })).rejects.toMatchObject({ code: "P0001", message: CHANGED });
+    expect(await members(groupId)).toHaveLength(3);
+  });
+
+  it("stops when someone removed a variant", async () => {
+    const { base, groupId, mine, expected } = await openGroup();
+    await save({ base, groupId, members: [mine[0]] });
+    await expect(save({ base, groupId, members: mine, expected })).rejects.toThrow(CHANGED);
+    expect(await members(groupId)).toHaveLength(1);
+  });
+
+  it.each([["price", "777"], ["sku", "'NEW'"], ["compare_at_price", "800"], ["compare_at_price", "null"]])(
+    "stops when someone changed %s to %s",
+    async (column, value) => {
+      const { base, groupId, small, mine, expected } = await openGroup();
+      await query(`update public.products set ${column} = ${value} where id = $1`, [small.id]);
+      const before = await members(groupId);
+      await expect(save({ base, groupId, members: mine, expected })).rejects.toThrow(CHANGED);
+      expect(await members(groupId)).toEqual(before);
+    }
+  );
+
+  it("allows stock to change meanwhile, and leaves it alone", async () => {
+    const { base, groupId, small, mine, expected } = await openGroup();
+    await query("update public.inventory_balances set on_hand = 2 where product_id = $1", [small.id]);
+    await save({ base, groupId, members: mine, expected });
+    expect(await onHand(small.id)).toBe(2);
+  });
+
+  it("compares the first product of a new group", async () => {
+    const base = await product({ sku: "A", price: 499 });
+    const mine = [member("S", { productId: base }), member("M")];
+    const now = { productId: base, sku: "A", price: 499, compareAtPrice: null };
+    await expect(save({ base, members: mine, expected: [{ ...now, price: 450 }] })).rejects.toThrow(CHANGED);
+    await expect(save({ base, members: mine, expected: [] })).rejects.toThrow(CHANGED);
+    expect(await count("product_groups")).toBe(0);
+    await expect(save({ base, members: mine, expected: [now] })).resolves.toBeTruthy();
+  });
+
+  it("skips the check without a list", async () => {
+    const { base, groupId, small, mine } = await openGroup();
+    await query("update public.products set price = 777 where id = $1", [small.id]);
+    await save({ base, groupId, members: mine });
+    expect(Number((await members(groupId))[0].price)).toBe(550);
   });
 });
 

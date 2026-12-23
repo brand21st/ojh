@@ -9,7 +9,10 @@ import type { ProductRecord } from "@/types/api";
 
 /**
  * Everything the "Sizes and colours" editor does to its data. Rows point at options and values by id,
- * so renaming either never touches a row.
+ * so renaming either never moves a row.
+ *
+ * A saved product that has to move takes the place of an unsaved row there. That row stays in `rows` under
+ * the same choice, hidden by the product, and shows again when the product goes back.
  */
 
 export const MAX_OPTIONS = 3;
@@ -34,15 +37,20 @@ export type EditorRow = {
   choice: Record<string, string>;
   /** False once the merchant takes this combination off the list. */
   included: boolean;
+  /** Option id to the values this product was moved away from, oldest first. */
+  movedFrom: Record<string, string[]>;
   productId: string | null;
   sku: string;
   /** The SKU is still our suggestion. */
   autoSku: boolean;
+  /** The merchant typed in this row. */
+  typed: boolean;
   price: string;
   compareAtPrice: string;
   stock: string;
 };
-export type SavedProduct = { productId: string; name: string; sku: string };
+/** A product as it was loaded. */
+export type SavedProduct = { productId: string; name: string; sku: string; price: number; compareAtPrice: number | null };
 export type EditorState = {
   nextId: number;
   groupId: string | null;
@@ -74,16 +82,26 @@ export function editorFromProduct(
     baseProductId: product.id,
     baseSku: product.sku,
     name: product.name,
-    saved: [{ productId: product.id, name: product.name, sku: product.sku }],
+    saved: [
+      {
+        productId: product.id,
+        name: product.name,
+        sku: product.sku,
+        price: product.price,
+        compareAtPrice: product.compareAtPrice ?? null,
+      },
+    ],
     options: [{ id: "n1", name: "Size", draft: "", saved: false, values: [], removed: [] }],
     rows: [
       {
         id: "n2",
         choice: {},
         included: true,
+        movedFrom: {},
         productId: product.id,
         sku: product.sku,
         autoSku: false,
+        typed: false,
         price: amountText(product.price),
         compareAtPrice: amountText(product.compareAtPrice),
         stock: String(product.onHand),
@@ -119,9 +137,11 @@ export function editorFromGroup(group: VariantGroupRecord, baseProductId: string
       options.map((option) => [option.id, option.values.find((value) => value.text === variant.values[option.name])?.id ?? ""])
     ),
     included: true,
+    movedFrom: {},
     productId: variant.productId,
     sku: variant.sku,
     autoSku: false,
+    typed: false,
     price: amountText(variant.price),
     compareAtPrice: amountText(variant.compareAtPrice),
     stock: String(variant.stock),
@@ -132,7 +152,7 @@ export function editorFromGroup(group: VariantGroupRecord, baseProductId: string
     baseProductId,
     baseSku: groupBaseSku(group, baseProductId),
     name: group.name,
-    saved: group.variants.map(({ productId, name, sku }) => ({ productId, name, sku })),
+    saved: group.variants.map(({ productId, name, sku, price, compareAtPrice }) => ({ productId, name, sku, price, compareAtPrice })),
     options,
     rows,
   };
@@ -143,8 +163,13 @@ export function listedRows(state: EditorState): EditorRow[] {
   const positions = usedOptions(state).map(
     (option) => [option.id, new Map(option.values.map((value, index) => [value.id, index]))] as const
   );
-  return state.rows
-    .filter((row) => row.included && positions.every(([id, values]) => values.has(row.choice[id])))
+  const shown = new Map<string, EditorRow>();
+  for (const row of state.rows) {
+    if (!row.included || !positions.every(([id, values]) => values.has(row.choice[id]))) continue;
+    const key = choiceKey(state, row.choice);
+    if (!shown.has(key) || row.productId) shown.set(key, row);
+  }
+  return [...shown.values()]
     .map((row) => ({ row, order: positions.map(([id, values]) => values.get(row.choice[id])!) }))
     .sort((a, b) => {
       const first = a.order.findIndex((position, index) => position !== b.order[index]);
@@ -203,9 +228,11 @@ function withNewRows(state: EditorState, added: Array<Record<string, string>>): 
       id: `n${state.nextId + index}`,
       choice,
       included: true,
+      movedFrom: {},
       productId: null,
       sku,
       autoSku: true,
+      typed: false,
       price: template?.price ?? "",
       compareAtPrice: template?.compareAtPrice ?? "",
       stock: "0",
@@ -234,7 +261,28 @@ export const setDraft = (state: EditorState, optionId: string, draft: string) =>
 export function renameValue(state: EditorState, optionId: string, valueId: string, text: string) {
   const option = state.options.find((item) => item.id === optionId);
   if (!option) return state;
-  return withOption(state, optionId, { values: option.values.map((value) => (value.id === valueId ? { ...value, text } : value)) });
+  return suggestAgain(
+    withOption(state, optionId, { values: option.values.map((value) => (value.id === valueId ? { ...value, text } : value)) })
+  );
+}
+
+/** Moves products that lived at this value back, and returns the places they leave without a row. */
+function moveBack(state: EditorState, optionId: string, valueId: string) {
+  const left: Array<Record<string, string>> = [];
+  const rows = state.rows.map((row) => {
+    const from = row.movedFrom[optionId] ?? [];
+    const index = from.indexOf(valueId);
+    if (index < 0) return row;
+    left.push(row.choice);
+    return {
+      ...row,
+      included: true,
+      choice: { ...row.choice, [optionId]: valueId },
+      movedFrom: { ...row.movedFrom, [optionId]: from.slice(0, index) },
+    };
+  });
+  const known = new Set(rows.map((row) => choiceKey(state, row.choice)));
+  return { state: { ...state, rows }, empty: left.filter((choice) => !known.has(choiceKey(state, choice))) };
 }
 
 const without = (choice: Record<string, string>, optionId: string) =>
@@ -243,10 +291,14 @@ const without = (choice: Record<string, string>, optionId: string) =>
 function addValue(state: EditorState, option: EditorOption, text: string): { state: EditorState; error?: string } {
   const back = option.removed.find((value) => value.text === text);
   const value = back ?? { id: `n${state.nextId}`, text };
-  const next = withOption({ ...state, nextId: state.nextId + 1 }, option.id, {
-    values: [...option.values, value],
-    removed: option.removed.filter((item) => item !== back),
-  });
+  const { state: next, empty } = moveBack(
+    withOption({ ...state, nextId: state.nextId + 1 }, option.id, {
+      values: [...option.values, value],
+      removed: option.removed.filter((item) => item !== back),
+    }),
+    option.id,
+    value.id
+  );
   if (!inUse(option)) {
     // The option starts to count: everything there already gets its first value.
     return { state: suggestAgain({ ...next, rows: next.rows.map((row) => ({ ...row, choice: { ...row.choice, [option.id]: value.id } })) }) };
@@ -255,9 +307,12 @@ function addValue(state: EditorState, option: EditorOption, text: string): { sta
   // Skip what is not sold in any value of this option, such as M / Blue when adding a fit.
   const rest = (choice: Record<string, string>) => choiceKey(next, without(choice, option.id));
   const sold = new Set(listedRows(state).map((row) => rest(row.choice)));
-  const added = choices(next, { optionId: option.id, valueId: value.id }).filter(
-    (choice) => !known.has(choiceKey(next, choice)) && (!sold.size || sold.has(rest(choice)))
-  );
+  const added = [
+    ...empty,
+    ...choices(next, { optionId: option.id, valueId: value.id }).filter(
+      (choice) => !known.has(choiceKey(next, choice)) && (!sold.size || sold.has(rest(choice)))
+    ),
+  ];
   const total = listedRows(next).length + added.length;
   if (added.length && total > MAX_VARIANTS) {
     return {
@@ -294,6 +349,12 @@ export function addValues(state: EditorState, optionId: string, texts: string[])
   return { state, rejected, error };
 }
 
+/** Drops unsaved rows that a saved product covers, for changes that cannot be undone by adding a value back. */
+function withoutHidden(state: EditorState, rows: EditorRow[]) {
+  const covered = new Set(rows.filter((row) => row.productId && row.included).map((row) => choiceKey(state, row.choice)));
+  return rows.filter((row) => row.productId || !covered.has(choiceKey(state, row.choice)));
+}
+
 export function removeValue(state: EditorState, optionId: string, valueId: string): EditorState {
   const option = state.options.find((item) => item.id === optionId)!;
   const removed = option.values.find((value) => value.id === valueId)!;
@@ -301,37 +362,45 @@ export function removeValue(state: EditorState, optionId: string, valueId: strin
   let rows = state.rows;
   if (!option.saved && !values.length) {
     // An option added in this edit goes back to not counting, and its rows stay.
-    rows = rows.filter((row) => row.choice[optionId] === valueId).map((row) => ({ ...row, choice: without(row.choice, optionId) }));
+    rows = withoutHidden(
+      state,
+      rows
+        .filter((row) => row.productId || row.choice[optionId] === valueId)
+        .map((row) => ({ ...row, choice: without(row.choice, optionId), movedFrom: { ...row.movedFrom, [optionId]: [] } }))
+    );
     return suggestAgain({ ...withOption(state, optionId, { values: [], removed: [] }), rows });
   }
   if (!option.saved) {
-    // Saved products got this value from the editor, so they move to another one instead of leaving.
-    const listed = new Set(listedRows(state).map((row) => row.id));
-    for (const row of rows.filter((item) => item.productId && item.choice[optionId] === valueId && listed.has(item.id))) {
-      for (const value of values) {
+    // Saved products got this value from the editor, so they move to another one instead of leaving. That
+    // includes products hidden by a value removed earlier, which can come back.
+    for (const row of rows.filter((item) => item.productId && item.included && item.choice[optionId] === valueId)) {
+      const places = values.map((value) => {
         const choice = { ...row.choice, [optionId]: value.id };
-        const target = rows.find((item) => choiceKey(state, item.choice) === choiceKey(state, choice));
-        if (target?.productId) continue;
-        rows = rows.filter((item) => item !== target).map((item) => (item.id === row.id ? { ...item, choice } : item));
-        break;
-      }
+        const there = rows.filter((item) => item.included && choiceKey(state, item.choice) === choiceKey(state, choice));
+        return { choice, there };
+      });
+      const free = places.filter(({ there }) => !there.some((item) => item.productId));
+      const place = free.find(({ there }) => there.length) ?? free[0];
+      if (!place) continue;
+      const movedFrom = { ...row.movedFrom, [optionId]: [...(row.movedFrom[optionId] ?? []), valueId] };
+      rows = rows.map((item) => (item.id === row.id ? { ...item, choice: place.choice, movedFrom } : item));
     }
   }
   return { ...withOption(state, optionId, { values, removed: [...option.removed, removed] }), rows };
 }
 
-/** Rows that only differed by this option become one: the opened product first, then other saved products. */
+/** Rows that only differed by this option become one: the opened product first, then other products, then typed rows. */
 export function removeOption(state: EditorState, optionId: string): EditorState {
   if (state.options.length <= 1) return state;
   const listed = new Set(listedRows(state).map((row) => row.id));
   const rank = (row: EditorRow) =>
-    (listed.has(row.id) ? 0 : 10) + (row.productId === state.baseProductId ? 0 : row.productId ? 1 : 2);
+    (listed.has(row.id) ? 0 : 10) + (row.productId === state.baseProductId ? 0 : row.productId ? 1 : row.typed ? 2 : 3);
   const next = { ...state, options: state.options.filter((option) => option.id !== optionId) };
   const kept = new Map<string, EditorRow>();
   for (const row of [...state.rows].sort((a, b) => rank(a) - rank(b))) {
     const choice = without(row.choice, optionId);
     const key = choiceKey(next, choice);
-    if (!kept.has(key)) kept.set(key, { ...row, choice });
+    if (!kept.has(key)) kept.set(key, { ...row, choice, movedFrom: { ...row.movedFrom, [optionId]: [] } });
   }
   return suggestAgain({ ...next, rows: [...kept.values()] });
 }
@@ -343,7 +412,8 @@ export const canRemoveRow = (state: EditorState, row: EditorRow) =>
 export function removeRow(state: EditorState, rowId: string): EditorState {
   const row = state.rows.find((item) => item.id === rowId);
   if (!row || !canRemoveRow(state, row)) return state;
-  return { ...state, rows: state.rows.map((item) => (item === row ? { ...item, included: false } : item)) };
+  const key = choiceKey(state, row.choice);
+  return { ...state, rows: state.rows.map((item) => (choiceKey(state, item.choice) === key ? { ...item, included: false } : item)) };
 }
 
 /** Combinations of the listed values that have no row. */
@@ -369,9 +439,18 @@ export function moveProduct(state: EditorState, productId: string, rowId: string
   const from = state.rows.find((row) => row.productId === productId);
   const to = state.rows.find((row) => row.id === rowId);
   if (!from || !to || from === to) return state;
+  // A place chosen by hand is final, so nothing is left to put back.
+  const places = new Set([from, to].map((row) => choiceKey(state, row.choice)));
+  const rows = state.rows.filter((row) => row === from || row === to || row.productId || !places.has(choiceKey(state, row.choice)));
   return suggestAgain({
     ...state,
-    rows: state.rows.map((row) => (row === from ? { ...row, choice: to.choice } : row === to ? { ...row, choice: from.choice } : row)),
+    rows: rows.map((row) =>
+      row === from
+        ? { ...row, choice: to.choice, movedFrom: {} }
+        : row === to
+          ? { ...row, choice: from.choice, movedFrom: {} }
+          : row
+    ),
   });
 }
 
@@ -380,7 +459,7 @@ export type RowField = "sku" | "price" | "compareAtPrice" | "stock";
 export function updateRow(state: EditorState, rowId: string, patch: Partial<Pick<EditorRow, RowField>>): EditorState {
   return {
     ...state,
-    rows: state.rows.map((row) => (row.id === rowId ? { ...row, ...patch, autoSku: row.autoSku && patch.sku === undefined } : row)),
+    rows: state.rows.map((row) => (row.id === rowId ? { ...row, ...patch, typed: true, autoSku: row.autoSku && patch.sku === undefined } : row)),
   };
 }
 
@@ -399,6 +478,35 @@ export function leavingProducts(state: EditorState): SavedProduct[] {
 export function newlyLeaving(before: EditorState, after: EditorState) {
   const already = new Set(leavingProducts(before).map((product) => product.productId));
   return leavingProducts(after).filter((product) => !already.has(product.productId));
+}
+
+export type RemovalEffects = {
+  leaving: SavedProduct[];
+  moving: Array<{ productId: string; name: string; label: string }>;
+  /** Labels of rows whose typed text is replaced by another row. */
+  lost: string[];
+};
+
+/** What the merchant should agree to before a value, option or row goes. */
+export function removalEffects(before: EditorState, after: EditorState): RemovalEffects {
+  const now = listedRows(before);
+  const next = listedRows(after);
+  const usedNext = usedOptions(after);
+  const moving = next.flatMap((row) => {
+    const old = row.productId ? now.find((item) => item.id === row.id) : undefined;
+    const moved = old && usedNext.some(({ id }) => old.choice[id] !== undefined && old.choice[id] !== row.choice[id]);
+    const product = moved && after.saved.find((item) => item.productId === row.productId);
+    return product ? [{ productId: product.productId, name: product.name, label: rowLabel(after, row) }] : [];
+  });
+  const shown = new Set(next.map((row) => row.id));
+  const taken = new Set(next.map((row) => choiceKey(after, row.choice)));
+  const present = new Map(after.rows.map((row) => [row.id, row]));
+  const lost = now.filter((row) => {
+    if (!row.typed || row.productId || shown.has(row.id)) return false;
+    const still = present.get(row.id);
+    return !still || taken.has(choiceKey(after, still.choice));
+  });
+  return { leaving: newlyLeaving(before, after), moving, lost: lost.map((row) => rowLabel(before, row)) };
 }
 
 /** NaN for anything but a plain number, so the schema rejects it. */
@@ -422,6 +530,7 @@ export function buildPayload(state: EditorState): VariantGroupInput {
         stock: row.productId ? Math.max(0, Number(row.stock)) : readNumber(row.stock),
       };
     }),
+    expected: state.saved.map(({ productId, sku, price, compareAtPrice }) => ({ productId, sku, price, compareAtPrice })),
   };
 }
 

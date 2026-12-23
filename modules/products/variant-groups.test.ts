@@ -43,6 +43,7 @@ const input: VariantGroupInput = {
   baseProductId: SMALL,
   name: "Tee",
   options,
+  expected: [{ productId: SMALL, sku: "TEE-S", price: 450, compareAtPrice: null }],
   variants: [
     { productId: SMALL, values: { Size: "S", Colour: "Red" }, sku: "TEE-S", price: 499.005, compareAtPrice: 699.999, stock: 3 },
     { productId: null, values: { Size: "M", Colour: "Red" }, sku: "TEE-M", price: 499, compareAtPrice: null, stock: 0 },
@@ -168,6 +169,7 @@ describe("variant groups", () => {
           p_name: "Tee",
           p_options: options,
           p_members: [{ ...input.variants[0], price: 499.01, compareAtPrice: 700 }, input.variants[1]],
+          p_expected: input.expected,
         },
       },
     ]);
@@ -194,9 +196,10 @@ describe("variant groups", () => {
 
   it("says the variants were saved when only reading them back fails", async () => {
     const db = client({ readErrorAfterSave: { message: "timeout" } });
-    expect((await failure(saveVariantGroup(db as never, ctx, GROUP, input))).message).toBe(
-      "These variants were saved, but could not be loaded again. Refresh the page."
-    );
+    expect(await failure(saveVariantGroup(db as never, ctx, GROUP, input))).toMatchObject({
+      message: "These variants were saved, but could not be loaded again. Refresh the page.",
+      details: { saved: true },
+    });
   });
 
   it("ungroups by deleting only the group, without loading its products", async () => {

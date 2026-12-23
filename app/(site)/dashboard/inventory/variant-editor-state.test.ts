@@ -13,6 +13,7 @@ import {
   missingCombinations,
   moveProduct,
   newlyLeaving,
+  removalEffects,
   removeOption,
   removeRow,
   removeValue,
@@ -114,7 +115,7 @@ describe("changing options", () => {
     let state = savedTee();
     state = updateRow(state, row(state, "S / Blue").id, { price: "555" });
     state = drop(state, "Colour", "Blue");
-    expect(leavingProducts(state)).toEqual([{ productId: id(2), name: "Tee S Blue", sku: "TEE-S-BLUE" }]);
+    expect(leavingProducts(state)).toMatchObject([{ productId: id(2), name: "Tee S Blue", sku: "TEE-S-BLUE" }]);
     state = add(state, "Colour", "Blue");
     expect(row(state, "S / Blue")).toMatchObject({ productId: id(2), price: "555" });
     expect(leavingProducts(state)).toEqual([]);
@@ -165,6 +166,101 @@ describe("changing options", () => {
   });
 });
 
+describe("taking something off and putting it back", () => {
+  it("says which product moves and what is lost, and undoes both", () => {
+    let state = add(editorFromProduct(TEE), "Size", "S", "M");
+    state = updateRow(state, row(state, "M").id, { sku: "MINE", stock: "7" });
+    const before = state;
+    state = drop(state, "Size", "S");
+    expect(removalEffects(before, state)).toEqual({ leaving: [], moving: [{ productId: id(1), name: "Cotton tee", label: "M" }], lost: ["M"] });
+    expect(listedRows(state).map((item) => item.productId)).toEqual([id(1)]);
+    state = add(state, "Size", "S");
+    expect(labels(state)).toEqual(["M", "S"]);
+    expect(row(state, "S")).toMatchObject({ productId: id(1), sku: "TEE", stock: "10" });
+    expect(row(state, "M")).toMatchObject({ productId: null, sku: "MINE", stock: "7" });
+  });
+
+  it("does not talk about lost text when nothing was typed", () => {
+    const before = add(editorFromProduct(TEE), "Size", "S", "M");
+    expect(removalEffects(before, drop(before, "Size", "S"))).toMatchObject({ moving: [{ label: "M" }], lost: [] });
+    expect(removalEffects(before, drop(before, "Size", "M"))).toEqual({ leaving: [], moving: [], lost: [] });
+  });
+
+  it("follows a product through two removals", () => {
+    let state = add(editorFromProduct(TEE), "Size", "S", "M", "L");
+    state = updateRow(state, row(state, "M").id, { stock: "7" });
+    state = updateRow(state, row(state, "L").id, { stock: "8" });
+    state = drop(drop(state, "Size", "S"), "Size", "M");
+    expect(row(state, "L").productId).toBe(id(1));
+    const middle = add(state, "Size", "M");
+    expect(row(middle, "M").productId).toBe(id(1));
+    expect(row(middle, "L")).toMatchObject({ productId: null, stock: "8" });
+    for (const back of [add(middle, "Size", "S"), add(add(state, "Size", "S"), "Size", "M")]) {
+      expect(row(back, "S").productId).toBe(id(1));
+      expect(row(back, "M")).toMatchObject({ productId: null, stock: "7" });
+      expect(row(back, "L")).toMatchObject({ productId: null, stock: "8" });
+      expect(listedRows(back)).toHaveLength(3);
+    }
+  });
+
+  it("moves every product of a saved group and back", () => {
+    let state = add(addOption(editorFromGroup(
+      { id: id(9), name: "Tee", options: [{ name: "Size", values: ["S", "M"] }], variants: [1, 2].map((n) => ({ productId: id(n), name: `Tee ${n}`, values: { Size: n === 1 ? "S" : "M" }, sku: `TEE-${n}`, price: 499, compareAtPrice: null, stock: n })) }, id(1)
+    )), "Colour", "Red", "Blue");
+    state = updateRow(state, row(state, "S / Blue").id, { price: "555" });
+    const before = state;
+    state = drop(state, "Colour", "Red");
+    expect(removalEffects(before, state)).toEqual({
+      leaving: [], moving: [{ productId: id(1), name: "Tee 1", label: "S / Blue" }, { productId: id(2), name: "Tee 2", label: "M / Blue" }], lost: ["S / Blue"],
+    });
+    state = add(state, "Colour", "Red");
+    expect([row(state, "S / Red").productId, row(state, "M / Red").productId]).toEqual([id(1), id(2)]);
+    expect(row(state, "S / Blue")).toMatchObject({ productId: null, price: "555" });
+    expect(listedRows(state)).toHaveLength(4);
+
+    // Hidden by another value meanwhile: the product comes back instead of being created again.
+    state = drop(drop(state, "Size", "M"), "Colour", "Red");
+    state = add(state, "Size", "M");
+    expect(row(state, "M / Blue").productId).toBe(id(2));
+    expect(leavingProducts(state)).toEqual([]);
+    state = add(state, "Colour", "Red");
+    expect(row(state, "M / Red").productId).toBe(id(2));
+    expect(listedRows(state)).toHaveLength(4);
+  });
+
+  it("takes off and brings back a combination a moved product sits on", () => {
+    let state = add(addOption(savedTee()), "", "Slim", "Loose");
+    state = drop(state, "", "Slim");
+    const label = "S / Blue / Loose";
+    state = removeRow(state, row(state, label).id);
+    expect(labels(state)).not.toContain(label);
+    expect(leavingProducts(state)).toHaveLength(1);
+    state = addMissing(state, missingCombinations(state).find((item) => item.label === label)!.key);
+    expect(row(state, label).productId).toBe(id(2));
+  });
+
+  it("keeps a choice the merchant made by hand", () => {
+    let state = add(editorFromProduct(TEE), "Size", "S", "M", "L");
+    state = drop(state, "Size", "S");
+    state = moveProduct(state, id(1), row(state, "L").id);
+    state = add(state, "Size", "S");
+    expect(row(state, "L").productId).toBe(id(1));
+    expect(labels(state)).toEqual(["M", "L", "S"]);
+    expect(new Set(listedRows(state).map((item) => item.sku)).size).toBe(3);
+  });
+
+  it("knows what is typed in rows that disappear with an option", () => {
+    let before = newTee();
+    before = updateRow(before, row(before, "M / Blue").id, { stock: "4" });
+    const one = removeOption(before, option(before, "Colour").id);
+    expect(row(one, "M").stock).toBe("4");
+    expect(removalEffects(before, one).lost).toEqual([]);
+    before = updateRow(before, row(before, "M / Red").id, { stock: "5" });
+    expect(removalEffects(before, removeOption(before, option(before, "Colour").id)).lost).toEqual(["M / Blue"]);
+    expect(removalEffects(before, removeOption(before, option(before, "Size").id)).lost).toEqual(["M / Red"]);
+  });
+});
+
 describe("single combinations", () => {
   it("removes one and adds it back with what was typed", () => {
     let state = newTee();
@@ -194,7 +290,32 @@ describe("single combinations", () => {
   });
 });
 
+describe("suggested SKUs", () => {
+  it("follow a renamed value until the merchant types one", () => {
+    let state = newTee();
+    state = updateRow(state, row(state, "M / Blue").id, { sku: "MINE" });
+    state = renameValue(state, option(state, "Colour").id, value(state, "Colour", "Blue").id, "Navy");
+    expect(row(state, "S / Navy").sku).toBe("TEE-S-NAVY");
+    expect(row(state, "M / Navy").sku).toBe("MINE");
+    expect(row(state, "S / Red").sku).toBe("TEE");
+    const saved = savedTee();
+    expect(row(renameValue(saved, saved.options[1].id, saved.options[1].values[1].id, "Navy"), "S / Navy").sku).toBe("TEE-S-BLUE");
+  });
+});
+
 describe("saving", () => {
+  it("sends every product as it was loaded, also the ones that leave", () => {
+    let state = savedTee();
+    state = updateRow(state, listedRows(state)[0].id, { price: "1", sku: "X" });
+    state = drop(state, "Size", "M");
+    expect(buildPayload(state).expected).toEqual([
+      { productId: id(1), sku: "TEE-S-RED", price: 499, compareAtPrice: null },
+      { productId: id(2), sku: "TEE-S-BLUE", price: 499, compareAtPrice: null },
+      { productId: id(3), sku: "TEE-M-RED", price: 499, compareAtPrice: null },
+    ]);
+    expect(buildPayload(newTee()).expected).toEqual([{ productId: id(1), sku: "TEE", price: 499, compareAtPrice: 699 }]);
+  });
+
   it("builds input the API accepts, with numbers and a null MRP when empty", () => {
     let state = newTee();
     state = updateRow(state, row(state, "S / Blue").id, { price: " 549.50 ", compareAtPrice: "", stock: "3" });

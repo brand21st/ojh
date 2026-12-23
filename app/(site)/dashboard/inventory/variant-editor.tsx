@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api } from "@/lib/hooks/use-api";
+import { api, type ApiError } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 import type { VariantGroupInput, VariantGroupRecord } from "@/modules/products/variant-options";
 import type { ProductRecord } from "@/types/api";
@@ -35,7 +35,7 @@ import {
   listedRows,
   missingCombinations,
   moveProduct,
-  newlyLeaving,
+  removalEffects,
   removeOption,
   removeRow,
   removeValue,
@@ -67,7 +67,40 @@ const leavingText = (count: number) =>
     ? "This product stays in Inventory but leaves this group."
     : `These ${count} products stay in Inventory but leave this group.`;
 
-type Confirmation = { title: string; text: string; products?: SavedProduct[]; keep: string; action: string; run: () => void };
+const listText = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}` : items[0]);
+
+type Notice = { text: string; items?: string[] };
+type Confirmation = { title: string; notices: Notice[]; keep: string; action: string; run: () => void };
+
+/** What a removal does to other rows, in the words the merchant is asked to agree to. */
+function removalNotices(before: EditorState, after: EditorState): Notice[] {
+  const { leaving, moving, lost } = removalEffects(before, after);
+  const notices: Notice[] = [];
+  if (moving.length === 1) notices.push({ text: `${moving[0].name} will become ${moving[0].label}.` });
+  if (moving.length > 1) {
+    notices.push({ text: `These ${moving.length} products will change:`, items: moving.map(({ name, label }) => `${name} will become ${label}`) });
+  }
+  if (lost.length) {
+    notices.push({ text: `What you typed for ${lost.length > 3 ? `${lost.length} variants` : listText(lost)} will be lost.` });
+  }
+  if (leaving.length) notices.push({ text: leavingText(leaving.length), items: leaving.map(productText) });
+  return notices;
+}
+
+const productText = (product: SavedProduct) => `${product.name} (${product.sku})`;
+
+/** The save went through and only reading it back failed, so saving again would be wrong. */
+function wasSaved(error: Error) {
+  const [first] = (error as Partial<ApiError>).errors ?? [];
+  return (first as { details?: { saved?: boolean } | null } | undefined)?.details?.saved === true;
+}
+
+/** Reads the product again, because the list it was opened from can be old. */
+async function loadEditor(productId: string) {
+  const product = await api<ProductRecord>(`/api/v1/products/${productId}`);
+  if (!product.group) return editorFromProduct(product);
+  return editorFromGroup(await api<VariantGroupRecord>(`/api/v1/inventory/variant-groups/${product.group.id}`), productId);
+}
 
 type VariantEditorDialogProps = {
   product: ProductRecord | null;
@@ -88,22 +121,16 @@ function VariantEditor({
   onSaved,
   returnFocusId,
 }: Omit<VariantEditorDialogProps, "product" | "open"> & { product: ProductRecord }) {
-  const groupId = product.group?.id ?? null;
-  const groupQuery = useQuery({
-    queryKey: ["variant-group", groupId],
-    enabled: groupId !== null,
-    queryFn: () => api<VariantGroupRecord>(`/api/v1/inventory/variant-groups/${groupId}`),
+  const loaded = useQuery({
+    queryKey: ["variant-editor", product.id],
+    queryFn: () => loadEditor(product.id),
     // Read once each time this opens: a refresh must not move the form while someone types.
     gcTime: 0,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const group = groupQuery.data;
-  const initial = useMemo(
-    () => (groupId === null ? editorFromProduct(product) : group ? editorFromGroup(group, product.id) : null),
-    [groupId, group, product]
-  );
+  const initial = loaded.data ?? null;
   const [edited, setEdited] = useState<EditorState | null>(null);
   const state = edited ?? initial;
   const changed = Boolean(initial && state && isChanged(initial, state));
@@ -111,22 +138,39 @@ function VariantEditor({
   const [attempted, setAttempted] = useState(false);
   const [notices, setNotices] = useState<Record<string, string | undefined>>({});
   const [announcement, setAnnouncement] = useState("");
+  const [failure, setFailure] = useState<{ state: EditorState | null; message: string } | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const focusAfterConfirm = useRef<string | null>(null);
 
+  const groupPath = `/api/v1/inventory/variant-groups${state?.groupId ? `/${state.groupId}` : ""}`;
+  const fail = (error: Error) => setFailure({ state, message: error.message });
+  const finish = () => {
+    onSaved();
+    onOpenChange(false);
+  };
   const save = useMutation({
     mutationFn: (input: VariantGroupInput) =>
-      api<VariantGroupRecord>(`/api/v1/inventory/variant-groups${groupId === null ? "" : `/${groupId}`}`, {
-        method: groupId === null ? "POST" : "PATCH",
-        body: JSON.stringify(input),
-      }),
+      api<VariantGroupRecord>(groupPath, { method: state?.groupId ? "PATCH" : "POST", body: JSON.stringify(input) }),
     onSuccess: () => {
       toast.success("Sizes and colours saved.");
-      onSaved();
-      onOpenChange(false);
+      finish();
+    },
+    onError: (error) => {
+      if (!wasSaved(error)) return fail(error);
+      toast.warning(error.message);
+      finish();
     },
   });
+  const ungroup = useMutation({
+    mutationFn: () => api(groupPath, { method: "DELETE" }),
+    onSuccess: () => {
+      toast.success("Products ungrouped.");
+      finish();
+    },
+    onError: fail,
+  });
+  const busy = save.isPending || ungroup.isPending;
 
   useEffect(() => {
     if (!changed) return;
@@ -150,7 +194,7 @@ function VariantEditor({
   }
 
   function requestClose() {
-    if (save.isPending) return;
+    if (busy) return;
     if (!changed) {
       onOpenChange(false);
       return;
@@ -158,23 +202,47 @@ function VariantEditor({
     focusAfterConfirm.current = null;
     setConfirmation({
       title: "Discard your changes?",
-      text: "What you typed here has not been saved.",
+      notices: [{ text: "What you typed here has not been saved." }],
       keep: "Keep editing",
       action: "Discard changes",
       run: () => onOpenChange(false),
     });
   }
 
-  /** Applies a removal, asking first when saved products would leave the group. */
-  const applyRemoval = useCallback((after: EditorState, title: string, done: string, focusId: string) => {
+  function requestUngroup() {
+    if (!state || busy) return;
+    focusAfterConfirm.current = null;
+    const count = state.saved.length;
+    setConfirmation({
+      title: `Ungroup ${title}?`,
+      notices: [
+        {
+          text:
+            count === 1
+              ? "This product stays in Inventory as a separate product, with its price and stock."
+              : `These ${count} products stay in Inventory as separate products, with their prices and stock.`,
+        },
+        ...(changed ? [{ text: "Changes you made here will not be saved." }] : []),
+      ],
+      keep: "Cancel",
+      action: "Ungroup",
+      run: () => {
+        setFailure(null);
+        ungroup.mutate();
+      },
+    });
+  }
+
+  /** Applies a removal, asking first when products leave or change place, or typed text goes. */
+  const applyRemoval = useCallback((after: EditorState, title: string, done: string, focusId: string, first: Notice[] = []) => {
     const before = latest.current;
     if (!before) return;
     const run = () => {
       setEdited(after);
       setAnnouncement(done);
     };
-    const products = newlyLeaving(before, after);
-    if (!products.length) {
+    const notices = [...first, ...removalNotices(before, after)];
+    if (!notices.length) {
       run();
       window.setTimeout(() => document.getElementById(focusId)?.focus(), 0);
       return;
@@ -182,8 +250,7 @@ function VariantEditor({
     focusAfterConfirm.current = null;
     setConfirmation({
       title,
-      text: leavingText(products.length),
-      products,
+      notices,
       keep: "Cancel",
       action: "Remove",
       run: () => {
@@ -228,9 +295,9 @@ function VariantEditor({
   }
 
   function submit() {
-    if (!state || save.isPending) return;
+    if (!state || busy) return;
     setAttempted(true);
-    save.reset();
+    setFailure(null);
     if (validateEditor(state)) {
       window.setTimeout(() => contentRef.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus(), 0);
       return;
@@ -238,9 +305,9 @@ function VariantEditor({
     save.mutate(buildPayload(state));
   }
 
-  const takenSku = /^The SKU ([\s\S]+) is already used by another product\.$/.exec(save.error?.message ?? "")?.[1].toLowerCase();
-  const problem = save.error?.message ?? errors?.general ?? (errors ? "Some fields need a change before you can save." : null);
-  const own = rows.find((row) => row.productId === product.id);
+  const serverError = failure?.state === state ? failure?.message : undefined;
+  const takenSku = /^The SKU ([\s\S]+) is already used by another product\.$/.exec(serverError ?? "")?.[1].toLowerCase();
+  const problem = serverError ?? errors?.general ?? (errors ? "Some fields need a change before you can save." : null);
   const firstPriceReady = rows.length > 1 && rows[0].price.trim() !== "";
   const title = state?.name.trim() || product.name;
 
@@ -273,7 +340,7 @@ function VariantEditor({
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
           {state ? (
-            <fieldset disabled={save.isPending} className="min-w-0 space-y-6">
+            <fieldset disabled={busy} className="min-w-0 space-y-6">
               <legend className="sr-only">Sizes and colours of {title}</legend>
               <Field id="variant-group-name" label="Product name in your store" error={errors?.name}>
                 {(field) => (
@@ -316,26 +383,38 @@ function VariantEditor({
                       state.options.length > 1
                         ? () => {
                             const name = option.name.trim() || `Option ${index + 1}`;
-                            applyRemoval(removeOption(state, option.id), `Remove ${name}?`, `${name} removed.`, "variant-add-option");
+                            const values = option.values.map((value) => value.text.trim()).filter(Boolean);
+                            applyRemoval(
+                              removeOption(state, option.id),
+                              `Remove ${name}?`,
+                              `${name} removed.`,
+                              "variant-add-option",
+                              values.length
+                                ? [{ text: `${values.length > 6 ? `Its ${values.length} values` : listText(values)} will be removed.` }]
+                                : []
+                            );
                           }
                         : undefined
                     }
                   />
                 ))}
-                {state.options.length < MAX_OPTIONS ? (
-                  <Button
-                    id="variant-add-option"
-                    type="button"
-                    variant="secondary"
-                    onClick={() => {
-                      const next = addOption(state);
-                      setEdited(next);
-                      focusSoon(`variant-${next.options[next.options.length - 1].id}-name`);
-                    }}
-                  >
-                    <Plus /> Add option
-                  </Button>
-                ) : null}
+                <div className="flex flex-wrap justify-between gap-2">
+                  {state.options.length < MAX_OPTIONS ? (
+                    <Button
+                      id="variant-add-option"
+                      type="button"
+                      variant="secondary"
+                      onClick={() => {
+                        const next = addOption(state);
+                        setEdited(next);
+                        focusSoon(`variant-${next.options[next.options.length - 1].id}-name`);
+                      }}
+                    >
+                      <Plus /> Add option
+                    </Button>
+                  ) : null}
+                  {state.groupId ? <Button type="button" variant="ghost" className="ml-auto" onClick={requestUngroup}>Ungroup</Button> : null}
+                </div>
               </section>
 
               <section aria-label="Variants" className="space-y-3">
@@ -359,20 +438,19 @@ function VariantEditor({
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
-                  {own && rows.length > 1 ? (
-                    <div className="min-w-0">
-                      <Label htmlFor="variant-own" className="break-words">{product.name} (this product) is</Label>
-                      <select
-                        id="variant-own"
-                        className={cn(SELECT, "mt-1")}
-                        value={own.id}
-                        onChange={(event) => setEdited(moveProduct(state, product.id, event.target.value))}
-                      >
-                        {rows.map((row) => (
-                          <option key={row.id} value={row.id}>{rowLabel(state, row)}</option>
-                        ))}
-                      </select>
-                    </div>
+                  {rows.length > 1 ? (
+                    <ProductPlace
+                      state={state}
+                      rows={rows}
+                      openedId={product.id}
+                      onMove={(productId, rowId) => {
+                        const next = moveProduct(state, productId, rowId);
+                        const name = state.saved.find((item) => item.productId === productId)?.name;
+                        const row = next.rows.find((item) => item.productId === productId);
+                        setEdited(next);
+                        if (row) setAnnouncement(`${name} is now ${rowLabel(next, row)}.`);
+                      }}
+                    />
                   ) : null}
                   {missing.length ? (
                     <MissingCombinations
@@ -390,7 +468,7 @@ function VariantEditor({
                 {leaving.length ? (
                   <div className="rounded-xl border border-border bg-surface-soft px-3 py-2 text-sm">
                     <p>{leavingText(leaving.length)}</p>
-                    <ProductList products={leaving} />
+                    <TextList items={leaving.map(productText)} />
                   </div>
                 ) : null}
 
@@ -406,7 +484,7 @@ function VariantEditor({
                       own={row.productId === product.id}
                       removable={canRemoveRow(state, row)}
                       errors={errors?.rows[row.id]}
-                      skuTaken={takenSku !== undefined && row.sku.trim().toLowerCase() === takenSku ? save.error!.message : undefined}
+                      skuTaken={takenSku !== undefined && row.sku.trim().toLowerCase() === takenSku ? serverError : undefined}
                       onChange={changeRow}
                       onRemove={takeRowOff}
                     />
@@ -414,10 +492,10 @@ function VariantEditor({
                 </div>
               </section>
             </fieldset>
-          ) : groupQuery.isError ? (
+          ) : loaded.isError ? (
             <div role="alert" className="space-y-3 py-8 text-center text-sm">
-              <p>{groupQuery.error.message}</p>
-              <Button type="button" variant="secondary" onClick={() => void groupQuery.refetch()}>Try again</Button>
+              <p>{loaded.error.message}</p>
+              <Button type="button" variant="secondary" onClick={() => void loaded.refetch()}>Try again</Button>
             </div>
           ) : (
             <div role="status" aria-label="Loading sizes and colours" className="h-64 animate-pulse rounded-lg bg-surface-soft motion-reduce:animate-none" />
@@ -427,9 +505,9 @@ function VariantEditor({
         <div className="border-t border-border px-4 py-3 sm:px-6">
           {problem ? <p role="alert" className="mb-3 break-words text-sm text-error">{problem}</p> : null}
           <DialogFooter className="flex-row justify-end">
-            <Button type="button" variant="ghost" disabled={save.isPending} onClick={requestClose}>Cancel</Button>
+            <Button type="button" variant="ghost" disabled={busy} onClick={requestClose}>Cancel</Button>
             {state ? (
-              <Button type="button" disabled={save.isPending} onClick={submit}>
+              <Button type="button" disabled={busy} onClick={submit}>
                 {save.isPending ? "Saving…" : `Save ${rows.length} variant${rows.length === 1 ? "" : "s"}`}
               </Button>
             ) : null}
@@ -449,9 +527,17 @@ function VariantEditor({
           >
             <DialogHeader>
               <DialogTitle className="break-words">{confirmation?.title}</DialogTitle>
-              <DialogDescription>{confirmation?.text}</DialogDescription>
+              <DialogDescription asChild>
+                <div className="space-y-2">
+                  {confirmation?.notices.map((notice) => (
+                    <div key={notice.text} className="break-words">
+                      <p>{notice.text}</p>
+                      {notice.items ? <TextList items={notice.items} /> : null}
+                    </div>
+                  ))}
+                </div>
+              </DialogDescription>
             </DialogHeader>
-            {confirmation?.products ? <ProductList products={confirmation.products} /> : null}
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={() => setConfirmation(null)}>{confirmation?.keep}</Button>
               <Button
@@ -472,15 +558,54 @@ function VariantEditor({
   );
 }
 
-function ProductList({ products }: { products: SavedProduct[] }) {
+function TextList({ items }: { items: string[] }) {
   return (
     <ul className="mt-1 max-h-40 list-disc space-y-1 overflow-y-auto pl-5 text-sm">
-      {products.map((product) => (
-        <li key={product.productId} className="break-words">
-          {product.name} <span className="text-muted">{product.sku}</span>
-        </li>
-      ))}
+      {items.map((item) => <li key={item} className="break-words">{item}</li>)}
     </ul>
+  );
+}
+
+/** Which combination a saved product is. With several saved products, the merchant picks one first. */
+function ProductPlace({
+  state,
+  rows,
+  openedId,
+  onMove,
+}: {
+  state: EditorState;
+  rows: EditorRow[];
+  openedId: string;
+  onMove: (productId: string, rowId: string) => void;
+}) {
+  const [picked, setPicked] = useState(openedId);
+  const products = state.saved.filter((product) => rows.some((row) => row.productId === product.productId));
+  const product = products.find((item) => item.productId === picked) ?? products[0];
+  if (!product) return null;
+  const several = products.length > 1;
+  const text = (item: SavedProduct) => `${item.name}${item.productId === openedId ? " (this product)" : ""}`;
+  return (
+    <div className="min-w-0 space-y-2">
+      {several ? (
+        <div>
+          <Label htmlFor="variant-product">Product to move</Label>
+          <select id="variant-product" className={cn(SELECT, "mt-1")} value={product.productId} onChange={(event) => setPicked(event.target.value)}>
+            {products.map((item) => <option key={item.productId} value={item.productId}>{text(item)}</option>)}
+          </select>
+        </div>
+      ) : null}
+      <div>
+        <Label htmlFor="variant-own" className="break-words">{several ? "Combination" : `${text(product)} is`}</Label>
+        <select
+          id="variant-own"
+          className={cn(SELECT, "mt-1")}
+          value={rows.find((row) => row.productId === product.productId)!.id}
+          onChange={(event) => onMove(product.productId, event.target.value)}
+        >
+          {rows.map((row) => <option key={row.id} value={row.id}>{rowLabel(state, row)}</option>)}
+        </select>
+      </div>
+    </div>
   );
 }
 

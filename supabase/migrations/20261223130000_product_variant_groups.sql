@@ -148,13 +148,16 @@ grant select, insert, update, delete on table public.product_groups to authentic
 -- p_members: [{ "productId": uuid|null, "values": { "Size": "M" }, "sku", "price", "compareAtPrice", "stock" }]
 -- in display order. A null productId creates a product copied from p_base_product_id. Stock is used only
 -- for new products. Members left out are ungrouped, never deleted.
+-- p_expected: [{ "productId", "sku", "price", "compareAtPrice" }], every member as the caller last read it (for a
+-- new group, the base product). The save stops when that is no longer true. Null skips the check.
 create or replace function public.save_product_group(
   p_organization_id uuid,
   p_group_id uuid,
   p_base_product_id uuid,
   p_name text,
   p_options jsonb,
-  p_members jsonb
+  p_members jsonb,
+  p_expected jsonb default null
 )
 returns uuid
 language plpgsql
@@ -291,6 +294,25 @@ begin
   if found then
     raise exception '"%" already belongs to another group of variants. Remove it from that group first.', v_taken
       using errcode = 'P0001';
+  end if;
+
+  if p_expected is not null and exists (
+    select 1
+    from (
+      select p.id::text as id, p.sku, p.price, p.compare_at_price
+      from public.products p
+      where p.organization_id = p_organization_id
+        and case when v_group_id is null then p.id = p_base_product_id else p.group_id = v_group_id end
+    ) now
+    full join (
+      select lower(e ->> 'productId') as id, e ->> 'sku' as sku,
+        (e ->> 'price')::numeric as price, (e ->> 'compareAtPrice')::numeric as compare_at_price
+      from jsonb_array_elements(p_expected) e
+    ) loaded on loaded.id = now.id
+    where now.id is null or loaded.id is null
+      or (now.sku, now.price, now.compare_at_price) is distinct from (loaded.sku, loaded.price, loaded.compare_at_price)
+  ) then
+    raise exception 'These variants were changed by someone else. Refresh the page and try again.' using errcode = 'P0001';
   end if;
 
   if v_group_id is null then
@@ -457,8 +479,8 @@ $$;
 revoke all on function public.product_options_problem(jsonb) from public, anon;
 grant execute on function public.product_options_problem(jsonb) to authenticated, service_role;
 
-revoke all on function public.save_product_group(uuid, uuid, uuid, text, jsonb, jsonb) from public, anon;
-grant execute on function public.save_product_group(uuid, uuid, uuid, text, jsonb, jsonb) to authenticated, service_role;
+revoke all on function public.save_product_group(uuid, uuid, uuid, text, jsonb, jsonb, jsonb) from public, anon;
+grant execute on function public.save_product_group(uuid, uuid, uuid, text, jsonb, jsonb, jsonb) to authenticated, service_role;
 
 revoke all on function public.public_store_catalog_page(uuid, text, uuid, numeric, numeric, boolean, text, integer, integer)
   from public, anon, authenticated;

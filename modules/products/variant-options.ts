@@ -18,6 +18,8 @@ const PRICE_MESSAGE = "Enter a price of 0 or more for every variant.";
 const COMPARE_MESSAGE = "The compare-at price must be 0 or more.";
 const STOCK_MESSAGE = "Stock must be a whole number, 0 or more.";
 
+const LOADED_MESSAGE = "Refresh the page and try again.";
+
 const text = (max: number, message: string) => z.string(message).trim().min(1, message).max(max, message);
 const amount = (message: string) => z.number(message).min(0, message).max(9_999_999_999.99, message);
 
@@ -36,6 +38,17 @@ const variantSchema = z.object({
   stock: z.number(STOCK_MESSAGE).int(STOCK_MESSAGE).min(0, STOCK_MESSAGE).max(2_147_483_647, STOCK_MESSAGE),
 });
 
+/** A saved product as the editor read it, so a save can tell when someone changed it meanwhile. */
+const loadedProductSchema = z.object(
+  {
+    productId: z.string(LOADED_MESSAGE).uuid(LOADED_MESSAGE),
+    sku: z.string(LOADED_MESSAGE),
+    price: z.number(LOADED_MESSAGE),
+    compareAtPrice: z.number(LOADED_MESSAGE).nullable(),
+  },
+  LOADED_MESSAGE
+);
+
 const hasRepeats = (items: string[]) => new Set(items).size !== items.length;
 
 /** The same rules as save_product_group, which has the final say. */
@@ -45,6 +58,8 @@ export const variantGroupInputSchema = z
     name: text(200, NAME_MESSAGE),
     options: z.array(productOptionSchema).min(1, OPTION_COUNT_MESSAGE).max(3, OPTION_COUNT_MESSAGE),
     variants: z.array(variantSchema).min(1, VARIANT_COUNT_MESSAGE).max(100, VARIANT_COUNT_MESSAGE),
+    /** Every product in the group when it was loaded, or the base product for a new group. */
+    expected: z.array(loadedProductSchema, LOADED_MESSAGE),
   })
   .superRefine(({ options, variants }, ctx) => {
     if (hasRepeats(options.map((option) => option.name.toLowerCase()))) {

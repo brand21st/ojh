@@ -9,7 +9,8 @@ import type { ProductRecord } from "@/types/api";
 const id = (n: number) => `${String(n).repeat(8)}-1111-4111-8111-111111111111`;
 const api = vi.fn();
 vi.mock("@/lib/hooks/use-api", () => ({ api: (...args: unknown[]) => api(...args) }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
 
 const TEE = { id: id(1), name: "Cotton tee", sku: "TEE", price: 499, compareAtPrice: 699, onHand: 10, optionValues: {}, variantPosition: 0, group: null } as unknown as ProductRecord;
 const options = [{ name: "Size", values: ["S", "M"] }];
@@ -24,12 +25,18 @@ const GROUP = {
   ],
 };
 
+/** The product and group as the server has them now, and every write. */
+let server: { product: ProductRecord; group: unknown };
+let writes: Array<{ path: string; method: string; body: Record<string, unknown> | undefined }>;
+let onWrite: () => Promise<unknown>;
+
 let host: HTMLDivElement;
 let root: Root;
 const onOpenChange = vi.fn();
 const onSaved = vi.fn();
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-async function open(product: ProductRecord) {
+async function open(product: ProductRecord, latest: ProductRecord = product) {
+  server.product = latest;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () =>
     root.render(
@@ -70,7 +77,16 @@ async function addTo(option: string, value: string) {
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  toast.warning.mockReset();
+  server = { product: TEE, group: GROUP };
+  writes = [];
+  onWrite = async () => GROUP;
   api.mockReset();
+  api.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (!init?.method) return path.includes("variant-groups") ? server.group : server.product;
+    writes.push({ path, method: init.method, body: init.body ? JSON.parse(String(init.body)) : undefined });
+    return onWrite();
+  });
   onOpenChange.mockReset();
   onSaved.mockReset();
   host = document.body.appendChild(document.createElement("div"));
@@ -84,7 +100,6 @@ afterEach(async () => {
 });
 
 it("turns one product into a group", async () => {
-  api.mockResolvedValue(GROUP);
   await open(TEE);
   expect(button("Save 1 variant")).toBeTruthy();
   await addTo("Size", "S, M");
@@ -98,9 +113,9 @@ it("turns one product into a group", async () => {
   await click("Remove M / Red");
   await click("Save 3 variants");
 
-  const [path, init] = api.mock.calls[0];
-  expect([path, init.method]).toEqual(["/api/v1/inventory/variant-groups", "POST"]);
-  expect(JSON.parse(init.body)).toEqual({
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ path: "/api/v1/inventory/variant-groups", method: "POST" });
+  expect(writes[0].body).toEqual({
     baseProductId: id(1),
     name: "Cotton tee",
     options: [{ name: "Size", values: ["S", "M"] }, { name: "Colour", values: ["Red", "Blue"] }],
@@ -109,6 +124,7 @@ it("turns one product into a group", async () => {
       { productId: null, values: { Size: "S", Colour: "Blue" }, sku: "TEE-S-BLUE", price: 450, compareAtPrice: 699, stock: 0 },
       { productId: null, values: { Size: "M", Colour: "Blue" }, sku: "TEE-M-BLUE", price: 450, compareAtPrice: 699, stock: 6 },
     ],
+    expected: [{ productId: id(1), sku: "TEE", price: 499, compareAtPrice: 699 }],
   });
   expect(onSaved).toHaveBeenCalledOnce();
   expect(onOpenChange).toHaveBeenCalledWith(false);
@@ -129,7 +145,6 @@ it("lets the merchant say which combination this product is, and keeps that row"
 });
 
 it("shows saved stock read-only and lists products before they leave the group", async () => {
-  api.mockResolvedValueOnce(GROUP);
   await open(GROUPED);
   expect(cell("M", "Stock")).toBeUndefined();
   expect(group("M").textContent).toContain("Change stock from Adjust stock.");
@@ -144,10 +159,12 @@ it("shows saved stock read-only and lists products before they leave the group",
   expect(rowNames()).toEqual(["S(this product)"]);
   expect(document.body.textContent).toContain("This product stays in Inventory but leaves this group.");
 
-  api.mockResolvedValueOnce(GROUP);
   await click("Save 1 variant");
-  expect(api.mock.calls[1][0]).toBe(`/api/v1/inventory/variant-groups/${id(9)}`);
-  expect(api.mock.calls[1][1].method).toBe("PATCH");
+  expect(writes[0]).toMatchObject({ path: `/api/v1/inventory/variant-groups/${id(9)}`, method: "PATCH" });
+  expect(writes[0].body!.expected).toEqual([
+    { productId: id(1), sku: "TEE-S", price: 499, compareAtPrice: null },
+    { productId: id(2), sku: "TEE-M", price: 499, compareAtPrice: null },
+  ]);
 });
 
 it("removes one combination and adds it back", async () => {
@@ -168,7 +185,7 @@ it("explains problems next to the field, focuses the first and does not save", a
   await type(cell("M", "Price")!, "");
   await type(named("Add a value to Size"), "XL");
   await click("Save 2 variants");
-  expect(api).not.toHaveBeenCalled();
+  expect(writes).toEqual([]);
   const price = cell("M", "Price")!;
   expect(price.getAttribute("aria-invalid")).toBe("true");
   expect(document.getElementById(price.getAttribute("aria-describedby")!)!.textContent).toBe("Enter a price of 0 or more for every variant.");
@@ -179,7 +196,7 @@ it("explains problems next to the field, focuses the first and does not save", a
 });
 
 it("keeps the form after a server error and points at the taken SKU", async () => {
-  api.mockRejectedValue(new Error("The SKU TEE-M is already used by another product."));
+  onWrite = async () => { throw new Error("The SKU TEE-M is already used by another product."); };
   await open(TEE);
   await addTo("Size", "S, M");
   await click("Save 2 variants");
@@ -188,6 +205,102 @@ it("keeps the form after a server error and points at the taken SKU", async () =
   expect(cell("S", "SKU")!.getAttribute("aria-invalid")).toBeNull();
   expect(rowNames()).toHaveLength(2);
   expect(onOpenChange).not.toHaveBeenCalled();
+  await type(cell("S", "Price")!, "500");
+  expect(document.querySelector("[role=alert]")).toBeNull();
+  expect(cell("M", "SKU")!.getAttribute("aria-invalid")).toBeNull();
+});
+
+it("starts from the product as it is now, not from the list", async () => {
+  await open(TEE, { ...TEE, price: 550, sku: "TEE-NEW" });
+  expect(cell("No sizes or colours yet", "Price")!.value).toBe("550");
+  expect(cell("No sizes or colours yet", "SKU")!.value).toBe("TEE-NEW");
+});
+
+it("opens the group when the product joined one meanwhile", async () => {
+  await open(TEE, GROUPED);
+  expect(rowNames()).toEqual(["S(this product)", "M"]);
+});
+
+it("asks before a product moves to another combination, and puts everything back with the value", async () => {
+  await open(TEE);
+  await addTo("Size", "S, M");
+  await type(cell("M", "Stock")!, "7");
+  await click("Remove S");
+  const ask = all<HTMLElement>("[role=dialog]").at(-1)!;
+  expect(ask.textContent).toContain("Cotton tee will become M.");
+  expect(ask.textContent).toContain("What you typed for M will be lost.");
+  await click("Cancel");
+  expect(rowNames()).toEqual(["S(this product)", "M"]);
+  await click("Remove S");
+  await click("Remove");
+  expect(rowNames()).toEqual(["M(this product)"]);
+  await addTo("Size", "S");
+  expect(rowNames()).toEqual(["M", "S(this product)"]);
+  expect(cell("M", "Stock")!.value).toBe("7");
+});
+
+it("asks before removing an option that has values", async () => {
+  await open(TEE);
+  await addTo("Size", "S");
+  await click("Add option");
+  await click("Remove option Colour");
+  expect(document.body.textContent).not.toContain("Remove Colour?");
+  await click("Add option");
+  await addTo("Colour", "Red, Blue");
+  await type(cell("S / Blue", "Stock")!, "7");
+  await click("Remove option Colour");
+  const ask = all<HTMLElement>("[role=dialog]").at(-1)!;
+  expect(ask.textContent).toContain("Red and Blue will be removed.");
+  expect(ask.textContent).toContain("What you typed for S / Blue will be lost.");
+  await click("Remove");
+  expect(rowNames()).toEqual(["S(this product)"]);
+});
+
+it("lets the merchant place any saved product", async () => {
+  await open(GROUPED);
+  const choose = (name: string, index: number) => act(async () => {
+    const select = document.getElementById(name) as HTMLSelectElement;
+    select.value = select.options[index].value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await choose("variant-product", 1);
+  expect((document.getElementById("variant-own") as HTMLSelectElement).selectedOptions[0].textContent).toBe("M");
+  await choose("variant-own", 0);
+  expect(cell("S", "SKU")!.value).toBe("TEE-M");
+  expect(cell("M", "SKU")!.value).toBe("TEE-S");
+});
+
+it("ungroups after asking", async () => {
+  await open(GROUPED);
+  await click("Ungroup");
+  expect(all<HTMLElement>("[role=dialog]").at(-1)!.textContent).toContain(
+    "These 2 products stay in Inventory as separate products, with their prices and stock."
+  );
+  expect(writes).toEqual([]);
+  onWrite = async () => { throw new Error("Could not ungroup these variants. Try again."); };
+  await click("Ungroup");
+  expect(document.querySelector("[role=alert]")!.textContent).toBe("Could not ungroup these variants. Try again.");
+  onWrite = async () => ({ id: id(9) });
+  await click("Ungroup");
+  await click("Ungroup");
+  expect(writes.at(-1)).toEqual({ path: `/api/v1/inventory/variant-groups/${id(9)}`, method: "DELETE", body: undefined });
+  expect(onSaved).toHaveBeenCalledOnce();
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+it("does not offer to ungroup a product without a group", async () => {
+  await open(TEE);
+  expect(() => button("Ungroup")).toThrow();
+});
+
+it("closes and refreshes when the save worked but could not be loaded again", async () => {
+  const message = "These variants were saved, but could not be loaded again. Refresh the page.";
+  onWrite = async () => { throw Object.assign(new Error(message), { errors: [{ details: { saved: true } }] }); };
+  await open(GROUPED);
+  await click("Save 2 variants");
+  expect(onSaved).toHaveBeenCalledOnce();
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(toast.warning).toHaveBeenCalledWith(message);
 });
 
 it("asks before throwing typed work away, and closes at once when nothing changed", async () => {
@@ -207,7 +320,7 @@ it("asks before throwing typed work away, and closes at once when nothing change
 });
 
 it("offers another try when the group cannot be loaded, and returns the focus on close", async () => {
-  api.mockRejectedValueOnce(new Error("Could not load these variants. Try again.")).mockResolvedValueOnce(GROUP);
+  api.mockRejectedValueOnce(new Error("Could not load these variants. Try again."));
   await open(GROUPED);
   expect(document.querySelector("[role=alert]")!.textContent).toContain("Could not load these variants.");
   await click("Try again");

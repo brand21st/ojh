@@ -92,6 +92,7 @@ export async function saveVariantGroup(
       price: roundMoney(variant.price),
       compareAtPrice: variant.compareAtPrice == null ? null : roundMoney(variant.compareAtPrice),
     })),
+    p_expected: input.expected,
   });
   if (error) writeError(ctx, error, SAVE_FAILED);
   try {
@@ -99,7 +100,8 @@ export async function saveVariantGroup(
   } catch {
     throw new AppError(
       ERROR_CODES.VALIDATION_ERROR,
-      "These variants were saved, but could not be loaded again. Refresh the page."
+      "These variants were saved, but could not be loaded again. Refresh the page.",
+      { saved: true }
     );
   }
 }
