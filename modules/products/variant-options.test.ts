@@ -75,6 +75,7 @@ describe("variantGroupInputSchema", () => {
     ["a value that isn't listed", { variants: [variant({ Size: "XL" })] }, "Choose one of the listed values for every option of each variant."],
     ["the same combination twice", { variants: [variant({ Size: "S" }), variant({ Size: "S " }, { sku: "B" })] }, "Two variants have the same options."],
     ["the same SKU twice", { variants: [variant({ Size: "S" }, { sku: "a" }), variant({ Size: "M" }, { sku: "A " })] }, "Two variants have the same SKU."],
+    ["the same product twice", { variants: [variant({ Size: "S" }, { productId: BASE }), variant({ Size: "M" }, { productId: BASE.toUpperCase() })] }, "The same product is listed twice."],
     ["a blank SKU", { variants: [variant({ Size: "S" }, { sku: " " })] }, "Enter a SKU of 1 to 64 characters for every variant."],
     ["a missing price", { variants: [variant({ Size: "S" }, { price: null })] }, "Enter a price of 0 or more for every variant."],
     ["a negative compare-at price", { variants: [variant({ Size: "S" }, { compareAtPrice: -1 })] }, "The compare-at price must be 0 or more."],
@@ -113,6 +114,13 @@ describe("suggestSku", () => {
     expect(skus).toEqual(["TEE-2", "TEE-3", "TEE-4"]);
     expect(suggestSku("TEE", { Size: "M", Colour: "നീല" }, new Set())).toBe("TEE-M");
     expect(suggestSku(" ", { Colour: "നീല" }, new Set())).toBe("ITEM-2");
+  });
+
+  it("falls back to ITEM when nothing usable is left of the base", () => {
+    expect(suggestSku("-", { Colour: "നീല" }, new Set())).toBe("ITEM");
+    expect(suggestSku("-", { Colour: "നീല" }, new Set(["item"]))).toBe("ITEM-2");
+    expect(suggestSku("- -", { Size: "M" }, new Set(["ITEM-M"]))).toBe("ITEM-M-2");
+    expect(suggestSku("-".repeat(64) + "TEE", { Size: "x".repeat(60) }, new Set())).toBe(`ITEM-${"X".repeat(40)}`);
   });
 
   it("stays within 64 characters and unique when everything is long", () => {

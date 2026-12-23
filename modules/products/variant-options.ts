@@ -69,6 +69,9 @@ export const variantGroupInputSchema = z
     if (hasRepeats(variants.map((variant) => variant.sku.toLowerCase()))) {
       ctx.addIssue({ code: "custom", path: ["variants"], message: "Two variants have the same SKU." });
     }
+    if (hasRepeats(variants.flatMap((variant) => (variant.productId ? [variant.productId.toLowerCase()] : [])))) {
+      ctx.addIssue({ code: "custom", path: ["variants"], message: "The same product is listed twice." });
+    }
   });
 
 export type ProductOption = z.infer<typeof productOptionSchema>;
@@ -116,7 +119,7 @@ export function suggestSku(baseSku: string, values: Record<string, string>, take
   for (let attempt = 1; ; attempt += 1) {
     const number = attempt === 1 ? "" : `-${attempt}`;
     const room = SKU_MAX - number.length - (tail ? tail.length + 1 : 0);
-    const sku = [shorten(base, room), tail].filter(Boolean).join("-") + number;
+    const sku = [shorten(base, room) || "ITEM", tail].filter(Boolean).join("-") + number;
     if (!used.has(sku.toLowerCase())) return sku;
   }
 }

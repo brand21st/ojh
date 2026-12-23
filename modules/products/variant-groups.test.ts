@@ -50,7 +50,7 @@ const input: VariantGroupInput = {
 };
 
 /** Filters rows by every eq() like the database does. */
-function client(over: { rpcError?: { code?: string; message: string }; readError?: { message: string }; canDelete?: boolean } = {}) {
+function client(over: { rpcError?: { code?: string; message: string }; readError?: { message: string }; readErrorAfterSave?: { message: string }; deleteError?: { code?: string; message: string }; canDelete?: boolean } = {}) {
   const tables: Record<string, Row[]> = {
     products: [medium, small],
     product_groups: [{ id: GROUP, organization_id: ORG, name: "Tee", options }],
@@ -58,7 +58,10 @@ function client(over: { rpcError?: { code?: string; message: string }; readError
   const rpcs: Array<{ name: string; args: Row }> = [];
   const updates: Row[] = [];
   const deletes: string[] = [];
+  const reads: string[] = [];
+  const failed = (deleting: boolean) => (deleting ? over.deleteError : over.readError ?? (rpcs.length ? over.readErrorAfterSave : null)) ?? null;
   return {
+    reads,
     rpcs,
     updates,
     deletes,
@@ -68,6 +71,7 @@ function client(over: { rpcError?: { code?: string; message: string }; readError
       return { data: name === "save_product_group" ? GROUP : MEDIUM, error: null };
     },
     from: (table: string) => {
+      reads.push(table);
       const filters: Row = {};
       let order = "";
       let deleting = false;
@@ -85,8 +89,8 @@ function client(over: { rpcError?: { code?: string; message: string }; readError
         order: (key: string) => { order ||= key; return query; },
         update: (row: Row) => { updates.push(row); return query; },
         delete: () => { deleting = true; deletes.push(table); return query; },
-        maybeSingle: async () => ({ data: rows()[0] ?? null, error: over.readError ?? null }),
-        then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: rows(), error: over.readError ?? null, count: 0 }).then(resolve),
+        maybeSingle: async () => ({ data: rows()[0] ?? null, error: failed(deleting) }),
+        then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: rows(), error: failed(deleting), count: 0 }).then(resolve),
       };
       return query;
     },
@@ -188,10 +192,25 @@ describe("variant groups", () => {
     expect((await failure(getVariantGroup(db as never, ctx, GROUP))).message).toBe("Could not load these variants. Try again.");
   });
 
-  it("ungroups by deleting only the group", async () => {
+  it("says the variants were saved when only reading them back fails", async () => {
+    const db = client({ readErrorAfterSave: { message: "timeout" } });
+    expect((await failure(saveVariantGroup(db as never, ctx, GROUP, input))).message).toBe(
+      "These variants were saved, but could not be loaded again. Refresh the page."
+    );
+  });
+
+  it("ungroups by deleting only the group, without loading its products", async () => {
     const db = client();
     await expect(ungroupVariants(db as never, ctx, GROUP)).resolves.toEqual({ id: GROUP });
+    expect(db.reads).not.toContain("products");
     expect(db.deletes).toEqual(["product_groups"]);
+  });
+
+  it("does not talk about saving when ungrouping fails", async () => {
+    const db = client({ deleteError: { code: "40P01", message: "deadlock detected" } });
+    expect((await failure(ungroupVariants(db as never, ctx, GROUP))).message).toBe("Could not ungroup these variants. Try again.");
+    const unreadable = client({ readError: { message: "timeout" } });
+    expect((await failure(ungroupVariants(unreadable as never, ctx, GROUP))).message).toBe("Could not ungroup these variants. Try again.");
   });
 
   it("says when the database does not allow ungrouping", async () => {

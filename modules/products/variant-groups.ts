@@ -9,6 +9,8 @@ import type { ProductOption, VariantGroupInput, VariantGroupRecord } from "@/mod
 type DbError = { code?: string; message?: string };
 
 const GROUP_NOT_FOUND = "This group of variants was not found. Refresh the page and try again.";
+const SAVE_FAILED = "Could not save these variants. Try again.";
+const UNGROUP_FAILED = "Could not ungroup these variants. Try again.";
 const NOT_ALLOWED = "You do not have permission to change products.";
 
 function readError(ctx: TenantContext, error: DbError): never {
@@ -16,7 +18,7 @@ function readError(ctx: TenantContext, error: DbError): never {
   throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not load these variants. Try again.");
 }
 
-function writeError(ctx: TenantContext, error: DbError): never {
+function writeError(ctx: TenantContext, error: DbError, failed: string): never {
   const message = error.message ?? "";
   if (error.code === "42501") throw new AppError(ERROR_CODES.FORBIDDEN, NOT_ALLOWED);
   // save_product_group raises P0001 and P0002 itself, always with text written for the merchant.
@@ -31,7 +33,7 @@ function writeError(ctx: TenantContext, error: DbError): never {
     );
   }
   logError("products.variants.write_failed", { organizationId: ctx.organizationId, code: error.code, message });
-  throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not save these variants. Try again.");
+  throw new AppError(ERROR_CODES.VALIDATION_ERROR, failed);
 }
 
 export async function getVariantGroup(supabase: SupabaseClient, ctx: TenantContext, groupId: string): Promise<VariantGroupRecord> {
@@ -91,13 +93,27 @@ export async function saveVariantGroup(
       compareAtPrice: variant.compareAtPrice == null ? null : roundMoney(variant.compareAtPrice),
     })),
   });
-  if (error) writeError(ctx, error);
-  return getVariantGroup(supabase, ctx, String(data));
+  if (error) writeError(ctx, error, SAVE_FAILED);
+  try {
+    return await getVariantGroup(supabase, ctx, String(data));
+  } catch {
+    throw new AppError(
+      ERROR_CODES.VALIDATION_ERROR,
+      "These variants were saved, but could not be loaded again. Refresh the page."
+    );
+  }
 }
 
 /** Deletes the group only. The foreign key clears group_id on its products and keeps them. */
 export async function ungroupVariants(supabase: SupabaseClient, ctx: TenantContext, groupId: string) {
-  await getVariantGroup(supabase, ctx, groupId);
+  const group = await supabase
+    .from("product_groups")
+    .select("id")
+    .eq("organization_id", ctx.organizationId)
+    .eq("id", groupId)
+    .maybeSingle();
+  if (group.error) writeError(ctx, group.error, UNGROUP_FAILED);
+  if (!group.data) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, GROUP_NOT_FOUND);
   const { data, error } = await supabase
     .from("product_groups")
     .delete()
@@ -105,7 +121,7 @@ export async function ungroupVariants(supabase: SupabaseClient, ctx: TenantConte
     .eq("id", groupId)
     .select("id")
     .maybeSingle();
-  if (error) writeError(ctx, error);
+  if (error) writeError(ctx, error, UNGROUP_FAILED);
   // Row security hides the row from a delete it does not allow, instead of failing.
   if (!data) throw new AppError(ERROR_CODES.FORBIDDEN, NOT_ALLOWED);
   return { id: groupId };
