@@ -170,3 +170,19 @@ export type LabelRow = {
 };
 
 export type LabelList = { items: LabelRow[]; page: number; pageSize: number; total: number };
+
+/** Mirrors ShopifyBillingPage in lib/shopify-app/billing.ts. */
+export type BillingPlan = { slug: string; name: string; price: number; currency: "INR" | "USD"; orderLimit: number };
+
+export type BillingPageData = {
+  state: "none" | "trial" | "active" | "cancelled" | "frozen" | "ended" | "direct";
+  testStore: boolean;
+  planSlug: string | null;
+  planName: string | null;
+  trialEndsAt: string | null;
+  periodEndsAt: string | null;
+  usage: { used: number; limit: number | null };
+  plans: BillingPlan[];
+};
+
+export type PlanSummary = { state: BillingPageData["state"]; trialEndsAt: string | null; planChosen: boolean };

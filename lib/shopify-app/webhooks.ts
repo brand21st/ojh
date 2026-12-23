@@ -16,6 +16,7 @@ export const APP_PRODUCT_TOPICS = new Set(["products/create", "products/update",
 const PUBLIC_APP_TOPICS = new Set([
   "app/uninstalled",
   "app/scopes_update",
+  "app_subscriptions/update",
   ...COMPLIANCE_TOPICS,
   ...APP_ORDER_TOPICS,
   ...APP_PRODUCT_TOPICS,
@@ -88,6 +89,9 @@ async function processDelivery(input: {
     }
   } else if (input.topic === "app/scopes_update") {
     await updateGrantedScopes(input.shop, input.rawBody);
+  } else if (input.topic === "app_subscriptions/update") {
+    const synced = await syncAppSubscriptionWebhook(input);
+    if (synced.ignored) return { ignored: true, topic: input.topic, reason: synced.reason };
   } else if (COMPLIANCE_TOPICS.has(input.topic)) {
     await persistComplianceRequest(input);
   }
@@ -134,6 +138,21 @@ async function uninstallPublicApp(shop: string, triggeredAt: string | null) {
     .eq("organization_id", installation.organization_id)
     .eq("app_client_id", env.shopifyPublicAppClientId);
 
+  // Shopify cancels the plan with the app; the days already paid for stay usable after a reinstall.
+  const { markShopifyPlanCancelled } = await import("@/lib/shopify-app/billing");
+  await markShopifyPlanCancelled(installation.organization_id, "shopify_app_uninstalled");
+
+  return { ignored: false as const, reason: null };
+}
+
+/** Errors propagate so the delivery is not marked SUCCEEDED and Shopify retries it. */
+async function syncAppSubscriptionWebhook(input: { shop: string }) {
+  const installation = await installationForShop(input.shop);
+  if (!installation) return { ignored: true, reason: "missing_install" };
+  // Uninstalling already ended the plan, and there is no token left to ask Shopify with.
+  if (installation.status === "DISCONNECTED") return { ignored: true, reason: "disconnected" };
+  const { syncShopifySubscription } = await import("@/lib/shopify-app/billing");
+  await syncShopifySubscription(installation.organization_id);
   return { ignored: false as const, reason: null };
 }
 

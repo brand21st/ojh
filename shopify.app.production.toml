@@ -26,7 +26,7 @@ redirect_urls = [
 api_version = "2026-04"
 
   [[webhooks.subscriptions]]
-  topics = ["app/uninstalled", "app/scopes_update"]
+  topics = ["app/uninstalled", "app/scopes_update", "app_subscriptions/update"]
   uri = "/api/shopify/webhooks"
 
   # Orders import inline (GraphQL re-read + upsert); failures return non-2xx so Shopify retries.
