@@ -367,7 +367,7 @@ export async function getPublicProduct(supabase: SupabaseClient, organizationId:
     .eq("store_visible", true)
     .maybeSingle();
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
-  if (!data) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Product not found.");
+  if (!data) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Product not found.", { productId: id });
   const mapped = mapPublicProduct(data as Record<string, unknown>);
   const recs = await listProductRecommendations(supabase, organizationId, [id]);
   const { data: members } = await supabase

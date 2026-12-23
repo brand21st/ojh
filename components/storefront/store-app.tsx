@@ -7,6 +7,7 @@ import { MarketplaceProduct } from "./marketplace-product";
 import marketStyles from "./marketplace.module.css";
 import { contrastText, onAccent } from "@/modules/storefront/config";
 import { bundleCartLine, cartRequest, ungroupBundle } from "@/modules/storefront/cart";
+import { isMissingProduct, mergeRefreshedCart, readCart, writeCart } from "@/modules/storefront/cart-storage";
 import { commerceEvent, emitStoreEvent } from "@/modules/storefront/tracking-events";
 import { StoreTracking } from "./store-tracking";
 import { StoreBaseProvider, useStoreHref } from "./store-base";
@@ -37,6 +38,23 @@ const ProductDetailSheet = dynamic(() => import("./product-detail-sheet").then((
 
 function cartKey(workspace: string) {
   return `postbus-store-cart:${workspace}`;
+}
+
+function loadCart(key: string) {
+  try {
+    return readCart(window.localStorage, window.sessionStorage, key, Date.now());
+  } catch {
+    // Browsers that block storage throw on reading window.localStorage itself.
+    return [];
+  }
+}
+
+function saveCart(key: string, lines: CartLine[]) {
+  try {
+    writeCart(window.localStorage, key, lines, Date.now());
+  } catch {
+    // storage unavailable
+  }
 }
 
 function catalogParams(ref: StoreRef, page: number, pageSize: number, query: string, categoryId: string, filters: CatalogFilters = EMPTY_FILTERS) {
@@ -133,6 +151,10 @@ function StoreAppInner({
   const submissionIdRef = useRef<string | null>(null);
   const apiRef = useMemo(() => ({ workspace, publicId, token }), [workspace, publicId, token]);
   const workspaceKey = workspace || initialStore?.workspace || preview?.workspace || "preview";
+  // The saved cart is shared by every tab, so a token link whose store has not loaded needs its own key.
+  const cartStorageKey = cartKey(workspace || initialStore?.workspace || token || workspaceKey);
+  // The cart as last read from storage. It is not written back, so tabs never echo each other.
+  const storedCart = useRef<CartLine[] | null>(null);
   // A receipt with an online payment survives a redirect-style gateway checkout (in-app browsers)
   // in this tab only. The gateway session is never stored; the panel re-checks status on return.
   const receiptKey = `postbus-store-receipt:${workspaceKey}`;
@@ -213,28 +235,50 @@ function StoreAppInner({
     return () => window.clearTimeout(task);
   }, [initialStore, loadStore, preview]);
 
-  useEffect(() => {
-    if (isPreview) return;
-    const task = window.setTimeout(() => {
-      try {
-        const saved = sessionStorage.getItem(cartKey(workspaceKey));
-        if (saved) {
-          const parsed = JSON.parse(saved) as CartLine[];
-          if (Array.isArray(parsed)) setCart(parsed.filter((line) => line?.product?.id && line.quantity > 0));
+  const refreshCart = useCallback(async (lines: CartLine[]) => {
+    if (isPreview || !lines.length) return;
+    const fresh = new Map<string, StoreProduct | null>();
+    await Promise.all(
+      lines.filter((line) => !line.bundle).map(async ({ product: { id } }) => {
+        try {
+          const params = catalogParams(apiRef, 1, 1, "", "all");
+          params.set("id", id);
+          fresh.set(id, await api<StoreProduct>(`/api/v1/public/store/product?${params}`));
+        } catch (error) {
+          if (isMissingProduct(error, id)) fresh.set(id, null);
         }
-      } catch {
-        sessionStorage.removeItem(cartKey(workspaceKey));
-      } finally {
-        setCartReady(true);
-      }
-    }, 0);
-    return () => window.clearTimeout(task);
-  }, [isPreview, workspaceKey]);
+      })
+    );
+    if (fresh.size) setCart((current) => mergeRefreshedCart(current, fresh));
+  }, [apiRef, isPreview]);
 
   useEffect(() => {
-    if (!cartReady || isPreview) return;
-    sessionStorage.setItem(cartKey(workspaceKey), JSON.stringify(cart));
-  }, [cart, cartReady, isPreview, workspaceKey]);
+    if (isPreview) return;
+    const adopt = () => {
+      const lines = loadCart(cartStorageKey);
+      storedCart.current = lines;
+      setCart(lines);
+      return lines;
+    };
+    const task = window.setTimeout(() => {
+      const lines = adopt();
+      setCartReady(true);
+      void refreshCart(lines);
+    }, 0);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === cartStorageKey) adopt();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.clearTimeout(task);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [cartStorageKey, isPreview, refreshCart]);
+
+  useEffect(() => {
+    if (!cartReady || isPreview || cart === storedCart.current) return;
+    saveCart(cartStorageKey, cart);
+  }, [cart, cartReady, cartStorageKey, isPreview]);
 
   useEffect(() => {
     const modalOpen = Boolean(sheet || product);
@@ -371,21 +415,7 @@ function StoreAppInner({
   function openCart() {
     setSheet("cart");
     trackEvent("CART_OPENED", { value: cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0) });
-    if (!isPreview && cart.length) {
-      void Promise.all(
-        cart.map(async (line) => {
-          if (line.bundle) return line;
-          try {
-            const params = catalogParams(apiRef, 1, 1, "", "all");
-            params.set("id", line.product.id);
-            const current = await api<StoreProduct>(`/api/v1/public/store/product?${params}`);
-            return { product: current, quantity: Math.min(line.quantity, current.onHand) };
-          } catch {
-            return line;
-          }
-        })
-      ).then((lines) => setCart(lines.filter((line) => line.quantity > 0)));
-    }
+    void refreshCart(cart);
   }
 
   function addToCart(next: StoreProduct) {
@@ -403,7 +433,6 @@ function StoreAppInner({
     if (!next.inStock) return;
     const inCart = cart.some((line) => line.product.id === next.id);
     if (!inCart) addToCart(next);
-    // Skip openCart's stock refresh: it reads the cart before this add lands and would drop the item.
     setSheet("cart");
     trackEvent("CART_OPENED", { value: cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0) + (inCart ? 0 : next.price) });
   }
