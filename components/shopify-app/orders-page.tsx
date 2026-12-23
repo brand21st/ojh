@@ -12,18 +12,13 @@ import {
   orderStatusBadge,
   paymentBadge,
 } from "@/components/shopify-app/format";
+import { ORDERS_TABS, type OrdersTab } from "@/components/shopify-app/orders-view";
 import type { OrderList, OrderListItem } from "@/components/shopify-app/types";
 import { EmptyState, ErrorBanner, StatusBadge } from "@/components/shopify-app/ui";
 
 const PAGE_SIZE = 25;
 
-export type OrdersTab = "to-book" | "booked" | "all";
-
-const TABS: Array<{ id: OrdersTab; label: string }> = [
-  { id: "to-book", label: "To book" },
-  { id: "booked", label: "Booked" },
-  { id: "all", label: "All" },
-];
+export type { OrdersTab } from "@/components/shopify-app/orders-view";
 
 /** Query string for GET orders; "To book" means imported orders that have no live shipment yet. */
 export function ordersQuery(tab: OrdersTab, search: string, page: number) {
@@ -32,12 +27,6 @@ export function ordersQuery(tab: OrdersTab, search: string, page: number) {
   if (tab === "booked") params.set("status", "BOOKED");
   if (search.trim()) params.set("q", search.trim());
   return `orders?${params.toString()}`;
-}
-
-/** Reads ?show= so Home's stats can open the matching view. Unknown values fall back to "To book". */
-export function ordersTabFromSearch(search: string): OrdersTab {
-  const show = new URLSearchParams(search).get("show");
-  return TABS.some((tab) => tab.id === show) ? (show as OrdersTab) : "to-book";
 }
 
 export function isBookable(order: OrderListItem) {
@@ -54,21 +43,16 @@ function useDebounced(value: string, ms = 350) {
   return debounced;
 }
 
-export function ShopifyOrdersPage() {
+export function ShopifyOrdersPage({ initialTab = "to-book" }: { initialTab?: OrdersTab }) {
   const api = useShopifyApi();
   const navigate = useAppNavigate();
-  const [tab, setTab] = useState<OrdersTab>("to-book");
+  const [tab, setTab] = useState<OrdersTab>(initialTab);
   const [searchInput, setSearchInput] = useState("");
   const search = useDebounced(searchInput);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkOpen, setBulkOpen] = useState(false);
 
-  // Read the view after mount so the server render and first client render match.
-  useEffect(() => {
-    const fromUrl = ordersTabFromSearch(window.location.search);
-    if (fromUrl !== "to-book") setTab(fromUrl);
-  }, []);
 
   const orders = useQuery({
     queryKey: ["orders", tab, search, page],
@@ -133,7 +117,7 @@ export function ShopifyOrdersPage() {
                 resetView();
               }}
             >
-              {TABS.map((item) => (
+              {ORDERS_TABS.map((item) => (
                 <s-option key={item.id} value={item.id}>
                   {item.label}
                 </s-option>

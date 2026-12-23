@@ -13,7 +13,8 @@ import {
 } from "@/components/shopify-app/format";
 import { labelRowState, labelsQuery } from "@/components/shopify-app/labels-page";
 import { canCloseManifest } from "@/components/shopify-app/manifests-page";
-import { isBookable, ordersQuery, ordersTabFromSearch } from "@/components/shopify-app/orders-page";
+import { isBookable, ordersQuery } from "@/components/shopify-app/orders-page";
+import { ordersTabFromShow } from "@/components/shopify-app/orders-view";
 import { setupChecklist } from "@/components/shopify-app/setup";
 import type { IndiaPostSettings, LabelRow, OrderDetail } from "@/components/shopify-app/types";
 
@@ -266,13 +267,13 @@ describe("labels", () => {
   });
 });
 
-describe("ordersTabFromSearch", () => {
+describe("ordersTabFromShow", () => {
   it("opens the view named in ?show=", () => {
-    expect(ordersTabFromSearch("?show=booked")).toBe("booked");
-    expect(ordersTabFromSearch("?show=all&x=1")).toBe("all");
+    expect(ordersTabFromShow("booked")).toBe("booked");
+    expect(ordersTabFromShow(["all", "booked"])).toBe("all");
   });
   it("falls back to To book for a missing or unknown view", () => {
-    expect(ordersTabFromSearch("")).toBe("to-book");
-    expect(ordersTabFromSearch("?show=archived")).toBe("to-book");
+    expect(ordersTabFromShow(undefined)).toBe("to-book");
+    expect(ordersTabFromShow("archived")).toBe("to-book");
   });
 });
