@@ -1,6 +1,6 @@
 "use client";
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useShopifyApi } from "@/components/shopify-app/api";
 import { useAppNavigate } from "@/components/shopify-app/app-bridge";
@@ -34,6 +34,9 @@ export function ordersQuery(tab: OrdersTab, search: string, page: number) {
   return `orders?${params.toString()}`;
 }
 
+/** After an import starts, reload the list at these delays (imports usually finish within a minute). */
+export const ORDER_REFRESH_RELOAD_MS = [15_000, 45_000] as const;
+
 export const BOOKED_STATUSES = ["BOOKED", "IN_TRANSIT", "DELIVERED"] as const;
 
 export function isBookable(order: OrderListItem) {
@@ -66,6 +69,27 @@ export function ShopifyOrdersPage({ initialTab = "unfulfilled" }: { initialTab?:
     queryFn: () => api<OrderList>(ordersQuery(tab, search, page)),
     placeholderData: keepPreviousData,
   });
+
+  // Opening Orders imports new Shopify orders (webhooks can be missing or late). The server throttles
+  // this per store; when an import starts, reload the list once it has had time to finish.
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    let cancelled = false;
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    api<{ queued: boolean }>("orders/refresh", { method: "POST", body: {} })
+      .then((result) => {
+        if (cancelled || !result.queued) return;
+        for (const delay of ORDER_REFRESH_RELOAD_MS) {
+          timers.push(setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["orders"] }), delay));
+        }
+      })
+      // A failed import request must never block the list the merchant already sees.
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      timers.forEach(clearTimeout);
+    };
+  }, [api, queryClient]);
 
   // A new filter shows a different set of rows, so start again from page 1 with nothing selected.
   function resetView() {

@@ -90,6 +90,10 @@ export async function handleShopifyAppApi(request: NextRequest, slugs: string[])
       import("@/lib/api/v1/dispatch"),
     ]);
     const { ctx, supabase } = await requireShopifyTenant(request);
+    if (method === "POST" && v1Path === "orders/refresh") {
+      const { refreshShopifyOrders } = await import("@/lib/shopify-app/order-refresh");
+      return refreshShopifyOrders(supabase, ctx);
+    }
     return dispatchTenantRoutes(request, supabase, ctx, {
       key: `${method} ${v1Path}`,
       path: v1Path,
