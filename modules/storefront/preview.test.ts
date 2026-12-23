@@ -25,7 +25,7 @@ function cover(id: string, patch: Partial<CoverRecord> = {}): CoverRecord {
 function product(id: string, patch: Partial<ProductRecord> = {}): ProductRecord {
   return {
     id, name: id, sku: id.toUpperCase(), price: 100, weightGrams: 200, active: true, prepaidEnabled: true, codEnabled: true,
-    codAdvancePercent: 0, onHand: 5, reserved: 0, ...patch,
+    codAdvancePercent: 0, onHand: 5, reserved: 0, optionValues: {}, variantPosition: 0, ...patch,
   };
 }
 

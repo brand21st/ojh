@@ -303,6 +303,30 @@ describe("product groups", () => {
     expect(await count("products")).toBe(2);
   });
 
+  it("changes nothing when the last variant of an existing group has a taken SKU", async () => {
+    const base = await product({ sku: "A" });
+    await product({ sku: "Taken" });
+    const groupId = await save({ base, members: [member("S", { productId: base }), member("M"), member("L")] });
+    const state = async () => ({
+      members: await members(groupId),
+      group: await one("select name, options, updated_at from public.product_groups where id = $1", [groupId]),
+      products: await count("products"),
+    });
+    const before = await state();
+    const [small, medium, large] = before.members;
+    await expect(
+      save({
+        base, groupId, name: "Tee 2", options: sizes("XS", "XL", "XXL"),
+        members: [
+          member("XS", { productId: medium.id, sku: "NEW-1", price: 1 }),
+          member("XL", { productId: small.id, sku: "NEW-2" }),
+          member("XXL", { productId: large.id, sku: "TAKEN" }),
+        ],
+      })
+    ).rejects.toMatchObject({ code: "23505", message: "The SKU TAKEN is already used by another product." });
+    expect(await state()).toEqual(before);
+  });
+
   it("lets two variants swap options, SKUs and places", async () => {
     const base = await product({ sku: "A" });
     const groupId = await save({ base, members: [member("S", { productId: base }), member("M")] });

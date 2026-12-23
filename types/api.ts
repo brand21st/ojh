@@ -10,6 +10,7 @@ import type {
   ProviderEnvironment,
   ShipmentStatus,
 } from "@/types/domain";
+import type { ProductOption } from "@/modules/products/variant-options";
 
 export type MeUser = {
   id: string;
@@ -244,6 +245,10 @@ export type ProductRecord = {
   createdAt?: string;
   updatedAt?: string;
   movementId?: string | null;
+  group?: { id: string; name: string; options: ProductOption[] } | null;
+  /** This variant's choice for each option of its group; empty without a group. */
+  optionValues: Record<string, string>;
+  variantPosition: number;
 };
 
 export type InventoryMovementRecord = {

@@ -1,0 +1,112 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { TenantContext } from "@/lib/api/context";
+import { AppError, ERROR_CODES } from "@/lib/api/errors";
+import { logError } from "@/lib/logger";
+import { roundMoney } from "@/modules/orders/payment";
+import { mapProduct, PRODUCT_SELECT } from "@/modules/products/service";
+import type { ProductOption, VariantGroupInput, VariantGroupRecord } from "@/modules/products/variant-options";
+
+type DbError = { code?: string; message?: string };
+
+const GROUP_NOT_FOUND = "This group of variants was not found. Refresh the page and try again.";
+const NOT_ALLOWED = "You do not have permission to change products.";
+
+function readError(ctx: TenantContext, error: DbError): never {
+  logError("products.variants.read_failed", { organizationId: ctx.organizationId, code: error.code, message: error.message });
+  throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not load these variants. Try again.");
+}
+
+function writeError(ctx: TenantContext, error: DbError): never {
+  const message = error.message ?? "";
+  if (error.code === "42501") throw new AppError(ERROR_CODES.FORBIDDEN, NOT_ALLOWED);
+  // save_product_group raises P0001 and P0002 itself, always with text written for the merchant.
+  if (error.code === "P0002" && message) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, message);
+  if (error.code === "P0001" && message) throw new AppError(ERROR_CODES.VALIDATION_ERROR, message);
+  if (error.code === "23505") {
+    throw new AppError(
+      ERROR_CODES.CONFLICT,
+      /^The SKU [\s\S]+ is already used by another product\.$/.test(message)
+        ? message
+        : "These variants were changed by someone else. Refresh the page and try again."
+    );
+  }
+  logError("products.variants.write_failed", { organizationId: ctx.organizationId, code: error.code, message });
+  throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not save these variants. Try again.");
+}
+
+export async function getVariantGroup(supabase: SupabaseClient, ctx: TenantContext, groupId: string): Promise<VariantGroupRecord> {
+  const [group, products] = await Promise.all([
+    supabase
+      .from("product_groups")
+      .select("id, name, options")
+      .eq("organization_id", ctx.organizationId)
+      .eq("id", groupId)
+      .maybeSingle(),
+    supabase
+      .from("products")
+      .select(PRODUCT_SELECT)
+      .eq("organization_id", ctx.organizationId)
+      .eq("group_id", groupId)
+      .order("variant_position")
+      .order("id"),
+  ]);
+  const error = group.error ?? products.error;
+  if (error) readError(ctx, error);
+  if (!group.data) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, GROUP_NOT_FOUND);
+  return {
+    id: String(group.data.id),
+    name: String(group.data.name),
+    options: group.data.options as ProductOption[],
+    variants: ((products.data ?? []) as Record<string, unknown>[]).map((row) => {
+      const product = mapProduct(row);
+      return {
+        productId: String(product.id),
+        name: String(product.name),
+        values: product.optionValues,
+        sku: String(product.sku),
+        price: product.price,
+        compareAtPrice: product.compareAtPrice,
+        stock: product.onHand,
+      };
+    }),
+  };
+}
+
+/** Creates the group when `groupId` is null. Variants left out of an existing group stay in Inventory, ungrouped. */
+export async function saveVariantGroup(
+  supabase: SupabaseClient,
+  ctx: TenantContext,
+  groupId: string | null,
+  input: VariantGroupInput
+) {
+  const { data, error } = await supabase.rpc("save_product_group", {
+    p_organization_id: ctx.organizationId,
+    p_group_id: groupId,
+    p_base_product_id: input.baseProductId,
+    p_name: input.name,
+    p_options: input.options,
+    p_members: input.variants.map((variant) => ({
+      ...variant,
+      price: roundMoney(variant.price),
+      compareAtPrice: variant.compareAtPrice == null ? null : roundMoney(variant.compareAtPrice),
+    })),
+  });
+  if (error) writeError(ctx, error);
+  return getVariantGroup(supabase, ctx, String(data));
+}
+
+/** Deletes the group only. The foreign key clears group_id on its products and keeps them. */
+export async function ungroupVariants(supabase: SupabaseClient, ctx: TenantContext, groupId: string) {
+  await getVariantGroup(supabase, ctx, groupId);
+  const { data, error } = await supabase
+    .from("product_groups")
+    .delete()
+    .eq("organization_id", ctx.organizationId)
+    .eq("id", groupId)
+    .select("id")
+    .maybeSingle();
+  if (error) writeError(ctx, error);
+  // Row security hides the row from a delete it does not allow, instead of failing.
+  if (!data) throw new AppError(ERROR_CODES.FORBIDDEN, NOT_ALLOWED);
+  return { id: groupId };
+}

@@ -44,6 +44,8 @@ import {
   listProducts,
   updateProduct,
 } from "@/modules/products/service";
+import { getVariantGroup, saveVariantGroup, ungroupVariants } from "@/modules/products/variant-groups";
+import { variantGroupInputSchema } from "@/modules/products/variant-options";
 import { storefrontSettingsSchema, storefrontSlideSchema } from "@/modules/storefront/schema";
 import {
   checkStoreAddress,
@@ -92,6 +94,18 @@ export async function handleInventoryRoutes(
       if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not delete bundle.");
       return { deleted: true };
     }
+  }
+  if (slugs[0] === "inventory" && slugs[1] === "variant-groups") {
+    if (key === "POST inventory/variant-groups") {
+      return saveVariantGroup(supabase, ctx, null, variantGroupInputSchema.parse(await request.json()));
+    }
+    if (slugs.length === 3) {
+      const id = z.string().uuid().parse(slugs[2]);
+      if (method === "GET") return getVariantGroup(supabase, ctx, id);
+      if (method === "PATCH") return saveVariantGroup(supabase, ctx, id, variantGroupInputSchema.parse(await request.json()));
+      if (method === "DELETE") return ungroupVariants(supabase, ctx, id);
+    }
+    throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Unknown variant group route.");
   }
   if (key === "GET products") {
     const parsed = productListQuery.parse(Object.fromEntries(request.nextUrl.searchParams));
