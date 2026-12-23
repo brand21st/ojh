@@ -20,14 +20,21 @@ const PAGE_SIZE = 25;
 
 export type { OrdersTab } from "@/components/shopify-app/orders-view";
 
-/** Query string for GET orders; "To book" means imported orders that have no live shipment yet. */
+/**
+ * Query string for GET orders. Unfulfilled mirrors Shopify's Unfulfilled tab (fulfillment status unfulfilled
+ * or partial); a PostBus status can't be used because synced orders wait as READY or PROCESSING, not IMPORTED.
+ */
 export function ordersQuery(tab: OrdersTab, search: string, page: number) {
   const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
-  if (tab === "to-book") params.set("status", "IMPORTED");
-  if (tab === "booked") params.set("status", "BOOKED");
+  if (tab === "unfulfilled") params.set("fulfillment", "unfulfilled");
+  // Booked keeps a parcel listed after India Post moves it on. SHIPPED is left out: those orders were
+  // fulfilled in Shopify without a PostBus booking.
+  if (tab === "booked") params.set("statuses", BOOKED_STATUSES.join(","));
   if (search.trim()) params.set("q", search.trim());
   return `orders?${params.toString()}`;
 }
+
+export const BOOKED_STATUSES = ["BOOKED", "IN_TRANSIT", "DELIVERED"] as const;
 
 export function isBookable(order: OrderListItem) {
   const status = String(order.status).toUpperCase();
@@ -43,7 +50,7 @@ function useDebounced(value: string, ms = 350) {
   return debounced;
 }
 
-export function ShopifyOrdersPage({ initialTab = "to-book" }: { initialTab?: OrdersTab }) {
+export function ShopifyOrdersPage({ initialTab = "unfulfilled" }: { initialTab?: OrdersTab }) {
   const api = useShopifyApi();
   const navigate = useAppNavigate();
   const [tab, setTab] = useState<OrdersTab>(initialTab);
@@ -194,8 +201,8 @@ export function ShopifyOrdersPage({ initialTab = "to-book" }: { initialTab?: Ord
       </s-section>
 
       {orders.isSuccess && items.length === 0 ? (
-        <EmptyState heading={tab === "to-book" && !search ? "No orders waiting to ship" : "No orders found"}>
-          {tab === "to-book" && !search
+        <EmptyState heading={tab === "unfulfilled" && !search ? "No unfulfilled orders" : "No orders found"}>
+          {tab === "unfulfilled" && !search
             ? "New Shopify orders appear here automatically. Orders from the last 60 days are imported when you first open PostBus."
             : "Try another search, or choose a different view under Show."}
         </EmptyState>

@@ -177,6 +177,13 @@ export const orderListQuery = z.object({
   status: z.enum(ORDER_STATUSES).optional(),
   source: z.enum(ORDER_SOURCES).optional(),
   paymentStatus: z.enum(PAYMENT_STATUSES).optional(),
+  /** Comma-separated statuses, e.g. BOOKED,IN_TRANSIT,DELIVERED for every order PostBus has booked. */
+  statuses: z.preprocess(
+    (value) => (typeof value === "string" ? value.split(",").map((part) => part.trim()).filter(Boolean) : value),
+    z.array(z.enum(ORDER_STATUSES)).min(1).max(ORDER_STATUSES.length).optional()
+  ),
+  /** "unfulfilled" matches Shopify's Unfulfilled tab: not yet fulfilled, or only partly. */
+  fulfillment: z.enum(["unfulfilled"]).optional(),
   from: z.string().optional(),
   to: z.string().optional(),
   sort: z.enum(ORDER_LIST_SORTS).optional(),
