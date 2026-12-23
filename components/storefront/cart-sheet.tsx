@@ -17,6 +17,8 @@ export function CartSheet({
   recommendations,
   suggestions = [],
   checkoutForm,
+  orderUnclear = false,
+  onOrderAnyway,
   onClose,
   onCheckout,
   onBack,
@@ -32,6 +34,9 @@ export function CartSheet({
   recommendations: StoreProduct[];
   suggestions?: StoreProduct[];
   checkoutForm: ReactNode;
+  /** An earlier order was sent but its answer never arrived. */
+  orderUnclear?: boolean;
+  onOrderAnyway?: () => void;
   onClose: () => void;
   onCheckout: () => void;
   onBack: () => void;
@@ -66,6 +71,15 @@ export function CartSheet({
       ) / 100
     : 0;
 
+  const orderNotice = orderUnclear ? (
+    <div role="status" className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+      <p>Your last order may have gone through. Check your WhatsApp or contact the store before ordering again.</p>
+      <button type="button" className="mt-1 min-h-11 font-semibold underline underline-offset-2" onClick={onOrderAnyway}>
+        I still want to order
+      </button>
+    </div>
+  ) : null;
+
   if (checkout) {
     return (
       <div
@@ -87,6 +101,7 @@ export function CartSheet({
             <X className="size-5" />
           </button>
         </header>
+        {orderNotice}
         {checkoutForm}
       </div>
     );
@@ -109,6 +124,7 @@ export function CartSheet({
           </button>
         </header>
 
+        {orderNotice}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
           {!cart.length ? (
             <div className="flex min-h-72 flex-col items-center justify-center text-center">

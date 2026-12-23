@@ -8,6 +8,7 @@ import marketStyles from "./marketplace.module.css";
 import { contrastText, onAccent } from "@/modules/storefront/config";
 import { bundleCartLine, cartRequest, ungroupBundle } from "@/modules/storefront/cart";
 import { isMissingProduct, mergeRefreshedCart, readCart, writeCart } from "@/modules/storefront/cart-storage";
+import { clearPendingOrder, provesNoOrder, readPendingOrder, savePendingOrder } from "@/modules/storefront/pending-order";
 import { commerceEvent, emitStoreEvent } from "@/modules/storefront/tracking-events";
 import { StoreTracking } from "./store-tracking";
 import { StoreBaseProvider, useStoreHref } from "./store-base";
@@ -52,6 +53,23 @@ function loadCart(key: string) {
 function saveCart(key: string, lines: CartLine[]) {
   try {
     writeCart(window.localStorage, key, lines, Date.now());
+  } catch {
+    // storage unavailable
+  }
+}
+
+function loadPendingOrder(key: string) {
+  try {
+    return readPendingOrder(window.localStorage, key, Date.now());
+  } catch {
+    return null;
+  }
+}
+
+function storePendingOrder(key: string, sentAt: number | null) {
+  try {
+    if (sentAt === null) clearPendingOrder(window.localStorage, key);
+    else savePendingOrder(window.localStorage, key, sentAt);
   } catch {
     // storage unavailable
   }
@@ -147,12 +165,15 @@ function StoreAppInner({
   const [checkoutDraft] = useState(createCheckoutDraft);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [orderUnclear, setOrderUnclear] = useState(false);
   const requestSequence = useRef(0);
   const submissionIdRef = useRef<string | null>(null);
   const apiRef = useMemo(() => ({ workspace, publicId, token }), [workspace, publicId, token]);
   const workspaceKey = workspace || initialStore?.workspace || preview?.workspace || "preview";
   // The saved cart is shared by every tab, so a token link whose store has not loaded needs its own key.
-  const cartStorageKey = cartKey(workspace || initialStore?.workspace || token || workspaceKey);
+  const cartStore = workspace || initialStore?.workspace || token || workspaceKey;
+  const cartStorageKey = cartKey(cartStore);
+  const pendingOrderKey = `postbus-store-pending-order:${cartStore}`;
   // The cart as last read from storage. It is not written back, so tabs never echo each other.
   const storedCart = useRef<CartLine[] | null>(null);
   // A receipt with an online payment survives a redirect-style gateway checkout (in-app browsers)
@@ -260,17 +281,23 @@ function StoreAppInner({
       setCart(lines);
       return lines;
     };
+    const checkPendingOrder = () => setOrderUnclear(loadPendingOrder(pendingOrderKey) !== null);
     const task = window.setTimeout(() => {
       const lines = adopt();
       setCartReady(true);
+      checkPendingOrder();
       void refreshCart(lines);
     }, 0);
     const onStorage = (event: StorageEvent) => {
-      if (event.key === cartStorageKey) adopt();
+      if (event.key === pendingOrderKey) checkPendingOrder();
+      // Another tab's order empties the cart.
+      if (event.key === cartStorageKey && !adopt().length) setOrderUnclear(false);
     };
     // A page kept in the back cache misses storage events while it is away.
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) adopt();
+      if (!event.persisted) return;
+      adopt();
+      checkPendingOrder();
     };
     window.addEventListener("storage", onStorage);
     window.addEventListener("pageshow", onPageShow);
@@ -279,7 +306,7 @@ function StoreAppInner({
       window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("storage", onStorage);
     };
-  }, [cartStorageKey, isPreview, refreshCart]);
+  }, [cartStorageKey, isPreview, pendingOrderKey, refreshCart]);
 
   useEffect(() => {
     if (!cartReady || isPreview || cart === storedCart.current) return;
@@ -463,9 +490,20 @@ function StoreAppInner({
     return next;
   }
 
+  function forgetPendingOrder() {
+    storePendingOrder(pendingOrderKey, null);
+    setOrderUnclear(false);
+  }
+
+  function remove(productId: string) {
+    if (cart.every((line) => line.product.id === productId)) forgetPendingOrder();
+    setCart((current) => current.filter((line) => line.product.id !== productId));
+  }
+
   function decrease(productId: string) {
     const item = cart.find((line) => line.product.id === productId);
     if (item) emitStoreEvent(workspaceKey, commerceEvent("remove_from_cart", { value: item.product.price, items: [{ item_id: productId, item_name: item.product.name, price: item.product.price, quantity: 1 }] }));
+    if (cart.length === 1 && item?.quantity === 1) forgetPendingOrder();
     setCart((current) =>
       current
         .map((line) => (line.product.id === productId ? { ...line, quantity: line.quantity - 1 } : line))
@@ -634,6 +672,8 @@ function StoreAppInner({
           checkout={sheet === "checkout"}
           recommendations={recommendations}
           suggestions={trendingProducts([...(store.products.bestSellers ?? []), ...(store.products.featured ?? []), ...catalogPool])}
+          orderUnclear={orderUnclear && !submitting}
+          onOrderAnyway={forgetPendingOrder}
           checkoutForm={
             <CheckoutForm
               apiRef={apiRef}
@@ -665,7 +705,19 @@ function StoreAppInner({
                 }
                 setSubmitting(true);
                 setSubmitError(null);
+                const earlier = loadPendingOrder(pendingOrderKey);
+                let sentAt: number | null = null;
                 try {
+                  const body = JSON.stringify({
+                    ...values,
+                    clientRequestId: submissionId(),
+                    ...cartRequest(cart),
+                    couponCode: storeCoupon.coupon?.code ?? null,
+                    skipAutoCoupon: storeCoupon.skipAuto,
+                    ...onlinePaymentFields(Boolean(store.onlinePayment), amountDueNow, window.location.href),
+                  });
+                  sentAt = Date.now();
+                  storePendingOrder(pendingOrderKey, sentAt);
                   const result = await api<{
                     status: string;
                     orderId?: string;
@@ -679,15 +731,10 @@ function StoreAppInner({
                     onlinePayment?: OnlinePaymentHandle;
                   }>(path, {
                     method: "POST",
-                    body: JSON.stringify({
-                      ...values,
-                      clientRequestId: submissionId(),
-                      ...cartRequest(cart),
-                      couponCode: storeCoupon.coupon?.code ?? null,
-                      skipAutoCoupon: storeCoupon.skipAuto,
-                      ...onlinePaymentFields(Boolean(store.onlinePayment), amountDueNow, window.location.href),
-                    }),
+                    body,
                   });
+                  sentAt = null;
+                  forgetPendingOrder();
                   sessionStorage.removeItem(`postbus-store-submit:${workspaceKey}`);
                   submissionIdRef.current = null;
                   if (values.saveAddress) rememberBuyerPhone(workspaceKey, extractIndiaMobileDigits(values.phone));
@@ -719,6 +766,12 @@ function StoreAppInner({
                   if (result.orderId) emitStoreEvent(workspaceKey, commerceEvent("purchase", { eventId: `order:${result.orderId}`, transactionId: result.orderId, value: Number(result.total ?? 0), items: result.items?.map((item) => ({ item_id: item.productId, item_name: item.name, price: item.unitPrice, quantity: item.quantity })) }));
                   trackEvent("PURCHASE", { value: Number(result.total ?? 0) });
                 } catch (error) {
+                  if (sentAt !== null) {
+                    // A refusal answers only this attempt, so an earlier unanswered order keeps its warning.
+                    const unanswered = provesNoOrder(error) ? earlier : sentAt;
+                    storePendingOrder(pendingOrderKey, unanswered);
+                    setOrderUnclear(unanswered !== null);
+                  }
                   setSubmitError(error instanceof Error ? error.message : "Could not submit this order. Please try again.");
                 } finally {
                   setSubmitting(false);
@@ -744,7 +797,7 @@ function StoreAppInner({
           }}
           onAdd={addToCart}
           onDecrease={decrease}
-          onRemove={(productId) => setCart((current) => current.filter((line) => line.product.id !== productId))}
+          onRemove={remove}
         />
       ) : null}
       {store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}

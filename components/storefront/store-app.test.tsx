@@ -10,11 +10,14 @@ import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { readCart, writeCart } from "@/modules/storefront/cart-storage";
 
 const KEY = "postbus-store-cart:demo";
+const MARKER = "postbus-store-pending-order:demo";
+const NOTICE = "Your last order may have gone through. Check your WhatsApp or contact the store before ordering again.";
 const [first, second] = marketplaceFixture.products.items;
 let answers: Record<string, StoreProduct | Error>;
 let hold: Promise<void> | null;
 let refreshed: string[];
 let submitted: Array<Record<string, unknown>>;
+let submitAnswer: () => Promise<unknown>;
 
 vi.mock("@/lib/hooks/use-api", async (original) => ({
   ...(await original<typeof import("@/lib/hooks/use-api")>()),
@@ -23,7 +26,7 @@ vi.mock("@/lib/hooks/use-api", async (original) => ({
     if (path.endsWith("/quote")) return { total: 450, amountDueNow: 0, amountOnDelivery: 450, expectedAdvance: 0, quoteVersion: "v1" };
     if (path.includes("/submit?")) {
       submitted.push(JSON.parse(init!.body!));
-      return { status: "SUBMITTED", orderId: "order-1", orderNumber: "WA-PB-1", total: 450, items: [] };
+      return submitAnswer();
     }
     if (!path.startsWith("/api/v1/public/store/product?")) return {};
     const id = new URLSearchParams(path.split("?")[1]).get("id")!;
@@ -62,6 +65,29 @@ describe("StoreApp cart", () => {
     await wait();
     return written;
   }
+  const press = async (name: RegExp) => {
+    const button = await vi.waitFor(async () => {
+      await wait();
+      const found = [...document.querySelectorAll("button")].find((item) => !item.disabled && name.test(item.getAttribute("aria-label") ?? item.textContent ?? ""));
+      if (!found) throw new Error(`No button ${name}`);
+      return found;
+    }, { timeout: 3000 });
+    await act(async () => button.click());
+  };
+  async function order() {
+    const before = submitted.length;
+    await press(/^Open cart/);
+    await press(/^Proceed to checkout/);
+    await press(/^Place order/);
+    await vi.waitFor(() => expect(submitted).toHaveLength(before + 1));
+    await wait();
+  }
+  async function reopen() {
+    await act(async () => root.unmount());
+    host.remove();
+    await open();
+  }
+  const noticeShown = () => document.body.textContent!.includes(NOTICE);
   const cartCount = () => host.querySelector("[aria-label^='Open cart']")?.getAttribute("aria-label");
 
   beforeEach(() => {
@@ -73,6 +99,7 @@ describe("StoreApp cart", () => {
     hold = null;
     refreshed = [];
     submitted = [];
+    submitAnswer = async () => ({ status: "SUBMITTED", orderId: "order-1", orderNumber: "WA-PB-1", total: 450, items: [] });
   });
   afterEach(async () => {
     await act(async () => root.unmount());
@@ -148,22 +175,98 @@ describe("StoreApp cart", () => {
     localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
     writeCart(localStorage, KEY, [{ product: second, quantity: 1 }], Date.now());
     await open();
-    const press = async (name: RegExp) => {
-      const button = await vi.waitFor(async () => {
-        await wait();
-        const found = [...document.querySelectorAll("button")].find((item) => !item.disabled && name.test(item.getAttribute("aria-label") ?? item.textContent ?? ""));
-        if (!found) throw new Error(`No button ${name}`);
-        return found;
-      }, { timeout: 3000 });
-      await act(async () => button.click());
-    };
-    await press(/^Open cart/);
-    await press(/^Proceed to checkout/);
-    await press(/^Place order/);
-    await vi.waitFor(() => expect(submitted).toHaveLength(1));
-    await wait();
+    await order();
+    expect(localStorage.getItem(MARKER)).toBeNull();
     expect(submitted[0]).toMatchObject({ clientRequestId: expect.any(String), items: [{ productId: second.id, quantity: 1 }] });
     expect(saved()).toEqual([]);
     expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain(submitted[0].clientRequestId);
+  });
+
+  describe("an order without an answer", () => {
+    beforeEach(() => {
+      localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
+      writeCart(localStorage, KEY, [{ product: second, quantity: 1 }], Date.now());
+    });
+    const lost = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+
+    it("warns on return, in the cart and at checkout, until the shopper chooses to order", async () => {
+      submitAnswer = lost;
+      await open();
+      await order();
+      expect(noticeShown()).toBe(true);
+      await reopen();
+      await press(/^Open cart/);
+      expect(noticeShown()).toBe(true);
+      await press(/^Proceed to checkout/);
+      expect(noticeShown()).toBe(true);
+      await press(/^I still want to order$/);
+      expect(noticeShown()).toBe(false);
+      expect(localStorage.getItem(MARKER)).toBeNull();
+      expect(cartCount()).toBe("Open cart, 1 items");
+    });
+
+    it("does not block ordering, and success leaves no marker", async () => {
+      localStorage.setItem(MARKER, String(Date.now() - 60_000));
+      await open();
+      await order();
+      expect(localStorage.getItem(MARKER)).toBeNull();
+      expect(saved()).toEqual([]);
+    });
+
+    it("stays hidden while this tab is submitting, and after a clear rejection", async () => {
+      let reject: (error: Error) => void = () => {};
+      submitAnswer = () => new Promise((_resolve, fail) => (reject = fail));
+      await open();
+      await order();
+      expect(localStorage.getItem(MARKER)).toMatch(/^\d+$/);
+      expect(noticeShown()).toBe(false);
+      await act(async () => reject(new ApiError("A product is no longer available.", 422, [{ code: "VALIDATION_ERROR" }])));
+      expect(document.body.textContent).toContain("A product is no longer available.");
+      expect(noticeShown()).toBe(false);
+      expect(localStorage.getItem(MARKER)).toBeNull();
+    });
+
+    it("keeps an earlier warning when a later try is rejected", async () => {
+      const earlier = String(Date.now() - 60_000);
+      localStorage.setItem(MARKER, earlier);
+      submitAnswer = async () => {
+        throw new ApiError("Too many requests.", 429, [{ code: "RATE_LIMITED" }]);
+      };
+      await open();
+      await order();
+      expect(localStorage.getItem(MARKER)).toBe(earlier);
+      expect(noticeShown()).toBe(true);
+    });
+
+    it("clears the warning when the cart is emptied by hand", async () => {
+      localStorage.setItem(MARKER, String(Date.now()));
+      await open();
+      const decrease = host.querySelector<HTMLButtonElement>(`[aria-label="Decrease ${second.name}"]`)!;
+      await act(async () => decrease.click());
+      expect(localStorage.getItem(MARKER)).toBeNull();
+      await press(/^Open cart/);
+      expect(noticeShown()).toBe(false);
+    });
+
+    it("hides the warning when another tab's order goes through", async () => {
+      localStorage.setItem(MARKER, String(Date.now()));
+      await open();
+      await press(/^Open cart/);
+      expect(noticeShown()).toBe(true);
+      await otherTab([]);
+      expect(noticeShown()).toBe(false);
+    });
+
+    it("follows the marker when another tab clears it", async () => {
+      localStorage.setItem(MARKER, String(Date.now()));
+      await open();
+      await press(/^Open cart/);
+      expect(noticeShown()).toBe(true);
+      localStorage.removeItem(MARKER);
+      await act(async () => window.dispatchEvent(new StorageEvent("storage", { key: MARKER })));
+      expect(noticeShown()).toBe(false);
+    });
   });
 });
