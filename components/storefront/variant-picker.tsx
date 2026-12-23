@@ -1,15 +1,16 @@
 "use client";
 
-import { useId, type CSSProperties } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { StoreGroup, StoreProduct, StoreVariant } from "./store-types";
 import { readableAccent } from "@/modules/storefront/config";
-import { hasVariants, nearestVariant, optionState, variantLabel } from "@/modules/storefront/variants";
+import { choiceNote, hasVariants, nearestVariant, optionState, variantLabel } from "@/modules/storefront/variants";
 import s from "./marketplace.module.css";
 
 /** Native radios, so the browser handles arrow keys and gives each option one tab stop. */
 export function VariantPicker({ group, value, onChange }: { group: StoreGroup; value: Record<string, string>; onChange: (variant: StoreVariant) => void }) {
   const id = useId();
-  return group.options.map((option, index) => {
+  const [note, setNote] = useState("");
+  const picks = group.options.map((option, index) => {
     const labelId = `${id}-${index}`;
     return (
       <div key={option.name} className={s.variantOption} role="radiogroup" aria-labelledby={labelId}>
@@ -17,12 +18,16 @@ export function VariantPicker({ group, value, onChange }: { group: StoreGroup; v
         <div className={s.variantValues}>
           {optionState(group, value, option.name).map((state) => {
             const next = nearestVariant(group, { ...value, [option.name]: state.value }, option.name);
-            const note = !next ? "not available" : !state.exists ? "changes your other choices" : !state.inStock ? "sold out" : null;
+            const hint = !next ? "not available" : !state.exists ? "changes your other choices" : !state.inStock ? "sold out" : null;
             return (
               <label key={state.value} className={s.variantValue} data-state={!state.exists ? "other" : !state.inStock ? "soldout" : undefined}>
-                <input type="radio" name={labelId} value={state.value} checked={value[option.name] === state.value} disabled={!next} onChange={() => next && onChange(next)} />
+                <input type="radio" name={labelId} value={state.value} checked={value[option.name] === state.value} disabled={!next} onChange={() => {
+                  if (!next) return;
+                  setNote(choiceNote(group, value, next, option.name));
+                  onChange(next);
+                }} />
                 <span>{state.value}</span>
-                {note ? <span className="sr-only">, {note}</span> : null}
+                {hint ? <span className="sr-only">, {hint}</span> : null}
               </label>
             );
           })}
@@ -30,13 +35,11 @@ export function VariantPicker({ group, value, onChange }: { group: StoreGroup; v
       </div>
     );
   });
+  return <>{picks}{group.options.length > 1 ? <p role="status" className={s.variantNote}>{note}</p> : null}</>;
 }
 
-/** Rows to hold open while the options load. New variants are named "Tee - M / Red", which gives the count away. */
-function expectedRows(product: StoreProduct) {
-  const prefix = `${product.group?.name} - `;
-  return product.name.startsWith(prefix) ? Math.min(3, product.name.slice(prefix.length).split(" / ").length) : 1;
-}
+/** "missing": the store no longer has the product, so trying again would not help. */
+export type OptionsFailure = "missing" | "error";
 
 export function chosenVariant(product: StoreProduct) {
   return hasVariants(product) ? product.group.variants.find((variant) => variant.id === product.id) : undefined;
@@ -49,23 +52,34 @@ export function chosenLabel(product: StoreProduct) {
 }
 
 /** The picker on a product page. A card from a list has no options yet, so this also covers loading them. */
-export function ProductOptions({ product, accent, failed, onRetry, onChange }: {
+export function ProductOptions({ product, accent, failure, onRetry, onChange }: {
   product: StoreProduct;
   accent: string;
-  failed: boolean;
+  failure: OptionsFailure | null;
   onRetry: () => void;
   onChange: (variant: StoreVariant) => void;
 }) {
+  const slot = useRef<HTMLDivElement>(null);
+  const loaded = hasVariants(product);
+  // "Try again" goes away while it works, so focus waits here and then moves on to what replaced it.
+  useEffect(() => {
+    const element = slot.current;
+    if (!element || document.activeElement !== element) return;
+    element.querySelector<HTMLElement>(loaded ? "input:checked" : "button")?.focus({ preventScroll: true });
+  }, [loaded, failure]);
   if (!product.group) return null;
-  const rows = expectedRows(product);
+  const rows = product.group.optionCount;
+  const held = { minHeight: rows * 72 + (rows - 1) * 14 };
   return (
-    <div className={s.variants} style={{ "--variant-ink": readableAccent(accent) } as CSSProperties}>
+    <div ref={slot} tabIndex={-1} className={s.variants} style={{ "--variant-ink": readableAccent(accent) } as CSSProperties}>
       {hasVariants(product) ? (
         <VariantPicker group={product.group} value={chosenVariant(product)?.values ?? {}} onChange={onChange} />
-      ) : failed ? (
-        <div role="alert" className={s.variantError} style={{ minHeight: rows * 72 + (rows - 1) * 14 }}>
+      ) : failure === "missing" ? (
+        <div role="alert" className={s.variantError} style={held}><p>This product is no longer available.</p></div>
+      ) : failure ? (
+        <div role="alert" className={s.variantError} style={held}>
           <p>Couldn&apos;t load the options. Check your connection and try again.</p>
-          <button type="button" onClick={onRetry}>Try again</button>
+          <button type="button" onClick={() => { slot.current?.focus({ preventScroll: true }); onRetry(); }}>Try again</button>
         </div>
       ) : (
         <div role="status" className={s.variantRows}>
@@ -78,6 +92,7 @@ export function ProductOptions({ product, accent, failed, onRetry, onChange }: {
           ))}
         </div>
       )}
+      {!loaded && rows > 1 ? <span className={s.variantNote} aria-hidden /> : null}
     </div>
   );
 }

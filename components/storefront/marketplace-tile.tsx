@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
 import { StoreImage } from "./store-image";
 import type { StoreProduct } from "./store-types";
 import { formatStorePrice } from "@/modules/storefront/pricing";
-import { cardName, priceLabel, priceRange } from "@/modules/storefront/variants";
+import { cardInStock, cardName, priceLabel, priceRange } from "@/modules/storefront/variants";
 import s from "./marketplace.module.css";
 
 export function savingsPercent(product: Pick<StoreProduct, "price" | "compareAtPrice" | "discountPercent">) {
@@ -40,14 +40,15 @@ export function ProductTile({
   const { min, max } = priceRange(product);
   // A saving or "Only 3 left" is true of one variant, not of every size and colour on the card.
   const off = min < max ? null : savingsPercent(product);
-  const note = product.group && product.inStock ? null : stockNote(product);
+  const inStock = cardInStock(product);
+  const note = product.group && inStock ? null : stockNote(product);
   const open = (event: React.MouseEvent) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return;
     event.preventDefault();
     onOpen();
   };
   return (
-    <article className={s.product} data-soldout={!product.inStock || undefined}>
+    <article className={s.product} data-soldout={!inStock || undefined}>
       <a className={s.productImage} href={href ?? "#"} onClick={open} aria-label={`View ${name}`}>
         <StoreImage src={product.imageUrls[0]} alt={name} sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" />
         {off ? <span className={s.offTag}>{off}% off</span> : null}
@@ -59,10 +60,10 @@ export function ProductTile({
           {priceLabel(product)}
           {min === max && product.compareAtPrice && product.compareAtPrice > product.price ? <del>{formatStorePrice(product.compareAtPrice)}</del> : null}
         </div>
-        <div className={s.saving} data-tone={!product.inStock ? "muted" : note ? "warn" : undefined}>{note ?? ""}</div>
+        <div className={s.saving} data-tone={!inStock ? "muted" : note ? "warn" : undefined}>{note ?? ""}</div>
         {product.group ? (
-          <button type="button" className={s.add} disabled={!product.inStock} aria-label={product.inStock ? `Choose options for ${name}` : undefined} onClick={onAdd}>
-            {product.inStock ? "Choose options" : "Sold out"}
+          <button type="button" className={s.add} disabled={!inStock} aria-label={inStock ? `Choose options for ${name}` : undefined} onClick={onAdd}>
+            {inStock ? "Choose options" : "Sold out"}
           </button>
         ) : quantity > 0 ? (
           <div className={s.stepper}>

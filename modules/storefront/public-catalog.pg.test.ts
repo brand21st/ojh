@@ -384,7 +384,7 @@ describe("a store with groups", () => {
     expect(ids(result.items)).toEqual([mug, S]);
     expect(result.total).toBe(2);
     expect(result.items[0]).not.toHaveProperty("group");
-    expect(result.items[1].group).toEqual({ id: group, name: "Tee", minPrice: 499, maxPrice: 599, variantIds: [S, M, L] });
+    expect(result.items[1].group).toEqual({ id: group, name: "Tee", minPrice: 499, maxPrice: 599, variantIds: [S, M, L], inStock: true, optionCount: 1 });
   });
 
   it("keeps variants and options out of every list", async () => {
@@ -408,7 +408,7 @@ describe("a store with groups", () => {
     expect(lists).toHaveLength(7);
     for (const items of lists) {
       const card = items.find((item) => item.group);
-      expect(card?.group).toEqual({ id: group, name: "Tee", minPrice: 499, maxPrice: 599, variantIds: [S, M, L] });
+      expect(card?.group).toEqual({ id: group, name: "Tee", minPrice: 499, maxPrice: 599, variantIds: [S, M, L], inStock: true, optionCount: 1 });
     }
     expect(JSON.stringify(store)).not.toContain('"variants"');
   });
@@ -525,6 +525,17 @@ describe("a store with groups", () => {
     expect(ids(sections[`rows:${gifts}`]).slice(0, 2)).toEqual([sizes[3][1], S]);
     // A lookup by id for each video, so the second video still finds the medium.
     expect(ids(sections.vid)).toEqual([S, M]);
+  });
+
+  it("keeps a sold-out size pinned to a video, and says another size is in stock", async () => {
+    const S = await product({ name: "Tee S", stock: 0 });
+    const M = await product({ name: "Tee M" });
+    await query("update public.products set low_stock_threshold = 9 where id = $1", [M]);
+    await groupUp("Tee", [["S", S], ["M", M]]);
+    const layout = normalizeStoreLayout({ sections: [makeSection("video_shopping", "vid", { videos: [{ url: "https://youtu.be/aaaaaaaaaaa", caption: "", productIds: [S] }] })] }) as StoreLayout;
+    const sections = await loadLayoutSectionProducts(client, ORG, layout, []);
+    expect(sections.vid).toMatchObject([{ id: S, inStock: false, group: { inStock: true, optionCount: 1 } }]);
+    expect((await getPublicProduct(client, ORG, S))?.group?.variants.map((variant) => variant.lowStockThreshold)).toEqual([5, 9]);
   });
 
   it("still sells the product when its group cannot be read", async () => {

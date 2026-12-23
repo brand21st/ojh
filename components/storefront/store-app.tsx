@@ -8,6 +8,7 @@ import marketStyles from "./marketplace.module.css";
 import { contrastText, onAccent } from "@/modules/storefront/config";
 import { bundleCartLine, cartRequest, ungroupBundle } from "@/modules/storefront/cart";
 import { isMissingProduct, mergeRefreshedCart, readCart, writeCart } from "@/modules/storefront/cart-storage";
+import type { OptionsFailure } from "@/components/storefront/variant-picker";
 import { clearPendingOrder, provesNoOrder, readPendingOrder, savePendingOrder } from "@/modules/storefront/pending-order";
 import { commerceEvent, emitStoreEvent } from "@/modules/storefront/tracking-events";
 import { StoreTracking } from "./store-tracking";
@@ -163,7 +164,7 @@ function StoreAppInner({
   const [checkoutStep, setCheckoutStep] = useState<"details" | "summary">("details");
   const [product, setProduct] = useState<StoreProduct | null>(initialProduct ?? null);
   // The card whose sizes and colours could not be loaded. A new attempt clears it.
-  const [optionsFailed, setOptionsFailed] = useState<string | null>(null);
+  const [optionsFailed, setOptionsFailed] = useState<{ id: string; reason: OptionsFailure } | null>(null);
   const [orderReceipt, setOrderReceipt] = useState<StoreOrderReceipt | null>(null);
   const [checkoutDraft] = useState(createCheckoutDraft);
   const [submitting, setSubmitting] = useState(false);
@@ -311,8 +312,9 @@ function StoreAppInner({
     };
   }, [cartStorageKey, isPreview, pendingOrderKey, refreshCart]);
 
+  const optionsFailure = product && product.id === optionsFailed?.id ? optionsFailed.reason : null;
   // Lists carry only a summary of each group, so opening a card loads its sizes and colours.
-  const optionsFor = !isPreview && product?.group && !hasVariants(product) && product.id !== optionsFailed ? product.id : null;
+  const optionsFor = !isPreview && product?.group && !hasVariants(product) && product.id !== optionsFailed?.id ? product.id : null;
   useEffect(() => {
     if (!optionsFor) return;
     const controller = new AbortController();
@@ -322,8 +324,8 @@ function StoreAppInner({
       (full) => {
         if (!controller.signal.aborted) setProduct((card) => (card?.id === optionsFor ? { ...full, bestSeller: card.bestSeller } : card));
       },
-      () => {
-        if (!controller.signal.aborted) setOptionsFailed(optionsFor);
+      (error) => {
+        if (!controller.signal.aborted) setOptionsFailed({ id: optionsFor, reason: isMissingProduct(error, optionsFor) ? "missing" : "error" });
       }
     );
     return () => controller.abort();
@@ -508,7 +510,7 @@ function StoreAppInner({
   }
 
   function addToCart(next: StoreProduct) {
-    if (!next.inStock || openedToChoose(next)) return;
+    if (openedToChoose(next) || !next.inStock) return;
     trackEvent("ADD_TO_CART", { quantity: 1, value: next.price }, next);
     setCart((current) => {
       const existing = current.find((line) => line.product.id === next.id);
@@ -519,7 +521,7 @@ function StoreAppInner({
   }
 
   function buyNow(next: StoreProduct) {
-    if (!next.inStock || openedToChoose(next)) return;
+    if (openedToChoose(next) || !next.inStock) return;
     const inCart = cart.some((line) => line.product.id === next.id);
     if (!inCart) addToCart(next);
     setSheet("cart");
@@ -663,7 +665,7 @@ function StoreAppInner({
             seenCovers.current.add(slideId);
           }
           trackEvent(type, { slideId });
-        }} detail={product ? <MarketplaceProduct key={product.group?.id ?? product.id} product={product} accent={store.layout?.tokens.accent ?? store.accentColor} optionsFailed={product.id === optionsFailed} onRetryOptions={() => setOptionsFailed(null)} onSelectVariant={chooseVariant} quantity={cart.find((line) => line.product.id === product.id)?.quantity ?? 0} cartQuantity={(id) => cart.find((line) => line.product.id === id)?.quantity ?? 0} related={related} categories={store.categories} pageConfig={store.layout?.productPage} workspace={isPreview ? undefined : workspaceKey} linkRef={apiRef} preview={isPreview} onBack={closeProduct} onAdd={addToCart} onDecrease={decrease} onOpenProduct={openProduct} onBuyNow={buyNow} /> : undefined} /> : <StoreHome
+        }} detail={product ? <MarketplaceProduct key={product.group?.id ?? product.id} product={product} accent={store.layout?.tokens.accent ?? store.accentColor} optionsFailure={optionsFailure} onRetryOptions={() => setOptionsFailed(null)} onSelectVariant={chooseVariant} quantity={cart.find((line) => line.product.id === product.id)?.quantity ?? 0} cartQuantity={(id) => cart.find((line) => line.product.id === id)?.quantity ?? 0} related={related} categories={store.categories} pageConfig={store.layout?.productPage} workspace={isPreview ? undefined : workspaceKey} linkRef={apiRef} preview={isPreview} onBack={closeProduct} onAdd={addToCart} onDecrease={decrease} onOpenProduct={openProduct} onBuyNow={buyNow} /> : undefined} /> : <StoreHome
         store={store}
         cart={cart}
         query={query}
@@ -717,7 +719,7 @@ function StoreAppInner({
           onAdd={addToCart}
           onDecrease={decrease}
           onOpenProduct={openProduct}
-          optionsFailed={product.id === optionsFailed}
+          optionsFailure={optionsFailure}
           onRetryOptions={() => setOptionsFailed(null)}
           onSelectVariant={chooseVariant}
         />

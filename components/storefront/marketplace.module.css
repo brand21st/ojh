@@ -189,6 +189,9 @@
 .detailPrice > span:first-child { font-size: 28px; font-weight: 800; }
 .detailPrice del { font-size: 16px; color: var(--muted); }
 .offPill { padding: 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--ok) 12%, white); color: var(--ok); font-size: 13px; font-weight: 700; }
+/* One line whatever the variant costs: a saving that does not fit wraps out of sight instead of moving the options. */
+.detailPrice[data-grouped] { flex-wrap: nowrap; }
+.detailPrice[data-grouped] .offPill { display: flex; flex-wrap: wrap; justify-content: center; min-width: 0; height: 24px; line-height: 18px; overflow: hidden; white-space: pre; }
 .saveLine { font-size: 13px; color: var(--ok); font-weight: 600; }
 .stock { margin-top: 6px; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
 .stock::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
@@ -581,6 +584,8 @@
 .variantValue:has(input:disabled) { cursor: not-allowed; opacity: .55; }
 .variantError { display: grid; align-content: center; justify-items: start; gap: 8px; font-size: 14px; color: var(--ink, #18181b); }
 .variantError button { min-height: 44px; padding: 0 18px; border: 1px solid var(--variant-ink); border-radius: 10px; background: #fff; color: var(--variant-ink); font-weight: 650; }
+.variantNote { display: block; min-height: 36px; color: var(--ink, #18181b); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+@container storefront (min-width: 600px) { .variantNote { min-height: 18px; } }
 .variantBlank { display: inline-block; border-radius: 10px; background: #e4e4e7; animation: variantWait 1.4s ease-in-out infinite; }
 .variantName .variantBlank { width: 72px; height: 12px; border-radius: 6px; }
 .variantValues .variantBlank { width: 56px; height: 44px; }

@@ -244,9 +244,8 @@ describe("StoreApp cart", () => {
       expect(document.body.textContent).toContain("₹950");
       expect(refreshed).toEqual([]);
       await press(/^Buy now/);
-      await wait();
+      await vi.waitFor(async () => { await wait(); expect(document.querySelector("[role=dialog]")?.getAttribute("aria-label")).toBe("Your cart"); });
       expect(saved()).toEqual([[large.id, 1, 950]]);
-      expect(document.querySelector("[role=dialog]")?.getAttribute("aria-label")).toBe("Your cart");
     });
 
     it("says when the chosen variant is sold out and sells nothing", async () => {
@@ -259,6 +258,59 @@ describe("StoreApp cart", () => {
       expect(buttons(/^Buy now/).every((item) => item.disabled)).toBe(true);
       await choose("S");
       expect(buttons(/^Add to cart · S$/).every((item) => !item.disabled)).toBe(true);
+    });
+
+    it("opens a pinned size that is sold out while another is in stock", async () => {
+      const gone = { ...sizes[0], inStock: false, onHand: 0 };
+      const mixed = storeGroup(group!, [{ product: gone, values: { Size: "S" } }, { product: sizes[1], values: { Size: "L" } }]);
+      const pinned = summaryCard(withGroup(gone, mixed));
+      answers[small.id] = withGroup(gone, mixed);
+      const layout = storeLayoutSchema.parse({ sections: [makeSection("video_shopping", "videos", { layout: "reels", videos: [{ url: "https://youtube.com/shorts/dQw4w9WgXcQ", caption: "", productIds: [] }] }), makeSection("catalog", "all", {})] });
+      Object.assign(layout.sections[0].settings, { videos: [{ url: "https://youtube.com/shorts/dQw4w9WgXcQ", caption: "", productIds: [pinned.id] }] });
+      for (const more of [{ layout }, { marketplace: false }]) {
+        await open(only([pinned], more));
+        const all = buttons(/^Choose options for Stole/);
+        expect(all.length).toBe("layout" in more ? 2 : 1);
+        expect(all.filter((item) => item.disabled)).toEqual([]);
+        expect(host.querySelector("[data-soldout]")).toBeNull();
+        expect(host.textContent).not.toMatch(/Sold out|Out of stock/);
+        await act(async () => all[0].click());
+        await vi.waitFor(async () => { await wait(); expect(document.querySelectorAll("input[type=radio]")).toHaveLength(2); });
+        expect(document.querySelector<HTMLInputElement>("input[value=S]")?.checked).toBe(true);
+        await choose("L");
+        await press(/^Add to cart · L$/);
+        await wait();
+        expect(saved()).toEqual([["p1-large", 1, 950]]);
+        await act(async () => root.unmount());
+        host.remove();
+        localStorage.clear();
+        window.history.replaceState(null, "", "/store/demo");
+      }
+      await open(only([card]));
+    });
+
+    it("says an opened product was removed, without offering to try again", async () => {
+      answers[small.id] = new ApiError("Product not found.", 404, [{ code: "RESOURCE_NOT_FOUND", message: "Product not found.", details: { productId: small.id } }]);
+      await open(only([card]));
+      await press(/^View Stole/);
+      await wait();
+      expect(document.querySelector("[role=alert]")?.textContent).toBe("This product is no longer available.");
+      expect(buttons(/^Try again$/)).toEqual([]);
+      expect(document.body.textContent).not.toContain("ready to ship");
+      expect(buttons(/^(Add to cart|Buy now)/).filter((item) => !item.disabled)).toEqual([]);
+    });
+
+    it("shows the saving and the low stock of the chosen size, and names it when adding more", async () => {
+      const sale = { ...sizes[1], price: 600, compareAtPrice: 800, discountPercent: 25, onHand: 9, lowStockThreshold: 10 };
+      const mixed = storeGroup(group!, [{ product: { ...sizes[0], onHand: 9, lowStockThreshold: 2 }, values: { Size: "S" } }, { product: sale, values: { Size: "L" } }]);
+      await open(only([card, second]), withGroup(sizes[0], mixed));
+      expect(document.body.textContent).toContain("In stock, ready to ship");
+      await choose("L");
+      expect(document.body.textContent).toContain("Only 9 left");
+      expect(document.body.textContent).toContain("25% off · Save ₹200");
+      expect(document.body.textContent).not.toContain("You save");
+      await act(async () => document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+      expect(buttons(/^Add 2 items/)[0]?.textContent).toBe("Add 2 items, including L · ₹1,050");
     });
 
     it("opens a suggestion from the cart, and keeps the open page's choice", async () => {

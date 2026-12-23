@@ -125,7 +125,7 @@ describe("mergeRefreshedCart", () => {
   });
 
   it("keeps the exact variant, without its group", () => {
-    const group = { id: "tee", name: "Tee", minPrice: 450, maxPrice: 500, variantIds: ["a", "b"] };
+    const group = { id: "tee", name: "Tee", minPrice: 450, maxPrice: 500, variantIds: ["a", "b"], inStock: true, optionCount: 1 };
     const [updated] = mergeRefreshedCart([line("a")], new Map([["a", cartProduct(product("a", { price: 450, group }))]]));
     expect(updated.product).toEqual(product("a", { price: 450 }));
   });

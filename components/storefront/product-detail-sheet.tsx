@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Minus, Plus, X } from "lucide-react";
 import { ProductCard } from "@/components/storefront/product-card";
 import { StoreImage } from "@/components/storefront/store-image";
-import { chosenLabel, ProductOptions } from "@/components/storefront/variant-picker";
+import { chosenLabel, ProductOptions, type OptionsFailure } from "@/components/storefront/variant-picker";
 import type { CartLine, StoreProduct, StoreVariant } from "@/components/storefront/store-types";
 import { formatStorePrice } from "@/modules/storefront/pricing";
 import { cardIds, cardName, cartProduct, hasVariants } from "@/modules/storefront/variants";
@@ -147,14 +147,14 @@ export function ProductDetailSheet({
   onAdd,
   onDecrease,
   onOpenProduct,
-  optionsFailed = false,
+  optionsFailure = null,
   onRetryOptions,
   onSelectVariant,
 }: {
   /** With a group, the variant now chosen. */
   product: StoreProduct;
   /** The sizes and colours of this card could not be loaded. */
-  optionsFailed?: boolean;
+  optionsFailure?: OptionsFailure | null;
   onRetryOptions: () => void;
   onSelectVariant: (variant: StoreVariant) => void;
   quantity: number;
@@ -211,14 +211,16 @@ export function ProductDetailSheet({
               </span>
             ) : null}
           </div>
-          <p className={cn("mt-2 text-sm font-medium", product.inStock ? (product.lowStockThreshold != null && product.onHand <= product.lowStockThreshold ? "text-amber-700" : "text-emerald-700") : "text-zinc-500")}>
-            {product.inStock
-              ? product.lowStockThreshold != null && product.onHand <= product.lowStockThreshold
-                ? `Only ${product.onHand} left`
-                : `${product.onHand} in stock`
-              : "Out of stock"}
-          </p>
-          <ProductOptions product={product} accent={accent} failed={optionsFailed} onRetry={onRetryOptions} onChange={onSelectVariant} />
+          {optionsFailure === "missing" ? null : (
+            <p className={cn("mt-2 text-sm font-medium", product.inStock ? (product.lowStockThreshold != null && product.onHand <= product.lowStockThreshold ? "text-amber-700" : "text-emerald-700") : "text-zinc-500")}>
+              {product.inStock
+                ? product.lowStockThreshold != null && product.onHand <= product.lowStockThreshold
+                  ? `Only ${product.onHand} left`
+                  : `${product.onHand} in stock`
+                : "Out of stock"}
+            </p>
+          )}
+          <ProductOptions product={product} accent={accent} failure={optionsFailure} onRetry={onRetryOptions} onChange={onSelectVariant} />
           {product.description ? <p className="mt-3 whitespace-pre-line text-sm leading-6 text-zinc-600">{product.description}</p> : null}
           {product.weightGrams ? <p className="mt-2 text-xs text-zinc-500">Weight: {product.weightGrams} g</p> : null}
           <div className="mt-4 rounded-2xl bg-zinc-50 p-3 text-xs text-zinc-600">

@@ -9,7 +9,7 @@ import type { StoreCategory, StoreProduct, StoreVariant } from "@/components/sto
 import { formatStorePrice } from "@/modules/storefront/pricing";
 import { cardName, cartProduct, hasVariants } from "@/modules/storefront/variants";
 import { ProductTile, Rail, savingsPercent, stockNote } from "./marketplace-tile";
-import { chosenLabel, ProductOptions } from "./variant-picker";
+import { chosenLabel, ProductOptions, type OptionsFailure } from "./variant-picker";
 import s from "./marketplace.module.css";
 import { useStoreHref } from "./store-base";
 
@@ -120,7 +120,7 @@ export function MarketplaceProduct({
   cartQuantity,
   pageConfig,
   accent,
-  optionsFailed = false,
+  optionsFailure = null,
   onRetryOptions,
   onSelectVariant,
 }: {
@@ -128,7 +128,7 @@ export function MarketplaceProduct({
   product: StoreProduct;
   accent: string;
   /** The sizes and colours of this card could not be loaded. */
-  optionsFailed?: boolean;
+  optionsFailure?: OptionsFailure | null;
   onRetryOptions: () => void;
   onSelectVariant: (variant: StoreVariant) => void;
   quantity: number;
@@ -208,17 +208,17 @@ export function MarketplaceProduct({
         <Gallery key={product.imageUrls.join()} product={product} />
         <div className={s.detailCopy}>
           <h1>{name}</h1>
-          <div className={s.detailPrice}>
+          <div className={s.detailPrice} data-grouped={product.group ? true : undefined}>
             <span>{formatStorePrice(product.price)}</span>
             {product.compareAtPrice && product.compareAtPrice > product.price ? <>
               <del aria-label={`Was ${formatStorePrice(product.compareAtPrice)}`}>{formatStorePrice(product.compareAtPrice)}</del>
-              {off ? <span className={s.offPill}>{off}% off</span> : null}
+              {off ? <span className={s.offPill}><span>{off}% off</span>{product.group ? <span> · Save {formatStorePrice(product.compareAtPrice - product.price)}</span> : null}</span> : null}
             </> : null}
           </div>
-          {/* With sizes or colours this line would come and go, moving the options under the shopper's finger. */}
+          {/* With sizes or colours this line would come and go, moving the options under the shopper's finger, so the price row says it. */}
           {!product.group && product.compareAtPrice && product.compareAtPrice > product.price ? <p className={s.saveLine}>You save {formatStorePrice(product.compareAtPrice - product.price)}</p> : null}
-          <p className={s.stock} data-tone={!product.inStock ? "muted" : note ? "warn" : "ok"}>{!product.inStock ? "Out of stock right now" : note ?? "In stock, ready to ship"}</p>
-          <ProductOptions product={product} accent={accent} failed={optionsFailed} onRetry={onRetryOptions} onChange={onSelectVariant} />
+          {optionsFailure === "missing" ? null : <p className={s.stock} data-tone={!product.inStock ? "muted" : note ? "warn" : "ok"}>{!product.inStock ? "Out of stock right now" : note ?? "In stock, ready to ship"}</p>}
+          <ProductOptions product={product} accent={accent} failure={optionsFailure} onRetry={onRetryOptions} onChange={onSelectVariant} />
           <div className={s.purchaseDesktop}>{purchase}</div>
           <ul className={s.facts}>
             <li><Truck size={17} aria-hidden /><span><strong>Delivery</strong>Shipped by India Post with a tracking number.</span></li>
@@ -255,7 +255,7 @@ export function MarketplaceProduct({
                   <button type="button" className={s.textButton} onClick={(e) => { e.preventDefault(); onOpenProduct(item); }}>View</button>
                 </label>
               ))}
-              {chosen.length ? <button type="button" className={s.ghost} onClick={addSelected}>Add {chosen.length + (addsThis ? 1 : 0)} items · {formatStorePrice(togetherTotal)}</button> : null}
+              {chosen.length ? <button type="button" className={s.ghost} onClick={addSelected}>Add {chosen.length + (addsThis ? 1 : 0)} items{addsThis && choice ? `, including ${choice}` : ""} · {formatStorePrice(togetherTotal)}</button> : null}
             </section>
           ) : null}
         </div>

@@ -23,6 +23,12 @@ describe("trending search", () => {
   });
 });
 
+it("suggests a group whose shown size is sold out while another is not", () => {
+  const sizes = [product({ id: "s", name: "Tee - S", inStock: false, onHand: 0 }), product({ id: "m", name: "Tee - M" })];
+  const group = storeGroup({ id: "tee", name: "Tee", options: [{ name: "Size", values: ["s", "m"] }] }, sizes.map((item) => ({ product: item, values: { Size: item.id } })));
+  expect(trendingProducts([withGroup(sizes[0], group)]).map((item) => item.id)).toEqual(["s"]);
+});
+
 it("suggests a group once, whichever of its sizes come up", () => {
   const sizes = [product({ id: "s", name: "Tee S" }), product({ id: "m", name: "Tee M" })];
   const group = storeGroup({ id: "tee", name: "Tee", options: [{ name: "Size", values: ["s", "m"] }] }, sizes.map((item) => ({ product: item, values: { Size: item.id } })));

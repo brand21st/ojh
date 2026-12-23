@@ -1,12 +1,12 @@
 import type { StoreProduct } from "@/components/storefront/store-types";
-import { cardIds, cardName } from "@/modules/storefront/variants";
+import { cardIds, cardInStock, cardName } from "@/modules/storefront/variants";
 
 export function trendingProducts(products: StoreProduct[], limit = 5) {
   const seen = new Set<string>();
   const ranked = [...products].sort((a, b) => Number(Boolean(b.bestSeller)) - Number(Boolean(a.bestSeller)) || a.name.localeCompare(b.name));
   const picked: StoreProduct[] = [];
   for (const product of ranked) {
-    if (!product.inStock || seen.has(product.id)) continue;
+    if (!cardInStock(product) || seen.has(product.id)) continue;
     for (const id of cardIds(product)) seen.add(id);
     picked.push(product);
     if (picked.length >= limit) break;

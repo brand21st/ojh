@@ -4,7 +4,7 @@ import { Flame, Minus, Plus, ShoppingCart } from "lucide-react";
 import { StoreImage } from "@/components/storefront/store-image";
 import type { StoreProduct } from "@/components/storefront/store-types";
 import { formatStorePrice } from "@/modules/storefront/pricing";
-import { cardName, priceLabel, priceRange } from "@/modules/storefront/variants";
+import { cardInStock, cardName, priceLabel, priceRange } from "@/modules/storefront/variants";
 import { cn } from "@/lib/utils";
 import { onAccent } from "@/modules/storefront/config";
 
@@ -31,6 +31,7 @@ export function ProductCard({
   const { min, max } = priceRange(product);
   // A saving or "Only 3 left" is true of one variant, not of every size and colour on the card.
   const samePrice = min === max;
+  const inStock = cardInStock(product);
   const lowStock =
     !product.group &&
     product.inStock &&
@@ -75,7 +76,7 @@ export function ProductCard({
               </span>
             ) : null}
           </div>
-          {!product.inStock ? (
+          {!inStock ? (
             <span className="absolute inset-0 flex items-center justify-center bg-white/65 text-[11px] font-semibold text-zinc-700 backdrop-blur-[1px] sm:text-xs">
               Out of stock
             </span>
@@ -132,13 +133,13 @@ export function ProductCard({
           <button
             type="button"
             className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-[13px] font-semibold text-white shadow-sm transition hover:brightness-95 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-500 sm:h-10 sm:gap-2 sm:text-sm"
-            style={product.inStock ? onAccent(accent) : undefined}
-            disabled={!product.inStock}
-            aria-label={product.group && product.inStock ? `Choose options for ${name}` : undefined}
+            style={inStock ? onAccent(accent) : undefined}
+            disabled={!inStock}
+            aria-label={product.group && inStock ? `Choose options for ${name}` : undefined}
             onClick={onAdd}
           >
             {product.group ? null : <ShoppingCart className="size-3.5 sm:size-4" />}
-            {!product.inStock ? "Out of stock" : product.group ? "Choose options" : "Add"}
+            {!inStock ? "Out of stock" : product.group ? "Choose options" : "Add"}
           </button>
         )}
       </div>

@@ -11,7 +11,7 @@ import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory }
 import { defaultSections, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat } from "./store-sections";
 import { formatStorePrice } from "@/modules/storefront/pricing";
-import { cardIds, cardName, collapseGroups, priceLabel } from "@/modules/storefront/variants";
+import { cardIds, cardInStock, cardName, collapseGroups, priceLabel } from "@/modules/storefront/variants";
 import s from "./marketplace.module.css";
 import { useStoreHref } from "./store-base";
 
@@ -255,7 +255,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
               <span className={s.reelChipImage}>{product.imageUrls[0] ? <StoreImage src={product.imageUrls[0]} alt="" sizes="40px" /> : null}</span>
               <span className="min-w-0"><span className={s.reelChipName}>{cardName(product)}</span><span className={s.reelChipPrice}>{priceLabel(product)}</span></span>
             </button>
-            <button type="button" className={s.reelChipAdd} disabled={!product.inStock} aria-label={product.group ? `Choose options for ${cardName(product)}` : qty ? `${product.name}: ${qty} in cart, add one more` : `Add ${product.name} to cart`} onClick={() => onAdd(product)}>{product.group ? <ChevronRight size={16} /> : qty ? qty : <Plus size={16} />}</button>
+            <button type="button" className={s.reelChipAdd} disabled={!cardInStock(product)} aria-label={product.group ? `Choose options for ${cardName(product)}` : qty ? `${product.name}: ${qty} in cart, add one more` : `Add ${product.name} to cart`} onClick={() => onAdd(product)}>{product.group ? <ChevronRight size={16} /> : qty ? qty : <Plus size={16} />}</button>
           </div>;
         }} />;
       case "bundles": {

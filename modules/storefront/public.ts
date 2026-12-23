@@ -107,7 +107,7 @@ type PublicProduct = ReturnType<typeof mapPublicProduct> & { group?: StoreGroupS
 const PUBLIC_PRODUCT_SELECT =
   "id, name, sku, public_slug, price, compare_at_price, description, weight_grams, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, low_stock_threshold, image_urls, created_at, group_id, inventory_balances(on_hand)";
 const VARIANT_SELECT =
-  "id, name, sku, public_slug, price, compare_at_price, weight_grams, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, image_urls, option_values, inventory_balances(on_hand)";
+  "id, name, sku, public_slug, price, compare_at_price, weight_grams, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, low_stock_threshold, image_urls, option_values, inventory_balances(on_hand)";
 
 /** Several ids can share one card, so short lists read more ids than the cards they need. */
 const MAX_CARD_IDS = 100;

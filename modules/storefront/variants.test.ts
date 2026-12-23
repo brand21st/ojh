@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { StoreGroup, StoreProduct } from "@/components/storefront/store-types";
 import {
   cardIds,
+  cardInStock,
   cardName,
   cartProduct,
   catalogCard,
+  choiceNote,
   collapseGroups,
   findVariant,
   hasVariants,
@@ -49,14 +51,14 @@ const mug = product("mug", { price: 250 });
 describe("store groups", () => {
   it("carries only the fields a variant needs", () => {
     expect(Object.keys(small).sort()).toEqual([
-      "codAdvancePercent", "codEnabled", "compareAtPrice", "discountPercent", "id", "imageUrls", "inStock", "name", "onHand",
+      "codAdvancePercent", "codEnabled", "compareAtPrice", "discountPercent", "id", "imageUrls", "inStock", "lowStockThreshold", "name", "onHand",
       "prepaidEnabled", "price", "returnAvailable", "sku", "slug", "values", "weightGrams",
     ]);
     expect(medium).toMatchObject({ id: "tee-M", price: 599, values: { Size: "M", Colour: "Red" }, imageUrls: [] });
   });
 
   it("shortens a card for lists, keeping what a card shows", () => {
-    expect(listCard).toEqual({ ...teeS, group: { id: "tee", name: "Tee", minPrice: 499, maxPrice: 599, variantIds: ["tee-S", "tee-M", "tee-L"] } });
+    expect(listCard).toEqual({ ...teeS, group: { id: "tee", name: "Tee", minPrice: 499, maxPrice: 599, variantIds: ["tee-S", "tee-M", "tee-L"], inStock: true, optionCount: 2 } });
     expect(summaryCard(listCard)).toEqual(listCard);
     expect(summaryCard(mug)).toBe(mug);
     expect(card.group.variants).toHaveLength(3);
@@ -130,6 +132,19 @@ describe("store groups", () => {
     expect(catalogCard(mug)).toBe(mug);
   });
 
+  it("sells a card while any of its variants is in stock", () => {
+    expect(cardInStock(summaryCard(withGroup(teeM, group)))).toBe(true);
+    const soldOut = storeGroup({ id: "tee", name: "Tee", options: OPTIONS }, ["S", "M"].map((Size) => ({ product: { ...teeM, id: Size }, values: { Size } })))!;
+    expect(soldOut).toMatchObject({ inStock: false, optionCount: 1 });
+    expect(cardInStock(summaryCard(withGroup(teeM, soldOut)))).toBe(false);
+    expect([cardInStock(mug), cardInStock(teeM)]).toEqual([true, false]);
+  });
+
+  it("keeps each variant's own low-stock threshold", () => {
+    const own = storeGroup({ id: "tee", name: "Tee", options: OPTIONS }, [{ product: teeS, values: { Size: "S" } }, { product: { ...teeL, lowStockThreshold: 12 }, values: { Size: "L" } }])!;
+    expect(selectVariant(withGroup(teeS, own), own.variants[1]).lowStockThreshold).toBe(12);
+  });
+
   it("puts a plain product in the cart", () => {
     const line = cartProduct(selectVariant(card, large));
     expect(line).toMatchObject({ id: "tee-L", price: 499 });
@@ -165,6 +180,19 @@ describe("store groups", () => {
     // Two reds are equally close: the one in stock wins.
     expect(pick({ Size: "L", Colour: "Red" }, "Colour")).toBe("tee-S");
     expect(pick({ Size: "XL", Colour: "Red" }, "Size")).toBeUndefined();
+  });
+
+  it("says which other choices a move changed", () => {
+    const shirt = storeGroup({ id: "shirt", name: "Shirt", options: [...OPTIONS, { name: "Fit", values: ["Slim", "Regular"] }] }, [
+      ["S", "Red", "Slim"], ["M", "Blue", "Regular"], ["L", "Red", "Regular"], ["L", "Blue", "Slim"],
+    ].map(([Size, Colour, Fit]) => ({ product: product([Size, Colour, Fit].join("-")), values: { Size, Colour, Fit } })))!;
+    const from = { Size: "S", Colour: "Red", Fit: "Slim" };
+    const note = (id: string) => choiceNote(shirt, from, shirt.variants.find((variant) => variant.id === id)!, "Size");
+    expect(choiceNote(group, { Size: "S", Colour: "Red" }, large, "Size")).toBe("Red isn't available in L. Changed to Blue.");
+    expect(note("M-Blue-Regular")).toBe("Red and Slim aren't available in M. Changed to Blue and Regular.");
+    // Red does come in L, but not in Slim.
+    expect(note("L-Blue-Slim")).toBe("Red isn't available in L / Slim. Changed to Blue.");
+    expect(choiceNote(group, { Size: "S", Colour: "Red" }, medium, "Size")).toBe("");
   });
 
   it("names a choice and a price", () => {

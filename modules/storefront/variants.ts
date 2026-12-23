@@ -22,6 +22,7 @@ function toVariant(product: StoreProduct, values: Record<string, string>): Store
     codEnabled: product.codEnabled,
     codAdvancePercent: product.codAdvancePercent,
     returnAvailable: product.returnAvailable,
+    lowStockThreshold: product.lowStockThreshold,
     values,
   };
 }
@@ -51,6 +52,8 @@ export function storeGroup(
     minPrice: Math.min(...prices),
     maxPrice: Math.max(...prices),
     variantIds: variants.map((variant) => variant.id),
+    inStock: variants.some((variant) => variant.inStock),
+    optionCount: used.length,
     options: used,
     variants,
   };
@@ -73,8 +76,8 @@ export function hasVariants<T extends StoreProduct>(product: T): product is T & 
 /** The same product with only the group summary, for lists. */
 export function summaryCard<T extends StoreProduct>(product: T): T {
   if (!product.group) return product;
-  const { id, name, minPrice, maxPrice, variantIds } = product.group;
-  return { ...product, group: { id, name, minPrice, maxPrice, variantIds } };
+  const { id, name, minPrice, maxPrice, variantIds, inStock, optionCount } = product.group;
+  return { ...product, group: { id, name, minPrice, maxPrice, variantIds, inStock, optionCount } };
 }
 
 export function selectVariant<T extends StoreProduct & { group: StoreGroup }>(product: T, variant: StoreVariant): T {
@@ -98,6 +101,11 @@ export function cardName(product: StoreProduct) {
 /** Every product this card stands for. */
 export function cardIds(product: StoreProduct) {
   return product.group?.variantIds ?? [product.id];
+}
+
+/** Whether a card has anything to sell, whichever variant it shows. */
+export function cardInStock(product: StoreProduct) {
+  return product.group?.inStock ?? product.inStock;
 }
 
 export function priceRange(product: StoreProduct) {
@@ -144,6 +152,19 @@ export function nearestVariant(group: StoreGroup, values: Record<string, string>
   return group.variants
     .filter((variant) => variant.values[optionName] === values[optionName])
     .reduce<StoreVariant | null>((best, variant) => (best && closeness(best) >= closeness(variant) ? best : variant), null);
+}
+
+/** "Red isn't available in L. Changed to Blue." Empty when only `optionName` changed. */
+export function choiceNote(group: StoreGroup, previous: Record<string, string>, next: StoreVariant, optionName: string) {
+  const others = group.options.map(({ name }) => name).filter((name) => name !== optionName);
+  const changed = others.filter((name) => previous[name] !== undefined && next.values[name] !== previous[name]);
+  if (!changed.length) return "";
+  const chosen = next.values[optionName];
+  const comes = group.variants.some(({ values }) => values[optionName] === chosen && changed.every((name) => values[name] === previous[name]));
+  // The old choice can still come in the new size, just not together with a third option.
+  const kept = comes ? others.flatMap((name) => (changed.includes(name) ? [] : next.values[name] ?? [])) : [];
+  const moved = changed.flatMap((name) => next.values[name] ?? []);
+  return `${changed.map((name) => previous[name]).join(" and ")} ${changed.length > 1 ? "aren't" : "isn't"} available in ${[chosen, ...kept].join(" / ")}.${moved.length ? ` Changed to ${moved.join(" and ")}.` : ""}`;
 }
 
 /** "M / Red" */

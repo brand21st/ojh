@@ -150,6 +150,19 @@ describe("storefront preview payload", () => {
     expect(store.bundles?.[0].components[0].product.imageUrls).toEqual(["m.jpg"]);
   });
 
+  it("keeps a sold-out product pinned to a video, and says the group is in stock", () => {
+    const [s, m] = ["11111111-1111-4111-8111-000000000001", "11111111-1111-4111-8111-000000000002"];
+    const group = { id: "tee", name: "Tee", options: [{ name: "Size", values: ["S", "M"] }] };
+    const layout = normalizeStoreLayout({ sections: [makeSection("video_shopping", "vid", { videos: [{ url: "https://youtu.be/aaaaaaaaaaa", caption: "", productIds: [s] }] })] });
+    const store = buildStorefrontPreview({
+      settings: settings(),
+      products: [product(s, { group, optionValues: { Size: "S" }, onHand: 0 }), product(m, { group, optionValues: { Size: "M" }, variantPosition: 1, lowStockThreshold: 9 })],
+      categories: [], bundles: [], drafts: { layout },
+    });
+    expect(store.sectionProducts?.vid).toMatchObject([{ id: s, inStock: false, group: { inStock: true, optionCount: 1 } }]);
+    expect(store.products.items[0]).toMatchObject({ id: m, lowStockThreshold: 9 });
+  });
+
   it("hides bundles the live store would hide", () => {
     const bundle = (id: string, items: Array<{ productId: string; quantity: number }>, published = true) => ({
       id, name: id, pricingMode: "PERCENT" as const, priceValue: 10, published, sortOrder: 0, items,

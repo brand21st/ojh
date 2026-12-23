@@ -32,13 +32,16 @@ export type StoreProduct = {
   group?: StoreGroupSummary;
 };
 
-/** Enough for a card. `variantIds` are the variants the store shows, in the merchant's order. */
-export type StoreGroupSummary = { id: string; name: string; minPrice: number; maxPrice: number; variantIds: string[] };
+/**
+ * Enough for a card. `variantIds` are the variants the store shows, in the merchant's order. `inStock` is true when any
+ * of them is, so a card stays open for choosing while the variant it shows is sold out.
+ */
+export type StoreGroupSummary = { id: string; name: string; minPrice: number; maxPrice: number; variantIds: string[]; inStock: boolean; optionCount: number };
 
 export type StoreVariant = Pick<
   StoreProduct,
   | "id" | "slug" | "name" | "sku" | "price" | "compareAtPrice" | "discountPercent" | "weightGrams" | "imageUrls" | "onHand" | "inStock"
-  | "prepaidEnabled" | "codEnabled" | "codAdvancePercent" | "returnAvailable"
+  | "prepaidEnabled" | "codEnabled" | "codAdvancePercent" | "returnAvailable" | "lowStockThreshold"
 > & { values: Record<string, string> };
 
 /** Everything needed to choose a variant. `options` lists only values that `variants` use. */

@@ -1,5 +1,5 @@
 import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
-import { cardIds } from "@/modules/storefront/variants";
+import { cardIds, cardInStock } from "@/modules/storefront/variants";
 
 /** Checkout suggestions: only items the shopper can still buy with the chosen payment method. */
 export function pickCheckoutRecommendations(source: StoreProduct[], cart: CartLine[], preference: "PREPAID" | "COD") {
@@ -26,7 +26,7 @@ export function pickStoreRecommendations(
   const picked: StoreProduct[] = [];
 
   function push(item: StoreProduct | undefined) {
-    if (!item || !item.inStock || cardIds(item).some((id) => inCart.has(id) || seen.has(id))) return;
+    if (!item || !cardInStock(item) || cardIds(item).some((id) => inCart.has(id) || seen.has(id))) return;
     for (const id of cardIds(item)) seen.add(id);
     picked.push(item);
   }
