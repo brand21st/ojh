@@ -258,6 +258,7 @@ describe("in the browser", () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     host.remove();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -275,6 +276,27 @@ describe("in the browser", () => {
     expect(host.textContent).toContain("Lamps and sweets");
     const form = input.form!;
     expect([form.getAttribute("action"), form.method.toLowerCase(), input.name]).toEqual(["/store/demo", "get", "q"]);
+  });
+
+  const styles = ["intro", "split", "statement"] as const;
+  const ownHero = (style: (typeof styles)[number], over?: Partial<StorePayload>) =>
+    page([makeSection("hero", "hero", { style, title: "Our story", imageUrl: "/own.jpg?v=2" })], { products: { ...marketplaceFixture.products, items: [], bestSellers: [] }, ...over });
+  const heroImages = () => [...host.querySelectorAll<HTMLImageElement>("section[aria-labelledby='hero-title'] img, section[aria-labelledby='store-title'] img")];
+
+  it.each(styles)("the page's own image in the %s hero may be on any host, and is replaced when it fails", async (style) => {
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);
+    await open(ownHero(style));
+    expect(heroImages().map((image) => image.getAttribute("src"))).toEqual(["/own.jpg?v=2"]);
+    await act(async () => void heroImages()[0].dispatchEvent(new Event("error")));
+    expect(heroImages()).toEqual([]);
+    expect(host.querySelector("h1")?.textContent).toBe("Our story");
+  });
+
+  it.each(styles)("a product photo takes the place of the page's own image that failed before the %s hero was ready", async (style) => {
+    // happy-dom calls an image that never loaded complete, like a browser does with one that failed.
+    await open(ownHero(style, { products: { ...marketplaceFixture.products, items: [{ ...second, imageUrls: ["/lamp.jpg"] }], bestSellers: [] } }));
+    expect(heroImages()).toHaveLength(1);
+    expect(decodeURIComponent(heroImages()[0].getAttribute("src")!)).toContain("/lamp.jpg");
   });
 
   it("an image that fails to load leaves the text readable", async () => {

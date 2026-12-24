@@ -12,6 +12,7 @@ import type { CoverRecord } from "@/modules/storefront/cover-model";
 import { normalizeStorefrontFooterConfig } from "@/modules/storefront/footer";
 import { makeSection, normalizeStoreLayout, type StoreLayout } from "@/modules/storefront/layout/schema";
 import { buildStorefrontPreview, type StorefrontPreviewSettings } from "@/modules/storefront/preview";
+import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import type { ProductRecord } from "@/types/api";
 import { StoreApp } from "./store-app";
 
@@ -115,4 +116,19 @@ it("is unchanged without a published design", () => {
 
 it("is unchanged with a published design", () => {
   expect(home(layout)).toMatchSnapshot();
+});
+
+it("the intro shows a featured product's photo again when the product is also in the list", () => {
+  const [lamp, bowl, tray] = ["lamp", "bowl", "tray"].map((name) => ({ ...marketplaceFixture.products.items[1], id: name, name, imageUrls: [`/${name}.jpg`] }));
+  const pictures = (items: typeof marketplaceFixture.products.items) => {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <StoreApp workspace="demo" basePath="/store/demo" initialStore={{ ...marketplaceFixture, workspace: "demo", products: { ...marketplaceFixture.products, items, featured: [lamp], bestSellers: [] } }} />
+      </QueryClientProvider>
+    );
+    const [, count, showcase] = /data-count="(\d)"[^>]*>(.*?)<\/div>/.exec(html)!;
+    return { count, photos: [...showcase.matchAll(/ src="[^"]*url=%2F(\w+)\.jpg/g)].map(([, name]) => name) };
+  };
+  expect(pictures([lamp, bowl, tray])).toEqual({ count: "3", photos: ["lamp", "lamp", "bowl"] });
+  expect(pictures([lamp])).toEqual({ count: "2", photos: ["lamp", "lamp"] });
 });

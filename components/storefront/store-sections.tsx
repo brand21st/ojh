@@ -16,6 +16,16 @@ export function Action({ to, ...props }: { to: ActionTarget } & Pick<ComponentPr
   return to.href === undefined ? <button type="button" onClick={to.onClick} {...props} /> : <a href={to.href} {...props} />;
 }
 
+/** Reports an image that can't be shown. One that failed before React took over sends no event, so it is checked too. */
+export function onImageFailure(report: () => void) {
+  return {
+    onError: report,
+    ref: (img: HTMLImageElement | null) => {
+      if (img?.complete && img.currentSrc && !img.naturalWidth) report();
+    },
+  };
+}
+
 /** The heading of a hero: the page's main one, or an ordinary one when the page has its title above. */
 export type HeroHeading = "h1" | "h2";
 
@@ -175,13 +185,13 @@ export function AnnouncementBar({ text, href, storeHref, marquee = false }: { te
 }
 
 /** Image on one half, copy on the other. Uses the live cover image, else a product photo. */
-export function HeroSplit({ title, subtitle, ctaLabel, imageUrl, cta, heading: Heading = "h1" }: { title: string; subtitle: string; ctaLabel: string; imageUrl: string | null; cta: ActionTarget; heading?: HeroHeading }) {
+export function HeroSplit({ title, subtitle, ctaLabel, imageUrl, onImageFail, cta, heading: Heading = "h1" }: { title: string; subtitle: string; ctaLabel: string; imageUrl: string | null; onImageFail?: () => void; cta: ActionTarget; heading?: HeroHeading }) {
   return (
     <section className={s.heroSplit} aria-labelledby="hero-title">
       <div className={s.heroSplitMedia}>
         {imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element -- cover/product image already optimized at upload.
-          <img src={imageUrl} alt="" fetchPriority="high" />
+          <img src={imageUrl} alt="" fetchPriority="high" {...(onImageFail ? onImageFailure(onImageFail) : {})} />
         ) : <span aria-hidden className={s.heroSplitBlank} />}
       </div>
       <div className={s.heroSplitCopy}>
@@ -242,13 +252,13 @@ export function ProfileTabs({ onHome, onShop, onCategories, onContact }: { onHom
 }
 
 /** Oversized headline running behind a centred photo, with a short line and a pill button. */
-export function HeroStatement({ title, subtitle, ctaLabel, imageUrl, cta, heading: Heading = "h1" }: { title: string; subtitle: string; ctaLabel: string; imageUrl: string | null; cta: ActionTarget; heading?: HeroHeading }) {
+export function HeroStatement({ title, subtitle, ctaLabel, imageUrl, onImageFail, cta, heading: Heading = "h1" }: { title: string; subtitle: string; ctaLabel: string; imageUrl: string | null; onImageFail?: () => void; cta: ActionTarget; heading?: HeroHeading }) {
   return (
     <section className={s.heroStatement} aria-labelledby="hero-title">
       <Heading id="hero-title" className={s.heroStatementTitle}>{title}</Heading>
       {imageUrl ? (
         // eslint-disable-next-line @next/next/no-img-element -- cover/product image already optimized at upload.
-        <img className={s.heroStatementImage} src={imageUrl} alt="" fetchPriority="high" />
+        <img className={s.heroStatementImage} src={imageUrl} alt="" fetchPriority="high" {...(onImageFail ? onImageFailure(onImageFail) : {})} />
       ) : null}
       <div className={s.heroStatementCopy}>
         {subtitle ? <p>{subtitle}</p> : null}

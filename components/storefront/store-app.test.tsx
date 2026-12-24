@@ -146,6 +146,20 @@ describe("StoreApp cart", () => {
       expect(saved()).toEqual([[second.id, 1, second.price]]);
     });
 
+    it("the cart and checkout open on a page, and the order is sent", async () => {
+      localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
+      await open(store);
+      await press(/^Add to cart$/);
+      await press(/^Open cart/);
+      await press(/^Proceed to checkout/);
+      expect(window.location.pathname).toBe(PAGE);
+      await press(/^Place order/);
+      await vi.waitFor(() => expect(submitted).toHaveLength(1));
+      await wait();
+      expect(submitted[0].items).toEqual([expect.objectContaining({ productId: second.id, quantity: 1 })]);
+      expect(saved()).toEqual([]);
+    });
+
     it("opens a product, and Back returns to the page", async () => {
       await open(store);
       await press(new RegExp(`^View ${second.name}`));

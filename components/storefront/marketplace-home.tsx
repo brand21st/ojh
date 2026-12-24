@@ -9,7 +9,7 @@ import { StoreImage } from "./store-image";
 import { StorefrontFooter } from "./storefront-footer";
 import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory } from "./store-types";
 import { defaultSections, type LayoutSection, type MenuLink } from "@/modules/storefront/layout/schema";
-import { Action, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
+import { Action, onImageFailure, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
 import { ContactDetailsSection, FaqSection, ImageTextSection } from "./page-sections";
 import { pageHeadingFromHero, pageSlugFromHref } from "@/modules/storefront/pages/content";
 import { formatStorePrice } from "@/modules/storefront/pricing";
@@ -41,7 +41,7 @@ function storePromises(products: StoreProduct[]) {
   return items.slice(0, 4);
 }
 
-function StoreIntro({ store, pictures, copy, shop, browseCategories, heading: Heading = "h1" }: { store: StorePayload; pictures: string[]; copy: { title: string; subtitle: string; ctaLabel: string }; shop: ActionTarget; browseCategories?: ActionTarget; heading?: HeroHeading }) {
+function StoreIntro({ store, pictures, ownImage, onImageFail, copy, shop, browseCategories, heading: Heading = "h1" }: { store: StorePayload; pictures: string[]; /** A page's own image, instead of product photos. */ ownImage?: string; onImageFail: () => void; copy: { title: string; subtitle: string; ctaLabel: string }; shop: ActionTarget; browseCategories?: ActionTarget; heading?: HeroHeading }) {
   const tagline = copy.subtitle || store.seoDescription || store.footer?.brand?.tagline || `Order directly from ${store.storeName} and get it delivered to your door.`;
   return (
     <section className={s.intro} aria-labelledby="store-title">
@@ -54,7 +54,12 @@ function StoreIntro({ store, pictures, copy, shop, browseCategories, heading: He
           {browseCategories ? <Action to={browseCategories} className={s.ghost}>Browse categories</Action> : null}
         </div>
       </div>
-      {pictures.length ? (
+      {ownImage ? (
+        <div className={s.introShowcase} data-count={1} aria-hidden>
+          {/* eslint-disable-next-line @next/next/no-img-element -- merchant-supplied URL; next/image would need every host allow-listed. */}
+          <span><img src={ownImage} alt="" className="absolute inset-0 size-full object-cover" fetchPriority="high" {...onImageFailure(onImageFail)} /></span>
+        </div>
+      ) : pictures.length ? (
         <div className={s.introShowcase} data-count={pictures.length} aria-hidden>
           {pictures.map((src, i) => <span key={i}><StoreImage src={src} alt="" sizes="(max-width: 899px) 30vw, 260px" preload={i === 0} /></span>)}
         </div>
@@ -74,6 +79,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   onCoverEvent?: (type: "COVER_IMPRESSION" | "COVER_CLICK", slideId: string) => void;
 }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [failedImage, setFailedImage] = useState("");
   /** The website page shown instead of the home page. */
   const page = store.page?.content ?? null;
   const quantities = useMemo(() => new Map(cart.map((line) => [line.product.id, line.quantity])), [cart]);
@@ -175,9 +181,12 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const title = hero.settings.title || page?.title || store.storeName;
         const heading: HeroHeading = heroIsHeading ? "h1" : "h2";
         const showcase = page ? [...Object.values(store.sectionProducts ?? {}).flat(), ...best, ...store.products.items] : [...featured, ...best, ...store.products.items];
-        const photos = [...new Map(showcase.filter((p) => p.imageUrls[0]).map((p) => [p.id, p.imageUrls[0]])).values()];
+        const pictured = showcase.filter((p) => p.imageUrls[0]);
+        // The home page shows a product's photo again when it is in two of these lists. A page shows it once.
+        const photos = (page ? [...new Map(pictured.map((p) => [p.id, p])).values()] : pictured).map((p) => p.imageUrls[0]);
         // Covers belong to the home page. A page has its own image instead.
-        const ownImage = page && !hero.settings.imageUrl.startsWith("#") ? hero.settings.imageUrl : "";
+        const ownImage = page && !hero.settings.imageUrl.startsWith("#") && hero.settings.imageUrl !== failedImage ? hero.settings.imageUrl : "";
+        const onImageFail = () => setFailedImage(ownImage);
         if (hero.settings.style === "profile" && !page) {
           const stats = [
             store.products.total ? { value: store.products.total, label: store.products.total === 1 ? "product" : "products" } : null,
@@ -201,7 +210,8 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
             heading,
             subtitle: hero.settings.subtitle || store.seoDescription || `Order directly from ${store.storeName}.`,
             ctaLabel: hero.settings.ctaLabel || "Shop all",
-            imageUrl: (page ? ownImage : banner?.imageUrl) || photos[0] || null,
+            imageUrl: (page ? ownImage || null : banner?.imageUrl) ?? photos[0] ?? null,
+            onImageFail: ownImage ? onImageFail : undefined,
             cta: toCatalog,
           };
           return hero.settings.style === "split" ? <HeroSplit {...props} /> : <HeroStatement {...props} />;
@@ -210,7 +220,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
           <h1 className="sr-only">{store.storeName}</h1>
           <section className={s.banner} aria-label="Store offer"><CoverHero slide={banner} preload onVisible={() => onCoverEvent?.("COVER_IMPRESSION", banner.id)} onCtaClick={() => onCoverEvent?.("COVER_CLICK", banner.id)} /></section>
         </>;
-        return <StoreIntro store={store} heading={heading} pictures={ownImage ? [ownImage] : photos.slice(0, 3)} copy={{ ...hero.settings, title }} shop={toCatalog} browseCategories={categoryTiles ? (page ? homeCategories : scrollToCategories) : undefined} />;
+        return <StoreIntro store={store} heading={heading} pictures={photos.slice(0, 3)} ownImage={ownImage} onImageFail={onImageFail} copy={{ ...hero.settings, title }} shop={toCatalog} browseCategories={categoryTiles ? (page ? homeCategories : scrollToCategories) : undefined} />;
       }
       case "trust_badges":
         return <TrustBadgesSection items={(section as LayoutSection<"trust_badges">).settings.items} fallback={promiseList} />;

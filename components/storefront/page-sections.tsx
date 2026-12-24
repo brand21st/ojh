@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChevronDown, Mail, MapPin, MessageCircle, Phone } from "lucide-react";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
 import { faqEntries, type StoreFacts } from "@/modules/storefront/pages/facts";
+import { onImageFailure } from "./store-sections";
 import s from "./marketplace.module.css";
 
 /** Sections made for website pages. They work on the home page too. */
@@ -38,7 +39,7 @@ export function ContactDetailsSection({ section, facts }: { section: LayoutSecti
         {address.length ? (
           <li>
             <span className={s.promiseIcon}><MapPin size={20} aria-hidden /></span>
-            <span className={s.contactText}><span>Address</span><address>{address.map((line) => <span key={line}>{line}</span>)}</address></span>
+            <span className={s.contactText}><span>Address</span><address>{address.map((line, index) => <span key={index}>{line}</span>)}</address></span>
           </li>
         ) : null}
       </ul>
@@ -91,9 +92,7 @@ export function ImageTextSection({ section, linkFor }: { section: LayoutSection<
           alt={imageAlt}
           loading="lazy"
           decoding="async"
-          onError={() => setFailedUrl(image)}
-          // An image that failed before React took over sends no event.
-          ref={(img) => { if (img?.complete && img.currentSrc && !img.naturalWidth) setFailedUrl(image); }}
+          {...onImageFailure(() => setFailedUrl(image))}
         />
       ) : null}
       {title || body || href ? (
