@@ -113,6 +113,7 @@ describe("resumeHeldWhatsappNotices", () => {
       return chain;
     });
 
+    h.admin.rpc.mockResolvedValue({ data: { status: "OK", chargeMicros: "169487" }, error: null });
     expect(await resumeHeldWhatsappNotices()).toEqual({ resumed: 1 });
     expect(h.createBackgroundJob).toHaveBeenCalledTimes(1);
     expect(h.createBackgroundJob).toHaveBeenCalledWith(h.admin, expect.objectContaining({
@@ -127,5 +128,59 @@ describe("resumeHeldWhatsappNotices", () => {
     const cutoff = /^wallet_hold_payload->>occurredAt\.is\.null,wallet_hold_payload->>occurredAt\.gte\."(.+)"$/.exec(orFilters[0])?.[1];
     expect(Math.abs(Date.parse(cutoff ?? "") - (Date.now() - 24 * 3600 * 1000))).toBeLessThan(60_000);
     expect(updates).toEqual([{ status: "queued", error: null, wallet_hold_payload: null }]);
+  });
+
+  function heldWallet(input: { balance: string; reserved?: string; quote: unknown; rows: number }) {
+    h.admin.rpc.mockResolvedValue(input.quote);
+    h.admin.from.mockImplementation((table: string) => {
+      const chain: Record<string, unknown> = {};
+      Object.assign(chain, {
+        select: () => chain,
+        eq: () => chain,
+        gte: () => chain,
+        or: () => chain,
+        order: () => chain,
+        limit: async () => ({
+          data: Array.from({ length: input.rows }, (_, index) => ({
+            id: `log${index}`,
+            organization_id: ORG,
+            phone: "+919876543210",
+            wallet_hold_payload: { event: "booked", shipmentId: `s${index}`, orderId: null, eventCode: null, occurredAt: null },
+          })),
+          error: null,
+        }),
+        maybeSingle: async () =>
+          table === "platform_settings"
+            ? { data: { wallet_whatsapp_resume_hours: 24 } }
+            : { data: { status: "ACTIVE", balance_micros: input.balance, reserved_micros: input.reserved ?? "0", credit_limit_micros: "0" } },
+        update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }),
+      });
+      return chain;
+    });
+  }
+  const price = { data: { status: "OK", chargeMicros: "169487" }, error: null };
+
+  it("leaves notices held when the balance is above zero but below one message", async () => {
+    heldWallet({ balance: "18000000", reserved: "17940000", quote: price, rows: 3 });
+    expect(await resumeHeldWhatsappNotices()).toEqual({ resumed: 0 });
+    expect(h.createBackgroundJob).not.toHaveBeenCalled();
+    expect(h.admin.rpc).toHaveBeenCalledWith("wallet_quote", expect.objectContaining({
+      p_service: "whatsapp",
+      p_org: ORG,
+      p_whatsapp_category: "UTILITY",
+      p_country_code: "IN",
+      p_provider: "vachat",
+    }));
+  });
+
+  it("resumes only as many notices as the balance pays for", async () => {
+    heldWallet({ balance: "400000", quote: price, rows: 5 });
+    expect(await resumeHeldWhatsappNotices()).toEqual({ resumed: 2 });
+    expect(h.createBackgroundJob).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves notices held when the price cannot be read", async () => {
+    heldWallet({ balance: "5000000", quote: { data: null, error: { code: "57014", message: "timeout" } }, rows: 2 });
+    expect(await resumeHeldWhatsappNotices()).toEqual({ resumed: 0 });
   });
 });
