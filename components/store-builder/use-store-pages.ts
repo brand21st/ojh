@@ -24,6 +24,9 @@ export function isStalePageError(error: unknown) {
   return error instanceof Error && error.message === STALE_PAGE_MESSAGE;
 }
 
+/** Any other 404 comes from something in between, like a proxy during a deploy, and says nothing about the page. */
+export const isMissingPageError = (error: unknown) => error instanceof ApiError && error.status === 404 && error.code === "RESOURCE_NOT_FOUND";
+
 export function useStorePages() {
   return useQuery({ queryKey: STORE_PAGES_KEY, queryFn: () => api<StorePageList>(PAGES_URL) });
 }

@@ -9,7 +9,7 @@ import { isAutomaticSlug, isPageSlug, normalizePageContent, slugFromTitle, type 
 import type { StorePageState } from "@/modules/storefront/pages/service";
 import { hasUnfinishedRow, RowHistory, type StoredRows, type Unfinished } from "@/modules/storefront/pages/unfinished-rows";
 import { AUTOSAVE_MS } from "./use-store-builder";
-import { isStalePageError, mayHaveWorked, stampOf, storePageKey, useStorePageMutations } from "./use-store-pages";
+import { isMissingPageError as isMissing, isStalePageError, mayHaveWorked, stampOf, storePageKey, useStorePageMutations } from "./use-store-pages";
 
 type PageDraft = { content: PageContent; slug: string };
 /** A draft on its way: `content` is what was on screen, `stored` is what the server gets. */
@@ -77,8 +77,6 @@ const isStuck = (state: State) => state.conflict || state.deleted;
 const canAutosave = (state: State) => isDirty(state) && !isStuck(state) && !(state.failed && same(state.failed, toSave(state)));
 const isPublished = (page: StorePageState) => page.status === "live" && !page.hasUnpublishedChanges;
 const holds = (page: StorePageState, { stored, slug }: Sent) => page.slug === slug && same(normalizePageContent(page.content), normalizePageContent(stored));
-/** Any other 404 comes from something in between, like a proxy during a deploy, and says nothing about the page. */
-const isMissing = (error: unknown) => error instanceof ApiError && error.status === 404 && error.code === "RESOURCE_NOT_FOUND";
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -214,7 +212,13 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
     if (problem === null) return "saved";
     // A conflict, a deleted page and a taken address are shown in their own place.
     const taken = latest.current.takenSlug === sent.slug;
-    set({ failed: { content: sent.content, slug: sent.slug }, error: isStuck(latest.current) || taken ? null : problem });
+    const stuck = isStuck(latest.current);
+    if (!taken && !stuck && !isDirty(latest.current)) {
+      // The refused edit was undone meanwhile, so the server holds what is on screen.
+      set({ failed: null, error: null });
+      return "saved";
+    }
+    set({ failed: { content: sent.content, slug: sent.slug }, error: stuck || taken ? null : problem });
     return taken ? "taken" : "failed";
   }
 

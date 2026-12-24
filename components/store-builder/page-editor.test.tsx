@@ -445,6 +445,46 @@ describe("saving", () => {
     expect(saves()).toHaveLength(1);
   });
 
+  it("a save that is refused after its edit was undone leaves nothing to retry", async () => {
+    await render("a");
+    await openRow("Our story");
+    const finish = defer(`PUT ${PAGES}/a/draft`, () => refuse(403, "Not allowed.", "FORBIDDEN"));
+    await type("Text", "Mine");
+    await autosave();
+    await type("Text", "Hello");
+    await finish();
+    expect(status()).toBe("Draft saved · not published");
+    expect(control("Retry")).toBeUndefined();
+    expect(closes()).toBe(true);
+    await autosave();
+    expect(saves()).toHaveLength(1);
+  });
+
+  it("a save that is refused after its edit was changed again is still not saved", async () => {
+    await render("a");
+    await openRow("Our story");
+    const finish = defer(`PUT ${PAGES}/a/draft`, () => refuse(403, "Not allowed.", "FORBIDDEN"));
+    await type("Text", "Mine");
+    await autosave();
+    await type("Text", "Mine too");
+    await finish();
+    expect(status()).toBe("Not saved");
+    expect(closes()).toBe(false);
+  });
+
+  it("publishes when a refused save held only an edit that was undone meanwhile", async () => {
+    await render("a");
+    await openRow("Our story");
+    const finish = defer(`PUT ${PAGES}/a/draft`, () => refuse(403, "Not allowed.", "FORBIDDEN"));
+    await type("Text", "Mine");
+    await click("Publish");
+    await inDialog("Publish");
+    await type("Text", "Hello");
+    await finish();
+    expect((rows.a.published!.sections[0].settings as { body: string }).body).toBe("Hello");
+    expect(status()).toBe("Published");
+  });
+
   it("leaving before the first autosave with a taken address saves everything else and names the address", async () => {
     await render("a");
     await click("Page settings");
@@ -1122,15 +1162,27 @@ describe("opening", () => {
     expect(control("Publish")).toBeTruthy();
   });
 
-  it.each([
-    ["does not exist", () => refuse(404, "Page not found.", "RESOURCE_NOT_FOUND")],
-    ["has a broken address", () => refuse(422, "Please check the highlighted fields.", "VALIDATION_ERROR")],
-  ])("a page that %s says so, with a link back", async (_, answer) => {
-    override[`GET ${PAGES}/a`] = answer;
-    await render("a");
+  it("a page that does not exist says so, with a link back", async () => {
+    await render("gone");
     expect(text()).toContain("This page doesn’t exist.");
+    expect(control("Retry")).toBeUndefined();
     expect(control("Back to Pages")!.getAttribute("href")).toBe("/dashboard/store-builder/pages");
     expect(host.querySelector("input, textarea, [role=tab]")).toBeNull();
+  });
+
+  it.each([
+    ["a 404 from something in between", () => new Response("<h1>404</h1>", { status: 404 })],
+    ["a 404 with another code", () => refuse(404, "Not here.", "NOT_FOUND")],
+    ["another refusal", () => refuse(422, "Please check the highlighted fields.", "VALIDATION_ERROR")],
+  ])("%s does not say the page is gone, and offers Retry", async (_, answer) => {
+    override[`GET ${PAGES}/a`] = answer;
+    await render("a");
+    expect(text()).toContain("Could not load this page.");
+    expect(text()).not.toContain("This page doesn’t exist.");
+    override = {};
+    await click("Retry");
+    await openRow("Our story");
+    expect(field("Text").value).toBe("Hello");
   });
 
   it("a failed load offers Retry instead of an empty editor", async () => {

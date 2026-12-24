@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, ApiError } from "@/lib/hooks/use-api";
+import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 import { isPageSlug, MAX_PAGE_SECTIONS, PAGE_SECTION_TYPES, PAGE_TEXT_LIMITS, pagePath, pageSeo, publishProblem, type PageKind } from "@/modules/storefront/pages/content";
 import { sectionsNeedFacts } from "@/modules/storefront/pages/facts";
@@ -26,7 +26,7 @@ import { SectionList } from "./section-list";
 import styles from "./store-builder.module.css";
 import { usePageDraft } from "./use-page-draft";
 import { uploadSectionImage, useCanEditStore, useStorefront } from "./use-store-builder";
-import { useIsSavingPage, useStoreFacts, useStorePage } from "./use-store-pages";
+import { isMissingPageError, useIsSavingPage, useStoreFacts, useStorePage } from "./use-store-pages";
 
 const PAGES_PATH = "/dashboard/store-builder/pages";
 const HEADING_ID = "page-editor-title";
@@ -72,8 +72,7 @@ function PageLoader({ id }: { id: string }) {
       </div>
     );
   }
-  // An address that can't be a page id is refused as a validation error.
-  const missing = page.error instanceof ApiError && (page.error.status === 404 || page.error.code === "VALIDATION_ERROR");
+  const missing = isMissingPageError(page.error);
   return (
     <div role="alert" className="rounded-2xl border border-border bg-card p-6 text-center">
       <AlertTriangle className="mx-auto size-6 text-amber-500" aria-hidden />
