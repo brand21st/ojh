@@ -21,6 +21,7 @@ import { vachatAddressParam, vachatAmountParam, vachatMerchantTemplateFields, va
 import { readVachatTemplateCatalog } from "@/modules/vachat/templates";
 import { otpTemplateDecision } from "@/lib/auth/otp/template-policy";
 import { platformTemplateDecision } from "@/modules/vachat/platform-template-policy";
+import { isScanTooOldToNotify } from "@/modules/whatsapp/scan-freshness";
 
 export const VACHAT_DEFAULT_TEST_PHONE = "918618456029";
 export const VACHAT_PLATFORM_WEBHOOK_EVENTS = ["message.status_updated", "message.received"] as const;
@@ -185,6 +186,20 @@ export async function sendVachatNotice(
   ids: VachatNotifyIds
 ) {
   const externalRef = vachatExternalRef(event, ids);
+  // A job can wait in the queue, or for a wallet recharge, until its scan is old news.
+  if (isScanTooOldToNotify(ids.occurredAt)) {
+    await upsertVachatNotificationLog(supabase, {
+      organizationId,
+      orderId: ids.orderId,
+      shipmentId: ids.shipmentId,
+      event,
+      externalRef,
+      status: "skipped",
+      error: "scan_too_old",
+      walletHoldPayload: null,
+    });
+    return { skipped: true, reason: "scan_too_old" };
+  }
   const { isOrgWatiConnected } = await import("@/modules/whatsapp/channel");
   if (await isOrgWatiConnected(supabase, organizationId)) {
     await upsertVachatNotificationLog(supabase, {

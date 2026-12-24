@@ -3,6 +3,7 @@ import { logError, logInfo } from "@/lib/logger";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { walletEnabled } from "@/modules/wallet/constants";
 import { countryFromE164 } from "@/modules/wallet/pricing";
+import { scanNoticeCutoff } from "@/modules/whatsapp/scan-freshness";
 
 /**
  * Wallet billing for WhatsApp notices sent through the PostBus (platform)
@@ -129,6 +130,8 @@ export async function resumeHeldWhatsappNotices(options: { organizationId?: stri
     .select("id, organization_id, wallet_hold_payload, shipment_id, order_id")
     .eq("status", HELD_FOR_BALANCE_STATUS)
     .gte("updated_at", since)
+    // Old scans are never sent, so they must not use up the batch.
+    .or(`wallet_hold_payload->>occurredAt.is.null,wallet_hold_payload->>occurredAt.gte."${scanNoticeCutoff()}"`)
     .order("updated_at", { ascending: true })
     .limit(Math.max(1, Math.min(options.limit ?? 200, 1000)));
   if (options.organizationId) query = query.eq("organization_id", options.organizationId);

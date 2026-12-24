@@ -75,6 +75,7 @@ describe("holdWhatsappNotice", () => {
 describe("resumeHeldWhatsappNotices", () => {
   it("re-queues held notices only for wallets that can pay now", async () => {
     const updates: Array<Record<string, unknown>> = [];
+    const orFilters: string[] = [];
     h.admin.from.mockImplementation((table: string) => {
       const filters: Record<string, string> = {};
       const chain: Record<string, unknown> = {};
@@ -85,6 +86,10 @@ describe("resumeHeldWhatsappNotices", () => {
           return chain;
         },
         gte: () => chain,
+        or: (filter: string) => {
+          orFilters.push(filter);
+          return chain;
+        },
         order: () => chain,
         limit: async () => ({
           data: [
@@ -117,6 +122,10 @@ describe("resumeHeldWhatsappNotices", () => {
       entityId: "s1",
       progress: expect.objectContaining({ event: "booked", resumedFromWalletHold: true }),
     }));
+    // Old scans must not use up the batch: only notices without a scan, or with a recent one.
+    expect(orFilters).toHaveLength(1);
+    const cutoff = /^wallet_hold_payload->>occurredAt\.is\.null,wallet_hold_payload->>occurredAt\.gte\."(.+)"$/.exec(orFilters[0])?.[1];
+    expect(Math.abs(Date.parse(cutoff ?? "") - (Date.now() - 24 * 3600 * 1000))).toBeLessThan(60_000);
     expect(updates).toEqual([{ status: "queued", error: null, wallet_hold_payload: null }]);
   });
 });

@@ -55,6 +55,7 @@ Then add **four** scheduled tasks on the **same** PostBus web container (do not 
 | Booking | `JOB_TYPES=shipment-booking node scripts/drain-jobs.mjs` |
 | Labels | `JOB_TYPES=label-generation node scripts/drain-jobs.mjs` |
 | Sales invoices | `JOB_TYPES=sales-invoice-issue node scripts/drain-jobs.mjs` |
+| WhatsApp | `JOB_TYPES=vachat-notify,wati-notify node scripts/drain-jobs.mjs` (own lane: a bulk tracking sync can hold the Other lane for minutes) |
 | Other | `JOB_TYPES=invoice-generation,tracking-sync,shopify-fulfillment,shopify-address-correction,wati-notify,vachat-notify,manifest-generation,manifest-email,manifest-whatsapp,webhook-processing,shopify-sync,woocommerce-sync,woocommerce-tracking,india-post-events,notifications,cleanup,reports node scripts/drain-jobs.mjs` |
 
 `scripts/drain-jobs.mjs` appends `JOB_TYPES` as `?types=` on `POST /api/cron/jobs`. Unknown types are rejected. A job type that no enabled task lists is never claimed and waits in `QUEUED` with no error, so add every new job type to a lane here and in Coolify. Coolify rejects a command over 255 characters, so a full lane needs a second task. An untyped drain (`node scripts/drain-jobs.mjs` with no `JOB_TYPES`) still claims every due job.
