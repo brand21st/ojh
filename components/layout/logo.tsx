@@ -25,7 +25,11 @@ export function Logo({
       aria-label="PostBus home"
     >
       <Image
-        src="/images/postbus-logo-india-post-shipping.webp"
+        src={
+          light
+            ? "/images/postbus-logo-india-post-shipping-light.webp"
+            : "/images/postbus-logo-india-post-shipping.webp"
+        }
         alt="PostBus — India Post shipping management"
         width={500}
         height={200}
