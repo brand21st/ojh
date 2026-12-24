@@ -313,7 +313,7 @@ export function normalizeStoreLayout(raw: unknown): StoreLayout | null {
 }
 
 /** Product ids a layout points at, so the public loader can fetch them in one query. */
-export function layoutProductIds(layout: StoreLayout | null | undefined): string[] {
+export function layoutProductIds(layout: Pick<StoreLayout, "sections"> | null | undefined): string[] {
   if (!layout) return [];
   const ids = new Set<string>();
   for (const section of layout.sections) {
@@ -324,7 +324,7 @@ export function layoutProductIds(layout: StoreLayout | null | undefined): string
 }
 
 /** Categories shown as product rows (category grid in "rows" style), max 4. */
-export function layoutCategoryRowIds(layout: StoreLayout | null | undefined, allCategoryIds: string[]): Record<string, string[]> {
+export function layoutCategoryRowIds(layout: Pick<StoreLayout, "sections"> | null | undefined, allCategoryIds: string[]): Record<string, string[]> {
   const result: Record<string, string[]> = {};
   if (!layout) return result;
   for (const section of layout.sections) {
@@ -337,7 +337,7 @@ export function layoutCategoryRowIds(layout: StoreLayout | null | undefined, all
 }
 
 /** Category ids used by collection sections. */
-export function layoutCollectionCategoryIds(layout: StoreLayout | null | undefined): string[] {
+export function layoutCollectionCategoryIds(layout: Pick<StoreLayout, "sections"> | null | undefined): string[] {
   if (!layout) return [];
   return [
     ...new Set(

@@ -72,11 +72,17 @@ export function automaticAnswers(settings: LayoutSection<"faq">["settings"], fac
   return answers;
 }
 
+const isContact = (section: LayoutSection): section is LayoutSection<"contact_details"> => section.type === "contact_details";
+
+/** Whether anything visible here shows store facts. Without it there is no need to load them. */
+export function sectionsNeedFacts(sections: LayoutSection[]): boolean {
+  return sections.some((section) => section.visible && (isContact(section) || section.type === "faq"));
+}
+
 /** The facts these sections show, or null when none do. Hidden contact values are blanked so they never reach the browser. */
 export function factsForSections(sections: LayoutSection[], facts: StoreFacts): StoreFacts | null {
-  const visible = sections.filter((section) => section.visible);
-  const contacts = visible.filter((section): section is LayoutSection<"contact_details"> => section.type === "contact_details").map((section) => section.settings);
-  if (!contacts.length && !visible.some((section) => section.type === "faq")) return null;
+  if (!sectionsNeedFacts(sections)) return null;
+  const contacts = sections.filter((section) => section.visible).filter(isContact).map((section) => section.settings);
   const { whatsapp, phone, email, addressLines } = facts.contact;
   return {
     ...facts,

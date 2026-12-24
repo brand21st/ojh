@@ -17,6 +17,7 @@ import {
 const SECTION_LABELS: Record<FooterSectionKey, string> = {
   brand: "Brand",
   shop: "Shop",
+  pages: "Pages",
   support: "Customer support",
   policies: "Policies",
   business: "Business information",

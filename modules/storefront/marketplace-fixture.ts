@@ -95,6 +95,7 @@ export const marketplaceFixture: StorePayload = {
     appearance: { layout: "columns", backgroundColor: "#18181b", textColor: "#fafafa", headingColor: "#ffffff", accentColor: "#9f1239", borderColor: "#3f3f46" },
     brand: { logoUrl: null, name: "Samanga", tagline: "Handmade goods, packed for delivery across India." },
     shop: [{ label: "Apparel", href: "/store/samanga?category=apparel" }, { label: "Home", href: "/store/samanga?category=home" }],
+    pages: [],
     support: [{ label: "WhatsApp support", href: "https://wa.me/919800000000", external: true }],
     policies: [{ label: "Returns", href: "/store/samanga/returns" }],
     social: [{ id: "instagram", label: "Instagram", href: "https://instagram.com" }],

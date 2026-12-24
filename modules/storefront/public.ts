@@ -3,7 +3,7 @@ import { findAutoApplyCoupon, publicCouponSummary } from "@/modules/storefront/c
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { sanitizePostgrestValue } from "@/lib/api/filters";
 import { logError } from "@/lib/logger";
-import type { StoreGroup, StoreGroupSummary, StoreProduct, StoreVariant } from "@/components/storefront/store-types";
+import type { StoreGroup, StoreGroupSummary, StorePayload, StoreProduct, StoreVariant } from "@/components/storefront/store-types";
 import { catalogTitle, type ProductOption } from "@/modules/products/variant-options";
 import { mapProductImageUrls } from "@/modules/products/images";
 import { discountPercent } from "@/modules/storefront/pricing";
@@ -21,6 +21,7 @@ import { allocateBundlePrices } from "./bundle-pricing";
 import { storefrontOnlinePaymentProvider } from "@/modules/merchant-payments/checkout";
 import { cardIds, cartProduct, catalogCard, collapseGroups, inStockCard, storeGroup, summaryCard, withGroup } from "./variants";
 import { layoutCategoryRowIds, layoutCollectionCategoryIds, layoutProductIds, type LayoutSection, type StoreLayout } from "./layout/schema";
+import { loadSectionFacts } from "./pages/load-facts";
 
 export function publicStoreClient() {
   if (!hasAdminClient()) {
@@ -206,7 +207,8 @@ function toDetail(row: Row, groups: Map<string, StoreGroup>) {
   return withGroup(mapPublicProduct(group ? row : { ...row, name: catalogTitle(row) }), group);
 }
 
-export async function loadPublicStorefront(supabase: SupabaseClient, ref: PublicLinkRef) {
+/** The store as shoppers get it. With `page`, section products and facts are those of the page instead of the home page. */
+export async function loadPublicStorefront(supabase: SupabaseClient, ref: PublicLinkRef, page: StorePayload["page"] = null) {
   const organizationId = await organizationFromLink(supabase, ref);
   const settings = await getStorefrontSettings(supabase, {
     organizationId,
@@ -231,10 +233,14 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
     ? await loadPublicProductCards(supabase, organizationId, settings.featuredProductIds)
     : [];
   const layout = settings.published ? settings.publishedLayout : null;
-  const marketplace = env.storefrontMarketplaceEnabled || Boolean(layout);
-  const sectionProducts = layout
-    ? await loadLayoutSectionProducts(supabase, organizationId, layout, (categories ?? []).map((row) => String(row.id)))
-    : {};
+  const marketplace = env.storefrontMarketplaceEnabled || Boolean(layout ?? page);
+  const shown = settings.published ? page?.content ?? layout : null;
+  const [sectionProducts, facts] = shown
+    ? await Promise.all([
+        loadLayoutSectionProducts(supabase, organizationId, shown, (categories ?? []).map((row) => String(row.id)), { pageFeatured: Boolean(page) }),
+        loadSectionFacts(supabase, organizationId, shown.sections),
+      ])
+    : [{}, null];
   const autoCoupon = settings.published ? await findAutoApplyCoupon(supabase, organizationId) : null;
   const bundleRows = settings.published && marketplace ? await listStoreBundles(supabase, organizationId, true) : [];
   const bundleProducts = await loadPublicProductsByIds(supabase, organizationId, bundleRows.flatMap((bundle) => bundle.items.map((item) => item.productId)), 800);
@@ -249,6 +255,9 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
   return {
     marketplace,
     layout,
+    page,
+    pageSlugs: settings.published ? settings.pageLinks.map((link) => link.slug) : [],
+    facts,
     sectionProducts,
     whatsappPhone: layout?.whatsappButton.enabled ? settings.whatsappPhone : null,
     theme: settings.theme,
@@ -287,12 +296,24 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
 
 const MEMBER_READ = 600;
 
-/** Products for collection and video sections, keyed by section id, in one round trip per kind. */
-export async function loadLayoutSectionProducts(supabase: SupabaseClient, organizationId: string, layout: StoreLayout, activeCategoryIds: string[] = []) {
+/**
+ * Products for collection and video sections, keyed by section id, in one round trip per kind. With `pageFeatured`,
+ * featured sections also get the products of their own list. The home page shows the store-wide list instead.
+ */
+export async function loadLayoutSectionProducts(
+  supabase: SupabaseClient,
+  organizationId: string,
+  layout: Pick<StoreLayout, "sections">,
+  activeCategoryIds: string[] = [],
+  options: { pageFeatured?: boolean } = {}
+) {
   const result: Record<string, PublicProduct[]> = {};
   const collections = layout.sections
     .filter((section): section is LayoutSection<"collection"> => section.visible && section.type === "collection")
     .filter((section) => Boolean(section.settings.categoryId));
+  const featured = layout.sections.filter(
+    (section): section is LayoutSection<"featured_products"> => Boolean(options.pageFeatured) && section.visible && section.type === "featured_products"
+  );
   const videoIds = layoutProductIds(layout);
   const rowCategories = layoutCategoryRowIds(layout, activeCategoryIds);
   const categoryIds = [...new Set([...layoutCollectionCategoryIds(layout), ...Object.values(rowCategories).flat()])];
@@ -337,6 +358,7 @@ export async function loadLayoutSectionProducts(supabase: SupabaseClient, organi
   }
   const inCategory = (categoryId: string) => [...(cardsByCategory.get(categoryId)?.values() ?? [])];
   const wanted = [...new Set([
+    ...featured.flatMap((section) => section.settings.productIds),
     ...videoIds,
     ...collections.flatMap((section) => inCategory(section.settings.categoryId!).slice(0, 40)),
     ...Object.values(rowCategories).flat().flatMap((id) => inCategory(id).slice(0, 24)),
@@ -348,6 +370,10 @@ export async function loadLayoutSectionProducts(supabase: SupabaseClient, organi
     collapseGroups(inCategory(categoryId).flatMap((id) => byId.get(id) ?? [])).map((card): PublicProduct => summaryCard(catalogCard(card)));
   for (const section of collections) {
     result[section.id] = categoryCards(section.settings.categoryId!).slice(0, section.settings.limit);
+  }
+  for (const section of featured) {
+    const picked = [...new Set(section.settings.productIds)].flatMap((id) => byId.get(id) ?? []);
+    result[section.id] = collapseGroups(picked).map((card): PublicProduct => summaryCard(inStockCard(card)));
   }
   // Category rows: keyed "<sectionId>:<categoryId>", up to 8 in-stock-first products each.
   for (const [sectionId, ids] of Object.entries(rowCategories)) {

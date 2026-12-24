@@ -1,5 +1,6 @@
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
 import type { OrganizationPolicies } from "@/modules/vachat/policies";
+import { pagePath, type StorePageLink } from "./pages/content";
 
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 
@@ -9,6 +10,7 @@ export type FooterSocialNetwork = (typeof FOOTER_SOCIAL_NETWORKS)[number];
 export const FOOTER_SECTION_KEYS = [
   "brand",
   "shop",
+  "pages",
   "support",
   "policies",
   "business",
@@ -57,6 +59,7 @@ export type StoreFooter = {
   };
   brand: { logoUrl: string | null; name: string; tagline: string | null } | null;
   shop: StoreFooterLink[];
+  pages: StoreFooterLink[];
   support: StoreFooterLink[];
   policies: StoreFooterLink[];
   social: StoreFooterSocial[];
@@ -80,6 +83,7 @@ export const DEFAULT_FOOTER_CONFIG: StorefrontFooterConfig = {
   sections: {
     brand: true,
     shop: true,
+    pages: true,
     support: true,
     policies: true,
     business: true,
@@ -223,6 +227,8 @@ export type StoreFooterSources = {
   hasProducts: boolean;
   hasBestSellers: boolean;
   payments: { prepaid: boolean; cod: boolean; partial: boolean };
+  /** Live pages, in the order the footer lists them. */
+  pages?: StorePageLink[];
 };
 
 export function businessAddressLines(org: StoreFooterSources["organization"]): string[] {
@@ -249,6 +255,10 @@ export function assembleStoreFooter(config: StorefrontFooterConfig, sources: Sto
     shop.push({ label: category.name, href: `${home}/category/${category.slug}` });
   }
   if (sources.hasBestSellers) shop.push({ label: "Best Sellers", href: `${home}#best-sellers` });
+
+  const pages: StoreFooterLink[] = (sources.pages ?? [])
+    .filter((page) => page.showInFooter)
+    .map((page) => ({ label: page.title, href: `${home}${pagePath(page.slug)}` }));
 
   const support: StoreFooterLink[] = [];
   if (phone) support.push({ label: phone, href: `tel:${phone.replace(/\s+/g, "")}` });
@@ -316,6 +326,7 @@ export function assembleStoreFooter(config: StorefrontFooterConfig, sources: Sto
     },
     brand,
     shop: sections.shop ? shop : [],
+    pages: sections.pages ? pages : [],
     support: sections.support ? support : [],
     policies: sections.policies ? policies : [],
     social: sections.social ? social : [],

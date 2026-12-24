@@ -8,6 +8,8 @@ import { cardIds, cartProduct, catalogCard, collapseGroups, inStockCard, storeGr
 import { itemTitle } from "@/modules/products/variant-options";
 import type { ProductRecord } from "@/types/api";
 import { layoutCategoryRowIds, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
+import type { StorePageLink } from "@/modules/storefront/pages/content";
+import { factsForSections, type StoreFacts } from "@/modules/storefront/pages/facts";
 
 /** Message types exchanged between the dashboard Storefront tab and the framed /store-preview page. */
 export const STORE_PREVIEW_MESSAGE = "postbus:store-preview";
@@ -30,6 +32,8 @@ export type StorefrontPreviewSettings = {
   workspace: string;
   footer: StorefrontFooterConfig;
   whatsappPhone?: string | null;
+  /** The store's live pages. */
+  pageLinks?: StorePageLink[];
   footerSources?: {
     organization: StoreFooterSources["organization"];
     email: string | null;
@@ -43,6 +47,8 @@ export type PreviewBundle = BundleInput & { id: string };
 export type StorefrontPreviewDrafts = {
   /** Store Builder draft layout; renders the section-based marketplace home. */
   layout?: StoreLayout | null;
+  /** The website page being edited. Shown instead of the home page, in the design given by `layout`. */
+  page?: StorePayload["page"];
   featuredProductIds?: string[] | null;
   storeName?: string | null;
   accentColor?: string | null;
@@ -132,8 +138,8 @@ function previewBundles(rows: PreviewBundle[], items: StoreProduct[]): StoreBund
   });
 }
 
-/** Collection and video products from the loaded preview catalog, keyed by section id. */
-function previewSectionProducts(layout: StoreLayout, items: StoreProductDetail[], categoryIds: string[]) {
+/** Same products per section as loadLayoutSectionProducts, from the loaded preview catalog. */
+function previewSectionProducts(layout: Pick<StoreLayout, "sections">, items: StoreProductDetail[], categoryIds: string[], pageFeatured: boolean) {
   const byId = new Map(items.map((item) => [item.id, item]));
   const result: Record<string, StoreProduct[]> = {};
   const inCategory = (id: string, limit: number) =>
@@ -149,6 +155,9 @@ function previewSectionProducts(layout: StoreLayout, items: StoreProductDetail[]
     } else if (section.type === "video_shopping") {
       const ids = (section as LayoutSection<"video_shopping">).settings.videos.flatMap((video) => video.productIds);
       result[section.id] = [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
+    } else if (section.type === "featured_products" && pageFeatured) {
+      const ids = (section as LayoutSection<"featured_products">).settings.productIds;
+      result[section.id] = collapseGroups([...new Set(ids)].flatMap((id) => byId.get(id) ?? [])).map(inStockCard);
     }
   }
   return result;
@@ -165,6 +174,8 @@ export function buildStorefrontPreview(input: {
   categories: PreviewCategory[];
   bundles: PreviewBundle[];
   drafts?: StorefrontPreviewDrafts;
+  /** Live store details for contact and FAQ sections. */
+  facts?: StoreFacts;
   now?: Date;
 }): StorePayload {
   const { settings, drafts = {} } = input;
@@ -186,12 +197,18 @@ export function buildStorefrontPreview(input: {
     .map(({ id, name, slug, imageUrl, description }) => ({ id, name, slug, imageUrl, description }));
   const storeName = drafts.storeName?.trim() || settings.storeName;
   const layout = drafts.layout ?? null;
+  const page = drafts.page ?? null;
+  const shown = page?.content ?? layout;
+  const pageLinks = settings.pageLinks ?? [];
   const accentColor = layout?.tokens.accent || drafts.accentColor || settings.accentColor;
   const footerSources = settings.footerSources;
   return {
-    marketplace: Boolean(layout) || settings.marketplace !== false,
+    marketplace: Boolean(shown) || settings.marketplace !== false,
     layout,
-    sectionProducts: layout ? previewSectionProducts(layout, variants, categories.map((c) => c.id)) : undefined,
+    page,
+    pageSlugs: pageLinks.map((link) => link.slug),
+    facts: shown && input.facts ? factsForSections(shown.sections, input.facts) : null,
+    sectionProducts: shown ? previewSectionProducts(shown, variants, categories.map((c) => c.id), Boolean(page)) : undefined,
     whatsappPhone: layout?.whatsappButton.enabled ? settings.whatsappPhone ?? null : null,
     published: true,
     theme: drafts.theme ?? settings.theme ?? DEFAULT_STORE_THEME,
@@ -233,6 +250,7 @@ export function buildStorefrontPreview(input: {
         cod: items.some((item) => item.codEnabled),
         partial: items.some((item) => item.codEnabled && Number(item.codAdvancePercent ?? 0) > 0),
       },
+      pages: pageLinks,
     }),
   };
 }

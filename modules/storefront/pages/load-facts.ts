@@ -7,7 +7,8 @@ import { storefrontOnlinePaymentProvider } from "@/modules/merchant-payments/che
 import { normalizeDelivery } from "../delivery";
 import { businessAddressLines, policyBodyForSlug } from "../footer";
 import { loadStoreFooterContext } from "../footer-context";
-import type { Coverage, StoreFacts } from "./facts";
+import type { LayoutSection } from "../layout/schema";
+import { factsForSections, sectionsNeedFacts, type Coverage, type StoreFacts } from "./facts";
 
 function coverage(count: number, total: number): Coverage {
   if (!count) return "none";
@@ -58,4 +59,16 @@ export async function loadStoreFacts(supabase: SupabaseClient, organizationId: s
     onlinePayment: Boolean(provider),
     returnsPolicy: Boolean(policyBodyForSlug("returns", context.policies)),
   };
+}
+
+/** The facts shoppers see in these sections. Null when none are shown or they can't be read: the store then leaves those answers out. */
+export async function loadSectionFacts(supabase: SupabaseClient, organizationId: string, sections: LayoutSection[]): Promise<StoreFacts | null> {
+  if (!sectionsNeedFacts(sections)) return null;
+  try {
+    return factsForSections(sections, await loadStoreFacts(supabase, organizationId));
+  } catch (error) {
+    // loadStoreFacts has already logged the reads it reports itself.
+    if (!(error instanceof AppError)) logError("storefront.facts.read_failed", { organizationId, message: (error as Error).message });
+    return null;
+  }
 }

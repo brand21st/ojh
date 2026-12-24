@@ -4,6 +4,8 @@ import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import type { StoreProductDetail } from "@/components/storefront/store-types";
 import { storeSubdomainUrl, storeSubdomainsEnabled } from "./host";
 import { resolveStoreHost } from "./host-resolver";
+import { pagePath } from "./pages/content";
+import { loadSitemapPages } from "./pages/links";
 import { cardName, priceRange } from "./variants";
 
 /** The store served on this Host header, when subdomain stores are live. */
@@ -71,7 +73,7 @@ function sitemapProducts(rows: SitemapProduct[]) {
   return [...cards.values()];
 }
 
-/** Home, active categories and visible products of one published store; nothing for another tenant. */
+/** Home, active categories, visible products and live pages of one published store; nothing for another tenant. */
 export async function storeSitemap(workspace: string, organizationId: string): Promise<MetadataRoute.Sitemap> {
   const origin = storeSubdomainUrl(workspace);
   if (!hasAdminClient()) return [{ url: origin }];
@@ -82,7 +84,7 @@ export async function storeSitemap(workspace: string, organizationId: string): P
     .eq("organization_id", organizationId)
     .maybeSingle();
   if (settings?.published === false) return [];
-  const [{ data: categories }, { data: products }] = await Promise.all([
+  const [{ data: categories }, { data: products }, pages] = await Promise.all([
     supabase.from("product_categories").select("slug, updated_at").eq("organization_id", organizationId).eq("active", true).limit(200),
     supabase
       .from("products")
@@ -93,6 +95,7 @@ export async function storeSitemap(workspace: string, organizationId: string): P
       .not("public_slug", "is", null)
       .order("updated_at", { ascending: false })
       .limit(2000),
+    loadSitemapPages(supabase, organizationId),
   ]);
   return [
     { url: origin, changeFrequency: "daily", priority: 1 },
@@ -107,6 +110,12 @@ export async function storeSitemap(workspace: string, organizationId: string): P
       lastModified: row.updated_at ? new Date(String(row.updated_at)) : undefined,
       changeFrequency: "weekly" as const,
       priority: 0.8,
+    })),
+    ...pages.map((page) => ({
+      url: `${origin}${pagePath(page.slug)}`,
+      lastModified: page.publishedAt ? new Date(page.publishedAt) : undefined,
+      changeFrequency: "monthly" as const,
+      priority: 0.6,
     })),
   ];
 }

@@ -244,7 +244,7 @@ beforeEach(async () => {
   await db.exec(`truncate public.organizations, public.orders, public.order_line_items cascade; insert into public.organizations values ('${ORG}'), ('${OTHER_ORG}');`);
   reads = [];
   failing = null;
-  state.settings = { published: true, storeName: "Demo", slides: [], featuredProductIds: [], workspace: "demo", publishedLayout: null };
+  state.settings = { published: true, storeName: "Demo", slides: [], featuredProductIds: [], workspace: "demo", publishedLayout: null, pageLinks: [] };
 });
 
 it("the test client refuses columns that do not exist", () => {

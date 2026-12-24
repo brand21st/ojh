@@ -8,7 +8,8 @@ import {
   STORE_PREVIEW_MESSAGE,
   type StorefrontPreviewSettings,
 } from "@/modules/storefront/preview";
-import { makeSection, normalizeStoreLayout } from "@/modules/storefront/layout/schema";
+import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
+import type { StoreFacts } from "@/modules/storefront/pages/facts";
 import type { ProductRecord } from "@/types/api";
 
 const NOW = new Date("2026-10-26T10:00:00.000Z");
@@ -181,6 +182,47 @@ describe("storefront preview payload", () => {
     });
     expect(store.bundles?.map((item) => item.id)).toEqual(["ok"]);
     expect(store.bundles?.[0].total).toBe(270);
+  });
+});
+
+describe("storefront preview of pages", () => {
+  const [a, b, c] = [1, 2, 3].map((n) => `11111111-1111-4111-8111-00000000000${n}`);
+  const input = { products: [product(a), product(b), product(c)], categories: [], bundles: [] };
+  const facts: StoreFacts = {
+    contact: { whatsapp: "9876543210", phone: "9876543210", email: "hello@samanga.example", addressLines: ["Kochi"] },
+    delivery: { version: 1, charge: 60, freeAbove: null, codFee: 0 }, cod: "all", prepaid: "all", codAdvance: false, onlinePayment: false, returnsPolicy: false,
+  };
+  const page = (sections: LayoutSection[]) => ({
+    kind: "custom" as const, slug: "sale", content: { title: "Sale", sections, seoTitle: "", seoDescription: "", showInFooter: false, noindex: false },
+  });
+  const layout = normalizeStoreLayout({ sections: [makeSection("featured_products", "picks", { productIds: [a] }), makeSection("faq", "faq")] })!;
+
+  it("has the live store's page links", () => {
+    const pageLinks = [{ slug: "about", title: "About us", showInFooter: true }, { slug: "sale", title: "Sale", showInFooter: false }];
+    const store = buildStorefrontPreview({ ...input, settings: settings({ pageLinks }) });
+    expect(store.pageSlugs).toEqual(["about", "sale"]);
+    expect(store.footer?.pages).toEqual([{ label: "About us", href: "/store/samanga/pages/about" }]);
+    const plain = buildStorefrontPreview({ ...input, settings: settings() });
+    expect(plain).toMatchObject({ pageSlugs: [], page: null, facts: null, footer: { pages: [] } });
+  });
+
+  it("shows a draft page with its own featured products and always in the marketplace look", () => {
+    const draft = page([makeSection("featured_products", "own", { productIds: [c, "11111111-1111-4111-8111-000000000009", b, c] })]);
+    const store = buildStorefrontPreview({ ...input, settings: settings({ marketplace: false, featuredProductIds: [a] }), drafts: { layout, page: draft }, facts });
+    expect(store).toMatchObject({ marketplace: true, page: draft, layout, facts: null });
+    expect(store.sectionProducts).toEqual({ own: [expect.objectContaining({ id: c }), expect.objectContaining({ id: b })] });
+    expect(store.products.featured?.map((item) => item.id)).toEqual([a]);
+    const bare = buildStorefrontPreview({ ...input, settings: settings({ marketplace: false, featuredProductIds: [a] }), drafts: { page: page([makeSection("featured_products", "own")]) } });
+    expect(bare).toMatchObject({ marketplace: true, layout: null, sectionProducts: { own: [] } });
+  });
+
+  it("carries only the facts its sections show", () => {
+    const contact = page([makeSection("contact_details", "contact", { showPhone: false })]);
+    expect(buildStorefrontPreview({ ...input, settings: settings(), drafts: { page: contact }, facts }).facts).toEqual({ ...facts, contact: { ...facts.contact, phone: null } });
+    const home = buildStorefrontPreview({ ...input, settings: settings(), drafts: { layout }, facts });
+    expect(home.facts).toEqual({ ...facts, contact: { whatsapp: null, phone: null, email: null, addressLines: [] } });
+    expect(home.sectionProducts).toEqual({});
+    expect(buildStorefrontPreview({ ...input, settings: settings(), drafts: { layout } }).facts).toBeNull();
   });
 });
 

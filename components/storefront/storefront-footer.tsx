@@ -87,6 +87,12 @@ export function StorefrontFooter({ footer, clearance = false }: { footer: StoreF
       content: footer.shop.map((item) => <FooterLink key={`${item.label}-${item.href}`} item={item} />),
     },
     {
+      id: "pages",
+      title: "Pages",
+      show: footer.pages.length > 0,
+      content: footer.pages.map((item) => <FooterLink key={item.href} item={item} />),
+    },
+    {
       id: "support",
       title: "Customer support",
       show: footer.support.length > 0,

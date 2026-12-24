@@ -23,6 +23,9 @@ export type PageContent = {
   noindex: boolean;
 };
 
+/** A live page, as the footer and menu need it. */
+export type StorePageLink = { slug: string; title: string; showInFooter: boolean };
+
 export function normalizePageSections(raw: unknown): LayoutSection[] {
   return collectSections(raw, MAX_PAGE_SECTIONS, PAGE_SECTION_TYPES).map((section) => {
     if (section.type !== "hero") return section;
