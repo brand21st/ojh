@@ -60,6 +60,17 @@ describe("storefront pages migration", () => {
 
   afterAll(async () => { await db?.close(); });
 
+  it("gives up after 3 seconds instead of waiting behind a busy table, in its own transaction only", async () => {
+    const show = "show lock_timeout";
+    const before = await db.query(show);
+    const during = await db.transaction(async (tx) => {
+      await tx.exec(readFileSync(migration, "utf8"));
+      return tx.query(show);
+    });
+    expect(during.rows).toEqual([{ lock_timeout: "3s" }]);
+    expect((await db.query(show)).rows).toEqual(before.rows);
+  });
+
   it("manager can insert, update and delete a page of their store", async () => {
     await as(manager, async () => {
       const { rows } = await insertPage(orgA, "about", "about");

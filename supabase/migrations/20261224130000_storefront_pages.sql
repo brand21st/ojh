@@ -1,6 +1,9 @@
 -- Store Builder pages: About, Contact, FAQ and custom pages of a merchant's store.
 -- Additive only. A store without rows here is unchanged.
 
+-- Fail fast instead of queueing live traffic behind this if organizations is busy; it is safe to retry.
+set local lock_timeout = '3s';
+
 create table if not exists public.storefront_pages (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
