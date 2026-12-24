@@ -225,6 +225,14 @@ export type StoreFooterSources = {
   payments: { prepaid: boolean; cod: boolean; partial: boolean };
 };
 
+export function businessAddressLines(org: StoreFooterSources["organization"]): string[] {
+  const lines = [org?.line1, org?.line2, [org?.city, org?.state, org?.pincode].filter(Boolean).join(", ")]
+    .map((line) => (line ?? "").trim())
+    .filter(Boolean);
+  if (lines.length) lines.push("India");
+  return lines;
+}
+
 export function assembleStoreFooter(config: StorefrontFooterConfig, sources: StoreFooterSources): StoreFooter | null {
   if (!config.enabled) return null;
   const accent = config.accentColor || sources.accentColor || "#E11D48";
@@ -279,10 +287,7 @@ export function assembleStoreFooter(config: StorefrontFooterConfig, sources: Sto
     social.push({ id, label: SOCIAL_LABELS[id], href });
   }
 
-  const addressLines = [org?.line1, org?.line2, [org?.city, org?.state, org?.pincode].filter(Boolean).join(", ")]
-    .map((line) => (line ?? "").trim())
-    .filter(Boolean);
-  if (addressLines.length) addressLines.push("India");
+  const addressLines = businessAddressLines(org);
 
   const trust: StoreFooterLink[] = [{ label: "Secure Checkout" }];
   if (sources.payments.prepaid) trust.push({ label: "Prepaid" });

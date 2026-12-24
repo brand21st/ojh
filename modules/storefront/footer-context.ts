@@ -2,8 +2,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { assembleStoreFooter, normalizeStorefrontFooterConfig, type StoreFooter } from "@/modules/storefront/footer";
 import { loadOrganizationPolicies } from "@/modules/vachat/policies";
 
-export async function loadStoreFooterContext(supabase: SupabaseClient, organizationId: string) {
-  const [{ data: org }, { data: invoice }, policies, { data: products }] = await Promise.all([
+/** A failed read leaves its part of the footer empty, unless `throwOnError` is set. */
+export async function loadStoreFooterContext(supabase: SupabaseClient, organizationId: string, options: { throwOnError?: boolean } = {}) {
+  const [{ data: org, error: orgError }, { data: invoice, error: invoiceError }, policies, { data: products, error: productsError }] = await Promise.all([
     supabase
       .from("organizations")
       .select("name, phone, line1, line2, city, state, pincode")
@@ -14,7 +15,7 @@ export async function loadStoreFooterContext(supabase: SupabaseClient, organizat
       .select("business_email")
       .eq("organization_id", organizationId)
       .maybeSingle(),
-    loadOrganizationPolicies(supabase, organizationId),
+    loadOrganizationPolicies(supabase, organizationId, options),
     supabase
       .from("products")
       .select("prepaid_enabled, cod_enabled, cod_advance_percent")
@@ -23,6 +24,8 @@ export async function loadStoreFooterContext(supabase: SupabaseClient, organizat
       .eq("store_visible", true)
       .limit(80),
   ]);
+  const error = orgError ?? invoiceError ?? productsError;
+  if (error && options.throwOnError) throw error;
   const rows = products ?? [];
   return {
     organization: org
