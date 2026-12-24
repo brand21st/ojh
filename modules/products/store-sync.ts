@@ -335,8 +335,9 @@ export async function applyStoreItems(
     const patch = storeDetailsPatch(item);
     const { error } = await supabase.from("products").update(patch).eq("organization_id", organizationId).eq("id", existing);
     if (error) throw new Error(error.message);
-    // A SKU edited in the store follows along when it does not clash with another PostBus product.
-    await supabase.from("products").update({ sku: item.sku }).eq("organization_id", organizationId).eq("id", existing).neq("sku", item.sku);
+    // A SKU edited in the store follows along when it does not clash with another PostBus product. A made-up
+    // one only stands for a missing SKU, so it never replaces the product's own.
+    if (!item.madeUpSku) await supabase.from("products").update({ sku: item.sku }).eq("organization_id", organizationId).eq("id", existing).neq("sku", item.sku);
     await addCategories(supabase, organizationId, existing, categoryIds);
     await recordStoreLink(supabase, organizationId, source, existing, item);
     if (item.imageUrls.length) {
@@ -613,7 +614,11 @@ async function pushWooStock(supabase: SupabaseClient, organizationId: string, pr
   const path = variationId
     ? `/wp-json/wc/v3/products/${parentId}/variations/${variationId}`
     : `/wp-json/wc/v3/products/${parentId}`;
-  await woo.request(path, { method: "PUT", body: { manage_stock: true, stock_quantity: Math.max(0, Math.trunc(product.onHand)) } });
+  const { data: item } = await woo.request<{ manage_stock?: boolean | "parent" }>(path);
+  if (item?.manage_stock === false) return "untracked";
+  // The parent holds one quantity for all its variations; writing it here would give this one its own stock.
+  if (item?.manage_stock === "parent") return "shared_stock";
+  await woo.request(path, { method: "PUT", body: { stock_quantity: Math.max(0, Math.trunc(product.onHand)) } });
   return "pushed";
 }
 

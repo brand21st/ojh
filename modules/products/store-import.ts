@@ -34,6 +34,8 @@ export type RemoteCatalogItem = {
   externalProductId: string;
   name: string;
   sku: string;
+  /** The store has no SKU for this item, so PostBus made one up. It never replaces a product's SKU. */
+  madeUpSku?: boolean;
   price: number;
   compareAtPrice: number | null;
   description: string | null;
@@ -106,10 +108,15 @@ function clean(value: unknown, max: number) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
-/** A stable SKU when the store has none, so re-imports recognise the same item. */
-export function fallbackSku(source: ImportSource, externalId: string) {
+/** A stable SKU when the store has none, so re-imports recognise the same item. `storeTag` tells stores with the same ids apart. */
+export function fallbackSku(source: ImportSource, externalId: string, storeTag = "") {
   const prefix = source === "shopify" ? "SHOPIFY" : "WOO";
-  return `${prefix}-${externalId.replace(/[^A-Za-z0-9]+/g, "")}`.slice(0, 64);
+  return `${prefix}-${storeTag && `${storeTag}-`}${externalId.replace(/[^A-Za-z0-9]+/g, "")}`.slice(0, 64);
+}
+
+function skuFields(storeSku: unknown, source: ImportSource, externalId: string, storeTag?: string) {
+  const sku = clean(storeSku, 64);
+  return sku ? { sku } : { sku: fallbackSku(source, externalId, storeTag), madeUpSku: true };
 }
 
 function variantName(base: string, variant: string | null | undefined) {
@@ -261,7 +268,7 @@ export function mapShopifyProduct(node: ShopifyProductNode): RemoteCatalogItem[]
       externalId,
       externalProductId,
       name: variantName(title, variants.length > 1 ? variant.title : null),
-      sku: clean(variant.sku, 64) || fallbackSku("shopify", externalId),
+      ...skuFields(variant.sku, "shopify", externalId),
       price,
       compareAtPrice: compare != null && compare > price ? compare : null,
       description,
@@ -397,7 +404,8 @@ export async function mapWooProduct(
   node: WooProductNode,
   units: WooUnits,
   variations: WooVariationNode[] = [],
-  variationTotal?: number
+  variationTotal?: number,
+  storeTag?: string
 ): Promise<RemoteCatalogItem[]> {
   const { normalizeWooLengthToCm, normalizeWooWeightToGrams } = await import("@/modules/woocommerce/units");
   const title = clean(htmlToText(node.name), 200) || "Untitled product";
@@ -428,7 +436,7 @@ export async function mapWooProduct(
         externalId,
         externalProductId: String(node.id),
         name: variantName(title, label),
-        sku: clean(variation.sku, 64) || fallbackSku("woocommerce", externalId),
+        ...skuFields(variation.sku, "woocommerce", externalId, storeTag),
         ...wooPricing(variation),
         description,
         weightGrams: normalizeWooWeightToGrams(variation.weight, units.weightUnit) ?? parentWeight,
@@ -448,7 +456,7 @@ export async function mapWooProduct(
       externalId,
       externalProductId: externalId,
       name: title,
-      sku: clean(node.sku, 64) || fallbackSku("woocommerce", externalId),
+      ...skuFields(node.sku, "woocommerce", externalId, storeTag),
       ...wooPricing(node),
       description,
       weightGrams: parentWeight,
@@ -463,7 +471,7 @@ export async function mapWooProduct(
 }
 
 export async function wooClient(supabase: SupabaseClient, organizationId: string) {
-  const { credentialsFromConnection, loadWooConnection } = await import("@/modules/woocommerce/connect");
+  const { credentialsFromConnection, loadWooConnection, wooSkuTag } = await import("@/modules/woocommerce/connect");
   const { wooRequest } = await import("@/modules/woocommerce/client");
   const row = await loadWooConnection(supabase, organizationId);
   const creds = row?.status === "CONNECTED" ? credentialsFromConnection(row) : null;
@@ -474,6 +482,7 @@ export async function wooClient(supabase: SupabaseClient, organizationId: string
     weightUnit: (row.weight_unit || "kg").toLowerCase(),
     dimensionUnit: (row.dimension_unit || "cm").toLowerCase(),
   };
+  const storeTag = wooSkuTag(row);
   const request = <T,>(path: string, init: { method?: string; query?: Record<string, string>; body?: unknown } = {}) =>
     wooRequest<T>(creds, path, init);
   /** Maps one store product, pulling its variations when it is a variable product. */
@@ -487,7 +496,7 @@ export async function wooClient(supabase: SupabaseClient, organizationId: string
       variations = listed.data ?? [];
       total = Number(listed.headers["x-wp-total"]) || undefined;
     }
-    return mapWooProduct(node, units, variations, total);
+    return mapWooProduct(node, units, variations, total, storeTag);
   }
   return { row, creds, units, request, itemsFor };
 }
@@ -682,6 +691,21 @@ export async function recordStoreLink(
   );
   if (error && error.code !== "PGRST205" && error.code !== "42P01") {
     logError("products.sync.link_failed", { organizationId, source, message: error.message });
+  }
+}
+
+/** Forgets which store products the PostBus products mirror. The products stay. Throws when it could not. */
+export async function clearStoreLinks(organizationId: string, source: ImportSource) {
+  // Members cannot delete links; their delete would remove nothing without an error.
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  const { error } = await createAdminClient()
+    .from("product_store_links")
+    .delete()
+    .eq("organization_id", organizationId)
+    .eq("source", source);
+  if (error && error.code !== "PGRST205" && error.code !== "42P01") {
+    logError("products.sync.clear_links_failed", { organizationId, source, message: error.message });
+    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not switch to the new store. Try again shortly.");
   }
 }
 

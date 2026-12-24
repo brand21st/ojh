@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import type { TenantContext } from "@/lib/api/context";
 import { env } from "@/lib/env";
-import { encryptSecret, decryptSecret, randomToken } from "@/lib/security/crypto";
+import { encryptSecret, decryptSecret, hashSecret, randomToken } from "@/lib/security/crypto";
 import { assertPublicHttpsUrl, storeHostOf, storeOriginOf } from "@/lib/security/outbound-url";
 import { sharedRateLimit } from "@/lib/security/shared-rate-limit";
 import {
@@ -117,6 +117,27 @@ async function rejectSecondStore(existing: WooConnectionRow | null, host: string
   }
 }
 
+/** Whether two hosts are the same store; many stores answer with and without "www". */
+function sameStoreHost(a: string, b: string) {
+  const bare = (host: string) => host.toLowerCase().replace(/^www\./, "");
+  return bare(a) === bare(b);
+}
+
+/** The store that existing product links came from. `store_host` alone may name a store that was never approved. */
+function linkedStoreHost(row: WooConnectionRow | null) {
+  return wooSettings(row).linkedStoreHost ?? (row?.installed_at ? row.store_host : null);
+}
+
+/**
+ * Marks made-up SKUs ("WOO-55") of every store after the first, because WooCommerce product ids repeat
+ * between stores and a product without a SKU would otherwise match the old store's product.
+ */
+export function wooSkuTag(row: WooConnectionRow) {
+  const plain = wooSettings(row).plainSkuHost;
+  if (!plain || sameStoreHost(plain, row.store_host)) return "";
+  return hashSecret(row.store_host.toLowerCase().replace(/^www\./, "")).slice(0, 8).toUpperCase();
+}
+
 export async function startWooAuthorization(
   supabase: SupabaseClient,
   ctx: TenantContext,
@@ -129,6 +150,7 @@ export async function startWooAuthorization(
   const existing = await loadWooConnection(supabase, ctx.organizationId);
   await rejectSecondStore(existing, host);
   const state = randomToken(24);
+  const linkedHost = linkedStoreHost(existing);
   const payload = {
     organization_id: ctx.organizationId,
     store_url: origin,
@@ -138,6 +160,8 @@ export async function startWooAuthorization(
     auth_state_expires_at: new Date(Date.now() + AUTH_TTL_MS).toISOString(),
     auth_state_used_at: null,
     last_error: null,
+    // store_host changes before the merchant approves, so remember whose links these are.
+    ...(linkedHost ? { settings: { ...wooSettings(existing), linkedStoreHost: linkedHost } } : {}),
   };
   const query = existing
     ? supabase.from("woocommerce_connections").update(payload).eq("id", existing.id)
@@ -273,6 +297,12 @@ async function persistConnected(
   existing: WooConnectionRow | null,
   input: { storeUrl: string; storeHost: string; consumerKey: string; consumerSecret: string }
 ) {
+  const previousHost = linkedStoreHost(existing);
+  if (previousHost && !sameStoreHost(previousHost, input.storeHost)) {
+    // Before connecting, so the new store never syncs against the old store's links.
+    const { clearStoreLinks } = await import("@/modules/products/store-import");
+    await clearStoreLinks(organizationId, "woocommerce");
+  }
   const webhookSecret = randomToken(32);
   const payload = {
     organization_id: organizationId,
@@ -288,6 +318,15 @@ async function persistConnected(
     auth_state_used_at: new Date().toISOString(),
     last_error: null,
     installed_at: new Date().toISOString(),
+    ...(previousHost
+      ? {
+          settings: {
+            ...wooSettings(existing),
+            linkedStoreHost: input.storeHost,
+            plainSkuHost: wooSettings(existing).plainSkuHost ?? previousHost,
+          },
+        }
+      : {}),
   };
   const query = existing
     ? supabase.from("woocommerce_connections").update(payload).eq("id", existing.id)
