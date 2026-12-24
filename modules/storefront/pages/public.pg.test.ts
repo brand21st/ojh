@@ -4,10 +4,10 @@ import { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { logError } from "@/lib/logger";
-import { storeSitemap } from "../host-seo";
+import { pageStructuredData, storeSitemap } from "../host-seo";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "../layout/schema";
 import { loadLayoutSectionProducts, loadPublicStorefront } from "../public";
-import type { PageContent, PageKind } from "./content";
+import { pageSeo, type PageContent, type PageKind } from "./content";
 import { getPublicStorePage, loadPublishedPageLinks } from "./public";
 
 const state = vi.hoisted(() => ({ client: null as unknown }));
@@ -596,6 +596,24 @@ describe("a public page", () => {
     const selected = reads.filter((read) => read.table === "storefront_pages").map((read) => read.columns);
     expect(selected.length).toBeGreaterThan(3);
     for (const columns of selected) expect(columns).not.toMatch(/draft|\*/);
+  });
+
+  it("hidden sections stay out, and search engines get the same text as with them", async () => {
+    const hidden = (section: LayoutSection) => ({ ...section, visible: false });
+    const saved = content({ sections: [
+      hidden(makeSection("image_text", "secret", { title: "Secret launch", body: "Secret text", imageUrl: "https://img.example/secret.jpg" })),
+      makeSection("faq", "faq", { items: [{ question: "Do you gift wrap?", answer: "Yes, for free." }] }),
+      hidden(makeSection("faq", "more", { items: [{ question: "Secret question?", answer: "Secret answer" }] })),
+      makeSection("rich_text", "text", { body: "Lamps and sweets" }),
+    ] });
+    await page("faq", { kind: "faq", published: saved });
+    const result = await open("faq");
+    expect(result.content.sections.map((section) => section.id)).toEqual(["faq", "text"]);
+    expect(result.store.page!.content).toEqual(result.content);
+    expect(JSON.stringify(result)).not.toMatch(/secret/i);
+    expect(pageSeo(result.content, result.store)).toEqual(pageSeo(saved, result.store));
+    const structured = (shown: PageContent) => pageStructuredData({ kind: "faq", content: shown, facts: result.store.facts ?? null, storeName: "Kala Ghar", url: "https://a.example/pages/faq", storeUrl: "https://a.example" });
+    expect(structured(result.content)).toEqual(structured(saved));
   });
 
   it("hidden, unpublished and unknown pages are not found", async () => {

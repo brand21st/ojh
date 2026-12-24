@@ -634,6 +634,24 @@ describe("unfinished rows", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it("a new review is never published before it is written", async () => {
+    rows.a = row({ draft: body("Sale", [story(), reviews()]) });
+    await render("a");
+    await openRow("Reviews");
+    await click("Add review");
+    expect(text()).toContain("1 review isn’t finished, so it isn’t saved or published yet.");
+    await click("Publish");
+    await inDialog("Publish");
+    const published = () => (rows.a.published!.sections[1].settings as { items: Array<{ name: string; quote: string }> }).items;
+    expect(published()).toEqual([]);
+    await type("Customer name", "Asha");
+    await type("Review", "Lovely lamps.");
+    expect(text()).not.toContain("isn’t finished");
+    await click("Publish");
+    await inDialog("Publish");
+    expect(published()).toMatchObject([{ name: "Asha", quote: "Lovely lamps." }]);
+  });
+
   it("a video is still known as stored after the server removed a deleted product from it", async () => {
     const video = { url: "https://youtu.be/abc", caption: "", productIds: ["00000000-0000-4000-8000-000000000001"] };
     rows.a = row({ draft: body("Sale", [makeSection("video_shopping", "videos", { title: "Watch", videos: [video] })]) });

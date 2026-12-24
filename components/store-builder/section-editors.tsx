@@ -266,7 +266,7 @@ export function SectionSettingsForm({
               </div>
             );
           })}
-          {s.items.length < 12 ? <Button type="button" size="xs" variant="secondary" onClick={() => set({ items: [...s.items, { name: "Customer", quote: "Lovely quality and quick delivery!", rating: 5, location: "" }] })}><Plus />Add review</Button> : null}
+          {s.items.length < 12 ? <Button type="button" size="xs" variant="secondary" onClick={() => set({ items: [...s.items, { ...(onPage ? { name: "", quote: "" } : { name: "Customer", quote: "Lovely quality and quick delivery!" }), rating: 5, location: "" }] })}><Plus />Add review</Button> : null}
           <p className="text-xs text-muted">Only publish genuine reviews from your customers.</p>
         </>
       );

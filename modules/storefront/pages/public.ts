@@ -33,11 +33,13 @@ export async function getPublicStorePage(
     throw new AppError(ERROR_CODES.PROVIDER_ERROR, "Could not load the page. Try again.");
   }
   if (!data || data.published === null) throw notFound();
-  const content = normalizePageContent(data.published);
-  if (!content) {
+  const published = normalizePageContent(data.published);
+  if (!published) {
     logError("storefront.pages.invalid_content", { organizationId, slug });
     throw notFound();
   }
+  // Everything returned here reaches the browser, so what the merchant hid stays out.
+  const content = { ...published, sections: published.sections.filter((section) => section.visible) };
   const kind = data.kind as PageKind;
   const store = await loadPublicStorefront(supabase, ref, { kind, slug, content });
   if (!store.published) throw notFound();

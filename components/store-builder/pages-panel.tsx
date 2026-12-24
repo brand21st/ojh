@@ -10,12 +10,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import type { LayoutSection } from "@/modules/storefront/layout/schema";
 import { MAX_PAGES, PAGE_TEXT_LIMITS, pagePath } from "@/modules/storefront/pages/content";
+import { sectionsNeedFacts } from "@/modules/storefront/pages/facts";
 import type { StorePageSummary } from "@/modules/storefront/pages/service";
 import { RetryButton, TextField, focusFirst, useRetry } from "./parts";
 import { Panel } from "./settings-panels";
 import { useCanEditStore, useStorefront, type Storefront } from "./use-store-builder";
-import { useStorePageMutations, useStorePages, type NewStorePage, type StorePageList } from "./use-store-pages";
+import { useStorePageMutations, useStorePages, type useStoreFacts, type NewStorePage, type StorePageList } from "./use-store-pages";
 
 type ReadyMade = StorePageList["readyMade"][number];
 
@@ -316,6 +318,13 @@ export function Notice({ children, retry }: { children: ReactNode; retry?: Retur
       {retry ? <RetryButton size="xs" variant="secondary" retry={retry} /> : null}
     </div>
   );
+}
+
+/** Shown with a preview whose sections use store details that did not load. */
+export function StoreFactsNotice({ facts, sections }: { facts: ReturnType<typeof useStoreFacts>; sections: LayoutSection[] }) {
+  const retry = useRetry(facts.refetch);
+  if (facts.data || !(facts.isError || retry.retrying) || !sectionsNeedFacts(sections)) return null;
+  return <Notice retry={retry}>Your contact details and automatic answers could not be loaded, so they are missing from the preview.</Notice>;
 }
 
 function AddPageForm({ busy, onAdd, onCancel }: { busy: boolean; onAdd: (title: string, template: Template, onError: (message: string) => void) => void; onCancel: () => void }) {

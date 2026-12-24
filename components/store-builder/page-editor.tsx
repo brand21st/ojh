@@ -14,12 +14,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 import { isPageSlug, MAX_PAGE_SECTIONS, PAGE_SECTION_TYPES, PAGE_TEXT_LIMITS, pagePath, pageSeo, publishProblem, type PageKind } from "@/modules/storefront/pages/content";
-import { sectionsNeedFacts } from "@/modules/storefront/pages/facts";
 import type { StorePageState } from "@/modules/storefront/pages/service";
 import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, type PreviewCategory, type PreviewTarget } from "@/modules/storefront/preview";
 import type { Paginated, ProductRecord } from "@/types/api";
 import { SwitchRow } from "./page-section-editors";
-import { Notice, PageStatusBadge, publicPageUrl } from "./pages-panel";
+import { Notice, PageStatusBadge, publicPageUrl, StoreFactsNotice } from "./pages-panel";
 import { AreaField, focusFirst, RetryButton, showOpened, StorefrontPreviewPane, TextField, useRetry } from "./parts";
 import { SectionSettingsForm } from "./section-editors";
 import { SectionList } from "./section-list";
@@ -112,7 +111,6 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
   }, [selectedId]);
   const roleRetry = useRetry(retryRole);
   const storeRetry = useRetry(storefront.refetch);
-  const factsRetry = useRetry(facts.refetch);
   const saveRetry = useRetry(draft.save);
   const reload = useRetry(async () => {
     const { ok, problem: refusal } = await draft.reload();
@@ -287,7 +285,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
         </div>
 
         <aside className="w-full min-w-0 space-y-2 lg:sticky lg:top-28 lg:self-start">
-          {(facts.isError || factsRetry.retrying) && !facts.data && sectionsNeedFacts(content.sections) ? <Notice retry={factsRetry}>Your contact details and automatic answers could not be loaded, so they are missing from the preview.</Notice> : null}
+          <StoreFactsNotice facts={facts} sections={content.sections} />
           {deferredPreview && store ? (
             <StorefrontPreviewPane store={deferredPreview} published={store.published} label="Page preview" note="in your published design · customers see changes after you publish" onSelect={openFromPreview} selectedId={panel === "sections" ? selected?.id ?? null : null} />
           ) : storefront.isError || storeRetry.retrying ? (

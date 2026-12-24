@@ -26,6 +26,7 @@ import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, ty
 import type { StoreDraft } from "@/modules/storefront/builder";
 import type { Paginated, ProductRecord } from "@/types/api";
 import { StorefrontFooterForm } from "./storefront-footer-form";
+import { StoreFactsNotice } from "./pages-panel";
 import { showOpened, StorefrontPreviewPane } from "./parts";
 import { HeaderForm, ProductPageForm, SectionSettingsForm, ThemeTokensForm, WhatsAppButtonForm } from "./section-editors";
 import { SectionList } from "./section-list";
@@ -307,7 +308,8 @@ export function StoreCustomizer() {
           </fieldset>
         </div>
 
-        <aside className="w-full min-w-0 lg:sticky lg:top-28 lg:self-start">
+        <aside className="w-full min-w-0 space-y-2 lg:sticky lg:top-28 lg:self-start">
+          <StoreFactsNotice facts={facts} sections={sections} />
           <StorefrontPreviewPane store={deferredPreview} published={storefront.data.published} label="Draft preview" note="your draft · customers see it after you publish" onSelect={openFromPreview} selectedId={panel === "sections" ? selected?.id ?? null : null} />
         </aside>
       </div>

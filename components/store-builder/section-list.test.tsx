@@ -112,6 +112,26 @@ it("Customize shows the store's real details in a contact section", async () => 
   expect(previewed.mock.lastCall![0].facts.contact.phone).toBe("9876543210");
 });
 
+it("Customize says when the store's details are missing from the preview, only when a section shows them", async () => {
+  let down = true;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.endsWith("/pages/facts") && down
+    ? new Response(JSON.stringify({ success: false, message: "Down.", data: null, errors: [{ code: "PROVIDER_ERROR" }] }), { status: 422 })
+    : new Response(JSON.stringify({ success: true, data: url.endsWith("/pages/facts") ? facts : [] })))));
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const notice = "Your contact details and automatic answers could not be loaded, so they are missing from the preview.";
+  await customize();
+  await settle();
+  expect(host.textContent).not.toContain(notice);
+  const items = await openAddMenu();
+  await act(async () => items.find((item) => item.firstElementChild!.textContent === "Contact details")!.click());
+  expect(host.querySelector("aside")!.textContent).toContain(notice);
+  down = false;
+  await click("Retry");
+  await settle();
+  expect(host.textContent).not.toContain(notice);
+  expect(previewed.mock.lastCall![0].facts.contact.phone).toBe("9876543210");
+});
+
 it("Customize offers live pages in the menu editor", async () => {
   await customize();
   await click("Header");

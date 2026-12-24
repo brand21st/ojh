@@ -347,6 +347,22 @@ it.each([
   }
 });
 
+describe("Testimonials", () => {
+  it("on a page, starts without reviews, and a new one has no made-up words and can't be saved as it is", async () => {
+    await edit("testimonials", undefined, "page");
+    expect(settings<"testimonials">().items).toEqual([]);
+    await click("Add review");
+    expect(settings<"testimonials">().items).toEqual([{ name: "", quote: "", rating: 5, location: "" }]);
+    expect(makeSection("testimonials", "saved", settings<"testimonials">()).settings.items).toEqual([]);
+  });
+
+  it("on home, a new review is as before", async () => {
+    await edit("testimonials");
+    await click("Add review");
+    expect(settings<"testimonials">().items).toEqual([{ name: "Customer", quote: "Lovely quality and quick delivery!", rating: 5, location: "" }]);
+  });
+});
+
 it("text at every field's limit is saved, not emptied", async () => {
   for (const [kind, context] of [["contact_details", "home"], ["faq", "home"], ["image_text", "home"], ["hero", "page"], ["featured_products", "page"], ["video_shopping", "home"]] as const) {
     await act(async () => root.unmount());
