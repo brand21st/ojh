@@ -310,7 +310,8 @@ it("someone without edit rights sees the list but no actions that change it", as
   pages = [live("two", "Two"), page("three", "Three")];
   await show();
   expect(rows().map(([title]) => title)).toEqual(["About us", "Contact us", "Questions and answers", "Two", "Three"]);
-  expect([...host.querySelectorAll("a, button")].map(nameOf)).toEqual(["View Two", "More actions for Two"]);
+  expect([...host.querySelectorAll("a, button")].map(nameOf)).toEqual(["See details of Two", "View Two", "More actions for Two", "See details of Three"]);
+  expect(control("See details of Three")!.getAttribute("href")).toBe("/dashboard/store-builder/pages/three");
   expect(await openMenu("Two")).toEqual(["Copy link"]);
 });
 

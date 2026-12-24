@@ -10,12 +10,17 @@ import { DEFAULT_FOOTER_CONFIG } from "@/modules/storefront/footer";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { MAX_PAGE_SECTIONS, PAGE_SECTION_TYPES } from "@/modules/storefront/pages/content";
 
+const previewed = vi.hoisted(() => vi.fn());
 let canWrite: boolean;
 const state = { current: null as unknown as StoreBuilderState };
 const settings = {
   published: true, storeName: "Demo", logoUrl: null, accentColor: "#E11D48", seoTitle: null, seoDescription: null,
   featuredProductIds: [], featuredProducts: [], slides: [], workspace: "demo", footer: DEFAULT_FOOTER_CONFIG,
   pageLinks: [{ slug: "about", title: "About us", showInFooter: true }],
+};
+const facts = {
+  contact: { whatsapp: null, phone: "9876543210", email: null, addressLines: [] },
+  delivery: { charge: 40, freeAbove: null, codFee: 0 }, cod: "all", prepaid: "all", codAdvance: false, onlinePayment: false, returnsPolicy: false,
 };
 const idle = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
 vi.mock("@/components/store-builder/use-store-builder", async (original) => ({
@@ -25,7 +30,7 @@ vi.mock("@/components/store-builder/use-store-builder", async (original) => ({
   useStoreBuilder: () => ({ data: state.current, isError: false }),
   useBuilderMutations: () => ({ saveDraft: idle, publish: idle, discard: idle, restore: idle }),
 }));
-vi.mock("@/components/store-builder/parts", async (original) => ({ ...(await original<typeof import("@/components/store-builder/parts")>()), StorefrontPreviewPane: () => null }));
+vi.mock("@/components/store-builder/parts", async (original) => ({ ...(await original<typeof import("@/components/store-builder/parts")>()), StorefrontPreviewPane: ({ store }: { store: unknown }) => { previewed(store); return null; } }));
 vi.mock("@/components/store-builder/version-history", () => ({ VersionHistoryDialog: () => null }));
 
 let host: HTMLDivElement;
@@ -45,7 +50,7 @@ const customize = () => act(async () => root.render(<QueryClientProvider client=
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ success: true, data: [] }))));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify({ success: true, data: url.endsWith("/pages/facts") ? facts : [] }))));
   canWrite = true;
   const layout = normalizeStoreLayout({
     sections: [makeSection("hero", "hero"), makeSection("rich_text", "story", { title: "Our story" }), makeSection("bundles", "bundles"), makeSection("catalog", "catalog")],
@@ -90,6 +95,13 @@ it("Customize still lists, moves, hides, removes and adds sections", async () =>
   expect(host.textContent).toContain("Automatic answers");
   await click("← All sections");
   expect(titles()).toEqual(["Hero banner", "Our story", "Questions and answers", "All products"]);
+});
+
+it("Customize shows the store's real details in a contact section", async () => {
+  state.current.draft.layout.sections.push(makeSection("contact_details", "contact"));
+  await customize();
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(previewed.mock.lastCall![0].facts.contact.phone).toBe("9876543210");
 });
 
 it("Customize offers live pages in the menu editor", async () => {

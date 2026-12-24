@@ -30,7 +30,8 @@ import { HeaderForm, ProductPageForm, SectionSettingsForm, ThemeTokensForm, What
 import { SectionList } from "./section-list";
 import { VersionHistoryDialog } from "./version-history";
 import styles from "./store-builder.module.css";
-import { uploadSectionImage, useBuilderMutations, useCanEditStore, useStoreBuilder, useStorefront } from "./use-store-builder";
+import { AUTOSAVE_MS, uploadSectionImage, useBuilderMutations, useCanEditStore, useStoreBuilder, useStorefront } from "./use-store-builder";
+import { useStoreFacts } from "./use-store-pages";
 
 type Panel = "sections" | "theme" | "header" | "product" | "footer" | "whatsapp";
 const PANELS: Array<{ id: Panel; label: string }> = [
@@ -41,7 +42,6 @@ const PANELS: Array<{ id: Panel; label: string }> = [
   { id: "footer", label: "Footer" },
   { id: "whatsapp", label: "WhatsApp" },
 ];
-const AUTOSAVE_MS = 1200;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function StoreCustomizer() {
@@ -55,6 +55,7 @@ export function StoreCustomizer() {
     queryFn: () => api<Paginated<ProductRecord>>(`/api/v1/products?page=1&pageSize=${STORE_PREVIEW_PAGE_SIZE}&active=true&storeVisible=true`),
   });
   const bundles = useQuery({ queryKey: ["inventory-bundles"], retry: false, queryFn: () => api<PreviewBundle[]>("/api/v1/inventory/bundles") });
+  const facts = useStoreFacts();
 
   const [draft, setDraft] = useState<StoreDraft | null>(null);
   const [panel, setPanel] = useState<Panel>("sections");
@@ -128,8 +129,9 @@ export function StoreCustomizer() {
       categories: categories.data ?? [],
       bundles: bundles.data ?? [],
       drafts: { layout: draft.layout, footer: draft.footer, featuredProductIds: draft.featuredProductIds },
+      facts: facts.data,
     });
-  }, [bundles.data, categories.data, draft, products.data, storefront.data]);
+  }, [bundles.data, categories.data, draft, facts.data, products.data, storefront.data]);
   const deferredPreview = useDeferredValue(preview);
 
   if (storefront.isError || builder.isError) {

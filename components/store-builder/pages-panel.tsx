@@ -12,9 +12,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { MAX_PAGES, PAGE_TEXT_LIMITS, pagePath } from "@/modules/storefront/pages/content";
 import type { StorePageSummary } from "@/modules/storefront/pages/service";
-import { RetryButton, TextField, useRetry } from "./parts";
+import { RetryButton, TextField, focusFirst, useRetry } from "./parts";
 import { Panel } from "./settings-panels";
-import { useCanEditStore, useStorefront } from "./use-store-builder";
+import { useCanEditStore, useStorefront, type Storefront } from "./use-store-builder";
 import { useStorePageMutations, useStorePages, type NewStorePage, type StorePageList } from "./use-store-pages";
 
 type ReadyMade = StorePageList["readyMade"][number];
@@ -38,7 +38,12 @@ const TONES = {
   changed: "bg-sky-500/10 text-sky-700 dark:text-sky-300",
   hidden: "bg-amber-500/10 text-amber-700 dark:text-amber-300",
 };
-function pageStatus(page: StorePageSummary): { label: string; tone: keyof typeof TONES } {
+/** The public address of a live page, or null when shoppers can't open it. */
+export function publicPageUrl(store: Pick<Storefront, "published" | "storeUrl"> | undefined, page: Pick<StorePageSummary, "status" | "slug">) {
+  return store?.published && store.storeUrl && page.status === "live" ? `${store.storeUrl.replace(/\/$/, "")}${pagePath(page.slug)}` : null;
+}
+
+function pageStatus(page: Pick<StorePageSummary, "status" | "hasUnpublishedChanges">): { label: string; tone: keyof typeof TONES } {
   if (page.status === "hidden") return { label: "Hidden", tone: "hidden" };
   if (page.status === "draft") return { label: "Draft", tone: "neutral" };
   return page.hasUnpublishedChanges ? { label: "Live · unpublished changes", tone: "changed" } : { label: "Live", tone: "live" };
@@ -93,7 +98,6 @@ export function StorePagesPanel() {
   const pages = list.data?.pages ?? [];
   const full = pages.length >= MAX_PAGES;
   const deleting = pages.find((page) => page.id === deletingId);
-  const storeUrl = store.data?.published ? store.data.storeUrl : "";
 
   const change = (key: string, work: () => Promise<void>) =>
     void run(key, async () => {
@@ -111,10 +115,7 @@ export function StorePagesPanel() {
   /** The dialogs open without a trigger, so nothing would get focus when they close. */
   function returnFocus(event: Event) {
     event.preventDefault();
-    const candidates = [openedBy.current, ADD_BUTTON_ID].map((id) => (id ? document.getElementById(id) : null));
-    const target = candidates.find((item) => item && !item.matches(":disabled")) ?? document.getElementById(`${PANEL_ID}-title`);
-    if (target && target.tabIndex < 0) target.tabIndex = -1;
-    target?.focus();
+    focusFirst(openedBy.current, ADD_BUTTON_ID, `${PANEL_ID}-title`);
   }
 
   const readyMadeRow = (item: ReadyMade) => (
@@ -131,10 +132,11 @@ export function StorePagesPanel() {
   function pageRow(page: StorePageSummary) {
     const title = page.title || "Untitled page";
     const working = busy.has(page.id);
-    const url = storeUrl && page.status === "live" ? `${storeUrl.replace(/\/$/, "")}${pagePath(page.slug)}` : null;
+    const url = publicPageUrl(store.data, page);
     return (
       <PageRow key={page.id} title={title} address={pagePath(page.slug)} status={pageStatus(page)} busy={working}>
-        {canWrite ? <Link href={editorPath(page.id)} aria-label={`Edit ${title}`} className={cn(buttonVariants({ size: "xs", variant: "secondary" }), "max-sm:min-h-11 max-sm:min-w-11")}>Edit</Link> : null}
+        {canWrite ? <Link href={editorPath(page.id)} aria-label={`Edit ${title}`} className={cn(buttonVariants({ size: "xs", variant: "secondary" }), "max-sm:min-h-11 max-sm:min-w-11")}>Edit</Link>
+          : !roleLoading ? <Link href={editorPath(page.id)} aria-label={`See details of ${title}`} className={cn(buttonVariants({ size: "xs", variant: "secondary" }), "max-sm:min-h-11 max-sm:min-w-11")}>See details</Link> : null}
         {url ? (
           <a href={url} target="_blank" rel="noreferrer" aria-label={`View ${title}`} className={cn(buttonVariants({ size: "xs", variant: "secondary" }), "max-sm:min-h-11 max-sm:min-w-11")}>
             View<ExternalLink className="size-3.5" aria-hidden />
@@ -272,13 +274,21 @@ export function StorePagesPanel() {
   );
 }
 
+function StatusBadge({ status }: { status: ReturnType<typeof pageStatus> }) {
+  return <span data-status className={cn("rounded px-1.5 py-0.5 text-[11px] font-medium", TONES[status.tone])}>{status.label}</span>;
+}
+
+export function PageStatusBadge({ page }: { page: Pick<StorePageSummary, "status" | "hasUnpublishedChanges"> }) {
+  return <StatusBadge status={pageStatus(page)} />;
+}
+
 function PageRow({ title, address, status, busy, children }: { title: string; address?: string; status: ReturnType<typeof pageStatus>; busy: boolean; children: ReactNode }) {
   return (
     <li aria-busy={busy} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
       <div className="min-w-0 flex-1 basis-44">
         <p data-title className="text-sm font-medium [overflow-wrap:anywhere]">{title}</p>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
-          <span data-status className={cn("rounded px-1.5 py-0.5 font-medium", TONES[status.tone])}>{status.label}</span>
+          <StatusBadge status={status} />
           {address ? <span className="min-w-0 text-muted [overflow-wrap:anywhere]">{address}</span> : null}
         </div>
       </div>
@@ -299,7 +309,7 @@ function MenuItem({ icon, hint, className, children, ...props }: { icon: ReactNo
   );
 }
 
-function Notice({ children, retry }: { children: ReactNode; retry?: ReturnType<typeof useRetry> }) {
+export function Notice({ children, retry }: { children: ReactNode; retry?: ReturnType<typeof useRetry> }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-200">
       <p className="min-w-0">{children}</p>

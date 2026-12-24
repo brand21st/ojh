@@ -42,6 +42,7 @@ export function SectionSettingsForm({
   onSettings,
   onFeatured,
   onUploadImage,
+  uploadScope = "home",
 }: {
   section: LayoutSection;
   /** Pages have their own featured list and hero photo, and no covers or profile card. */
@@ -54,8 +55,11 @@ export function SectionSettingsForm({
   /** The store-wide list. Never called on a page. */
   onFeatured: (ids: string[]) => void;
   onUploadImage: UploadImage;
+  /** The page being edited. Sections on different pages can share an id, and their uploads must stay apart. */
+  uploadScope?: string;
 }) {
   const key = `sec-${section.id}`;
+  const uploadKey = `${uploadScope}:${section.id}`;
   const meta = SECTION_LABELS[section.type];
   const settings = section.settings as Record<string, unknown>;
   const set = (patch: Record<string, unknown>) => onSettings((current) => ({ ...current, ...patch }) as LayoutSection["settings"]);
@@ -88,7 +92,7 @@ export function SectionSettingsForm({
             { value: "profile", label: "Profile: round logo, counts and bio, like Instagram" },
           ].filter((option) => !onPage || (option.value !== "covers" && option.value !== "profile"))} />
           {onPage ? (
-            <PhotoField key={section.id} id={`${key}-photo`} hint="Without a photo, shoppers see your product photos." url={s.imageUrl} alt="Banner photo" onUploadImage={onUploadImage} onChange={(imageUrl) => set({ imageUrl })} />
+            <PhotoField key={section.id} id={`${key}-photo`} uploadKey={uploadKey} hint="Without a photo, shoppers see your product photos." url={s.imageUrl} alt="Banner photo" onUploadImage={onUploadImage} onChange={(imageUrl) => set({ imageUrl })} />
           ) : <p className="text-xs text-muted">Covers come from Cover Studio and keep their own schedule. <Link className="text-brand underline" href="/dashboard/store-builder/marketing?tab=covers">Manage covers</Link></p>}
           <TextField id={`${key}-ht`} label="Intro headline" value={s.title} max={SECTION_TEXT_LIMITS.heading} placeholder={onPage ? "Your page title" : "Your store name"} onChange={(title) => set({ title })} />
           <AreaField id={`${key}-hs`} label="Intro text" value={s.subtitle} max={SECTION_TEXT_LIMITS.heroText} placeholder="Your SEO description" onChange={(subtitle) => set({ subtitle })} />
@@ -303,7 +307,7 @@ export function SectionSettingsForm({
       body = <FaqForm id={key} settings={(section as LayoutSection<"faq">).settings} set={set} />;
       break;
     case "image_text":
-      body = <ImageTextForm key={section.id} id={key} settings={(section as LayoutSection<"image_text">).settings} set={set} onUploadImage={onUploadImage} />;
+      body = <ImageTextForm key={section.id} id={key} uploadKey={uploadKey} settings={(section as LayoutSection<"image_text">).settings} set={set} onUploadImage={onUploadImage} />;
       break;
     case "catalog":
       body = <>{titleField("All products")}<p className="text-xs text-muted">Always shown so shoppers can search, filter and browse everything.</p></>;

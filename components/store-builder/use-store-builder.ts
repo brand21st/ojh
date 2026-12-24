@@ -30,6 +30,8 @@ export type Storefront = StorefrontPreviewSettings & {
   whatsappPhone?: string | null;
 };
 
+/** How long the editors wait after the last edit before saving the draft. */
+export const AUTOSAVE_MS = 1200;
 export const STOREFRONT_KEY = ["inventory-storefront"] as const;
 export const BUILDER_KEY = ["store-builder"] as const;
 export const VERSIONS_KEY = ["store-builder", "versions"] as const;

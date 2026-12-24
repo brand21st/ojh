@@ -56,6 +56,14 @@ export function useRetry(retry: () => Promise<unknown>) {
   return { retrying, retry: () => void run() };
 }
 
+/** Moves the keyboard to the first of these that can take it. For dialogs without a trigger, which give focus back to nothing. */
+export function focusFirst(...ids: Array<string | null>) {
+  const elements = ids.flatMap((id) => (id ? document.getElementById(id) : null) ?? []);
+  const target = elements.find((element) => !element.matches(":disabled"));
+  if (target && target.tabIndex < 0) target.tabIndex = -1;
+  target?.focus();
+}
+
 /** Stays focusable while busy: a disabled button loses the keyboard's place. */
 export function RetryButton({ retry: { retrying, retry }, label = "Retry", className, ...props }: { retry: ReturnType<typeof useRetry>; label?: string; className?: string; size?: "xs" | "sm"; variant?: "primary" | "secondary" }) {
   return (

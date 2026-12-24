@@ -204,6 +204,22 @@ describe("photo upload", () => {
     expect(settings<"image_text">().imageUrl).toBe("https://cdn.example/newer.webp");
   });
 
+  it("uploads on two pages whose sections share an id do not cancel each other", async () => {
+    const saved: string[] = [];
+    const hero = makeSection("hero", "hero");
+    const form = (page: string) => <SectionSettingsForm key={page} section={hero} context="page" uploadScope={page} categories={[]} featuredIds={[]} onFeatured={onFeatured} onUploadImage={upload}
+      onSettings={(next) => saved.push(`${page}: ${(next(hero.settings) as { imageUrl: string }).imageUrl}`)} />;
+    await render(form("a"));
+    const first = pending();
+    await pick(photo("a.jpg"));
+    await render(form("b"));
+    const second = pending();
+    await pick(photo("b.jpg"));
+    await first.resolve("https://cdn.example/a.webp");
+    await second.resolve("https://cdn.example/b.webp");
+    expect(saved).toEqual(["a: https://cdn.example/a.webp", "b: https://cdn.example/b.webp"]);
+  });
+
   it("keeps the old photo when an upload fails, and says why in plain words", async () => {
     await edit("image_text", { imageUrl: old });
     upload.mockRejectedValueOnce(new ApiError("Images must be 5 MB or smaller.", 422));

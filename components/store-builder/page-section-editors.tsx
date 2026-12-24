@@ -33,24 +33,24 @@ async function preparePhoto(file: File) {
   });
 }
 
-export function PhotoField({ id, url, alt, hint, onUploadImage, onChange }: { id: string; url: string; alt: string; hint: string; onUploadImage: UploadImage; onChange: (url: string) => void }) {
+export function PhotoField({ id, uploadKey, url, alt, hint, onUploadImage, onChange }: { id: string; /** Tells this field apart from the same field on another page. */ uploadKey: string; url: string; alt: string; hint: string; onUploadImage: UploadImage; onChange: (url: string) => void }) {
   const [uploading, setUploading] = useState(false);
 
   async function upload(input: HTMLInputElement) {
     const file = input.files?.[0];
     if (!file || uploading) return;
     setUploading(true);
-    latestUpload.set(id, file);
+    latestUpload.set(uploadKey, file);
     try {
       const ready = await preparePhoto(file);
       const next = await onUploadImage(ready).catch((error) => {
         throw new Error(error instanceof ApiError ? error.message : "Could not upload the photo. Check your connection and try again.");
       });
-      if (latestUpload.get(id) === file) onChange(next);
+      if (latestUpload.get(uploadKey) === file) onChange(next);
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
-      if (latestUpload.get(id) === file) latestUpload.delete(id);
+      if (latestUpload.get(uploadKey) === file) latestUpload.delete(uploadKey);
       input.value = "";
       setUploading(false);
     }
@@ -58,11 +58,11 @@ export function PhotoField({ id, url, alt, hint, onUploadImage, onChange }: { id
 
   return (
     <AssetField id={id} label="Photo" hint={hint} imageUrl={url || null} imageAlt={alt} canWrite uploading={uploading} busy={uploading}
-      onPick={(input) => void upload(input)} onRemove={() => { latestUpload.delete(id); onChange(""); }} />
+      onPick={(input) => void upload(input)} onRemove={() => { latestUpload.delete(uploadKey); onChange(""); }} />
   );
 }
 
-function SwitchRow({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (checked: boolean) => void }) {
+export function SwitchRow({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return (
     <label className="flex min-h-9 items-center justify-between gap-3 text-xs">
       <span>{label}{hint ? <span className="block text-muted">{hint}</span> : null}</span>
@@ -154,12 +154,12 @@ export function FaqForm({ id, settings, set }: FormProps<"faq">) {
   );
 }
 
-export function ImageTextForm({ id, settings, set, onUploadImage }: FormProps<"image_text"> & { onUploadImage: UploadImage }) {
+export function ImageTextForm({ id, uploadKey, settings, set, onUploadImage }: FormProps<"image_text"> & { uploadKey: string; onUploadImage: UploadImage }) {
   const { imageUrl, imageAlt, ctaLabel, ctaHref } = settings;
   const link = useHeldText(ctaHref, (text) => isStoreLink(text.trim()), (value) => set({ ctaHref: value }));
   return (
     <>
-      <PhotoField id={`${id}-photo`} hint="PNG, JPG or WebP." url={imageUrl} alt={imageAlt} onUploadImage={onUploadImage} onChange={(url) => set({ imageUrl: url })} />
+      <PhotoField id={`${id}-photo`} uploadKey={uploadKey} hint="PNG, JPG or WebP." url={imageUrl} alt={imageAlt} onUploadImage={onUploadImage} onChange={(url) => set({ imageUrl: url })} />
       <TextField id={`${id}-alt`} label="Photo description" value={imageAlt} max={LIMIT.imageAlt} placeholder="Our workshop in Kochi" hint="Read aloud to shoppers who can’t see the photo." onChange={(value) => set({ imageAlt: value })} />
       <Choice id={`${id}-side`} label="Photo position" value={settings.side} options={[{ value: "left", label: "Left of the text" }, { value: "right", label: "Right of the text" }]} onChange={(side) => set({ side })} />
       <TextField id={`${id}-title`} label="Heading" value={settings.title} max={LIMIT.heading} placeholder="Our story" onChange={(title) => set({ title })} />

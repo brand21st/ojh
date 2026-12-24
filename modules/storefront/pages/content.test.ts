@@ -4,6 +4,7 @@ import {
   MAX_PAGE_SECTIONS,
   PAGE_SECTION_TYPES,
   freeSlug,
+  isAutomaticSlug,
   isPageSlug,
   normalizePageContent,
   normalizePageSections,
@@ -13,6 +14,7 @@ import {
   pageSlugFromHref,
   publishProblem,
   slugFromTitle,
+  withoutUnfinishedRows,
   type PageContent,
 } from "./content";
 
@@ -119,6 +121,12 @@ describe("page addresses", () => {
     expect(slugFromTitle(`${"a".repeat(59)} sale`)).toBe("a".repeat(59));
   });
 
+  it("knows an address made from the title, also with the number a taken address gets", () => {
+    const long = "a".repeat(60);
+    for (const [slug, title] of [["sale", "Sale"], ["sale-2", "Sale"], ["top-10", "Top 10"], ["page-3", "ദീപാവലി"], [freeSlug(long, [long]), long]]) expect(isAutomaticSlug(slug, title)).toBe(true);
+    for (const [slug, title] of [["about", "About us"], ["sale-now", "Sale"], ["sale-", "Sale"], ["", "Sale"]]) expect(isAutomaticSlug(slug, title)).toBe(false);
+  });
+
   it("finds a free slug within 60 characters", () => {
     expect(freeSlug("about", [])).toBe("about");
     expect(freeSlug("about", ["about", "about-2"])).toBe("about-3");
@@ -178,4 +186,24 @@ describe("page SEO", () => {
     expect(pageSeo(page({ seoTitle: "Our story", seoDescription: "Since the start" }), store)).toEqual({ title: "Our story", description: "Since the start", image: store.logoUrl });
     expect(pageSeo(page(), { storeName: "Tekiom", logoUrl: null })).toMatchObject({ description: "", image: null });
   });
+});
+
+it("leaves out only the unfinished row of a list, which would otherwise be emptied when stored", () => {
+  const video = { url: "https://youtu.be/abc", caption: "", productIds: [] };
+  const review = { name: "Asha", quote: "Lovely.", rating: 5, location: "" };
+  const badge = { title: "Fast", body: "" };
+  const question = { question: "Half", answer: "" };
+  const content = page({
+    sections: [
+      makeSection("video_shopping", "v", {}), makeSection("testimonials", "t", {}), makeSection("trust_badges", "b", {}), makeSection("faq", "f", { items: [question] }), makeSection("rich_text", "r", { body: "Hi" }),
+    ].map((section) => ({
+      ...section,
+      settings: {
+        ...section.settings,
+        ...(section.id === "v" ? { videos: [video, { ...video, url: "youtu" }] } : section.id === "t" ? { items: [review, { ...review, quote: " " }] } : section.id === "b" ? { items: [{ title: "", body: "x" }, badge] } : {}),
+      },
+    })) as LayoutSection[],
+  });
+  const stored = normalizePageContent(withoutUnfinishedRows(content))!.sections.map((section) => section.settings as { items?: unknown[]; videos?: unknown[]; body?: string });
+  expect(stored.map((settings) => settings.videos ?? settings.items ?? settings.body)).toEqual([[video], [review], [badge], [question], "Hi"]);
 });

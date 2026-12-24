@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
 import { api, ApiError } from "@/lib/hooks/use-api";
 import { STALE_PAGE_MESSAGE, type PageContent } from "@/modules/storefront/pages/content";
@@ -34,6 +34,13 @@ export function useStorePage(id: string) {
   return { ...query, isFresh: query.isSuccess && query.isFetchedAfterMount };
 }
 
+const SAVE_SCOPE = "store-page-draft";
+
+/** A save of this page is on its way, for example the last one of an editor that was just closed. */
+export function useIsSavingPage(id: string) {
+  return useIsMutating({ predicate: ({ options, state }) => options.scope?.id === SAVE_SCOPE && (state.variables as Versioned | undefined)?.id === id }) > 0;
+}
+
 export function useStoreFacts() {
   return useQuery({ queryKey: ["store-page-facts"], queryFn: () => api<StoreFacts>(`${PAGES_URL}/facts`) });
 }
@@ -45,7 +52,7 @@ function toSummary({ id, kind, slug, title, status, hasUnpublishedChanges, publi
 /** No clear answer: the change may still have been made. A database that failed to answer the server is a PROVIDER_ERROR (422). */
 export const mayHaveWorked = (error: unknown) => !(error instanceof ApiError) || error.status < 400 || error.status >= 500 || error.code === "PROVIDER_ERROR";
 
-const stampOf = (page: StorePageState | undefined) => (page?.draftUpdatedAt ? new Date(page.draftUpdatedAt).getTime() : 0);
+export const stampOf = (page: StorePageState | undefined) => (page?.draftUpdatedAt ? new Date(page.draftUpdatedAt).getTime() : 0);
 
 /** Every mutation rejects with the server's message; callers show it. */
 export function useStorePageMutations() {
@@ -100,7 +107,7 @@ export function useStorePageMutations() {
     onError: (error) => refreshAfterError(error, null, false),
   });
   const saveDraft = useMutation({
-    scope: { id: "store-page-draft" },
+    scope: { id: SAVE_SCOPE },
     mutationFn: ({ id, ...input }: Versioned & { content: PageContent; slug: string }) =>
       api<StorePageState>(`${PAGES_URL}/${id}/draft`, { method: "PUT", body: JSON.stringify(input) }),
     onSuccess: onChanged,
