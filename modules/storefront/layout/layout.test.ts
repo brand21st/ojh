@@ -84,6 +84,33 @@ describe("store layout schema", () => {
     expect(layoutCollectionCategoryIds(layout)).toEqual([uuid(9)]);
   });
 
+  const review = { name: "Asha", quote: "Lovely.", rating: 4, location: "Kochi" };
+  const video = { url: "https://youtu.be/abcdefghijk", caption: "Demo", productIds: [uuid(1)] };
+  const badge = { title: "Fast", body: "Ships today" };
+  describe.each([
+    ["testimonials", "items", 12, review, { ...review, name: " " }, { name: " Asha ", quote: "Lovely." }, { name: "Asha", quote: "Lovely.", rating: 5, location: "" }],
+    ["video_shopping", "videos", 8, video, { ...video, url: "" }, { url: video.url }, { url: video.url, caption: "", productIds: [] }],
+    ["trust_badges", "items", 4, badge, { ...badge, title: "" }, { title: "Fast" }, { title: "Fast", body: "" }],
+  ] as const)("the list of %s", (type, key, max, good, bad, short, filled) => {
+    const saved = (value: unknown) => (normalizeSections([{ id: "a", type, settings: { [key]: value } }])[0].settings as Record<string, unknown>)[key];
+
+    it("leaves out only the rows that can't be used", () => {
+      expect(saved([bad, good, "junk", null, good, bad])).toEqual([good, good]);
+      expect(saved([bad])).toEqual([]);
+    });
+
+    it("keeps valid rows as they are, up to the most it can hold", () => {
+      expect(saved(Array(max).fill(good))).toEqual(Array(max).fill(good));
+      expect(saved([short])).toEqual([filled]);
+      expect(saved([bad, ...Array(max + 1).fill(good)])).toEqual(Array(max).fill(good));
+    });
+
+    it("is empty when it is not a list", () => {
+      for (const value of [undefined, null, "junk", 3, { 0: good }]) expect(saved(value)).toEqual([]);
+      expect((makeSection(type).settings as Record<string, unknown>)[key]).toEqual([]);
+    });
+  });
+
   it("the home layout still normalizes to the same sections", () => {
     const saved = JSON.parse(JSON.stringify(defaultSections()));
     expect(normalizeSections(saved)).toEqual(defaultSections());

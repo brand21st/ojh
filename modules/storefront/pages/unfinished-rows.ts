@@ -2,8 +2,8 @@ import { SECTION_SETTINGS, type LayoutSection, type SectionType } from "../layou
 import type { PageContent } from "./content";
 
 /**
- * Videos, reviews and badges that can't be stored yet because a required field is blank. The schema empties
- * the whole list when one of them is unfinished. Client-safe: no server imports.
+ * Videos, reviews and badges that can't be stored yet because a required field is blank. The schema leaves
+ * them out, so one that is already stored would be lost while it is being retyped. Client-safe: no server imports.
  */
 
 type Row = object;

@@ -92,6 +92,21 @@ describe("AI website builder: turning the model reply into a safe layout", () =>
     expect(video.videos[0].productIds).toEqual([prod(1)]);
   });
 
+  it("one unusable badge or video does not cost the others, and reviews are still never invented", () => {
+    const url = "https://youtu.be/abcdefghijk";
+    const badge = { title: "India Post delivery", body: "" };
+    const reply = { sections: [
+      { type: "trust_badges", settings: { items: [badge, { title: "x".repeat(41) }, { body: "No title" }] } },
+      { type: "video_shopping", settings: { videos: [{ url }, { url: "https://youtu.be/invented" }] } },
+      { type: "testimonials", settings: { items: [{ name: "Fake", quote: "Best ever!", rating: 5 }, {}] } },
+    ] };
+    const { layout } = buildLayoutFromAi(reply, store, `Use ${url} please`, "auto", null);
+    const of = (type: string) => layout.sections.find((s) => s.type === type)!.settings;
+    expect(of("trust_badges")).toEqual({ items: [badge] });
+    expect(of("video_shopping")).toMatchObject({ videos: [{ url, caption: "", productIds: [] }] });
+    expect(of("testimonials")).toMatchObject({ items: [] });
+  });
+
   it("falls back to the theme colours when the AI picks unreadable ones", () => {
     const { layout } = buildLayoutFromAi({ themeId: "glow", tokens: { background: "#222222", ink: "#333333" } }, store, "x".repeat(20), "auto", null);
     expect(contrastRatio(layout.tokens.ink, layout.tokens.background)).toBeGreaterThanOrEqual(4.5);

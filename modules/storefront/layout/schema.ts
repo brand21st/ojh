@@ -68,14 +68,19 @@ const menuLinkSchema = z.object({
 });
 export type MenuLink = z.infer<typeof menuLinkSchema>;
 
-/** One bad link is left out instead of losing the whole menu. */
-const menuLinks = (raw: unknown): MenuLink[] =>
-  (Array.isArray(raw) ? raw : [])
-    .flatMap((item) => {
-      const link = menuLinkSchema.safeParse(item);
-      return link.success ? [link.data] : [];
-    })
-    .slice(0, MAX_MENU_LINKS);
+/** A list where one bad row is left out instead of losing them all. */
+const validRows = <T extends z.ZodType>(row: T, max: number) =>
+  z
+    .unknown()
+    .transform((raw): z.output<T>[] =>
+      (Array.isArray(raw) ? raw : [])
+        .flatMap((item) => {
+          const parsed = row.safeParse(item);
+          return parsed.success ? [parsed.data] : [];
+        })
+        .slice(0, max)
+    )
+    .default([]);
 
 export const layoutHeaderSchema = z.object({
   announcement: z
@@ -88,7 +93,7 @@ export const layoutHeaderSchema = z.object({
     })
     .catch({ enabled: false, text: "", href: "", style: "static" })
     .default({ enabled: false, text: "", href: "", style: "static" }),
-  menu: z.unknown().transform(menuLinks).default([]),
+  menu: validRows(menuLinkSchema, MAX_MENU_LINKS),
   showCategoryBar: z.boolean().catch(true).default(true),
 });
 
@@ -127,7 +132,7 @@ export const SECTION_SETTINGS = {
     /** Used on store pages only; the home page shows covers or product photos. */
     imageUrl: href.default(""),
   }),
-  trust_badges: z.object({ items: z.array(trustItemSchema).max(4).catch([]).default([]) }),
+  trust_badges: z.object({ items: validRows(trustItemSchema, 4) }),
   category_grid: z.object({
     title: title("Shop by category"),
     eyebrow: text(40).default(""),
@@ -154,12 +159,12 @@ export const SECTION_SETTINGS = {
     title: title("Watch and shop"),
     /** grid: 16:9 players; reels: vertical 9:16 cards with the product pinned under each video. */
     layout: z.enum(["grid", "reels"]).catch("grid").default("grid"),
-    videos: z.array(videoSchema).max(8).catch([]).default([]),
+    videos: validRows(videoSchema, 8),
   }),
   bundles: z.object({ title: title("Better together") }),
   upsell: z.object({ title: title("You may also like") }),
   best_sellers: z.object({ title: title("Best sellers"), display: productDisplay }),
-  testimonials: z.object({ title: title("What customers say"), items: z.array(testimonialSchema).max(12).catch([]).default([]) }),
+  testimonials: z.object({ title: title("What customers say"), items: validRows(testimonialSchema, 12) }),
   rich_text: z.object({ title: text(80).default(""), body: text(1500).default("") }),
   countdown: z.object({
     eyebrow: text(40).default("Limited drop"),
