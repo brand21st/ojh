@@ -15,11 +15,11 @@ vi.mock("sonner", () => ({ toast }));
 const route = vi.hoisted(() => ({ path: "" }));
 vi.mock("next/navigation", () => ({ usePathname: () => route.path, useRouter: () => ({ push: () => {} }) }));
 vi.mock("@/lib/images/optimize-client", () => ({ optimizeImageFile: async (file: File) => file }));
-const shown = vi.hoisted(() => ({ store: null as unknown }));
+const shown = vi.hoisted(() => ({ store: null as unknown, selectedId: null as string | null, onSelect: (() => {}) as (target: unknown) => void }));
 vi.mock("@/components/store-builder/parts", async (original) => ({
   ...(await original<typeof import("@/components/store-builder/parts")>()),
-  StorefrontPreviewPane: ({ store }: { store: unknown }) => {
-    shown.store = store;
+  StorefrontPreviewPane: (props: typeof shown) => {
+    Object.assign(shown, props);
     return <div data-preview />;
   },
 }));
@@ -1039,6 +1039,43 @@ it("the keyboard goes into an opened section and back to the list, and stays on 
   expect(document.activeElement).toBe(control("Sections"));
   await click("← All sections");
   expect(document.activeElement!.getAttribute("role")).toBe("tabpanel");
+});
+
+describe("clicking in the preview", () => {
+  const clickPreview = async (target: unknown) => { await act(async () => shown.onSelect(target)); await settle(); };
+
+  it("opens that section's settings, also from Page settings; the header, footer and unknown sections do nothing", async () => {
+    rows.a = row({ draft: body("Sale", [story(), makeSection("rich_text", "more", { title: "More", body: "Second" })]) });
+    await render("a");
+    await click("Page settings");
+    const reveal = vi.spyOn(Element.prototype, "scrollIntoView");
+    for (const target of [{ area: "header" }, { area: "footer" }, { area: "section", id: "gone" }]) await clickPreview(target);
+    expect(field("Title").value).toBe("Sale");
+    expect(reveal).not.toHaveBeenCalled();
+    await clickPreview({ area: "section", id: "more" });
+    expect(field("Text").value).toBe("Second");
+    expect(shown.selectedId).toBe("more");
+    expect(document.activeElement).toBe(control("← All sections"));
+    await clickPreview({ area: "section", id: "more" });
+    expect(reveal).toHaveBeenCalledTimes(2);
+    await type("Text", "Changed");
+    await clickPreview({ area: "section", id: "story" });
+    expect(field("Text").value).toBe("Hello");
+    await clickPreview({ area: "section", id: "more" });
+    expect(field("Text").value).toBe("Changed");
+    await click("Page settings");
+    expect(shown.selectedId).toBeNull();
+    reveal.mockRestore();
+  });
+
+  it("without edit rights the settings open, still disabled", async () => {
+    role = "OPERATOR";
+    await render("a");
+    await clickPreview({ area: "section", id: "story" });
+    expect(field("Text").closest("fieldset")!.disabled).toBe(true);
+    await click("← All sections");
+    expect(text()).toContain("Page sections");
+  });
 });
 
 it("the route opens the page in its address, at full width", async () => {

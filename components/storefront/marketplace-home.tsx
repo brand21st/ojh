@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { Banknote, ChevronRight, Grid2X2, Plus, RotateCcw, Search, ShoppingBag, SlidersHorizontal, Truck, Wallet, X } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { CoverHero } from "./cover-hero";
@@ -10,6 +10,7 @@ import { StorefrontFooter } from "./storefront-footer";
 import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory } from "./store-types";
 import { defaultSections, type LayoutSection, type MenuLink } from "@/modules/storefront/layout/schema";
 import { Action, onImageFailure, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
+import { PreviewMark, usePreviewEditing } from "./preview-mark";
 import { ContactDetailsSection, FaqSection, ImageTextSection } from "./page-sections";
 import { pageHeadingFromHero, pageSlugFromHref } from "@/modules/storefront/pages/content";
 import { formatStorePrice } from "@/modules/storefront/pricing";
@@ -80,6 +81,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
 }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [failedImage, setFailedImage] = useState("");
+  if (usePreviewEditing() && filtersOpen) setFiltersOpen(false);
   /** The website page shown instead of the home page. */
   const page = store.page?.content ?? null;
   const quantities = useMemo(() => new Map(cart.map((line) => [line.product.id, line.quantity])), [cart]);
@@ -372,7 +374,9 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
     {query ? <button type="button" aria-label="Clear search" onClick={() => onQueryChange("")}><X size={16} /></button> : null}
   </>;
   const goHome = () => { if (detail) onHome?.(); onFilters(EMPTY_FILTERS); onQueryChange(""); onCategoryChange("all"); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const areaLabel = (label: string) => (page ? undefined : label);
   return <>
+    <PreviewMark area="header" label={areaLabel("Header")}>
     {header?.announcement.enabled ? <AnnouncementBar text={header.announcement.text} href={header.announcement.href} storeHref={linkFor} marquee={header.announcement.style === "marquee"} /> : null}
     <header className={s.header}><div className={`${s.inner} ${s.topbar}`}>
       <a className={s.brand} href={storeHref(`/store/${store.workspace}`)} onClick={(event) => { if (!detail || page) return; event.preventDefault(); onHome?.(); }}>
@@ -386,26 +390,26 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
     </div>
     {menu.length ? <nav className={`${s.inner} ${s.menu}`} aria-label="Store menu">{menuLinks}</nav> : null}
     </header>
+    </PreviewMark>
     <div className={s.inner}>
       {detail ?? <>
-      {header?.showCategoryBar === false ? null : <nav className={s.categories} aria-label="Product categories">
+      {header?.showCategoryBar === false ? null : <PreviewMark area="header" label={areaLabel("Header")}><nav className={s.categories} aria-label="Product categories">
         {page ? <a href={homeHref("#all-products")}><Grid2X2 size={16} />All products</a> : <button type="button" aria-pressed={categoryId === "all"} onClick={() => onCategoryChange("all")}><Grid2X2 size={16} />All products</button>}
         {store.categories.map((c) => {
           const content = <>{c.imageUrl ? <span className={s.categoryImage}><StoreImage src={c.imageUrl} alt="" sizes="26px" /></span> : null}{c.name}</>;
           return page ? <a key={c.id} href={homeHref(`/category/${c.slug}`)}>{content}</a> : <button type="button" key={c.id} aria-pressed={categoryId === c.id} onClick={() => onCategoryChange(c.id)}>{content}</button>;
         })}
-      </nav>}
+      </nav></PreviewMark>}
       {heroIsHeading ? null : <h1 className={s.pageTitle}>{page?.title}</h1>}
       {sections.map((section) => {
         if (!section.visible) return null;
-        if (page) return <Fragment key={section.id}>{renderSection(section)}</Fragment>;
-        if (section.type === "catalog") return <Fragment key={section.id}>{catalogSection(section as LayoutSection<"catalog">)}</Fragment>;
-        if (!home) return null;
-        return <Fragment key={section.id}>{renderSection(section)}</Fragment>;
+        if (!page && !home && section.type !== "catalog") return null;
+        const content = !page && section.type === "catalog" ? catalogSection(section as LayoutSection<"catalog">) : renderSection(section);
+        return <PreviewMark key={section.id} section={section}>{content}</PreviewMark>;
       })}
       </>}
     </div>
-    <StorefrontFooter footer={store.footer} />
+    <PreviewMark area="footer" label={areaLabel("Footer")}><StorefrontFooter footer={store.footer} /></PreviewMark>
     {layout?.tokens.mobileNav ? <MobileTabBar cartCount={cartCount} home={page ? { href: homeHref() } : { onClick: goHome }} shop={page ? toCatalog : { onClick: () => { if (detail) onHome?.(); requestAnimationFrame(scrollToCatalog); } }}
       categories={!store.categories.length ? undefined : page ? homeCategories : { onClick: () => { if (detail) onHome?.(); requestAnimationFrame(() => (document.querySelector("[data-category-grid]") ?? document.getElementById("all-products"))?.scrollIntoView({ behavior: "smooth" })); } }}
       onCart={onOpenCart} /> : null}

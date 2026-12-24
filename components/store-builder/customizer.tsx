@@ -2,6 +2,7 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { flushSync } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -21,11 +22,11 @@ import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 import { MAX_SECTIONS, SECTION_TYPES, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { findTheme } from "@/modules/storefront/layout/themes";
-import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, type PreviewCategory } from "@/modules/storefront/preview";
+import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, type PreviewCategory, type PreviewTarget } from "@/modules/storefront/preview";
 import type { StoreDraft } from "@/modules/storefront/builder";
 import type { Paginated, ProductRecord } from "@/types/api";
 import { StorefrontFooterForm } from "./storefront-footer-form";
-import { StorefrontPreviewPane } from "./parts";
+import { showOpened, StorefrontPreviewPane } from "./parts";
 import { HeaderForm, ProductPageForm, SectionSettingsForm, ThemeTokensForm, WhatsAppButtonForm } from "./section-editors";
 import { SectionList } from "./section-list";
 import { VersionHistoryDialog } from "./version-history";
@@ -42,6 +43,8 @@ const PANELS: Array<{ id: Panel; label: string }> = [
   { id: "footer", label: "Footer" },
   { id: "whatsapp", label: "WhatsApp" },
 ];
+const TABS_ID = "customize-tabs";
+const BACK_ID = "customize-back";
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function StoreCustomizer() {
@@ -162,6 +165,14 @@ export function StoreCustomizer() {
   const unpublished = state.hasUnpublishedChanges || dirty;
   const switchingToBuilder = !state.publishedLayout;
 
+  function openFromPreview(target: PreviewTarget) {
+    if (target.area === "section" && !sections.some((section) => section.id === target.id)) return;
+    flushSync(() => {
+      setPanel(target.area === "section" ? "sections" : target.area);
+      if (target.area === "section") setSelectedId(target.id);
+    });
+    showOpened(TABS_ID, target.area === "section" ? BACK_ID : undefined);
+  }
   async function doPublish() {
     if (!(await flush())) return;
     try {
@@ -213,7 +224,7 @@ export function StoreCustomizer() {
 
       <div className="grid w-full min-w-0 gap-5 lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
         <div className={styles.editor}>
-          <div role="tablist" aria-label="Editor panels" className="flex gap-1 overflow-x-auto rounded-lg border border-border bg-surface-soft p-1">
+          <div id={TABS_ID} role="tablist" aria-label="Editor panels" className="flex scroll-mt-32 gap-1 overflow-x-auto rounded-lg border border-border bg-surface-soft p-1">
             {PANELS.map((item) => (
               <button key={item.id} type="button" role="tab" aria-selected={panel === item.id} onClick={() => setPanel(item.id)}
                 className={cn("h-8 shrink-0 rounded-md px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-brand", panel === item.id ? "bg-card text-ink shadow-sm" : "text-muted hover:text-ink")}>
@@ -222,13 +233,15 @@ export function StoreCustomizer() {
             ))}
           </div>
 
+          {/* Outside the fieldset, so people who can only look can go back too. */}
+          {panel === "sections" && selected ? <Button id={BACK_ID} type="button" size="xs" variant="ghost" className="-ml-2 -mb-2 mt-5" onClick={() => setSelectedId(null)}>← All sections</Button> : null}
           <fieldset disabled={!canWrite} className="mt-1">
             {panel === "sections" ? (
               <section aria-labelledby="sections-title">
                 {selected ? (
                   <div>
-                    <Button type="button" size="xs" variant="ghost" className="-ml-2 mb-2" onClick={() => setSelectedId(null)}>← All sections</Button>
                     <SectionSettingsForm
+                      key={selected.id}
                       section={selected}
                       categories={editorCategories}
                       featuredIds={draft.featuredProductIds}
@@ -295,7 +308,7 @@ export function StoreCustomizer() {
         </div>
 
         <aside className="w-full min-w-0 lg:sticky lg:top-14 lg:self-start">
-          <StorefrontPreviewPane store={deferredPreview} published={storefront.data.published} label="Draft preview" note="your draft · customers see it after you publish" />
+          <StorefrontPreviewPane store={deferredPreview} published={storefront.data.published} label="Draft preview" note="your draft · customers see it after you publish" onSelect={openFromPreview} selectedId={panel === "sections" ? selected?.id ?? null : null} />
         </aside>
       </div>
 

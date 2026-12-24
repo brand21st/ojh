@@ -14,7 +14,14 @@ import { factsForSections, type StoreFacts } from "@/modules/storefront/pages/fa
 /** Message types exchanged between the dashboard Storefront tab and the framed /store-preview page. */
 export const STORE_PREVIEW_MESSAGE = "postbus:store-preview";
 export const STORE_PREVIEW_READY = "postbus:store-preview-ready";
+/** Parent to frame: whether clicks select, and what is selected. Never sent to previews that can't be edited. */
+export const STORE_PREVIEW_MODE = "postbus:store-preview-mode";
+/** Frame to parent: what was clicked. */
+export const STORE_PREVIEW_SELECT = "postbus:store-preview-select";
 export const STORE_PREVIEW_PAGE_SIZE = 100;
+
+export type PreviewEditMode = { edit: boolean; selectedId: string | null };
+export type PreviewTarget = { area: "section"; id: string } | { area: "header" } | { area: "footer" };
 
 export type StorefrontPreviewSettings = {
   theme?: StoreTheme;
@@ -268,4 +275,18 @@ export function isStorePreviewMessage(data: unknown): data is { type: typeof STO
     Array.isArray(store.categories) &&
     Boolean(store.products && Array.isArray(store.products.items))
   );
+}
+
+export function isPreviewModeMessage(data: unknown): data is { type: typeof STORE_PREVIEW_MODE } & PreviewEditMode {
+  if (!data || typeof data !== "object") return false;
+  const message = data as { type?: unknown } & Partial<Record<keyof PreviewEditMode, unknown>>;
+  return message.type === STORE_PREVIEW_MODE && typeof message.edit === "boolean" && (message.selectedId === null || typeof message.selectedId === "string");
+}
+
+export function isPreviewSelectMessage(data: unknown): data is { type: typeof STORE_PREVIEW_SELECT; target: PreviewTarget } {
+  if (!data || typeof data !== "object") return false;
+  const message = data as { type?: unknown; target?: unknown };
+  if (message.type !== STORE_PREVIEW_SELECT || !message.target || typeof message.target !== "object") return false;
+  const { area, id } = message.target as { area?: unknown; id?: unknown };
+  return area === "header" || area === "footer" || (area === "section" && typeof id === "string" && id !== "");
 }

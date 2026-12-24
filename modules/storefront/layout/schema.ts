@@ -234,6 +234,11 @@ export type LayoutSection<T extends SectionType = SectionType> = {
   settings: z.infer<(typeof SECTION_SETTINGS)[T]>;
 };
 
+/** What the merchant sees as the section's name: its heading, or else its type. */
+export function sectionTitle(section: LayoutSection) {
+  return (section.settings as { title?: string }).title || SECTION_LABELS[section.type].label;
+}
+
 const SECTION_ID = /^[a-z0-9_-]{1,40}$/i;
 
 function parseSection(raw: unknown): LayoutSection | null {

@@ -4,6 +4,7 @@ import { useEffect, useState, type ComponentProps, type CSSProperties, type Reac
 import { ArrowUpRight, House, LayoutGrid, Mail, MessageCircle, Play, Quote, ShieldCheck, ShoppingBag, Star, Store } from "lucide-react";
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
+import { usePreviewEditing } from "./preview-mark";
 import s from "./marketplace.module.css";
 
 /** Store Builder sections that only need their own settings (no cart or catalog state). */
@@ -102,6 +103,8 @@ export function TrustBadgesSection({ items, fallback }: { items: Array<{ title: 
 /** Click-to-load embeds: no third-party iframe (or cookies) until the shopper asks to play. */
 function VideoCard({ url, caption, vertical = false }: { url: string; caption: string; vertical?: boolean }) {
   const [playing, setPlaying] = useState(false);
+  // A player keeps every click on it to itself.
+  if (usePreviewEditing() && playing) setPlaying(false);
   const embed = videoEmbed(url);
   if (!embed) return null;
   return (

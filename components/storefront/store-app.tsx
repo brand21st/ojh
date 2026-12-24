@@ -12,6 +12,7 @@ import type { OptionsFailure } from "@/components/storefront/variant-picker";
 import { clearPendingOrder, provesNoOrder, readPendingOrder, savePendingOrder } from "@/modules/storefront/pending-order";
 import { commerceEvent, emitStoreEvent } from "@/modules/storefront/tracking-events";
 import { StoreTracking } from "./store-tracking";
+import { usePreviewEditing } from "./preview-mark";
 import { StoreBaseProvider, useStoreHref } from "./store-base";
 import { CouponBanner } from "./coupon-field";
 import { useStoreCoupon } from "./coupon-storage";
@@ -172,6 +173,20 @@ function StoreAppInner({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [orderUnclear, setOrderUnclear] = useState(false);
+  // Only a section on the page can be selected, so Edit goes back to it. The cart stays as it is.
+  const editing = usePreviewEditing();
+  const [wasEditing, setWasEditing] = useState(editing);
+  if (editing !== wasEditing) {
+    setWasEditing(editing);
+    if (editing) {
+      setProduct(null);
+      setSheet(null);
+      setCheckoutStep("details");
+      setQuery("");
+      setCategoryId("all");
+      setFilters(EMPTY_FILTERS);
+    }
+  }
   const requestSequence = useRef(0);
   const submissionIdRef = useRef<string | null>(null);
   const apiRef = useMemo(() => ({ workspace, publicId, token }), [workspace, publicId, token]);

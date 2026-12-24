@@ -2,6 +2,7 @@
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { flushSync } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeft, Check, ExternalLink, Lightbulb, Loader2, Rocket, Undo2, X } from "lucide-react";
 import { toast } from "sonner";
@@ -15,11 +16,11 @@ import { cn } from "@/lib/utils";
 import { isPageSlug, MAX_PAGE_SECTIONS, PAGE_SECTION_TYPES, PAGE_TEXT_LIMITS, pagePath, pageSeo, publishProblem, type PageKind } from "@/modules/storefront/pages/content";
 import { sectionsNeedFacts } from "@/modules/storefront/pages/facts";
 import type { StorePageState } from "@/modules/storefront/pages/service";
-import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, type PreviewCategory } from "@/modules/storefront/preview";
+import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, type PreviewCategory, type PreviewTarget } from "@/modules/storefront/preview";
 import type { Paginated, ProductRecord } from "@/types/api";
 import { SwitchRow } from "./page-section-editors";
 import { Notice, PageStatusBadge, publicPageUrl } from "./pages-panel";
-import { AreaField, focusFirst, RetryButton, StorefrontPreviewPane, TextField, useRetry } from "./parts";
+import { AreaField, focusFirst, RetryButton, showOpened, StorefrontPreviewPane, TextField, useRetry } from "./parts";
 import { SectionSettingsForm } from "./section-editors";
 import { SectionList } from "./section-list";
 import styles from "./store-builder.module.css";
@@ -33,6 +34,7 @@ const DISCARD_ID = "page-editor-discard";
 const PUBLISH_ID = "page-editor-publish";
 const PANEL_ID = "page-editor-panel";
 const BACK_ID = "page-editor-back";
+const TABS_ID = "page-editor-tabs";
 
 type Panel = "sections" | "settings";
 const PANELS: Array<{ id: Panel; label: string }> = [
@@ -147,6 +149,15 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
   const url = deleted ? null : publicPageUrl(store, server);
   const hint = canWrite ? HINTS[kind] : undefined;
 
+  /** The header and footer belong to Customize. */
+  function openFromPreview(target: PreviewTarget) {
+    if (target.area !== "section" || !content.sections.some((section) => section.id === target.id)) return;
+    flushSync(() => {
+      setPanel("sections");
+      setSelectedId(target.id);
+    });
+    showOpened(TABS_ID, BACK_ID);
+  }
   function ask(question: "publish" | "discard") {
     openedBy.current = question === "publish" ? PUBLISH_ID : DISCARD_ID;
     setAsking(question);
@@ -225,7 +236,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
 
       <div className="grid w-full min-w-0 gap-5 lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
         <div className={styles.editor}>
-          <div role="tablist" aria-label="Editor panels" className="flex gap-1 overflow-x-auto rounded-lg border border-border bg-surface-soft p-1">
+          <div id={TABS_ID} role="tablist" aria-label="Editor panels" className="flex scroll-mt-32 gap-1 overflow-x-auto rounded-lg border border-border bg-surface-soft p-1">
             {PANELS.map((item) => (
               <button key={item.id} id={`page-editor-tab-${item.id}`} type="button" role="tab" aria-selected={panel === item.id} aria-controls={PANEL_ID} onClick={() => setPanel(item.id)}
                 className={cn("h-8 shrink-0 rounded-md px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-brand", panel === item.id ? "bg-card text-ink shadow-sm" : "text-muted hover:text-ink")}>
@@ -244,7 +255,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
                 <Button id={BACK_ID} type="button" size="xs" variant="ghost" className="-ml-2 mb-2" onClick={() => { setSelectedId(null); focusFirst(PANEL_ID); }}>← All sections</Button>
                 <fieldset disabled={!canWrite}>
                   <SectionSettingsForm
-                    key={revision}
+                    key={`${revision}:${selected.id}`}
                     section={selected}
                     context="page"
                     uploadScope={server.id}
@@ -278,7 +289,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
         <aside className="w-full min-w-0 space-y-2 lg:sticky lg:top-14 lg:self-start">
           {(facts.isError || factsRetry.retrying) && !facts.data && sectionsNeedFacts(content.sections) ? <Notice retry={factsRetry}>Your contact details and automatic answers could not be loaded, so they are missing from the preview.</Notice> : null}
           {deferredPreview && store ? (
-            <StorefrontPreviewPane store={deferredPreview} published={store.published} label="Page preview" note="in your published design · customers see changes after you publish" />
+            <StorefrontPreviewPane store={deferredPreview} published={store.published} label="Page preview" note="in your published design · customers see changes after you publish" onSelect={openFromPreview} selectedId={panel === "sections" ? selected?.id ?? null : null} />
           ) : storefront.isError || storeRetry.retrying ? (
             <Notice retry={storeRetry}>Could not load the preview. You can still edit the page.</Notice>
           ) : <Skeleton className="h-[min(72vh,760px)] w-full" />}

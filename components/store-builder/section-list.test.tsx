@@ -11,6 +11,7 @@ import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules
 import { MAX_PAGE_SECTIONS, PAGE_SECTION_TYPES } from "@/modules/storefront/pages/content";
 
 const previewed = vi.hoisted(() => vi.fn());
+const pane = vi.hoisted(() => ({ props: null as unknown as { onSelect: (target: unknown) => void; selectedId: string | null } }));
 let canWrite: boolean;
 const state = { current: null as unknown as StoreBuilderState };
 const settings = {
@@ -30,7 +31,7 @@ vi.mock("@/components/store-builder/use-store-builder", async (original) => ({
   useStoreBuilder: () => ({ data: state.current, isError: false }),
   useBuilderMutations: () => ({ saveDraft: idle, publish: idle, discard: idle, restore: idle }),
 }));
-vi.mock("@/components/store-builder/parts", async (original) => ({ ...(await original<typeof import("@/components/store-builder/parts")>()), StorefrontPreviewPane: ({ store }: { store: unknown }) => { previewed(store); return null; } }));
+vi.mock("@/components/store-builder/parts", async (original) => ({ ...(await original<typeof import("@/components/store-builder/parts")>()), StorefrontPreviewPane: ({ store, ...props }: { store: unknown } & typeof pane.props) => { previewed(store); pane.props = props; return null; } }));
 vi.mock("@/components/store-builder/version-history", () => ({ VersionHistoryDialog: () => null }));
 
 let host: HTMLDivElement;
@@ -133,6 +134,63 @@ it("publishing right after clearing a menu label keeps the menu", async () => {
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((item) => item.textContent === "Publish")!.click());
   const saved = idle.mutateAsync.mock.calls.find(([input]) => input?.layout)![0];
   expect(normalizeStoreLayout(saved.layout)!.header.menu).toEqual([{ label: "Store", kind: "url", value: "/shop" }, { label: "Help", kind: "policy", value: "shipping" }]);
+});
+
+const clickPreview = (target: unknown) => act(async () => pane.props.onSelect(target));
+const typeIn = (selector: string, value: string) => act(async () => {
+  const field = host.querySelector<HTMLInputElement>(selector)!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const tab = () => host.querySelector("[role=tab][aria-selected=true]")!.textContent;
+
+it("Customize opens what is clicked in the preview, and tells the preview what is open", async () => {
+  await customize();
+  const shown = vi.spyOn(Element.prototype, "scrollIntoView");
+  expect(pane.props.selectedId).toBeNull();
+  await clickPreview({ area: "section", id: "story" });
+  expect(host.querySelector<HTMLInputElement>("#sec-story-rt")!.value).toBe("Our story");
+  expect(pane.props.selectedId).toBe("story");
+  expect(document.activeElement).toBe(button("← All sections"));
+  expect(shown).toHaveBeenCalledTimes(1);
+
+  await clickPreview({ area: "header" });
+  expect(tab()).toBe("Header");
+  expect(document.activeElement!.textContent).toBe("Header");
+  expect(pane.props.selectedId).toBeNull();
+  await clickPreview({ area: "footer" });
+  expect(tab()).toBe("Footer");
+  expect(shown).toHaveBeenCalledTimes(3);
+
+  await clickPreview({ area: "section", id: "gone" });
+  expect(tab()).toBe("Footer");
+  await clickPreview({ area: "section", id: "catalog" });
+  expect(tab()).toBe("Sections");
+  expect(host.querySelector("#sec-catalog-title")).not.toBeNull();
+  shown.mockRestore();
+});
+
+it("going from one section to another in the preview starts a new form and keeps the edits", async () => {
+  state.current.draft.layout.sections.splice(1, 1, makeSection("rich_text", "one"), makeSection("rich_text", "two"));
+  await customize();
+  await clickPreview({ area: "section", id: "one" });
+  await typeIn("#sec-one-rt", "First");
+  const field = host.querySelector("#sec-one-rt")!;
+  await clickPreview({ area: "section", id: "two" });
+  expect(field.isConnected).toBe(false);
+  expect(host.querySelector<HTMLInputElement>("#sec-two-rt")!.value).not.toBe("First");
+  await clickPreview({ area: "section", id: "one" });
+  expect(host.querySelector<HTMLInputElement>("#sec-one-rt")!.value).toBe("First");
+});
+
+it("without permission a section opened from the preview is read-only and can be closed again", async () => {
+  canWrite = false;
+  await customize();
+  await clickPreview({ area: "section", id: "story" });
+  expect(host.querySelector("#sec-story-rt")!.closest("fieldset")!.disabled).toBe(true);
+  expect(button("← All sections")!.closest("fieldset:disabled")).toBeNull();
+  await click("← All sections");
+  expect(titles()).toContain("Our story");
 });
 
 it("Customize is view only without permission", async () => {

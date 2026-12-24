@@ -3,9 +3,13 @@ import type { CoverRecord } from "@/modules/storefront/cover-model";
 import { DEFAULT_FOOTER_CONFIG } from "@/modules/storefront/footer";
 import {
   buildStorefrontPreview,
+  isPreviewModeMessage,
+  isPreviewSelectMessage,
   isStorePreviewMessage,
   previewProduct,
   STORE_PREVIEW_MESSAGE,
+  STORE_PREVIEW_MODE,
+  STORE_PREVIEW_SELECT,
   type StorefrontPreviewSettings,
 } from "@/modules/storefront/preview";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
@@ -237,5 +241,21 @@ describe("storefront preview messages", () => {
     expect(isStorePreviewMessage({ type: STORE_PREVIEW_MESSAGE, store: { storeName: "x" } })).toBe(false);
     expect(isStorePreviewMessage(null)).toBe(false);
     expect(isStorePreviewMessage("postbus:store-preview")).toBe(false);
+  });
+
+  it("accepts only well-formed mode messages", () => {
+    const type = STORE_PREVIEW_MODE;
+    expect(type).toBe("postbus:store-preview-mode");
+    for (const good of [{ edit: true, selectedId: "hero" }, { edit: false, selectedId: null }]) expect(isPreviewModeMessage({ type, ...good })).toBe(true);
+    for (const bad of [{}, { edit: true }, { edit: "yes", selectedId: null }, { edit: true, selectedId: 4 }]) expect(isPreviewModeMessage({ type, ...bad })).toBe(false);
+    for (const bad of [null, "x", { type: "other", edit: true, selectedId: null }]) expect(isPreviewModeMessage(bad)).toBe(false);
+  });
+
+  it("accepts only well-formed selections", () => {
+    const type = STORE_PREVIEW_SELECT;
+    expect(type).toBe("postbus:store-preview-select");
+    for (const target of [{ area: "section", id: "hero" }, { area: "header" }, { area: "footer" }]) expect(isPreviewSelectMessage({ type, target })).toBe(true);
+    for (const target of [undefined, null, "header", {}, { area: "sidebar" }, { area: "section" }, { area: "section", id: "" }, { area: "section", id: 4 }]) expect(isPreviewSelectMessage({ type, target })).toBe(false);
+    for (const bad of [null, "x", { type: "other", target: { area: "header" } }]) expect(isPreviewSelectMessage(bad)).toBe(false);
   });
 });

@@ -5,18 +5,13 @@ import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Plus, Trash2 } from "luc
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { SECTION_LABELS, SINGLETON_SECTIONS, makeSection, type LayoutSection, type SectionType } from "@/modules/storefront/layout/schema";
+import { SECTION_LABELS, SINGLETON_SECTIONS, makeSection, sectionTitle, type LayoutSection, type SectionType } from "@/modules/storefront/layout/schema";
 
 export type SectionContext = "home" | "page";
 
 /** Covers never show on a page, so its hero is described without them. */
 export function sectionDescription(type: SectionType, context: SectionContext) {
   return context === "page" && type === "hero" ? "A headline with a photo and a button." : SECTION_LABELS[type].description;
-}
-
-function sectionTitle(section: LayoutSection) {
-  const title = (section.settings as { title?: string }).title;
-  return title || SECTION_LABELS[section.type].label;
 }
 
 /** The ordered section list of the home page or a website page. */

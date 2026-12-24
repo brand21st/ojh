@@ -641,3 +641,14 @@ a.textButton { display: inline-flex; align-items: center; min-height: 44px; marg
   .imageText[data-side]:has(.imageTextCopy) { grid-template-columns: 1fr 1fr; gap: 40px; }
   .imageText[data-side="right"] > img { order: 1; }
 }
+
+/* ---------- Click to edit: dashboard previews only (preview-mark.tsx) ---------- */
+/* The header and footer reach the edge of the screen, so their line goes inside. */
+.previewMark { display: contents; --mark-offset: 2px; }
+.previewMark[data-preview-area] { --mark-offset: -2px; }
+/* A disabled button would swallow the click. */
+.previewMark[data-editing] :disabled { pointer-events: none; }
+.previewMark[data-editing][data-preview-label] > * { cursor: pointer; }
+.previewMark[data-editing][data-preview-label] > * :is(a, button, summary, label, input, select) { cursor: inherit; }
+.previewMark[data-selected] > :not([class~="sr-only"]) { outline: 2px solid #2563eb; outline-offset: var(--mark-offset); }
+@media (hover: hover) { .previewMark[data-editing][data-preview-label]:hover > :not([class~="sr-only"]) { outline: 2px solid #2563eb; outline-offset: var(--mark-offset); } }

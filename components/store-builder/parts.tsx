@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { EyeOff, ImagePlus, Loader2, Monitor, RotateCcw, Smartphone, Trash2 } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { EyeOff, ImagePlus, Loader2, Monitor, MousePointerClick, Pencil, RotateCcw, Smartphone, Trash2 } from "lucide-react";
 import styles from "./store-builder.module.css";
-import { STORE_PREVIEW_MESSAGE, STORE_PREVIEW_READY } from "@/modules/storefront/preview";
+import { isPreviewSelectMessage, STORE_PREVIEW_MESSAGE, STORE_PREVIEW_MODE, STORE_PREVIEW_READY, type PreviewTarget } from "@/modules/storefront/preview";
 import type { StorePayload } from "@/components/storefront/store-types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -62,6 +62,13 @@ export function focusFirst(...ids: Array<string | null>) {
   const target = elements.find((element) => !element.matches(":disabled"));
   if (target && target.tabIndex < 0) target.tabIndex = -1;
   target?.focus();
+}
+
+/** After something was opened from the preview: brings it into view, as on a phone it is above the preview, and moves the keyboard there. */
+export function showOpened(tabsId: string, focusId?: string) {
+  const tabs = document.getElementById(tabsId);
+  tabs?.scrollIntoView({ block: "nearest" });
+  (focusId ? document.getElementById(focusId) : tabs?.querySelector<HTMLElement>("[aria-selected=true]"))?.focus();
 }
 
 /** Stays focusable while busy: a disabled button loses the keyboard's place. */
@@ -210,28 +217,50 @@ export function AssetField({
  * Renders the draft store in a same-origin iframe so device widths, media queries, fixed sheets,
  * scroll locks and store fonts behave as they do on the live store without leaking into the dashboard.
  */
-export function StorefrontPreviewPane({ store, published, label = "Live preview", note = "updates as you edit · orders can’t be placed here", initialMode = "iphone" }: { store: StorePayload; published: boolean; label?: string; note?: string; initialMode?: PreviewMode }) {
+export function StorefrontPreviewPane({ store, published, label = "Live preview", note = "updates as you edit · orders can’t be placed here", initialMode = "iphone", onSelect, selectedId = null }: {
+  store: StorePayload;
+  published: boolean;
+  label?: string;
+  note?: string;
+  initialMode?: PreviewMode;
+  /** Makes the preview clickable to edit. Without it the preview is only for looking around. */
+  onSelect?: (target: PreviewTarget) => void;
+  /** The section whose settings are open. */
+  selectedId?: string | null;
+}) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const latest = useRef(store);
+  const selectable = Boolean(onSelect);
+  const [editing, setEditing] = useState(true);
   const [mode, setMode] = useState<PreviewMode>(initialMode);
   const [ready, setReady] = useState(false);
   const [frameKey, setFrameKey] = useState(0);
   const device = PREVIEW_MODES[mode];
 
   useEffect(() => {
-    latest.current = store;
+    if (ready && selectable) frame.current?.contentWindow?.postMessage({ type: STORE_PREVIEW_MODE, edit: editing, selectedId }, window.location.origin);
+  }, [editing, ready, selectable, selectedId]);
+
+  useEffect(() => {
     if (ready) frame.current?.contentWindow?.postMessage({ type: STORE_PREVIEW_MESSAGE, store }, window.location.origin);
   }, [ready, store]);
 
-  useEffect(() => {
-    function onMessage(event: MessageEvent) {
-      if (event.origin !== window.location.origin || event.source !== frame.current?.contentWindow) return;
-      if ((event.data as { type?: unknown } | null)?.type !== STORE_PREVIEW_READY) return;
+  const onMessage = useEffectEvent((event: MessageEvent) => {
+    const content = frame.current?.contentWindow;
+    if (event.origin !== window.location.origin || !content || event.source !== content) return;
+    if ((event.data as { type?: unknown } | null)?.type === STORE_PREVIEW_READY) {
       setReady(true);
-      frame.current?.contentWindow?.postMessage({ type: STORE_PREVIEW_MESSAGE, store: latest.current }, window.location.origin);
+      if (selectable) content.postMessage({ type: STORE_PREVIEW_MODE, edit: editing, selectedId }, window.location.origin);
+      content.postMessage({ type: STORE_PREVIEW_MESSAGE, store }, window.location.origin);
+    } else if (onSelect && editing && isPreviewSelectMessage(event.data)) {
+      // A press in the frame leaves the focus here. Fields finish or put back half-typed text when they lose it.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      onSelect(event.data.target);
     }
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+  });
+  useEffect(() => {
+    const listen = (event: MessageEvent) => onMessage(event);
+    window.addEventListener("message", listen);
+    return () => window.removeEventListener("message", listen);
   }, []);
 
   return (
@@ -240,8 +269,25 @@ export function StorefrontPreviewPane({ store, published, label = "Live preview"
         <div>
           <p className="text-xs font-semibold">{label}</p>
           <p className="text-xs text-muted">{device.size} · {note}</p>
+          {selectable ? <p className="text-xs text-muted">{editing ? "Click a section to edit it." : "Links, products and the cart work here."}</p> : null}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {selectable ? (
+            <div role="group" aria-label="Preview mode" className="flex min-w-0 rounded-xl border border-border bg-surface-soft p-1">
+              {[{ label: "Edit", title: "Click a section to edit it", value: true, icon: <Pencil className="size-3.5" aria-hidden /> }, { label: "Browse", title: "Use the store like a customer", value: false, icon: <MousePointerClick className="size-3.5" aria-hidden /> }].map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  aria-pressed={editing === item.value}
+                  title={item.title}
+                  className={cn("inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-brand", editing === item.value ? "bg-card text-ink shadow-sm" : "text-muted hover:text-ink")}
+                  onClick={() => setEditing(item.value)}
+                >
+                  {item.icon}{item.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <div role="group" aria-label="Preview device" className="flex min-w-0 rounded-xl border border-border bg-surface-soft p-1">
             {(Object.keys(PREVIEW_MODES) as PreviewMode[]).map((key) => (
               <button
