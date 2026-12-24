@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { STOREFRONT_KEY } from "@/components/store-builder/use-store-builder";
-import { STORE_PAGES_KEY, isStalePageError, storePageKey, useStorePageMutations, type StorePageList } from "@/components/store-builder/use-store-pages";
+import { STORE_PAGES_KEY, isStalePageError, storePageKey, useStoreFacts, useStorePage, useStorePageMutations, type StorePageList } from "@/components/store-builder/use-store-pages";
+import { STALE_PAGE_MESSAGE } from "@/modules/storefront/pages/content";
 import type { StorePageState } from "@/modules/storefront/pages/service";
 
 const content = { title: "Sale", sections: [], seoTitle: "", seoDescription: "", showInFooter: false, noindex: false };
@@ -108,7 +109,84 @@ it("tells a conflict from other errors and keeps the server's message", async ()
     expect((caught as Error).message).toBe(message);
     return isStalePageError(caught);
   };
-  expect(await fail("Someone else changed this page. Reload to see the latest version.")).toBe(true);
+  expect(await fail(STALE_PAGE_MESSAGE)).toBe(true);
   expect(await fail("Another page already uses that address.")).toBe(false);
   expect(client.getQueryData<StorePageState>(storePageKey("a"))!.title).toBe("Old");
+});
+
+it.each([
+  ["the connection dropped", () => { throw new TypeError("Failed to fetch"); }],
+  ["the server failed", () => new Response("<html>", { status: 504 })],
+])("a change whose answer was lost because %s marks everything it may have changed as out of date", async (_, lost) => {
+  answer = lost;
+  const input = { id: "a", expectedDraftUpdatedAt: null };
+  const works: Array<[boolean, () => Promise<unknown>]> = [
+    [false, () => probe.current!.saveDraft.mutateAsync({ ...input, content, slug: "sale" })],
+    [false, () => probe.current!.discard.mutateAsync(input)],
+    [true, () => probe.current!.publish.mutateAsync(input)],
+    [true, () => probe.current!.hide.mutateAsync("a")],
+    [true, () => probe.current!.remove.mutateAsync("a")],
+  ];
+  for (const [live, work] of works) {
+    for (const key of [STORE_PAGES_KEY, storePageKey("a"), STOREFRONT_KEY]) client.setQueryData(key, (old: unknown) => ({ ...(old as object) }));
+    await run(() => work().catch(() => {}));
+    expect([stale(STORE_PAGES_KEY), stale(storePageKey("a")), stale(STOREFRONT_KEY)]).toEqual([true, true, live]);
+  }
+});
+
+it("a refused change leaves the open page alone", async () => {
+  answer = () => new Response(JSON.stringify({ success: false, message: STALE_PAGE_MESSAGE, data: null, errors: [{ code: "CONFLICT" }] }), { status: 409 });
+  await run(() => probe.current!.publish.mutateAsync({ id: "a", expectedDraftUpdatedAt: null }).catch(() => {}));
+  expect([stale(STORE_PAGES_KEY), stale(storePageKey("a")), stale(STOREFRONT_KEY)]).toEqual([true, false, false]);
+});
+
+it("a late answer does not replace a newer copy", async () => {
+  const newer = { ...state, title: "Newer", draftUpdatedAt: "2026-12-24T10:00:00.001Z" };
+  client.setQueryData(storePageKey("a"), newer);
+  client.setQueryData<StorePageList>(STORE_PAGES_KEY, { pages: [{ ...summary, title: "Newer" }], readyMade: [] });
+  await run(() => probe.current!.hide.mutateAsync("a"));
+  expect(client.getQueryData(storePageKey("a"))).toEqual(newer);
+  expect(list().pages[0].title).toBe("Newer");
+  expect(stale(STORE_PAGES_KEY)).toBe(true);
+});
+
+it("opening a page again reads it again, and isFresh waits for that read", async () => {
+  client.setDefaultOptions({ queries: { staleTime: 60_000, retry: false } });
+  const seen: Array<[string | undefined, boolean]> = [];
+  function Page() {
+    const page = useStorePage("a");
+    useEffect(() => { seen.push([page.data?.title, page.isFresh]); });
+    return null;
+  }
+  const open = async () => {
+    const other = createRoot(document.createElement("div"));
+    await act(async () => other.render(<QueryClientProvider client={client}><Page /></QueryClientProvider>));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await act(async () => other.unmount());
+  };
+  await open();
+  expect(requests.map(({ call }) => call)).toEqual([`undefined ${PAGES}/a`]);
+  expect(seen[0]).toEqual(["Old", false]);
+  expect(seen.at(-1)).toEqual(["Sale", true]);
+
+  seen.length = 0;
+  answer = () => new Response("", { status: 502 });
+  await open();
+  expect(requests).toHaveLength(2);
+  expect(seen.every(([, fresh]) => !fresh)).toBe(true);
+});
+
+it("reads the store facts", async () => {
+  const facts = { phone: "9876543210" };
+  answer = () => new Response(JSON.stringify({ success: true, data: facts }));
+  let seen: unknown;
+  function Facts() {
+    const { data } = useStoreFacts();
+    useEffect(() => { seen = data; }, [data]);
+    return null;
+  }
+  await act(async () => root.render(<QueryClientProvider client={client}><Facts /></QueryClientProvider>));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(requests.map(({ call }) => call)).toEqual([`undefined ${PAGES}/facts`]);
+  expect(seen).toEqual(facts);
 });

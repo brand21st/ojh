@@ -11,6 +11,8 @@ export type ReadyMadeStore = {
   categories: string[];
 };
 
+export const READY_MADE_TITLES = { about: "About us", contact: "Contact us", faq: "Questions and answers" } as const;
+
 const MAX_CATEGORIES = 3;
 
 const page = (title: string, sections: LayoutSection[], showInFooter: boolean): PageContent => ({
@@ -39,9 +41,9 @@ function aboutText(store: ReadyMadeStore): string {
 }
 
 export function readyMadePage(kind: "about" | "contact" | "faq", store: ReadyMadeStore): PageContent {
-  if (kind === "about") return page("About us", [makeSection("rich_text", "about", { body: aboutText(store) })], true);
-  if (kind === "contact") return page("Contact us", [makeSection("contact_details", "contact")], true);
-  return page("Questions and answers", [makeSection("faq", "faq")], true);
+  if (kind === "about") return page(READY_MADE_TITLES.about, [makeSection("rich_text", "about", { body: aboutText(store) })], true);
+  if (kind === "contact") return page(READY_MADE_TITLES.contact, [makeSection("contact_details", "contact")], true);
+  return page(READY_MADE_TITLES.faq, [makeSection("faq", "faq")], true);
 }
 
 export function landingPage(title: string, categoryId: string | null): PageContent {

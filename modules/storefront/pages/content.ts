@@ -11,6 +11,9 @@ const MAX_SLUG = 60;
 /** Longest allowed text per field. The normalizer empties anything longer, so writers check first. */
 export const PAGE_TEXT_LIMITS = { title: 80, seoTitle: 70, seoDescription: 160 } as const;
 
+/** The dashboard recognises a conflict by this sentence, because a taken address has the same error code. */
+export const STALE_PAGE_MESSAGE = "Someone else changed this page. Reload to see the latest version.";
+
 /** The product grid and profile tabs belong to the home page. */
 export const PAGE_SECTION_TYPES: SectionType[] = SECTION_TYPES.filter((type) => type !== "catalog" && type !== "profile_tabs");
 

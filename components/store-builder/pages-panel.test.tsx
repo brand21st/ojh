@@ -70,6 +70,8 @@ async function openMenu(title: string) {
   await act(async () => control(`More actions for ${title}`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   return [...document.querySelectorAll("[role=menuitem]")].map((item) => item.textContent);
 }
+const pressEscape = async () => { await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))); await settle(); };
+const focused = () => document.activeElement && nameOf(document.activeElement);
 const count = (call: string) => calls.filter((item) => item === call).length;
 async function type(selector: string, value: string) {
   const input = document.querySelector<HTMLInputElement>(selector)!;
@@ -268,9 +270,13 @@ it("Add page needs a title and offers Blank and Landing page", async () => {
   expect(document.querySelector<HTMLInputElement>("#new-page-title")!.maxLength).toBe(80);
   await type("#new-page-title", "   ");
   await submit();
-  expect(document.querySelector("[role=alert]")!.textContent).toBe("Give the page a title.");
+  const alert = document.querySelector("[role=alert]")!;
+  const title = document.querySelector("#new-page-title")!;
+  expect(alert.textContent).toBe("Give the page a title.");
+  expect([title.getAttribute("aria-invalid"), title.getAttribute("aria-describedby")]).toEqual(["true", alert.id]);
   expect(count(`POST ${PAGES}`)).toBe(0);
   await type("#new-page-title", "  Diwali sale ");
+  expect([title.getAttribute("aria-invalid"), title.getAttribute("aria-describedby")]).toEqual([null, null]);
   await act(async () => document.querySelector<HTMLInputElement>("input[value=landing]")!.click());
   await submit();
   expect(bodies).toEqual([{ kind: "custom", title: "Diwali sale", template: "landing" }]);
@@ -291,6 +297,7 @@ it("at 30 pages, adding and duplicating are off and the reason is shown", async 
   pages = Array.from({ length: 30 }, (_, index) => page(`p${index}`, `Page ${index}`));
   await show();
   expect((control("Add page") as HTMLButtonElement).disabled).toBe(true);
+  expect((control("Open About us") as HTMLButtonElement).disabled).toBe(true);
   expect(text()).toContain("You have 30 pages, the most a store can have. Delete one to add another.");
   await openMenu("Page 3");
   const duplicate = [...document.querySelectorAll("[role=menuitem]")].find((item) => item.textContent!.startsWith("Duplicate"))!;
@@ -323,6 +330,72 @@ it("shows that the list is loading", async () => {
   await show();
   expect(host.querySelector("[role=status]")!.getAttribute("aria-label")).toBe("Loading pages");
   expect(host.querySelectorAll("li")).toHaveLength(0);
+});
+
+it.each([["Cancel", () => click("Cancel")], ["Esc", pressEscape]])("%s gives focus back to the button that opened the dialog", async (_, close) => {
+  pages = [live("two", "Two")];
+  await show();
+  await click("Add page");
+  await close();
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(focused()).toBe("Add page");
+  await openMenu("Two");
+  await click("Delete");
+  await close();
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(focused()).toBe("More actions for Two");
+});
+
+it("focus goes to Add page after a delete, or to the heading when Add page is off", async () => {
+  pages = Array.from({ length: 32 }, (_, index) => page(`p${index}`, `Page ${index}`));
+  await show();
+  await openMenu("Page 3");
+  await click("Delete");
+  await click("Delete page");
+  expect(document.activeElement!.id).toBe("store-pages-title");
+  pages = pages.slice(0, 5);
+  await openMenu("Page 0");
+  await click("Delete");
+  await click("Delete page");
+  await openMenu("Page 1");
+  await click("Delete");
+  await click("Delete page");
+  expect(focused()).toBe("Add page");
+});
+
+it("a deleted About page is a ready-made draft again before the list is read again", async () => {
+  pages = [live("about-id", "Our story", { kind: "about", slug: "about" })];
+  await show();
+  override[`GET ${PAGES}`] = () => new Promise(() => {});
+  await openMenu("Our story");
+  await click("Delete");
+  await click("Delete page");
+  expect(rows()[0]).toEqual(["About us", "Ready-made draft"]);
+});
+
+it("does not claim missing rights when the account could not be checked", async () => {
+  override["GET /api/v1/me"] = () => new Response(JSON.stringify({ success: false, message: "Sign in.", data: null, errors: [{ code: "AUTH_REQUIRED" }] }), { status: 401 });
+  pages = [live("two", "Two")];
+  await show();
+  expect(text()).toContain("Could not check whether you can change pages.");
+  expect(text()).not.toContain("Ask an owner");
+  expect(control("Edit Two")).toBeUndefined();
+  delete override["GET /api/v1/me"];
+  await click("Retry");
+  expect(control("Edit Two")).toBeTruthy();
+  expect(text()).not.toContain("Could not check");
+});
+
+it("a store address that failed to load says so, and Retry brings the links", async () => {
+  override["GET /api/v1/inventory/storefront"] = () => refuse(502, "Down.");
+  pages = [live("two", "Two")];
+  await show();
+  expect(text()).toContain("Could not load your store address, so page links are missing.");
+  expect(control("View Two")).toBeUndefined();
+  delete override["GET /api/v1/inventory/storefront"];
+  await click("Retry");
+  expect(control("View Two")).toBeTruthy();
+  expect(text()).not.toContain("Could not load your store address");
 });
 
 it("the Pages screen lists pages above the menu and policy panels", async () => {

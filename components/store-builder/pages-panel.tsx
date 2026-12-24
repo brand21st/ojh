@@ -26,6 +26,9 @@ const TEMPLATES = [
 ] as const;
 type Template = (typeof TEMPLATES)[number]["value"];
 
+const PANEL_ID = "store-pages";
+const ADD_BUTTON_ID = "store-pages-add";
+const menuButtonId = (id: string) => `store-page-menu-${id}`;
 const editorPath = (id: string) => `/dashboard/store-builder/pages/${id}`;
 const reason = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong. Try again.");
 
@@ -70,13 +73,14 @@ function useBusy() {
 
 export function StorePagesPanel() {
   const router = useRouter();
-  const { canWrite, loading: roleLoading } = useCanEditStore();
+  const { canWrite, loading: roleLoading, failed: roleFailed, retry: retryRole } = useCanEditStore();
   const list = useStorePages();
   const store = useStorefront();
   const { create, hide, duplicate, remove } = useStorePageMutations();
   const { busy, run } = useBusy();
   const [adding, setAdding] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const openedBy = useRef<string | null>(null);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -94,12 +98,20 @@ export function StorePagesPanel() {
         await work();
       } catch (error) {
         toast.error(reason(error));
-        void list.refetch();
       }
     });
   async function createAndOpen(input: NewStorePage) {
     const { id } = await create.mutateAsync(input);
     if (mounted.current) router.push(editorPath(id));
+  }
+
+  /** The dialogs open without a trigger, so nothing would get focus when they close. */
+  function returnFocus(event: Event) {
+    event.preventDefault();
+    const candidates = [openedBy.current, ADD_BUTTON_ID].map((id) => (id ? document.getElementById(id) : null));
+    const target = candidates.find((item) => item && !item.matches(":disabled")) ?? document.getElementById(`${PANEL_ID}-title`);
+    if (target && target.tabIndex < 0) target.tabIndex = -1;
+    target?.focus();
   }
 
   const readyMadeRow = (item: ReadyMade) => (
@@ -128,7 +140,7 @@ export function StorePagesPanel() {
         {canWrite || url ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" size="icon-xs" variant="ghost" className="max-sm:size-11" aria-label={`More actions for ${title}`}><MoreHorizontal /></Button>
+              <Button id={menuButtonId(page.id)} type="button" size="icon-xs" variant="ghost" className="max-sm:size-11" aria-label={`More actions for ${title}`}><MoreHorizontal /></Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {url ? <MenuItem icon={<Copy />} onSelect={() => void copyLink(url)}>Copy link</MenuItem> : null}
@@ -150,7 +162,7 @@ export function StorePagesPanel() {
                       Hide
                     </MenuItem>
                   ) : null}
-                  <MenuItem icon={<Trash2 />} disabled={working} className="text-red-600 dark:text-red-400" onSelect={() => setDeletingId(page.id)}>Delete</MenuItem>
+                  <MenuItem icon={<Trash2 />} disabled={working} className="text-red-600 dark:text-red-400" onSelect={() => { openedBy.current = menuButtonId(page.id); setDeletingId(page.id); }}>Delete</MenuItem>
                 </>
               ) : null}
             </DropdownMenuContent>
@@ -162,11 +174,11 @@ export function StorePagesPanel() {
 
   return (
     <Panel
-      id="store-pages"
+      id={PANEL_ID}
       title="Pages"
       description="Tell customers who you are, how to reach you and what you offer. Each page goes live on its own when you publish it."
       actions={canWrite && list.data ? (
-        <Button type="button" size="xs" className="max-sm:min-h-11" disabled={full} aria-describedby={full ? "store-pages-limit" : undefined} onClick={() => setAdding(true)}><Plus />Add page</Button>
+        <Button id={ADD_BUTTON_ID} type="button" size="xs" className="max-sm:min-h-11" disabled={full} aria-describedby={full ? "store-pages-limit" : undefined} onClick={() => { openedBy.current = ADD_BUTTON_ID; setAdding(true); }}><Plus />Add page</Button>
       ) : null}
     >
       {!list.data ? (
@@ -184,7 +196,9 @@ export function StorePagesPanel() {
         <div className="space-y-3">
           {list.isError ? <Notice onRetry={() => void list.refetch()}>Could not refresh this list, so it may be out of date.</Notice> : null}
           {canWrite && full ? <p id="store-pages-limit" className="rounded-md bg-surface-soft px-2 py-1.5 text-xs text-muted">You have {pages.length} pages, the most a store can have. Delete one to add another.</p> : null}
-          {!roleLoading && !canWrite ? <p className="rounded-md bg-surface-soft px-2 py-1.5 text-xs text-muted">You can see the store’s pages. Ask an owner, admin or manager to make changes.</p> : null}
+          {roleFailed ? (
+            <Notice onRetry={retryRole}>Could not check whether you can change pages.</Notice>
+          ) : !roleLoading && !canWrite ? <p className="rounded-md bg-surface-soft px-2 py-1.5 text-xs text-muted">You can see the store’s pages. Ask an owner, admin or manager to make changes.</p> : null}
           {pages.some((page) => page.status === "live") ? (
             store.data ? (
               !store.data.published ? (
@@ -208,7 +222,7 @@ export function StorePagesPanel() {
       )}
 
       <Dialog open={adding} onOpenChange={(open) => !busy.has("new") && setAdding(open)}>
-        <DialogContent>
+        <DialogContent onCloseAutoFocus={returnFocus}>
           <DialogHeader>
             <DialogTitle>Add a page</DialogTitle>
             <DialogDescription>It starts as a draft. Customers see it only after you publish it.</DialogDescription>
@@ -220,14 +234,13 @@ export function StorePagesPanel() {
                 setAdding(false);
               } catch (error) {
                 onError(reason(error));
-                void list.refetch();
               }
             })} />
         </DialogContent>
       </Dialog>
 
       <Dialog open={Boolean(deleting)} onOpenChange={(open) => !open && !(deletingId && busy.has(deletingId)) && setDeletingId(null)}>
-        <DialogContent>
+        <DialogContent onCloseAutoFocus={returnFocus}>
           {deleting ? (
             <>
               <DialogHeader>
@@ -295,16 +308,18 @@ function Notice({ children, onRetry }: { children: ReactNode; onRetry?: () => vo
 function AddPageForm({ busy, onAdd, onCancel }: { busy: boolean; onAdd: (title: string, template: Template, onError: (message: string) => void) => void; onCancel: () => void }) {
   const [title, setTitle] = useState("");
   const [template, setTemplate] = useState<Template>("blank");
-  const [error, setError] = useState<string | null>(null);
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
   function submit(event: FormEvent) {
     event.preventDefault();
     const name = title.trim();
-    setError(name ? null : "Give the page a title.");
-    if (name) onAdd(name, template, setError);
+    setRefusal(null);
+    setTitleError(name ? null : "Give the page a title.");
+    if (name) onAdd(name, template, setRefusal);
   }
   return (
     <form onSubmit={submit} className="grid min-w-0 gap-4">
-      <TextField id="new-page-title" label="Page title" value={title} max={PAGE_TEXT_LIMITS.title} placeholder="Diwali sale" onChange={(value) => { setTitle(value); setError(null); }} />
+      <TextField id="new-page-title" label="Page title" value={title} max={PAGE_TEXT_LIMITS.title} placeholder="Diwali sale" error={titleError} onChange={(value) => { setTitle(value); setTitleError(null); setRefusal(null); }} />
       <fieldset className="grid min-w-0 gap-2">
         <legend className="mb-2 text-xs font-medium">Start from</legend>
         {TEMPLATES.map((item) => (
@@ -314,7 +329,7 @@ function AddPageForm({ busy, onAdd, onCancel }: { busy: boolean; onAdd: (title: 
           </label>
         ))}
       </fieldset>
-      {error ? <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p> : null}
+      {refusal ? <p role="alert" className="text-xs text-red-600 dark:text-red-400">{refusal}</p> : null}
       <DialogFooter>
         <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
         <Button type="submit" disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : null}Add page</Button>

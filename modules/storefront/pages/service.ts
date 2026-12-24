@@ -7,7 +7,7 @@ import { productImagePublicUrl } from "@/modules/products/images";
 import { sectionReferences } from "../builder";
 import type { LayoutSection } from "../layout/schema";
 import { uploadStorefrontImage } from "../service";
-import { freeSlug, isPageSlug, MAX_PAGES, normalizePageContent, PAGE_TEXT_LIMITS, publishProblem, slugFromTitle, type PageContent, type PageKind } from "./content";
+import { freeSlug, isPageSlug, MAX_PAGES, normalizePageContent, PAGE_TEXT_LIMITS, publishProblem, slugFromTitle, STALE_PAGE_MESSAGE, type PageContent, type PageKind } from "./content";
 import { blankPage, landingPage, readyMadePage, type ReadyMadeStore } from "./ready-made";
 
 type ReadyMadeKind = Exclude<PageKind, "custom">;
@@ -67,7 +67,7 @@ const TEXT_NAMES = { title: "title", seoTitle: "Google title", seoDescription: "
 type TextField = keyof typeof TEXT_NAMES;
 const tooLong = (field: TextField) => invalid(`Keep the ${TEXT_NAMES[field]} to ${PAGE_TEXT_LIMITS[field]} characters or fewer.`);
 const notFound = () => new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Page not found.");
-const stale = () => new AppError(ERROR_CODES.CONFLICT, "Someone else changed this page. Reload to see the latest version.");
+const stale = () => new AppError(ERROR_CODES.CONFLICT, STALE_PAGE_MESSAGE);
 const slugTaken = () => new AppError(ERROR_CODES.CONFLICT, "Another page already uses that address.");
 
 function toState(row: PageRow): StorePageState {

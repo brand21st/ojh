@@ -41,6 +41,9 @@ export function useCanEditStore() {
     canWrite: hasPermission(role, "products.write"),
     isAdmin: role === "OWNER" || role === "ADMIN",
     loading: me.isPending,
+    /** The role is not known, so nothing can be said about rights. */
+    failed: me.isError && !me.data,
+    retry: () => void me.refetch(),
   };
 }
 

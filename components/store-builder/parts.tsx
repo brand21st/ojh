@@ -56,10 +56,11 @@ export function Field({ id, label, hint, children, count }: { id: string; label:
   );
 }
 
-export function TextField({ id, label, value, max, placeholder, hint, onChange, onFocus, onBlur, type = "text" }: { id: string; label: string; value: string; max: number; placeholder?: string; hint?: string; onChange: (value: string) => void; onFocus?: () => void; onBlur?: () => void; type?: string }) {
+export function TextField({ id, label, value, max, placeholder, hint, error, onChange, onFocus, onBlur, type = "text" }: { id: string; label: string; value: string; max: number; placeholder?: string; hint?: string; error?: string | null; onChange: (value: string) => void; onFocus?: () => void; onBlur?: () => void; type?: string }) {
   return (
     <Field id={id} label={label} hint={hint} count={`${value.length}/${max}`}>
-      <Input id={id} type={type} className="mt-1 min-w-0" value={value} maxLength={max} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} onFocus={onFocus} onBlur={onBlur} />
+      <Input id={id} type={type} className="mt-1 min-w-0" value={value} maxLength={max} placeholder={placeholder} aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined} onChange={(event) => onChange(event.target.value)} onFocus={onFocus} onBlur={onBlur} />
+      {error ? <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{error}</p> : null}
     </Field>
   );
 }
