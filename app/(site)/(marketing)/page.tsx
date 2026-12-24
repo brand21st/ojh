@@ -1,5 +1,6 @@
 import { CodSection } from "@/components/landing/cod-section";
 import { ContactBar } from "@/components/landing/contact-bar";
+import { CustomerReviews } from "@/components/landing/customer-reviews";
 import { Faq } from "@/components/landing/faq";
 import { faqs } from "@/components/landing/faq-data";
 import { Features } from "@/components/landing/features";
@@ -9,6 +10,7 @@ import { HowItWorks } from "@/components/landing/how-it-works";
 import { IndiaPostSection } from "@/components/landing/india-post-section";
 import { PricingPreview } from "@/components/landing/pricing-preview";
 import { ProblemSection } from "@/components/landing/problem-section";
+import { customerReviews } from "@/components/landing/reviews-data";
 import { TrustedIntegrations } from "@/components/landing/trusted-integrations";
 import { Workflow } from "@/components/landing/workflow";
 import { faqJsonLd, serializeJsonLd, webPageJsonLd } from "@/lib/seo/json-ld";
@@ -46,7 +48,7 @@ export default function HomePage() {
       <Features />
       <TrustedIntegrations />
       <CodSection />
-      <Workflow />
+      {customerReviews.length ? <CustomerReviews reviews={customerReviews} /> : <Workflow />}
       <PricingPreview />
       <Faq />
       <FinalCta />
