@@ -11,7 +11,7 @@ import { getOrganizationEntitlements } from "@/modules/billing/entitlements";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isTransientAuthClass } from "@/lib/auth/session/classify";
 import { getRequestAuthUser } from "@/lib/supabase/request-auth";
-import { isMerchantApiOpenForOrg } from "@/modules/merchant-api/flags";
+import { isMerchantApiOpenForOrg, isMerchantSandboxOpen, isMerchantWebhooksOpenForOrg } from "@/modules/merchant-api/flags";
 import { setIndiaPostBookingGuideHiddenForUser } from "@/lib/dashboard/india-post-booking-guide";
 import { walletEnabled } from "@/modules/wallet/constants";
 
@@ -125,6 +125,8 @@ export async function handleSessionRoutes(
       },
       merchantApi: {
         enabled: isMerchantApiOpenForOrg(organization?.id),
+        sandbox: isMerchantSandboxOpen(),
+        webhooks: isMerchantWebhooksOpenForOrg(organization?.id),
       },
       wallet: organization ? await walletFlags(supabase, organization.id) : { enabled: false },
       addons: addons

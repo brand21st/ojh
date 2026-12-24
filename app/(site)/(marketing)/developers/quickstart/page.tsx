@@ -96,7 +96,7 @@ export default function QuickStartPage() {
       <DocsHeader
         kicker="Getting started"
         title="Quick start"
-        description="Create an account, mint a scoped key, prove identity, then create an order. Booking India Post is a later, explicit call."
+        description="Create a test key, check that it works, then create and book a test order. Nothing is sent to India Post until you use a live key."
       />
 
       <ol className="space-y-5 text-[15px] leading-7 text-zinc-600">
@@ -105,9 +105,9 @@ export default function QuickStartPage() {
           <p className="mt-1">Sign up at postbus.in and complete the workspace.</p>
         </li>
         <li className="rounded-xl border border-border bg-white p-4">
-          <p className="font-semibold text-ink">2. Mint an API key</p>
+          <p className="font-semibold text-ink">2. Create a test key</p>
           <p className="mt-1">
-            Open Dashboard → Integrations → Developer API. Generate a scoped key and copy the secret once.
+            Open Dashboard → Integrations → Developer API. Create a test key and copy it. It is shown only once.
           </p>
         </li>
         <li className="rounded-xl border border-border bg-white p-4">
@@ -131,14 +131,24 @@ export default function QuickStartPage() {
         </li>
         <li className="rounded-xl border border-border bg-white p-4">
           <p className="font-semibold text-ink">6. Subscribe to webhooks</p>
-          <p className="mt-1">Register an HTTPS endpoint to receive signed shipment events (allowlist required).</p>
+          <p className="mt-1">Register an HTTPS endpoint to receive signed shipment events.</p>
+        </li>
+        <li className="rounded-xl border border-border bg-white p-4">
+          <p className="font-semibold text-ink">7. Go live</p>
+          <p className="mt-1">
+            Replace the test key with a live key. Follow the checklist in{" "}
+            <a className="font-medium text-brand hover:text-brand-dark" href="/developers/testing">
+              Test mode
+            </a>{" "}
+            first.
+          </p>
         </li>
       </ol>
 
       <DocsSection title="If identity fails">
         <Note tone="warn" title="MERCHANT_API_DISABLED">
-          The workspace is not on the API allowlist yet, or Merchant API is globally disabled. Keys still authenticate;
-          the request is rejected before your data is read.
+          Live access is not on for this workspace yet. Keep building with a test key and ask PostBus support to turn on
+          live access.
         </Note>
       </DocsSection>
     </>

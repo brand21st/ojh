@@ -2,7 +2,12 @@
 
 Base URL: `https://www.postbus.in/api/merchant/v1`
 
-Authentication: `Authorization: Bearer pb_live_<lookup>_<secret>`
+Authentication: `Authorization: Bearer <key>`
+
+| Key | Works on |
+|---|---|
+| `pb_test_…` | Test data only. Never calls India Post to book |
+| `pb_live_…` | Real orders and real India Post bookings |
 
 The key belongs to one organization. Do not send `organization_id`. Tenant identity comes from the key.
 
@@ -18,6 +23,7 @@ Dashboard `/api/v1` is session-only and is not this API.
 | `shipments:book` | `POST /orders/{id}/book` |
 | `tracking:read` | Tracking events |
 | `labels:read` | Label PDF download |
+| `rates:read` | Shipping rates and PIN code lookup |
 | `webhooks:read` | List subscriptions and deliveries |
 | `webhooks:manage` | Create, update, disable, rotate, test, retry |
 
@@ -49,7 +55,7 @@ Label download returns `application/pdf` instead of JSON.
 
 Codes: `INVALID_API_KEY`, `API_KEY_REVOKED`, `API_KEY_EXPIRED`, `INSUFFICIENT_SCOPE`, `MERCHANT_API_DISABLED`, `RESOURCE_NOT_FOUND`, `VALIDATION_ERROR`, `DUPLICATE_ORDER`, `IDEMPOTENCY_CONFLICT`, `BOOKING_NOT_ALLOWED`, `RATE_LIMIT_EXCEEDED`, `UPSTREAM_SERVICE_UNAVAILABLE`, `INTERNAL_ERROR`.
 
-`MERCHANT_API_DISABLED` (403) means the workspace is not on `MERCHANT_API_ORG_ALLOWLIST`, or `MERCHANT_API_ENABLED=false`.
+`MERCHANT_API_DISABLED` (403) means live access is not on for this workspace yet, or the API is switched off. Test keys work without live access.
 
 ## Idempotency
 
@@ -61,7 +67,7 @@ Codes: `INVALID_API_KEY`, `API_KEY_REVOKED`, `API_KEY_EXPIRED`, `INSUFFICIENT_SC
 
 ### GET /me
 
-Requires a valid key (any scope). Returns key prefix, organization name, scopes, API version, capabilities. Never returns the secret.
+Requires a valid key (any scope). Returns key prefix, mode (`test` or `live`), organization name, scopes, API version, capabilities. Never returns the secret.
 
 ### GET /meta/schema
 
@@ -113,6 +119,30 @@ Scope `tracking:read`. Uses cached PostBus events. May enqueue a refresh if data
 
 Scope `labels:read`. Authenticated PDF. 404 if no label file exists yet.
 
+### POST /rates
+
+Scope `rates:read`. India Post's price estimate in rupees.
+
+Required: `destination_pincode`, `weight_grams`, `length_cm`, `width_cm`, `height_cm`.
+
+Optional: `service` (`SP_INLAND_PARCEL` by default, `SP_INLAND_DOC`, `BUSINESS_PARCEL`), `cod_amount`, `insurance_value`, `proof_of_delivery`, `sender_office` (`pickup` or `dropoff`). Unknown fields are rejected.
+
+The sender PIN code comes from the connected India Post account. `total_amount` is the full estimate including tax. A test key returns made-up prices.
+
+### GET /pincodes/{pincode}
+
+Scope `rates:read`. Returns `found`, `city`, `state` and `offices`. A 503 means the directory is down, not that the PIN code is wrong. Uses real data in both modes.
+
+## Test mode
+
+Test keys use the same routes and fields. Test orders are kept apart from real orders and are never sent to India Post.
+
+- Order numbers look like `TEST-123456`. Barcodes start with `TT`. `tracking_url` is null and records have `test: true`.
+- Booking replies `QUEUED`. The next read shows `BOOKED`, or `FAILED` when the PIN code is `999999`.
+- `POST /sandbox/shipments/{shipmentId}/advance` (`shipments:book`) with `{"status": "IN_TRANSIT"}`. Also `OUT_FOR_DELIVERY`, `DELIVERED`, `NDR`, `RTO`.
+- `DELETE /sandbox/data` (`orders:write`) deletes all test orders and test shipments.
+- Up to 500 test orders in a workspace. Live keys get 404 on `/sandbox` routes.
+
 ## Workflows
 
 1. Create order → store `id` and `order_number`.
@@ -126,6 +156,8 @@ Scope `labels:read`. Authenticated PDF. 404 if no label file exists yet.
 - 120 requests/minute per API key
 - 300 requests/minute per organization
 - 30 booking posts/minute per key
+- 60 live rate requests/minute per organization
+- 60 PIN code requests/minute per organization
 - 100 bulk rows counted per minute toward bulk quota
 - 20 invalid-key attempts/minute per IP
 - Payload 256 KB (512 KB bulk)
@@ -140,7 +172,7 @@ Shipment booking requested: typically `QUEUED` or `BOOKING`. Physical booking: `
 
 ## Webhooks
 
-Outbound webhooks are delivered only when `MERCHANT_WEBHOOKS_ORG_ALLOWLIST` includes the organization. Delivery is at-least-once. Deduplicate on `id`.
+An endpoint gets test events or live events, based on the key that created it. Test events have `livemode: false`; live events do not include that field. Live webhooks are turned on for each workspace. Delivery is at-least-once. Deduplicate on `id`.
 
 Envelope `api_version` is `2026-10-18`. REST responses still use `api_version: v1`.
 

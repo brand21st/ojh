@@ -61,6 +61,8 @@ Then add **four** scheduled tasks on the **same** PostBus web container (do not 
 
 The Other lane also imports WooCommerce orders, even when `JOB_TYPES` does not list `woocommerce-sync` or `woocommerce-tracking`. Those two types are taken off the main claim (that claim is oldest-first and a store-event backlog would block tracking) and run in a separate newest-first batch of 8. The same tick enqueues an incremental pull for each connected store not synced in the last 10 minutes, which covers stores whose webhooks are missing or dropped. A label-only or booking-only drain does not import WooCommerce.
 
+A lane that lists `webhook-processing` also retries failed merchant webhooks. Each tick it queues at most one job per workspace with a delivery past its `next_attempt_at` (25 workspaces a tick), and none while that workspace already has one waiting or running.
+
 Label-only and other-only drains run the rest pool at concurrency 4. A mixed untyped drain still runs `shipment-booking` first at booking concurrency (default 4), then remaining jobs at concurrency 2.
 
 `POST /api/cron/jobs` requires `Authorization: Bearer $CRON_SECRET` and refuses to run

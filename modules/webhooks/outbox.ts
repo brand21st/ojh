@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logError } from "@/lib/logger";
-import { isMerchantWebhooksOpenForOrg } from "@/modules/merchant-api/flags";
+import { isMerchantWebhookModeOpen } from "@/modules/merchant-api/flags";
 import { buildPostBusTrackingUrl } from "@/modules/tracking-pages/host";
 import { createBackgroundJob } from "@/modules/jobs/service";
 import { buildWebhookEnvelope, type MerchantWebhookEvent, type WebhookEventData } from "@/modules/webhooks/catalog";
@@ -14,6 +14,8 @@ export async function recordWebhookEvent(
   supabase: SupabaseClient,
   input: {
     organizationId: string;
+    /** Test events come from the sandbox and only reach test endpoints. */
+    mode?: "live" | "test";
     type: MerchantWebhookEvent | "webhook.test";
     resourceType: string;
     resourceId?: string | null;
@@ -21,10 +23,11 @@ export async function recordWebhookEvent(
     data: WebhookEventData;
   }
 ) {
-  if (!isMerchantWebhooksOpenForOrg(input.organizationId)) return { recorded: false as const };
+  const mode = input.mode ?? "live";
+  if (!isMerchantWebhookModeOpen(input.organizationId, mode)) return { recorded: false as const };
   const id = publicEventId();
   const createdAt = new Date().toISOString();
-  const payload = buildWebhookEnvelope({ id, type: input.type, createdAt, data: input.data });
+  const payload = buildWebhookEnvelope({ id, type: input.type, createdAt, data: input.data, mode });
   try {
     const { error } = await supabase.from("webhook_events").insert({
       id: id.slice(4),

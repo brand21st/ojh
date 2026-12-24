@@ -10,6 +10,8 @@ export const MERCHANT_PUBLIC_CAPABILITIES = [
   "shipments.read",
   "tracking.read",
   "labels.read",
+  "rates.read",
+  "pincodes.read",
   "webhooks.read",
   "webhooks.manage",
 ] as const;
@@ -22,6 +24,7 @@ export function merchantPublicSchema() {
       scheme: "bearer",
       header: "Authorization",
       key_format: "pb_live_<lookup>_<secret>",
+      test_key_format: "pb_test_<lookup>_<secret>",
     },
     scopes: [...MERCHANT_API_SCOPES],
     limits: {
@@ -83,13 +86,15 @@ export function merchantPublicSchema() {
 }
 
 export function merchantIdentity(ctx: {
-  apiKeyId: string;
+  apiKeyId: string | null;
+  mode?: "live" | "test";
   keyPrefix: string;
   organizationName: string;
   scopes: string[];
 }) {
   return {
     api_key: { id: ctx.apiKeyId, prefix: ctx.keyPrefix },
+    mode: ctx.mode ?? "live",
     organization: { name: ctx.organizationName },
     scopes: ctx.scopes,
     api_version: MERCHANT_API_VERSION,

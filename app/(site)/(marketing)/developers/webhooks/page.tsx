@@ -25,9 +25,10 @@ export default function WebhooksDocsPage() {
         description="After an order or shipment write commits, PostBus POSTs a versioned JSON envelope to your HTTPS URL. Delivery is at-least-once. Deduplicate on envelope id."
       />
 
-      <Note tone="info" title="Closed by default">
-        Outbound webhooks are sent only when the organization is on the webhook allowlist. REST access is a separate
-        allowlist. A workspace can call the Merchant API without receiving webhooks.
+      <Note tone="info" title="Test and live endpoints">
+        An endpoint gets either test events or live events, based on the key or mode it was created with. Test events have{" "}
+        <InlineCode>livemode</InlineCode> set to false. Live events do not include that field. Live webhooks are turned on
+        for each workspace, separately from the live API.
       </Note>
 
       <DocsSection title="How delivery works">

@@ -68,6 +68,7 @@ export function buildWebhookEnvelope(input: {
   type: string;
   createdAt: string;
   data: WebhookEventData;
+  mode?: "live" | "test";
 }) {
   const data: Record<string, string> = {};
   for (const [key, value] of Object.entries(input.data)) {
@@ -78,6 +79,8 @@ export function buildWebhookEnvelope(input: {
     type: input.type,
     api_version: WEBHOOK_ENVELOPE_VERSION,
     created_at: input.createdAt,
+    // Only test events carry this field, so existing live payloads are unchanged.
+    ...(input.mode === "test" ? { livemode: false } : {}),
     data,
   };
 }

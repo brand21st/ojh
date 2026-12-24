@@ -13,7 +13,8 @@ describe("webhook delivery", () => {
     expect(redactDeliveryExcerpt("ok pb_live_abcd_secretvalue leftover")).not.toContain("secretvalue");
   });
 
-  it("skips fan-out when the org is not allowlisted", async () => {
+  it("skips fan-out when live and test webhooks are both closed", async () => {
+    process.env.MERCHANT_API_SANDBOX_ENABLED = "false";
     process.env.MERCHANT_WEBHOOKS_ENABLED = "true";
     process.env.MERCHANT_WEBHOOKS_ORG_ALLOWLIST = "";
     const update = vi.fn(async () => ({ error: null }));
@@ -27,6 +28,7 @@ describe("webhook delivery", () => {
     };
     await runWebhookProcessing(supabase as never, "11111111-1111-4111-8111-111111111111");
     expect(update).toHaveBeenCalledWith({ status: "SKIPPED" });
+    delete process.env.MERCHANT_API_SANDBOX_ENABLED;
     delete process.env.MERCHANT_WEBHOOKS_ENABLED;
     delete process.env.MERCHANT_WEBHOOKS_ORG_ALLOWLIST;
   });

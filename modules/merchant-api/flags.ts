@@ -31,22 +31,38 @@ export function isMerchantApiOpenForOrg(organizationId?: string | null) {
   return list.includes(organizationId.toLowerCase());
 }
 
+/**
+ * Test keys and the developer console only touch merchant_sandbox_objects, so they are open to
+ * every workspace. Kill switches: MERCHANT_API_ENABLED=false or MERCHANT_API_SANDBOX_ENABLED=false.
+ */
+export function isMerchantSandboxOpen() {
+  return isMerchantApiProcessEnabled() && optional(process.env.MERCHANT_API_SANDBOX_ENABLED).toLowerCase() !== "false";
+}
+
 export function isMerchantWebhooksProcessEnabled() {
   return optional(process.env.MERCHANT_WEBHOOKS_ENABLED).toLowerCase() !== "false";
 }
 
 export function merchantWebhooksOrgAllowlist() {
-  return optional(process.env.MERCHANT_WEBHOOKS_ORG_ALLOWLIST)
+  const raw = optional(process.env.MERCHANT_WEBHOOKS_ORG_ALLOWLIST);
+  if (isAllowAllToken(raw.toLowerCase())) return ["*"];
+  return raw
     .split(/[,\s]+/)
     .map((value) => value.trim().toLowerCase())
     .filter((value) => UUID.test(value));
 }
 
-/** Empty allowlist disables outbound webhooks for every organization. */
+/** Empty allowlist disables live outbound webhooks for every organization. `*` or `all` opens every workspace. */
 export function isMerchantWebhooksOpenForOrg(organizationId?: string | null) {
   if (!isMerchantWebhooksProcessEnabled()) return false;
   if (!organizationId) return false;
   const list = merchantWebhooksOrgAllowlist();
   if (!list.length) return false;
+  if (list.includes("*")) return true;
   return list.includes(organizationId.toLowerCase());
+}
+
+export function isMerchantWebhookModeOpen(organizationId: string | null | undefined, mode: "live" | "test") {
+  if (mode === "test") return Boolean(organizationId) && isMerchantWebhooksProcessEnabled() && isMerchantSandboxOpen();
+  return isMerchantWebhooksOpenForOrg(organizationId);
 }

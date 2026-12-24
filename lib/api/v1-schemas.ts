@@ -59,12 +59,14 @@ export const createApiKeySchema = z.object({
         "shipments:book",
         "tracking:read",
         "labels:read",
+        "rates:read",
         "webhooks:read",
         "webhooks:manage",
       ])
     )
     .min(1),
   expiresAt: z.string().optional().nullable(),
+  mode: z.enum(["live", "test"]).default("live"),
 });
 
 export const createWebhookEndpointSchema = z.object({

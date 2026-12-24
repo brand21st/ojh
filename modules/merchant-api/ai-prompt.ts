@@ -4,13 +4,16 @@ Do not invent API fields, permissions, or undocumented behavior.
 
 Base URL: https://www.postbus.in/api/merchant/v1
 Auth: Authorization: Bearer <MERCHANT_API_KEY>
+Build and test with a pb_test_ key. It never touches real orders and never books with India Post. Going live only means changing the key.
+In test mode, POST /sandbox/shipments/{shipmentId}/advance moves tracking forward, and PIN code 999999 makes a booking fail.
+POST /rates returns a price estimate. GET /pincodes/{pincode} checks a PIN code. Both need rates:read.
 Never log, print, or hard-code the API key.
 Do not send organization_id. Tenant identity comes from the key.
 Creating an order does not book India Post. Booking is POST /orders/{orderId}/book and returns a queued shipment.
 BOOKED exists only after PostBus stores India Post confirmation.
 Idempotency-Key is required on POST /orders, POST /orders/bulk, and POST /orders/{orderId}/book.
 Webhook signature: HMAC-SHA256 of timestamp + "." + event_id + "." + raw body, header X-PostBus-Signature: v1=<hex>.
-Deduplicate webhook events on envelope id. Delivery is at-least-once.
+Deduplicate webhook events on envelope id. Delivery is at-least-once. Test events have livemode: false.
 There is no native Zapier, Make, n8n, CRM, or ERP plugin. Use HTTPS plus webhooks.
 There is no DELETE /orders endpoint.
 Do not include real API keys in generated code.`;
