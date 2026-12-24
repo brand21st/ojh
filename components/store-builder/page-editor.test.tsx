@@ -403,6 +403,34 @@ describe("saving", () => {
     expect(savedText()).toBe("Hello");
   });
 
+  it("leaving after undoing an edit whose save is still on its way puts the old text back on the server", async () => {
+    await render("a");
+    await openRow("Our story");
+    const finish = defer(`PUT ${PAGES}/a/draft`);
+    await type("Text", "Mine");
+    await autosave();
+    await type("Text", "Hello");
+    expect(closes()).toBe(false);
+    await render(null);
+    expect(saves()).toHaveLength(1);
+    await finish();
+    expect(savedText()).toBe("Hello");
+    expect(saves().map((item) => item.expectedDraftUpdatedAt)).toEqual([stamp(1), stamp(2)]);
+  });
+
+  it("leaving while the last save is on its way sends nothing more when it holds what is on screen", async () => {
+    await render("a");
+    await openRow("Our story");
+    const finish = defer(`PUT ${PAGES}/a/draft`);
+    await type("Text", "Mine");
+    await autosave();
+    await render(null);
+    await finish();
+    expect(savedText()).toBe("Mine");
+    expect(saves()).toHaveLength(1);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   it("undoing an edit after a refused save leaves nothing to retry", async () => {
     await render("a");
     await openRow("Our story");
@@ -614,6 +642,22 @@ describe("a deleted page", () => {
     expect(calls.length).toBe(sent);
   });
 
+  it.each([
+    ["without a readable answer", () => new Response("<h1>404</h1>", { status: 404 })],
+    ["with another code", () => refuse(404, "Not here.", "NOT_FOUND")],
+  ])("a 404 %s is an ordinary failed save, not a deleted page", async (_, answer) => {
+    await render("a");
+    await openRow("Our story");
+    override[`PUT ${PAGES}/a/draft`] = answer;
+    await type("Text", "Mine");
+    await autosave();
+    expect(text()).not.toContain("This page was deleted.");
+    expect(status()).toBe("Not saved");
+    override = {};
+    await click("Retry");
+    expect(savedText()).toBe("Mine");
+  });
+
   it("found by Reload says so", async () => {
     await render("a");
     await openRow("Our story");
@@ -691,6 +735,27 @@ describe("publishing and discarding", () => {
     await click("Discard changes");
     await inDialog("Discard changes");
     expect(text()).not.toContain("Someone else changed this page.");
+    expect(rows.a.draft).toBeNull();
+    expect(badge()).toBe("Live");
+  });
+
+  it("a discard without an answer does not blame someone else for the merchant's own lost save", async () => {
+    rows.a = live();
+    await render("a");
+    await openRow("Our story");
+    override[`PUT ${PAGES}/a/draft`] = (serve) => { serve(); return lost(); };
+    override[`GET ${PAGES}/a`] = lost;
+    await type("Text", "Mine");
+    await autosave();
+    override = { [`DELETE ${PAGES}/a/draft`]: lost };
+    await click("Discard changes");
+    await inDialog("Discard changes");
+    expect(text()).not.toContain("Someone else changed this page.");
+    expect(toast.error).toHaveBeenCalledWith("Check your connection and try again.");
+    expect(field("Text").value).toBe("Mine");
+    override = {};
+    await click("Discard changes");
+    await inDialog("Discard changes");
     expect(rows.a.draft).toBeNull();
     expect(badge()).toBe("Live");
   });

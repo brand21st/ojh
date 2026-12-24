@@ -29,6 +29,8 @@ type State = {
   /** What could not be saved, so autosave waits for something new. */
   failed: PageDraft | null;
   error: string | null;
+  /** A save is on its way, so the server is about to hold what it sent, also when that edit was undone meanwhile. */
+  sending: boolean;
   /** Sent without a clear answer. One of these may be what the server holds now. */
   unanswered: Sent[];
   /** Videos, reviews and badges on screen that are not stored as they are. */
@@ -51,6 +53,7 @@ function open(page: StorePageState, revision = 0): State {
     takenSlug: null,
     failed: null,
     error: null,
+    sending: false,
     unanswered: [],
     unfinished: null,
     conflict: false,
@@ -69,12 +72,13 @@ function toSave({ draft, server, takenSlug }: State): PageDraft {
 /** There is something to send. After a save without an answer the server may hold anything, also when the edit was undone. */
 const isDirty = (state: State) => !same(state.draft.content, state.saved) || toSave(state).slug !== state.server.slug || state.unanswered.length > 0;
 /** Closing now would lose something that is on screen. */
-const isUnsaved = (state: State) => isDirty(state) || state.draft.slug !== state.server.slug || state.unfinished !== null;
+const isUnsaved = (state: State) => isDirty(state) || state.sending || state.draft.slug !== state.server.slug || state.unfinished !== null;
 const isStuck = (state: State) => state.conflict || state.deleted;
 const canAutosave = (state: State) => isDirty(state) && !isStuck(state) && !(state.failed && same(state.failed, toSave(state)));
 const isPublished = (page: StorePageState) => page.status === "live" && !page.hasUnpublishedChanges;
 const holds = (page: StorePageState, { stored, slug }: Sent) => page.slug === slug && same(normalizePageContent(page.content), normalizePageContent(stored));
-const isMissing = (error: unknown) => error instanceof ApiError && error.status === 404;
+/** Any other 404 comes from something in between, like a proxy during a deploy, and says nothing about the page. */
+const isMissing = (error: unknown) => error instanceof ApiError && error.status === 404 && error.code === "RESOURCE_NOT_FOUND";
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -204,7 +208,9 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
 
   async function saveOnce(): Promise<"saved" | "taken" | "failed"> {
     const sent = outgoing();
-    const problem = await write(sent, (expectedDraftUpdatedAt) => mutations.saveDraft.mutateAsync({ id, content: sent.stored, slug: sent.slug, expectedDraftUpdatedAt }));
+    set({ sending: true });
+    const problem = await write(sent, (expectedDraftUpdatedAt) => mutations.saveDraft.mutateAsync({ id, content: sent.stored, slug: sent.slug, expectedDraftUpdatedAt }))
+      .finally(() => set({ sending: false }));
     if (problem === null) return "saved";
     // A conflict, a deleted page and a taken address are shown in their own place.
     const taken = latest.current.takenSlug === sent.slug;
@@ -271,7 +277,9 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
               replace(page);
               return { ok: true, problem: null };
             }
-            set({ conflict: true });
+            const mine = latest.current.unanswered.findLast((item) => holds(page, item));
+            if (mine) accept(page, mine);
+            else set({ conflict: true });
           }
         } else if (isStalePageError(error)) {
           set({ conflict: true });
