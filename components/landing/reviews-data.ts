@@ -7,6 +7,8 @@ export type CustomerReview = {
   quote: string;
   /** Only when the customer gave one. */
   rating?: 1 | 2 | 3 | 4 | 5;
+  /** When they wrote it, for example "December 2026". */
+  date?: string;
 };
 
 /**

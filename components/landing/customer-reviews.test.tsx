@@ -62,6 +62,19 @@ afterEach(async () => {
 const render = () => act(async () => root.render(<CustomerReviews reviews={reviews} />));
 
 describe("CustomerReviews", () => {
+  it("shows each rating in stars and the average of real ratings only", async () => {
+    const rated = reviews.map((review, i) => ({ ...review, rating: ([5, 4, 5, undefined] as const)[i] }));
+    await act(async () => root.render(<CustomerReviews reviews={rated} />));
+    const stars = Array.from(host.querySelectorAll("[role=img]"), (el) => el.getAttribute("aria-label"));
+    expect(stars).toEqual(["4.7", "5", "4", "5"].map((value) => `${value} out of 5 stars`));
+    expect(host.textContent).toContain("Average of 3 customer ratings");
+  });
+
+  it("leaves out the average when there are too few ratings", async () => {
+    await act(async () => root.render(<CustomerReviews reviews={[{ ...reviews[0], rating: 5 }]} />));
+    expect(host.textContent).not.toContain("Average of");
+  });
+
   it("moves one review at a time, then returns to the first", async () => {
     await render();
     await wait(5000);

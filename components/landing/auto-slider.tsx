@@ -24,6 +24,7 @@ export function AutoSlider({
   eyebrow,
   title,
   description,
+  summary,
   itemName,
   items,
 }: {
@@ -31,6 +32,8 @@ export function AutoSlider({
   eyebrow: string;
   title: string;
   description?: string;
+  /** Shown between the heading and the cards. */
+  summary?: ReactNode;
   /** One card, for the button labels: "review" gives "Next review". */
   itemName: string;
   items: readonly { key: string; content: ReactNode }[];
@@ -80,6 +83,7 @@ export function AutoSlider({
     <section id={id} className="bg-surface py-14 sm:py-20 lg:py-24">
       <Container>
         <SectionHeading eyebrow={eyebrow} title={title} description={description} />
+        {summary}
         <div
           ref={trackRef}
           role="group"
