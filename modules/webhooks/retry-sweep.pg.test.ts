@@ -239,6 +239,21 @@ describe("webhook retry sweep", () => {
     expect(await jobs()).toHaveLength(0);
   });
 
+  it.each([
+    ["test", "false", 0],
+    ["test", "true", 1],
+    ["live", "true", 0],
+  ])("%s delivery, sandbox %s, live closed: queues %i", async (mode, sandbox, expected) => {
+    await db.exec("alter table webhook_endpoints add column if not exists mode text not null default 'live'");
+    await db.query("update webhook_endpoints set mode = $1", [mode]);
+    process.env.MERCHANT_API_SANDBOX_ENABLED = sandbox;
+    process.env.MERCHANT_WEBHOOKS_ORG_ALLOWLIST = OTHER;
+    await addDelivery(ORG, endpoint);
+    await enqueueDueWebhookRetries(client());
+    delete process.env.MERCHANT_API_SANDBOX_ENABLED;
+    expect(await jobs()).toHaveLength(expected);
+  });
+
   it("reaches an open workspace behind a large backlog from a closed one", async () => {
     await addDelivery(OTHER, await addOrg(OTHER), { dueInSeconds: -9999, count: 450 });
     await addDelivery(ORG, endpoint);

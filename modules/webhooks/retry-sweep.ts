@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logError, logInfo } from "@/lib/logger";
 import { createBackgroundJob } from "@/modules/jobs/service";
-import { isMerchantWebhooksOpenForOrg } from "@/modules/merchant-api/flags";
+import { isMerchantWebhookModeOpen } from "@/modules/merchant-api/flags";
 
 /** Workspaces handled per run. The rest wait for the next minute, oldest due first. */
 export const MAX_SWEEP_WORKSPACES = 25;
@@ -11,9 +11,9 @@ const ACTIVE_JOB_STATUSES = ["PENDING", "QUEUED", "RUNNING", "RETRYING"];
 
 type DueRow = { organization_id: string; webhook_endpoints?: { mode?: string | null } | null };
 
-/** Endpoints with no mode are live. A closed one must not be queued: its rows stay due forever. */
+/** A closed mode must not be queued: its rows stay due forever. */
 function isDeliveryOpen(row: DueRow) {
-  return row.webhook_endpoints?.mode !== "test" && isMerchantWebhooksOpenForOrg(row.organization_id);
+  return isMerchantWebhookModeOpen(row.organization_id, row.webhook_endpoints?.mode === "test" ? "test" : "live");
 }
 
 async function dueWorkspaces(admin: SupabaseClient, now: Date) {
