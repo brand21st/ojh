@@ -90,6 +90,17 @@ export async function POST(request: NextRequest) {
         });
       }
     }
+    if (hasAdminClient() && (!jobTypes || jobTypes.includes("webhook-processing"))) {
+      // Failed merchant webhooks whose backoff has passed get one job per workspace, drained below.
+      try {
+        const { enqueueDueWebhookRetries } = await import("@/modules/webhooks/retry-sweep");
+        await enqueueDueWebhookRetries(createAdminClient());
+      } catch (sweepError) {
+        logError("webhook.retry_sweep_failed", {
+          message: sweepError instanceof Error ? sweepError.message : "Webhook retry sweep failed.",
+        });
+      }
+    }
     let recovery: { enabled: boolean; recovered: number; skipped: number } | { error: string } = {
       enabled: false,
       recovered: 0,

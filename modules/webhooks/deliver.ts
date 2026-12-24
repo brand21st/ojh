@@ -124,13 +124,15 @@ export async function deliverDueWebhooks(
 ) {
   if (!anyWebhookModeOpen(organizationId)) return;
   const now = deps?.now ?? Date.now();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("webhook_deliveries")
     .select("*, webhook_endpoints(*)")
     .eq("organization_id", organizationId)
     .in("status", ["PENDING", "RETRYING"])
+    .or(`next_attempt_at.is.null,next_attempt_at.lte.${new Date(now).toISOString()}`)
     .order("created_at", { ascending: true })
     .limit(20);
+  if (error) throw new Error(error.message);
   for (const row of (data ?? []) as DeliveryRow[]) {
     if (!due(row, now)) continue;
     if (!isMerchantWebhookModeOpen(organizationId, webhookMode(row.webhook_endpoints?.mode))) continue;
@@ -139,6 +141,8 @@ export async function deliverDueWebhooks(
       .update({ status: "PROCESSING" })
       .eq("id", row.id)
       .in("status", ["PENDING", "RETRYING"])
+      // An overlapping run may have tried and rescheduled this row since it was read above.
+      .eq("attempt_count", row.attempt_count)
       .select("id")
       .maybeSingle();
     if (!claimed) continue;
