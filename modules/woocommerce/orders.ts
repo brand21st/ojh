@@ -32,6 +32,10 @@ type ConnectionSettings = {
   updateOrderStatus?: boolean;
   statusMap?: Record<string, string>;
   webhookIds?: number[];
+  /** The store that the WooCommerce product links belong to, once a change of store has made it worth recording. */
+  linkedStoreHost?: string;
+  /** The first store connected; its made-up SKUs ("WOO-55") carry no store tag. */
+  plainSkuHost?: string;
 };
 
 export type WooConnectionRow = {

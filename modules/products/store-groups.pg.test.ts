@@ -692,3 +692,30 @@ describe("a different store that reuses a product id", () => {
     await expectApart();
   });
 });
+
+describe("SKUs during live sync", () => {
+  const skus = async () => (await query<{ sku: string }>("select sku from public.products order by sku")).map((row) => row.sku);
+  const mug = (sku: string) =>
+    mapWooProduct({ id: 55, name: "Mug", type: "simple", sku, price: "100" }, { weightUnit: "kg", dimensionUnit: "cm" });
+
+  it("keeps a SKU added in PostBus when Shopify has none", async () => {
+    await sync(tee([[1, "S"]], { sku: () => "" }));
+    expect(await skus()).toEqual(["SHOPIFY-1"]);
+    await query("update public.products set sku = 'MINE'");
+    expect(await sync(tee([[1, "S"]], { sku: () => "" }))).toMatchObject({ created: 0, updated: 1 });
+    expect(await skus()).toEqual(["MINE"]);
+  });
+
+  it("keeps a SKU added in PostBus when WooCommerce has none", async () => {
+    await applyStoreItems(service, ORG, "woocommerce", await mug(""));
+    await query("update public.products set sku = 'MINE'");
+    await applyStoreItems(service, ORG, "woocommerce", await mug(""));
+    expect(await skus()).toEqual(["MINE"]);
+  });
+
+  it("follows a real SKU added in the store", async () => {
+    await applyStoreItems(service, ORG, "woocommerce", await mug(""));
+    await applyStoreItems(service, ORG, "woocommerce", await mug("REAL"));
+    expect(await skus()).toEqual(["REAL"]);
+  });
+});
