@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -154,9 +154,21 @@ export function FaqForm({ id, settings, set }: FormProps<"faq">) {
   );
 }
 
+export const STORE_LINK_HINT = "Use #all-products, a path like /category/sarees, or a full https:// link.";
+
+/** A web address shoppers follow. Half-typed text stays in the field, because the schema would empty it. `children` show while the text works. */
+export function StoreLinkField({ value, onChange, children, ...field }: { id: string; label: string; value: string; placeholder?: string; hint?: string; onChange: (value: string) => void; children?: ReactNode }) {
+  const link = useHeldText(value, (text) => isStoreLink(text.trim()), onChange);
+  return (
+    <>
+      <TextField {...field} value={link.text} max={LIMIT.link} onChange={link.change} />
+      {isStoreLink(link.text.trim()) ? children : <p role="alert" className="text-xs text-red-600">Start the link with https://, / or #.</p>}
+    </>
+  );
+}
+
 export function ImageTextForm({ id, uploadKey, settings, set, onUploadImage }: FormProps<"image_text"> & { uploadKey: string; onUploadImage: UploadImage }) {
   const { imageUrl, imageAlt, ctaLabel, ctaHref } = settings;
-  const link = useHeldText(ctaHref, (text) => isStoreLink(text.trim()), (value) => set({ ctaHref: value }));
   return (
     <>
       <PhotoField id={`${id}-photo`} uploadKey={uploadKey} hint="PNG, JPG or WebP." url={imageUrl} alt={imageAlt} onUploadImage={onUploadImage} onChange={(url) => set({ imageUrl: url })} />
@@ -165,9 +177,9 @@ export function ImageTextForm({ id, uploadKey, settings, set, onUploadImage }: F
       <TextField id={`${id}-title`} label="Heading" value={settings.title} max={LIMIT.heading} placeholder="Our story" onChange={(title) => set({ title })} />
       <AreaField id={`${id}-text`} label="Text" value={settings.body} max={LIMIT.longText} rows={6} placeholder="Leave a blank line between paragraphs." onChange={(body) => set({ body })} />
       <TextField id={`${id}-button`} label="Button label" value={ctaLabel} max={LIMIT.buttonLabel} placeholder="Shop now" onChange={(value) => set({ ctaLabel: value })} />
-      <TextField id={`${id}-link`} label="Button link" value={link.text} max={LIMIT.link} placeholder="#all-products or https://…" hint="Use #all-products, a path like /category/sarees, or a full https:// link." onChange={link.change} />
-      {!isStoreLink(link.text.trim()) ? <p role="alert" className="text-xs text-red-600">Start the link with https://, / or #.</p>
-        : Boolean(ctaLabel.trim()) !== Boolean(ctaHref.trim()) ? <p className="text-xs text-amber-700 dark:text-amber-300">Add both a label and a link to show the button.</p> : null}
+      <StoreLinkField id={`${id}-link`} label="Button link" value={ctaHref} placeholder="#all-products or https://…" hint={STORE_LINK_HINT} onChange={(value) => set({ ctaHref: value })}>
+        {Boolean(ctaLabel.trim()) !== Boolean(ctaHref.trim()) ? <p className="text-xs text-amber-700 dark:text-amber-300">Add both a label and a link to show the button.</p> : null}
+      </StoreLinkField>
     </>
   );
 }

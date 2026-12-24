@@ -23,7 +23,7 @@ import {
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import { STORE_POLICY_SLUGS, STORE_POLICY_TITLES } from "@/modules/storefront/footer";
 import { pagePath, pageSlugFromHref, type StorePageLink } from "@/modules/storefront/pages/content";
-import { ContactDetailsForm, FaqForm, ImageTextForm, PhotoField, type UploadImage } from "./page-section-editors";
+import { ContactDetailsForm, FaqForm, ImageTextForm, PhotoField, STORE_LINK_HINT, StoreLinkField, type UploadImage } from "./page-section-editors";
 import { ACCENT_PRESETS, AreaField, Choice, Field, HEX_COLOR, TextField, selectClass, useHeldText } from "./parts";
 import { ProductPicker, type PickedProduct } from "./product-picker";
 import { sectionDescription, type SectionContext } from "./section-list";
@@ -193,8 +193,8 @@ export function SectionSettingsForm({
           <TextField id={`${key}-pt`} label="Headline" value={s.title} max={80} onChange={(title) => set({ title })} />
           <AreaField id={`${key}-pb`} label="Text" value={s.body} max={200} placeholder="Flat 20% off on prepaid orders this week." onChange={(text) => set({ body: text })} />
           <TextField id={`${key}-pl`} label="Button label" value={s.ctaLabel} max={30} placeholder="Shop the sale" onChange={(ctaLabel) => set({ ctaLabel })} />
-          <TextField id={`${key}-ph`} label="Button link" value={s.ctaHref} max={300} placeholder="#all-products or https://…" hint="Use #all-products, a path like /category/sarees, or a full https:// link." onChange={(ctaHref) => set({ ctaHref })} />
-          <TextField id={`${key}-pi`} label="Image URL (optional)" value={s.imageUrl} max={300} placeholder="https://…" onChange={(imageUrl) => set({ imageUrl })} />
+          <StoreLinkField id={`${key}-ph`} label="Button link" value={s.ctaHref} placeholder="#all-products or https://…" hint={STORE_LINK_HINT} onChange={(ctaHref) => set({ ctaHref })} />
+          <StoreLinkField id={`${key}-pi`} label="Image URL (optional)" value={s.imageUrl} placeholder="https://…" onChange={(imageUrl) => set({ imageUrl })} />
           <Choice id={`${key}-tone`} label="Colour" value={s.tone} onChange={(tone) => set({ tone })} options={[{ value: "accent", label: "Accent" }, { value: "dark", label: "Dark" }, { value: "light", label: "Light" }]} />
         </>
       );
@@ -294,7 +294,7 @@ export function SectionSettingsForm({
           </Field>
           <AreaField id={`${key}-cb`} label="Text" value={s.body} max={160} placeholder="Reserve the pieces before they disappear." onChange={(text) => set({ body: text })} />
           <TextField id={`${key}-cl`} label="Button label" value={s.ctaLabel} max={30} onChange={(ctaLabel) => set({ ctaLabel })} />
-          <TextField id={`${key}-ch`} label="Button link" value={s.ctaHref} max={300} placeholder="#all-products" onChange={(ctaHref) => set({ ctaHref })} />
+          <StoreLinkField id={`${key}-ch`} label="Button link" value={s.ctaHref} placeholder="#all-products" onChange={(ctaHref) => set({ ctaHref })} />
           {!s.endsAt ? <p className="text-xs text-amber-700 dark:text-amber-300">Set an end time to show this section.</p> : null}
         </>
       );

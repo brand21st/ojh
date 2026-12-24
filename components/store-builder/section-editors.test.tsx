@@ -326,6 +326,27 @@ it("image with text: a half-typed link stays in the field and is saved only once
   expect(byLabel<HTMLInputElement>("Button link").value).toBe("");
 });
 
+it.each([
+  ["promo_banner", "Button link", "ctaHref"],
+  ["promo_banner", "Image URL (optional)", "imageUrl"],
+  ["countdown", "Button link", "ctaHref"],
+] as const)("%s: a half-typed %s stays in the field and is saved only once it works", async (kind, label, key) => {
+  await edit(kind, { [key]: "/old" });
+  const saved = () => (current.settings as Record<string, unknown>)[key];
+  await type(label, "www.shop.com");
+  expect(host.querySelector("[role=alert]")!.textContent).toBe("Start the link with https://, / or #.");
+  await act(async () => byLabel(label).dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+  await act(async () => change({ title: "Sale" }));
+  expect(byLabel<HTMLInputElement>(label).value).toBe("www.shop.com");
+  expect(saved()).toBe("/old");
+  for (const value of ["https://www.shop.com/a.jpg", "/category/lamps", "#all-products", ""]) {
+    await type(label, value);
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    expect(saved()).toBe(value);
+    expect((makeSection(kind, "saved", current.settings as never).settings as Record<string, unknown>)[key]).toBe(value);
+  }
+});
+
 it("text at every field's limit is saved, not emptied", async () => {
   for (const [kind, context] of [["contact_details", "home"], ["faq", "home"], ["image_text", "home"], ["hero", "page"], ["featured_products", "page"], ["video_shopping", "home"]] as const) {
     await act(async () => root.unmount());
