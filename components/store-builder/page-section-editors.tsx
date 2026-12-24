@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { ApiError } from "@/lib/hooks/use-api";
 import { optimizeImageFile } from "@/lib/images/optimize-client";
 import { MAX_FAQ_ITEMS, SECTION_TEXT_LIMITS as LIMIT, isStoreLink, type LayoutSection, type SectionType } from "@/modules/storefront/layout/schema";
-import { AreaField, AssetField, Choice, TextField } from "./parts";
+import { AreaField, AssetField, Choice, TextField, useHeldText } from "./parts";
 
 /** Settings forms for the sections made for website pages. They work on the home page too. */
 
@@ -93,6 +93,19 @@ export function ContactDetailsForm({ id, settings, set }: FormProps<"contact_det
 export function FaqForm({ id, settings, set }: FormProps<"faq">) {
   const { items } = settings;
   const update = (index: number, patch: Partial<(typeof items)[number]>) => set({ items: items.map((item, i) => (i === index ? { ...item, ...patch } : item)) });
+  const focusNext = useRef("");
+  useEffect(() => {
+    if (focusNext.current) document.getElementById(focusNext.current)?.focus();
+    focusNext.current = "";
+  }, [items.length]);
+  function add() {
+    focusNext.current = `${id}-q${items.length}`;
+    set({ items: [...items, { question: "", answer: "" }] });
+  }
+  function remove(index: number) {
+    focusNext.current = items.length > 1 ? `${id}-q${Math.min(index, items.length - 2)}` : `${id}-add`;
+    set({ items: items.filter((_, i) => i !== index) });
+  }
   function move(index: number, to: number) {
     const next = [...items];
     const [moved] = next.splice(index, 1);
@@ -117,7 +130,7 @@ export function FaqForm({ id, settings, set }: FormProps<"faq">) {
               <div className="flex items-center justify-end">
                 <Button type="button" id={`${id}-up${index}`} size="icon-xs" variant="ghost" aria-label={`Move question ${n} up`} disabled={index === 0} onClick={() => move(index, index - 1)}><ArrowUp /></Button>
                 <Button type="button" id={`${id}-down${index}`} size="icon-xs" variant="ghost" aria-label={`Move question ${n} down`} disabled={index === items.length - 1} onClick={() => move(index, index + 1)}><ArrowDown /></Button>
-                <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove question ${n}`} onClick={() => set({ items: items.filter((_, i) => i !== index) })}><Trash2 /></Button>
+                <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove question ${n}`} onClick={() => remove(index)}><Trash2 /></Button>
               </div>
               <TextField id={`${id}-q${index}`} label={`Question ${n}`} value={item.question} max={LIMIT.question} placeholder="Do you offer gift wrapping?" onChange={(question) => update(index, { question })} />
               <AreaField id={`${id}-a${index}`} label={`Answer ${n}`} value={item.answer} max={LIMIT.answer} onChange={(answer) => update(index, { answer })} />
@@ -126,7 +139,7 @@ export function FaqForm({ id, settings, set }: FormProps<"faq">) {
           );
         })}
         {items.length < MAX_FAQ_ITEMS ? (
-          <Button type="button" size="xs" variant="secondary" className="justify-self-start" onClick={() => set({ items: [...items, { question: "", answer: "" }] })}><Plus />Add question</Button>
+          <Button type="button" id={`${id}-add`} size="xs" variant="secondary" className="justify-self-start" onClick={add}><Plus />Add question</Button>
         ) : <p className="text-xs text-muted">That is the most questions one section can hold.</p>}
       </section>
       <fieldset className="min-w-0">
@@ -143,7 +156,7 @@ export function FaqForm({ id, settings, set }: FormProps<"faq">) {
 
 export function ImageTextForm({ id, settings, set, onUploadImage }: FormProps<"image_text"> & { onUploadImage: UploadImage }) {
   const { imageUrl, imageAlt, ctaLabel, ctaHref } = settings;
-  const badLink = !isStoreLink(ctaHref.trim());
+  const link = useHeldText(ctaHref, (text) => isStoreLink(text.trim()), (value) => set({ ctaHref: value }));
   return (
     <>
       <PhotoField id={`${id}-photo`} hint="PNG, JPG or WebP." url={imageUrl} alt={imageAlt} onUploadImage={onUploadImage} onChange={(url) => set({ imageUrl: url })} />
@@ -152,8 +165,8 @@ export function ImageTextForm({ id, settings, set, onUploadImage }: FormProps<"i
       <TextField id={`${id}-title`} label="Heading" value={settings.title} max={LIMIT.heading} placeholder="Our story" onChange={(title) => set({ title })} />
       <AreaField id={`${id}-text`} label="Text" value={settings.body} max={LIMIT.longText} rows={6} placeholder="Leave a blank line between paragraphs." onChange={(body) => set({ body })} />
       <TextField id={`${id}-button`} label="Button label" value={ctaLabel} max={LIMIT.buttonLabel} placeholder="Shop now" onChange={(value) => set({ ctaLabel: value })} />
-      <TextField id={`${id}-link`} label="Button link" value={ctaHref} max={LIMIT.link} placeholder="#all-products or https://…" hint="Use #all-products, a path like /category/sarees, or a full https:// link." onChange={(value) => set({ ctaHref: value })} />
-      {badLink ? <p role="alert" className="text-xs text-red-600">Start the link with https://, / or #.</p>
+      <TextField id={`${id}-link`} label="Button link" value={link.text} max={LIMIT.link} placeholder="#all-products or https://…" hint="Use #all-products, a path like /category/sarees, or a full https:// link." onChange={link.change} />
+      {!isStoreLink(link.text.trim()) ? <p role="alert" className="text-xs text-red-600">Start the link with https://, / or #.</p>
         : Boolean(ctaLabel.trim()) !== Boolean(ctaHref.trim()) ? <p className="text-xs text-amber-700 dark:text-amber-300">Add both a label and a link to show the button.</p> : null}
     </>
   );

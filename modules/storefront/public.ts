@@ -256,7 +256,7 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
     marketplace,
     layout,
     page,
-    pageSlugs: settings.published ? settings.pageLinks.map((link) => link.slug) : [],
+    pageSlugs: settings.published ? (settings.pageLinks ?? []).map((link) => link.slug) : [],
     facts,
     sectionProducts,
     whatsappPhone: layout?.whatsappButton.enabled ? settings.whatsappPhone : null,

@@ -6,8 +6,8 @@ import type { PageKind, StorePageLink } from "./content";
 
 const KIND_ORDER: PageKind[] = ["about", "contact", "faq", "custom"];
 
-/** Live pages in footer order: About, Contact, FAQ, then by title. A failed read gives none, so the store still loads. */
-export async function loadPublishedPageLinks(supabase: SupabaseClient, organizationId: string): Promise<StorePageLink[]> {
+/** Live pages in footer order: About, Contact, FAQ, then by title. A failed read gives undefined, so the store still loads and the menu editor does not call pages hidden. */
+export async function loadPublishedPageLinks(supabase: SupabaseClient, organizationId: string): Promise<StorePageLink[] | undefined> {
   try {
     const { data, error } = await supabase
       .from("storefront_pages")
@@ -22,7 +22,7 @@ export async function loadPublishedPageLinks(supabase: SupabaseClient, organizat
       .map(({ slug, title, showInFooter }) => ({ slug, title, showInFooter: showInFooter === true }));
   } catch (error) {
     logError("storefront.pages.links_failed", { organizationId, message: (error as { message?: string }).message });
-    return [];
+    return undefined;
   }
 }
 

@@ -104,6 +104,25 @@ it("Customize offers live pages in the menu editor", async () => {
   expect(host.querySelector<HTMLSelectElement>("#menu-0-value")!.selectedOptions[0].textContent).toBe("About us");
 });
 
+it("publishing right after clearing a menu label keeps the menu", async () => {
+  state.current.draft.layout.header.menu = [{ label: "Shop", kind: "url", value: "/shop" }, { label: "Help", kind: "policy", value: "shipping" }];
+  state.current.hasUnpublishedChanges = true;
+  idle.mutateAsync.mockReset().mockResolvedValue({ draftUpdatedAt: null });
+  await customize();
+  await click("Header");
+  const type = (value: string) => act(async () => {
+    const field = host.querySelector<HTMLInputElement>("#menu-0-label")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await type("Store");
+  await type("");
+  await click("Publish");
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((item) => item.textContent === "Publish")!.click());
+  const saved = idle.mutateAsync.mock.calls.find(([input]) => input?.layout)![0];
+  expect(normalizeStoreLayout(saved.layout)!.header.menu).toEqual([{ label: "Store", kind: "url", value: "/shop" }, { label: "Help", kind: "policy", value: "shipping" }]);
+});
+
 it("Customize is view only without permission", async () => {
   canWrite = false;
   await customize();

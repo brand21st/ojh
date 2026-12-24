@@ -266,7 +266,7 @@ export function StoreCustomizer() {
 
             {panel === "header" ? (
               <section aria-label="Header and navigation">
-                <HeaderForm header={draft.layout.header} sections={sections} categories={editorCategories} pages={storefront.data.pageLinks ?? []} onChange={(header) => update({ header })} />
+                <HeaderForm header={draft.layout.header} sections={sections} categories={editorCategories} pages={storefront.data.pageLinks} onChange={(header) => update({ header })} />
                 <p className="mt-3 text-xs text-muted">Store name and logo are in <Link href="/dashboard/store-builder/settings" className="text-brand underline">Settings</Link> and update right away.</p>
               </section>
             ) : null}

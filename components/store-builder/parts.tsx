@@ -56,12 +56,34 @@ export function Field({ id, label, hint, children, count }: { id: string; label:
   );
 }
 
-export function TextField({ id, label, value, max, placeholder, hint, onChange, type = "text" }: { id: string; label: string; value: string; max: number; placeholder?: string; hint?: string; onChange: (value: string) => void; type?: string }) {
+export function TextField({ id, label, value, max, placeholder, hint, onChange, onFocus, onBlur, type = "text" }: { id: string; label: string; value: string; max: number; placeholder?: string; hint?: string; onChange: (value: string) => void; onFocus?: () => void; onBlur?: () => void; type?: string }) {
   return (
     <Field id={id} label={label} hint={hint} count={`${value.length}/${max}`}>
-      <Input id={id} type={type} className="mt-1 min-w-0" value={value} maxLength={max} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
+      <Input id={id} type={type} className="mt-1 min-w-0" value={value} maxLength={max} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} onFocus={onFocus} onBlur={onBlur} />
     </Field>
   );
+}
+
+/** Text that is passed on only while `accepts` allows it, so a half-typed value stays in the field instead of being saved. */
+export function useHeldText(value: string, accepts: (text: string) => boolean, onChange: (value: string) => void) {
+  const [held, setHeld] = useState<{ text: string; over: string } | null>(null);
+  const [before, setBefore] = useState(value);
+  const holding = held !== null && held.over === value;
+  return {
+    text: holding ? held.text : value,
+    change(next: string) {
+      setHeld(accepts(next) ? null : { text: next, over: value });
+      if (accepts(next)) onChange(next);
+    },
+    focus: () => setBefore(value),
+    /** Puts back the text from before editing when the current text can't be saved. Returns the text that stays. */
+    settle() {
+      if (!holding) return value;
+      setHeld(null);
+      if (before !== value) onChange(before);
+      return before;
+    },
+  };
 }
 
 export function AreaField({ id, label, value, max, placeholder, onChange, rows = 3 }: { id: string; label: string; value: string; max: number; placeholder?: string; onChange: (value: string) => void; rows?: number }) {

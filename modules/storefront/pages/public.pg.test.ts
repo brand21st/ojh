@@ -552,7 +552,7 @@ describe("page links", () => {
     expect(await loadPublishedPageLinks(client, ORG)).toEqual([]);
   });
 
-  it("a failed read or a missing table gives none and the store still loads", async () => {
+  it("a failed read or a missing table is unknown, not empty, and the store still loads", async () => {
     await page("about");
     const plain = await home();
     failing = "storefront_pages";
@@ -568,7 +568,7 @@ describe("page links", () => {
     } finally {
       await db.exec("alter table public.moved rename to storefront_pages");
     }
-    expect(await loadPublishedPageLinks({ from: () => { throw new Error("offline"); } } as never, ORG)).toEqual([]);
+    expect(await loadPublishedPageLinks({ from: () => { throw new Error("offline"); } } as never, ORG)).toBeUndefined();
   });
 });
 

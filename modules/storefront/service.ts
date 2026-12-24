@@ -152,7 +152,7 @@ export async function getStorefrontSettings(supabase: SupabaseClient, ctx: Tenan
     footer: footerConfig,
     footerPreview,
     footerSources,
-    /** Live pages only. */
+    /** Live pages only. Undefined when they could not be read. */
     pageLinks,
     coverAutoplay: settings?.cover_autoplay === true,
     // Lets the dashboard preview render the same layout the public store uses.

@@ -35,6 +35,7 @@ const href = z
 
 export const MAX_SECTIONS = 30;
 export const MAX_MENU_LINKS = 8;
+export const MAX_MENU_LABEL = 30;
 export const MAX_FAQ_ITEMS = 30;
 /** Products a store page's own featured list can hold. */
 export const MAX_PAGE_FEATURED = 12;
@@ -60,12 +61,21 @@ export const layoutTokensSchema = z.object({
 export type LayoutTokens = z.infer<typeof layoutTokensSchema>;
 
 const menuLinkSchema = z.object({
-  label: z.string().trim().min(1).max(30),
+  label: z.string().trim().min(1).max(MAX_MENU_LABEL),
   kind: z.enum(["category", "policy", "section", "url"]),
   /** Category id, policy slug, section id or URL depending on kind. */
-  value: z.string().trim().min(1).max(300),
+  value: z.string().trim().min(1).max(LIMIT.link),
 });
 export type MenuLink = z.infer<typeof menuLinkSchema>;
+
+/** One bad link is left out instead of losing the whole menu. */
+const menuLinks = (raw: unknown): MenuLink[] =>
+  (Array.isArray(raw) ? raw : [])
+    .flatMap((item) => {
+      const link = menuLinkSchema.safeParse(item);
+      return link.success ? [link.data] : [];
+    })
+    .slice(0, MAX_MENU_LINKS);
 
 export const layoutHeaderSchema = z.object({
   announcement: z
@@ -78,7 +88,7 @@ export const layoutHeaderSchema = z.object({
     })
     .catch({ enabled: false, text: "", href: "", style: "static" })
     .default({ enabled: false, text: "", href: "", style: "static" }),
-  menu: z.array(menuLinkSchema).max(MAX_MENU_LINKS).catch([]).default([]),
+  menu: z.unknown().transform(menuLinks).default([]),
   showCategoryBar: z.boolean().catch(true).default(true),
 });
 

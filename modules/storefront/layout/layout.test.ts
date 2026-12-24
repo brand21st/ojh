@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_MENU_LINKS,
   MAX_SECTIONS,
   layoutCategoryRowIds,
   defaultSections,
@@ -48,6 +49,14 @@ describe("store layout schema", () => {
   it("falls back to defaults for bad settings instead of failing the whole layout", () => {
     const [section] = normalizeSections([{ id: "p", type: "promo_banner", settings: { title: 42, ctaHref: "javascript:alert(1)", tone: "neon" } }]);
     expect(section.settings).toMatchObject({ title: "Limited time offer", ctaHref: "", tone: "accent" });
+  });
+
+  it("keeps good menu links beside a bad one, up to the limit", () => {
+    const menu = (raw: unknown) => storeLayoutSchema.parse({ header: { menu: raw }, sections: [] }).header.menu;
+    const good = Array.from({ length: MAX_MENU_LINKS + 2 }, (_, i) => ({ label: `Link ${i}`, kind: "url", value: `/x${i}` }));
+    expect(menu([good[0], { ...good[1], label: "" }, { ...good[1], value: " " }, null, { ...good[1], kind: "page" }, good[2]])).toEqual([good[0], good[2]]);
+    expect(menu([{ label: "", kind: "url", value: "/x" }, ...good])).toEqual(good.slice(0, MAX_MENU_LINKS));
+    for (const raw of [undefined, null, "menu", { 0: good[0] }]) expect(menu(raw)).toEqual([]);
   });
 
   it("rejects script and data URLs in links", () => {

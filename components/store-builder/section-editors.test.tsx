@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/hooks/use-api";
-import { HeaderForm, SectionSettingsForm } from "@/components/store-builder/section-editors";
+import { HeaderForm, SectionSettingsForm, type EditorCategory } from "@/components/store-builder/section-editors";
 import { MAX_FAQ_ITEMS, MAX_PAGE_FEATURED, layoutHeaderSchema, makeSection, type LayoutSection, type MenuLink, type SectionType } from "@/modules/storefront/layout/schema";
 import type { StorePageLink } from "@/modules/storefront/pages/content";
 
@@ -250,6 +250,18 @@ describe("Questions and answers", () => {
     expect(host.querySelectorAll("[role=switch]")).toHaveLength(4);
   });
 
+  it("moves focus to the new question, and to a neighbour after removing one", async () => {
+    await edit("faq", { items: two });
+    await click("Add question");
+    expect(document.activeElement).toBe(byLabel("Question 3"));
+    await click("Remove question 1");
+    expect(document.activeElement).toBe(byLabel("Question 1"));
+    await click("Remove question 2");
+    expect(document.activeElement).toBe(byLabel("Question 1"));
+    await click("Remove question 1");
+    expect(document.activeElement).toBe(button("Add question"));
+  });
+
   it("stops at the most questions a section can hold", async () => {
     await edit("faq", { items: Array.from({ length: MAX_FAQ_ITEMS - 1 }, () => two[0]) });
     await click("Add question");
@@ -275,10 +287,27 @@ it("image with text: warns about a button shoppers won't see", async () => {
   expect(host.textContent).toContain("Add both a label and a link to show the button.");
   await type("Button link", "javascript:alert(1)");
   expect(host.textContent).toContain("Start the link with https://, / or #.");
+  expect(settings<"image_text">().ctaHref).toBe("");
   await type("Button link", "/category/lamps");
   expect(host.textContent).not.toContain("Add both a label");
+  expect(host.textContent).not.toContain("Start the link with");
   await choose("#sec-image_text-side", "right");
   expect(settings<"image_text">()).toMatchObject({ side: "right", ctaLabel: "Visit us", ctaHref: "/category/lamps" });
+});
+
+it("image with text: a half-typed link stays in the field and is saved only once it works", async () => {
+  await edit("image_text", { ctaLabel: "Visit us", ctaHref: "/old" });
+  await type("Button link", "www.shop.com");
+  await act(async () => byLabel("Button link").dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+  await act(async () => change({ body: "Saved." }));
+  expect(byLabel<HTMLInputElement>("Button link").value).toBe("www.shop.com");
+  expect(host.textContent).toContain("Start the link with https://, / or #.");
+  expect(settings<"image_text">().ctaHref).toBe("/old");
+  await type("Button link", "https://www.shop.com");
+  expect(settings<"image_text">().ctaHref).toBe("https://www.shop.com");
+  await type("Button link", "");
+  expect(settings<"image_text">().ctaHref).toBe("");
+  expect(byLabel<HTMLInputElement>("Button link").value).toBe("");
 });
 
 it("text at every field's limit is saved, not emptied", async () => {
@@ -313,12 +342,18 @@ it.each(["contact_details", "faq", "image_text", "hero"] as const)("%s has a nam
 describe("menu", () => {
   const about: StorePageLink = { slug: "about", title: "About us", showInFooter: true };
   const sale: StorePageLink = { slug: "sale", title: "Diwali sale", showInFooter: false };
-  function Menu({ link, pages }: { link: MenuLink; pages: StorePageLink[] }) {
-    const [value, setValue] = useState(() => layoutHeaderSchema.parse({ menu: [link] }));
+  const lamps = { id: uuid(50), name: "Lamps" };
+  const sent: MenuLink[] = [];
+  function Menu({ links, pages, categories }: { links: MenuLink[]; pages?: StorePageLink[]; categories: EditorCategory[] }) {
+    const [value, setValue] = useState(() => layoutHeaderSchema.parse({ menu: links }));
     recordHeader(value);
-    return <HeaderForm header={value} sections={[]} categories={[]} pages={pages} onChange={setValue} />;
+    return <HeaderForm header={value} sections={[]} categories={categories} pages={pages} onChange={(next) => { sent.push(...next.menu); setValue(next); }} />;
   }
-  const menu = (link: Partial<MenuLink>, pages: StorePageLink[]) => render(<Menu link={{ label: "About", kind: "policy", value: "shipping", ...link }} pages={pages} />);
+  const menus = (links: MenuLink[], pages?: StorePageLink[], categories: EditorCategory[] = []) => render(<Menu links={links} pages={pages} categories={categories} />);
+  const menu = (link: Partial<MenuLink>, pages?: StorePageLink[]) => menus([{ label: "About", kind: "policy", value: "shipping", ...link }], pages);
+  const focus = (label: string) => act(async () => byLabel(label).focus());
+  const blur = (label: string) => act(async () => byLabel(label).blur());
+  beforeEach(() => { sent.length = 0; });
   const kind = () => host.querySelector<HTMLSelectElement>("#menu-0-kind")!;
   const target = () => host.querySelector<HTMLSelectElement>("#menu-0-value")!;
 
@@ -329,6 +364,88 @@ describe("menu", () => {
     expect(kind().selectedOptions[0].textContent).toBe("A page");
     await choose("#menu-0-value", "/pages/sale");
     expect(header.menu[0]).toMatchObject({ kind: "url", value: "/pages/sale" });
+  });
+
+  it.each([["Label", "Shop", "Our shop"], ["URL", "https://a.example", "https://b.example"]])("clearing the %s never sends a blank, and typing goes on as normal", async (field, before, after) => {
+    await menu({ label: "Shop", kind: "url", value: "https://a.example" }, []);
+    await focus(field);
+    for (const text of [before.slice(0, 1), "", ...(field === "Label" ? ["  "] : [])]) await type(field, text);
+    expect(byLabel<HTMLInputElement>(field).value.trim()).toBe("");
+    await type(field, after);
+    await blur(field);
+    expect(byLabel<HTMLInputElement>(field).value).toBe(after);
+    expect(header.menu[0]).toEqual({ kind: "url", label: field === "Label" ? after : "Shop", value: field === "URL" ? after : "https://a.example" });
+    expect(sent.every((link) => link.label.trim() && link.value.trim())).toBe(true);
+  });
+
+  it.each(["Label", "URL"])("leaving a cleared %s brings back what was there, not its last letter", async (field) => {
+    const link: MenuLink = { label: "Shop", kind: "url", value: "https://a.example" };
+    await menu(link, []);
+    await focus(field);
+    await type(field, "h");
+    await type(field, "");
+    await blur(field);
+    expect(byLabel<HTMLInputElement>(field).value).toBe(field === "Label" ? "Shop" : "https://a.example");
+    expect(header.menu).toEqual([link]);
+  });
+
+  it("choices with nothing to pick are disabled, unless the link already uses them", async () => {
+    await menus([{ label: "Shipping", kind: "policy", value: "shipping" }, { label: "Lamps", kind: "category", value: uuid(9) }], []);
+    const options = (index: number) => Object.fromEntries([...host.querySelector<HTMLSelectElement>(`#menu-${index}-kind`)!.options].map((item) => [item.value, [item.textContent, item.disabled]]));
+    expect(options(0)).toMatchObject({ category: ["A category (Add a category first)", true], section: ["A home page section (Show a section first)", true], policy: ["A policy page", false], url: ["A web link", false] });
+    expect(options(1)).toMatchObject({ category: ["A category", false], section: ["A home page section (Show a section first)", true] });
+  });
+
+  it("Add link never starts blank", async () => {
+    await menus([], [], [{ id: uuid(50), name: "   " }]);
+    await click("Add link");
+    expect(header.menu).toEqual([{ label: "Shipping", kind: "policy", value: "shipping" }]);
+    await render(null);
+    await menus([], [], [{ id: uuid(50), name: `${" ".repeat(40)}Lamps` }]);
+    await click("Add link");
+    expect(header.menu).toEqual([{ label: "Lamps", kind: "category", value: uuid(50) }]);
+  });
+
+  it("the label follows the page title until the merchant types one", async () => {
+    const long: StorePageLink = { slug: "long", title: "Everything about our workshop and team", showInFooter: false };
+    await menus([], [about, sale, long], [lamps]);
+    await click("Add link");
+    await choose("#menu-0-kind", "page");
+    expect(header.menu[0]).toEqual({ label: "About us", kind: "url", value: "/pages/about" });
+    await focus("Label");
+    await type("Label", "");
+    await blur("Label");
+    await choose("#menu-0-value", "/pages/sale");
+    expect(header.menu[0].label).toBe("Diwali sale");
+    await choose("#menu-0-value", "/pages/long");
+    expect(header.menu[0].label).toBe("Everything about our workshop");
+    await focus("Label");
+    await type("Label", "Offers");
+    await blur("Label");
+    await choose("#menu-0-value", "/pages/about");
+    expect(header.menu[0]).toEqual({ label: "Offers", kind: "url", value: "/pages/about" });
+  });
+
+  it("makes no claim about pages while their list is unknown", async () => {
+    await menu({ kind: "url", value: "/pages/sale" }, undefined);
+    expect(kind().value).toBe("page");
+    expect(target().selectedOptions[0].textContent).toBe("/pages/sale");
+    expect(host.textContent).not.toMatch(/not live|hidden from shoppers/);
+    await render(null);
+    await menu({}, undefined);
+    const option = [...kind().options].find((item) => item.value === "page")!;
+    expect(option.disabled).toBe(true);
+    expect(option.textContent).toBe("A page (Your pages could not be loaded)");
+  });
+
+  it("removing a link while its address is being typed does not affect the next one", async () => {
+    await menus([{ label: "One", kind: "url", value: "https://a.example" }, { label: "Two", kind: "url", value: "/pages/about" }], [about]);
+    await act(async () => host.querySelector("#menu-0-url")!.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+    await type("URL", "");
+    await click("Remove link 1");
+    expect(byLabel<HTMLInputElement>("Label").value).toBe("Two");
+    expect(kind().value).toBe("page");
+    expect(target().value).toBe("/pages/about");
   });
 
   it('reopening shows "A page" selected', async () => {

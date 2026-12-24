@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
+  MAX_MENU_LABEL,
   MAX_MENU_LINKS,
   MAX_PAGE_FEATURED,
   SECTION_LABELS,
@@ -23,7 +24,7 @@ import { videoEmbed } from "@/modules/storefront/layout/video";
 import { STORE_POLICY_SLUGS, STORE_POLICY_TITLES } from "@/modules/storefront/footer";
 import { pagePath, pageSlugFromHref, type StorePageLink } from "@/modules/storefront/pages/content";
 import { ContactDetailsForm, FaqForm, ImageTextForm, PhotoField, type UploadImage } from "./page-section-editors";
-import { ACCENT_PRESETS, AreaField, Choice, Field, HEX_COLOR, TextField, selectClass } from "./parts";
+import { ACCENT_PRESETS, AreaField, Choice, Field, HEX_COLOR, TextField, selectClass, useHeldText } from "./parts";
 import { ProductPicker, type PickedProduct } from "./product-picker";
 import { sectionDescription, type SectionContext } from "./section-list";
 import styles from "./store-builder.module.css";
@@ -394,20 +395,103 @@ const linkedPage = (link: MenuLink) => {
   const slug = link.kind === "url" ? pageSlugFromHref(link.value) : null;
   return slug && link.value === pagePath(slug) ? slug : null;
 };
+const notBlank = (text: string) => Boolean(text.trim());
+/** A name cut to fit a menu label, without leaving half an emoji at the end. */
+const menuLabel = (name: string) => name.trim().slice(0, MAX_MENU_LABEL).replace(/[\uD800-\uDBFF]$/, "").trim();
+const SHIPPING_LINK: MenuLink = { label: "Shipping", kind: "policy", value: "shipping" };
 
-export function HeaderForm({ header, sections, categories, pages, onChange }: { header: StoreLayout["header"]; sections: LayoutSection[]; categories: EditorCategory[]; /** Live pages. */ pages: StorePageLink[]; onChange: Patch<StoreLayout["header"]> }) {
+type LinkKind = MenuLink["kind"] | "page";
+type LinkOption = { value: string; label: string };
+
+function MenuLinkRow({ link, index, targets, categories, pages, onChange, onRemove }: {
+  link: MenuLink;
+  index: number;
+  targets: Record<LinkKind, LinkOption[]>;
+  categories: EditorCategory[];
+  pages: StorePageLink[] | undefined;
+  onChange: (patch: Partial<MenuLink>) => void;
+  onRemove: () => void;
+}) {
+  const label = useHeldText(link.label, notBlank, (value) => onChange({ label: value }));
+  const url = useHeldText(link.value, notBlank, (value) => onChange({ value }));
+  /** The web link is being typed, so "/pages/a" must not turn into a page choice halfway through. */
+  const [typing, setTyping] = useState(false);
+  /** The label PostBus gave this link, until the merchant types another. Only that label follows the page title. */
+  const [autoLabel, setAutoLabel] = useState(() => {
+    const page = linkedPage(link);
+    const name = page ? pages?.find((live) => live.slug === page)?.title
+      : link.kind === "category" ? categories.find((category) => category.id === link.value)?.name
+        : link.kind === "policy" && link.value === SHIPPING_LINK.value ? SHIPPING_LINK.label : undefined;
+    return name && menuLabel(name) === link.label ? link.label : null;
+  });
+
+  const page = typing ? null : linkedPage(link);
+  const kind: LinkKind = page ? "page" : link.kind;
+  const listed = page === null || Boolean(pages?.some((live) => live.slug === page));
+  const hidden = !listed && pages !== undefined;
+  const options = listed ? targets[kind] : [{ value: link.value, label: hidden ? `${link.value} (not live)` : link.value }, ...targets.page];
+  const choice = (value: LinkKind, name: string, reason: string) => (targets[value].length || kind === value ? { value, label: name } : { value, label: `${name} (${reason})`, disabled: true });
+
+  function open(nextKind: LinkKind, value: string | undefined) {
+    if (!value) return;
+    const title = nextKind === "page" ? pages?.find((live) => pagePath(live.slug) === value)?.title : undefined;
+    const nextLabel = title && link.label === autoLabel ? menuLabel(title) : "";
+    if (nextLabel) setAutoLabel(nextLabel);
+    setTyping(false);
+    onChange({ kind: nextKind === "page" ? "url" : nextKind, value, ...(nextLabel ? { label: nextLabel } : {}) });
+  }
+
+  return (
+    <div className="grid gap-2 rounded-lg border border-border p-2">
+      <div className="flex items-center justify-between"><span className="text-xs font-medium">Link {index + 1}</span>
+        <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove link ${index + 1}`} onClick={onRemove}><Trash2 /></Button></div>
+      <TextField id={`menu-${index}-label`} label="Label" value={label.text} max={MAX_MENU_LABEL} onChange={label.change} onFocus={label.focus} onBlur={() => { if (label.settle() !== autoLabel) setAutoLabel(null); }} />
+      <Choice id={`menu-${index}-kind`} label="Opens" value={kind} onChange={(next) => open(next, next === "url" ? "https://" : targets[next][0]?.value)} options={[
+        choice("category", "A category", "Add a category first"),
+        choice("section", "A home page section", "Show a section first"),
+        { value: "policy", label: "A policy page" },
+        choice("page", "A page", pages ? "Publish a page first" : "Your pages could not be loaded"),
+        { value: "url", label: "A web link" },
+      ]} />
+      {kind === "url" ? (
+        <TextField id={`menu-${index}-url`} label="URL" type="url" value={url.text} max={SECTION_TEXT_LIMITS.link} onChange={url.change} onFocus={() => { url.focus(); setTyping(true); }} onBlur={() => { url.settle(); setTyping(false); }} />
+      ) : (
+        <Field id={`menu-${index}-value`} label="Target" hint={hidden ? "This page is not live, so this link is hidden from shoppers." : undefined}>
+          <select id={`menu-${index}-value`} className={selectClass} value={link.value} onChange={(event) => open(kind, event.target.value)}>
+            {!options.length ? <option value="">Nothing to link yet</option> : null}
+            {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </Field>
+      )}
+    </div>
+  );
+}
+
+const freshKeys = (used: number[], count: number) => Array.from({ length: count }, (_, i) => Math.max(-1, ...used) + 1 + i);
+
+export function HeaderForm({ header, sections, categories, pages, onChange }: { header: StoreLayout["header"]; sections: LayoutSection[]; categories: EditorCategory[]; /** Live pages. Undefined while they are not known. */ pages: StorePageLink[] | undefined; onChange: Patch<StoreLayout["header"]> }) {
   const set = (patch: Partial<StoreLayout["header"]>) => onChange({ ...header, ...patch });
   const menu = header.menu;
-  /** The web link being typed, so "/pages/a" does not turn into a page choice halfway through. */
-  const [typing, setTyping] = useState<number | null>(null);
-  const pageOptions = pages.map((page) => ({ value: pagePath(page.slug), label: pages.some((other) => other !== page && other.title === page.title) ? `${page.title} (${pagePath(page.slug)})` : page.title }));
+  /** Saved links have no id. These keep each row's half-typed text with its own link. */
+  const [keys, setKeys] = useState(() => freshKeys([], menu.length));
+  if (keys.length !== menu.length) setKeys(freshKeys(keys, menu.length));
+  const targets: Record<LinkKind, LinkOption[]> = {
+    category: categories.map((c) => ({ value: c.id, label: c.name })),
+    policy: STORE_POLICY_SLUGS.map((slug) => ({ value: slug, label: STORE_POLICY_TITLES[slug] })),
+    section: sections.filter((s) => s.visible && s.type !== "catalog").map((s) => ({ value: s.id, label: (s.settings as { title?: string }).title || SECTION_LABELS[s.type].label })),
+    page: (pages ?? []).map((page) => ({ value: pagePath(page.slug), label: pages!.some((other) => other !== page && other.title === page.title) ? `${page.title} (${pagePath(page.slug)})` : page.title })),
+    url: [],
+  };
   const updateLink = (index: number, patch: Partial<MenuLink>) => set({ menu: menu.map((link, i) => (i === index ? { ...link, ...patch } : link)) });
-  const valueOptions = (kind: MenuLink["kind"] | "page") =>
-    kind === "page" ? pageOptions
-      : kind === "category" ? categories.map((c) => ({ value: c.id, label: c.name }))
-      : kind === "policy" ? STORE_POLICY_SLUGS.map((slug) => ({ value: slug, label: STORE_POLICY_TITLES[slug] }))
-        : kind === "section" ? sections.filter((s) => s.visible && s.type !== "catalog").map((s) => ({ value: s.id, label: (s.settings as { title?: string }).title || SECTION_LABELS[s.type].label }))
-          : [];
+  function addLink() {
+    const label = categories[0] ? menuLabel(categories[0].name) : "";
+    setKeys([...keys, ...freshKeys(keys, 1)]);
+    set({ menu: [...menu, label ? { label, kind: "category", value: categories[0].id } : SHIPPING_LINK] });
+  }
+  function removeLink(index: number) {
+    setKeys(keys.filter((_, i) => i !== index));
+    set({ menu: menu.filter((_, i) => i !== index) });
+  }
   return (
     <div className="grid gap-4">
       <section aria-labelledby="hdr-ann" className="grid gap-2">
@@ -429,38 +513,11 @@ export function HeaderForm({ header, sections, categories, pages, onChange }: { 
       </label>
       <section aria-labelledby="hdr-menu" className="grid gap-2">
         <div className="flex items-baseline justify-between"><h4 id="hdr-menu" className="text-xs font-semibold">Menu links</h4><span className="text-[11px] text-muted">{menu.length}/{MAX_MENU_LINKS}</span></div>
-        {menu.map((link, index) => {
-          const page = typing === index ? null : linkedPage(link);
-          const kind = page ? "page" : link.kind;
-          const hidden = page !== null && !pages.some((live) => live.slug === page);
-          const options = hidden ? [{ value: link.value, label: `${link.value} (not live)` }, ...pageOptions] : valueOptions(kind);
-          return (
-            <div key={index} className="grid gap-2 rounded-lg border border-border p-2">
-              <div className="flex items-center justify-between"><span className="text-xs font-medium">Link {index + 1}</span>
-                <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove link ${index + 1}`} onClick={() => set({ menu: menu.filter((_, i) => i !== index) })}><Trash2 /></Button></div>
-              <TextField id={`menu-${index}-label`} label="Label" value={link.label} max={30} onChange={(label) => updateLink(index, { label })} />
-              <Choice id={`menu-${index}-kind`} label="Opens" value={kind} onChange={(kind) => updateLink(index, { kind: kind === "page" ? "url" : kind, value: valueOptions(kind)[0]?.value ?? (kind === "url" ? "https://" : "") })} options={[
-                { value: "category", label: "A category" }, { value: "section", label: "A home page section" }, { value: "policy", label: "A policy page" },
-                pages.length || page ? { value: "page", label: "A page" } : { value: "page", label: "A page (Publish a page first)", disabled: true },
-                { value: "url", label: "A web link" },
-              ]} />
-              {kind === "url" ? (
-                <div onFocus={() => setTyping(index)} onBlur={() => setTyping(null)}>
-                  <TextField id={`menu-${index}-url`} label="URL" type="url" value={link.value} max={SECTION_TEXT_LIMITS.link} onChange={(value) => updateLink(index, { value })} />
-                </div>
-              ) : (
-                <Field id={`menu-${index}-value`} label="Target" hint={hidden ? "This page is not live, so this link is hidden from shoppers." : undefined}>
-                  <select id={`menu-${index}-value`} className={selectClass} value={link.value} onChange={(event) => updateLink(index, { value: event.target.value })}>
-                    {!options.length ? <option value="">Nothing to link yet</option> : null}
-                    {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                </Field>
-              )}
-            </div>
-          );
-        })}
+        {menu.map((link, index) => (
+          <MenuLinkRow key={keys[index]} link={link} index={index} targets={targets} categories={categories} pages={pages} onChange={(patch) => updateLink(index, patch)} onRemove={() => removeLink(index)} />
+        ))}
         {menu.length < MAX_MENU_LINKS ? (
-          <Button type="button" size="xs" variant="secondary" className="justify-self-start" onClick={() => set({ menu: [...menu, categories[0] ? { label: categories[0].name.slice(0, 30), kind: "category", value: categories[0].id } : { label: "Shipping", kind: "policy", value: "shipping" }] })}>
+          <Button type="button" size="xs" variant="secondary" className="justify-self-start" onClick={addLink}>
             <Plus />Add link
           </Button>
         ) : null}
