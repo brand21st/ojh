@@ -1077,8 +1077,12 @@ it("the keyboard goes into an opened section and back to the list, and stays on 
   control("Sections")!.focus();
   await click("Sections");
   expect(document.activeElement).toBe(control("Sections"));
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
   await click("← All sections");
   expect(document.activeElement!.getAttribute("role")).toBe("tabpanel");
+  // The panel can be taller than a phone, and the browser would scroll to its middle.
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  focus.mockRestore();
 });
 
 describe("clicking in the preview", () => {
@@ -1134,6 +1138,12 @@ it("the route opens the page in its address, at full width", async () => {
 });
 
 describe("opening", () => {
+  it("the bar with Publish sticks under the dashboard's top bar, not behind it", async () => {
+    await render("a");
+    const bar = control("Publish")!.closest(".sticky")!;
+    expect(bar.classList.contains("top-14")).toBe(true);
+  });
+
   it("without edit rights every field is disabled and nothing is saved", async () => {
     role = "OPERATOR";
     rows.a = live({ draft: body("Sale", [story("Draft text")]) });

@@ -597,6 +597,8 @@ a.primary { display: inline-flex; align-items: center; }
 .purchase button > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; text-wrap: balance; line-height: 1.25; }
 
 /* ---------- Website pages ---------- */
+/* The home page ends with the product grid, which has its own space above the footer. */
+.inner[data-page] { padding-bottom: 32px; }
 .pageTitle { max-width: 760px; margin-inline: auto; padding-top: 28px; text-align: center; font-size: clamp(28px, 6cqi, 40px); line-height: 1.15; font-weight: 750; color: var(--ink); overflow-wrap: anywhere; text-wrap: balance; }
 /* On a page "View all" is a link, so it needs its own touch height. The margin keeps the heading row as tall as before. */
 a.textButton { display: inline-flex; align-items: center; min-height: 44px; margin-block: -10px; }

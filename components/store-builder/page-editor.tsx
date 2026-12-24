@@ -178,7 +178,8 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
 
   return (
     <div className={cn(styles.touch, "w-full min-w-0")}>
-      <div className="sticky top-0 z-20 -mx-1 mb-4 border-b border-border bg-background/95 px-1 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+      {/* Everything that sticks stops under the dashboard's top bar, which is 3.5rem high. */}
+      <div className="sticky top-14 z-20 -mx-1 mb-4 border-b border-border bg-background/95 px-1 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <Link href={PAGES_PATH} aria-label="Back to Pages" className={cn(buttonVariants({ size: "xs", variant: "ghost" }), bigButton, "-ml-2")}><ArrowLeft aria-hidden />Pages</Link>
@@ -235,7 +236,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
 
       <div className="grid w-full min-w-0 gap-5 lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
         <div className={styles.editor}>
-          <div id={TABS_ID} role="tablist" aria-label="Editor panels" className="flex scroll-mt-32 gap-1 overflow-x-auto rounded-lg border border-border bg-surface-soft p-1">
+          <div id={TABS_ID} role="tablist" aria-label="Editor panels" className="flex scroll-mt-44 gap-1 overflow-x-auto rounded-lg border border-border bg-surface-soft p-1">
             {PANELS.map((item) => (
               <button key={item.id} id={`page-editor-tab-${item.id}`} type="button" role="tab" aria-selected={panel === item.id} aria-controls={PANEL_ID} onClick={() => setPanel(item.id)}
                 className={cn("h-8 shrink-0 rounded-md px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-brand", panel === item.id ? "bg-card text-ink shadow-sm" : "text-muted hover:text-ink")}>
@@ -251,7 +252,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
               </fieldset>
             ) : selected ? (
               <>
-                <Button id={BACK_ID} type="button" size="xs" variant="ghost" className="-ml-2 mb-2" onClick={() => { setSelectedId(null); focusFirst(PANEL_ID); }}>← All sections</Button>
+                <Button id={BACK_ID} type="button" size="xs" variant="ghost" className="-ml-2 mb-2" onClick={() => { setSelectedId(null); document.getElementById(PANEL_ID)?.focus({ preventScroll: true }); }}>← All sections</Button>
                 <fieldset disabled={!canWrite}>
                   <SectionSettingsForm
                     key={`${revision}:${selected.id}`}
@@ -285,7 +286,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
           </div>
         </div>
 
-        <aside className="w-full min-w-0 space-y-2 lg:sticky lg:top-14 lg:self-start">
+        <aside className="w-full min-w-0 space-y-2 lg:sticky lg:top-28 lg:self-start">
           {(facts.isError || factsRetry.retrying) && !facts.data && sectionsNeedFacts(content.sections) ? <Notice retry={factsRetry}>Your contact details and automatic answers could not be loaded, so they are missing from the preview.</Notice> : null}
           {deferredPreview && store ? (
             <StorefrontPreviewPane store={deferredPreview} published={store.published} label="Page preview" note="in your published design · customers see changes after you publish" onSelect={openFromPreview} selectedId={panel === "sections" ? selected?.id ?? null : null} />

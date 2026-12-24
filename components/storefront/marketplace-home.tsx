@@ -391,7 +391,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
     {menu.length ? <nav className={`${s.inner} ${s.menu}`} aria-label="Store menu">{menuLinks}</nav> : null}
     </header>
     </PreviewMark>
-    <div className={s.inner}>
+    <div className={s.inner} data-page={(page && !detail) || undefined}>
       {detail ?? <>
       {header?.showCategoryBar === false ? null : <PreviewMark area="header" label={areaLabel("Header")}><nav className={s.categories} aria-label="Product categories">
         {page ? <a href={homeHref("#all-products")}><Grid2X2 size={16} />All products</a> : <button type="button" aria-pressed={categoryId === "all"} onClick={() => onCategoryChange("all")}><Grid2X2 size={16} />All products</button>}

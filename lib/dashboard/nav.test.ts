@@ -40,6 +40,11 @@ describe("breadcrumb resource ids", () => {
     });
     expect(crumbs.at(-1)?.label).not.toContain(" ");
   });
+
+  it("names a store page instead of showing its id", () => {
+    const crumbs = breadcrumbs("/dashboard/store-builder/pages/c8c64456-d324-4277-9577-c3ee1086fccf");
+    expect(crumbs.map((crumb) => crumb.label)).toEqual(["Dashboard", "Store Builder", "pages", "Edit page"]);
+  });
 });
 
 describe("Tutorials navigation", () => {

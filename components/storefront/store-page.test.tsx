@@ -69,6 +69,12 @@ describe("headings", () => {
     expect(headings(show(page([makeSection("contact_details", "contact")])))).toEqual(["Diwali sale"]);
   });
 
+  it("only a page keeps space between its last section and the footer", () => {
+    const above = (store: StorePayload) => show(store).querySelector("[data-page]")?.nextElementSibling?.tagName;
+    expect(above(page([text]))).toBe("FOOTER");
+    expect(above({ ...page([text]), page: null })).toBeUndefined();
+  });
+
   it("does not repeat the page title above the questions", () => {
     const store = page([makeSection("faq", "faq", { title: "diwali sale", items: [{ question: "Where?", answer: "Kochi." }] })]);
     expect([...show(store).querySelectorAll("h1, h2")].map((item) => item.textContent?.toLowerCase()).filter((title) => title === "diwali sale")).toHaveLength(1);
