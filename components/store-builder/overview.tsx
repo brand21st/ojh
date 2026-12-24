@@ -21,7 +21,7 @@ const SECTION_BLURBS: Record<string, string> = {
   "/dashboard/store-builder/themes": "Pick a design made for what you sell.",
   "/dashboard/store-builder/customize": "Sections, colours, header, footer and WhatsApp.",
   "/dashboard/store-builder/products": "Collections, bundles and what’s in the store.",
-  "/dashboard/store-builder/pages": "Policy pages and menu links.",
+  "/dashboard/store-builder/pages": "About, contact, landing and policy pages.",
   "/dashboard/store-builder/domains": "Your store link and subdomain.",
   "/dashboard/store-builder/checkout": "Fast checkout, COD and shipping.",
   "/dashboard/store-builder/payments": "Razorpay, Cashfree and UPI.",
