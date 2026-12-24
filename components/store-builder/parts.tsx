@@ -6,6 +6,9 @@ import styles from "./store-builder.module.css";
 import { STORE_PREVIEW_MESSAGE, STORE_PREVIEW_READY } from "@/modules/storefront/preview";
 import type { StorePayload } from "@/components/storefront/store-types";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 /** Shared Store Builder building blocks, moved out of the old Inventory → Storefront tab. */
@@ -38,7 +41,48 @@ export function CharCount({ value, max }: { value: string; max: number }) {
   return <span className={cn("text-[11px] tabular-nums", near ? "text-amber-600" : "text-muted")}>{value.length}/{max}</span>;
 }
 
-/** Image slot with upload / replace / remove, used for the logo and the payment QR. */
+export const selectClass = "mt-1 h-9 w-full min-w-0 rounded-md border border-border bg-card px-2 text-xs";
+
+export function Field({ id, label, hint, children, count }: { id: string; label: string; hint?: string; children: ReactNode; count?: string }) {
+  return (
+    <div className="min-w-0">
+      <div className="flex items-baseline justify-between gap-2">
+        <Label htmlFor={id}>{label}</Label>
+        {count ? <span className="text-[11px] tabular-nums text-muted">{count}</span> : null}
+      </div>
+      {children}
+      {hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
+    </div>
+  );
+}
+
+export function TextField({ id, label, value, max, placeholder, hint, onChange, type = "text" }: { id: string; label: string; value: string; max: number; placeholder?: string; hint?: string; onChange: (value: string) => void; type?: string }) {
+  return (
+    <Field id={id} label={label} hint={hint} count={`${value.length}/${max}`}>
+      <Input id={id} type={type} className="mt-1 min-w-0" value={value} maxLength={max} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
+    </Field>
+  );
+}
+
+export function AreaField({ id, label, value, max, placeholder, onChange, rows = 3 }: { id: string; label: string; value: string; max: number; placeholder?: string; onChange: (value: string) => void; rows?: number }) {
+  return (
+    <Field id={id} label={label} count={`${value.length}/${max}`}>
+      <Textarea id={id} className="mt-1 min-h-20 min-w-0 resize-y text-xs" rows={rows} value={value} maxLength={max} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
+    </Field>
+  );
+}
+
+export function Choice<T extends string>({ id, label, value, options, onChange }: { id: string; label: string; value: T; options: Array<{ value: T; label: string; disabled?: boolean }>; onChange: (value: T) => void }) {
+  return (
+    <Field id={id} label={label}>
+      <select id={id} className={selectClass} value={value} onChange={(event) => onChange(event.target.value as T)}>
+        {options.map((option) => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
+      </select>
+    </Field>
+  );
+}
+
+/** Image slot with upload / replace / remove, used for the logo, the payment QR and section photos. */
 export function AssetField({
   id,
   label,
@@ -84,12 +128,13 @@ export function AssetField({
                 ref={input}
                 id={id}
                 type="file"
+                aria-label={label}
                 className="sr-only"
                 accept="image/png,image/jpeg,image/webp"
                 disabled={busy}
                 onChange={(event) => onPick(event.currentTarget)}
               />
-              <Button type="button" size="xs" variant="secondary" disabled={busy} onClick={() => input.current?.click()}>
+              <Button type="button" size="xs" variant="secondary" disabled={busy} aria-label={`${imageUrl ? "Replace" : "Upload"} ${label.toLowerCase()}`} onClick={() => input.current?.click()}>
                 {imageUrl ? "Replace" : "Upload"}
               </Button>
               {imageUrl ? (

@@ -60,6 +60,13 @@ export function useStorefrontSave() {
   });
 }
 
+/** Saves a photo for a section and returns its web address. */
+export async function uploadSectionImage(file: File): Promise<string> {
+  const body = new FormData();
+  body.append("image", file);
+  return (await api<{ url: string }>("/api/v1/inventory/storefront/pages/image", { method: "POST", body })).url;
+}
+
 export function useStoreBuilder() {
   return useQuery({ queryKey: BUILDER_KEY, queryFn: () => api<StoreBuilderState>("/api/v1/inventory/storefront/builder") });
 }

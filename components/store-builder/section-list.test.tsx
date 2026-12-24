@@ -1,0 +1,144 @@
+// @vitest-environment happy-dom
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { StoreCustomizer } from "@/components/store-builder/customizer";
+import { SectionList } from "@/components/store-builder/section-list";
+import type { StoreBuilderState } from "@/modules/storefront/builder";
+import { DEFAULT_FOOTER_CONFIG } from "@/modules/storefront/footer";
+import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
+import { MAX_PAGE_SECTIONS, PAGE_SECTION_TYPES } from "@/modules/storefront/pages/content";
+
+let canWrite: boolean;
+const state = { current: null as unknown as StoreBuilderState };
+const settings = {
+  published: true, storeName: "Demo", logoUrl: null, accentColor: "#E11D48", seoTitle: null, seoDescription: null,
+  featuredProductIds: [], featuredProducts: [], slides: [], workspace: "demo", footer: DEFAULT_FOOTER_CONFIG,
+  pageLinks: [{ slug: "about", title: "About us", showInFooter: true }],
+};
+const idle = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
+vi.mock("@/components/store-builder/use-store-builder", async (original) => ({
+  ...(await original<typeof import("@/components/store-builder/use-store-builder")>()),
+  useCanEditStore: () => ({ canWrite }),
+  useStorefront: () => ({ data: settings, isError: false }),
+  useStoreBuilder: () => ({ data: state.current, isError: false }),
+  useBuilderMutations: () => ({ saveDraft: idle, publish: idle, discard: idle, restore: idle }),
+}));
+vi.mock("@/components/store-builder/parts", async (original) => ({ ...(await original<typeof import("@/components/store-builder/parts")>()), StorefrontPreviewPane: () => null }));
+vi.mock("@/components/store-builder/version-history", () => ({ VersionHistoryDialog: () => null }));
+
+let host: HTMLDivElement;
+let root: Root;
+const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => (item.getAttribute("aria-label") ?? item.textContent) === label);
+const click = (label: string) => act(async () => button(label)!.click());
+const titles = () => [...host.querySelectorAll("ol li")].map((row) => row.querySelector("button span")!.textContent);
+async function drag(from: number, to: number) {
+  await act(async () => host.querySelectorAll("ol li")[from].dispatchEvent(new Event("dragstart", { bubbles: true })));
+  await act(async () => host.querySelectorAll("ol li")[to].dispatchEvent(new Event("drop", { bubbles: true, cancelable: true })));
+}
+async function openAddMenu() {
+  await act(async () => button("Add section")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  return [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
+}
+const customize = () => act(async () => root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><StoreCustomizer /></QueryClientProvider>));
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ success: true, data: [] }))));
+  canWrite = true;
+  const layout = normalizeStoreLayout({
+    sections: [makeSection("hero", "hero"), makeSection("rich_text", "story", { title: "Our story" }), makeSection("bundles", "bundles"), makeSection("catalog", "catalog")],
+  })!;
+  state.current = { draft: { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] }, draftUpdatedAt: null, publishedLayout: null, publishedAt: null, hasUnpublishedChanges: false, businessCategory: null };
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+});
+
+it("Customize still lists, moves, hides, removes and adds sections", async () => {
+  await customize();
+  expect(host.querySelector("#sections-title")!.textContent).toBe("Home page sections");
+  expect(host.textContent).toContain("4/30");
+  expect(titles()).toEqual(["Hero banner", "Our story", "Better together", "All products"]);
+  expect(host.querySelector("ol li:last-child")!.textContent).toContain("Required");
+  expect(button("Hide All products")).toBeUndefined();
+  expect(button("Remove All products")).toBeUndefined();
+  expect(button("Move Hero banner up")!.disabled).toBe(true);
+  expect(button("Move All products down")!.disabled).toBe(true);
+
+  await click("Move Our story up");
+  expect(titles()).toEqual(["Our story", "Hero banner", "Better together", "All products"]);
+  await click("Move Our story down");
+  await drag(2, 0);
+  expect(titles()).toEqual(["Better together", "Hero banner", "Our story", "All products"]);
+  await click("Hide Our story");
+  expect(button("Show Our story")!.getAttribute("aria-pressed")).toBe("true");
+  await click("Remove Better together");
+  expect(titles()).toEqual(["Hero banner", "Our story", "All products"]);
+
+  const items = await openAddMenu();
+  const names = items.map((item) => item.firstElementChild!.textContent);
+  expect(names).toContain("Bundles");
+  expect(names).not.toContain("Hero banner");
+  expect(names).not.toContain("Product grid");
+  await act(async () => items[names.indexOf("Questions and answers")].click());
+  expect(host.textContent).toContain("Automatic answers");
+  await click("← All sections");
+  expect(titles()).toEqual(["Hero banner", "Our story", "Questions and answers", "All products"]);
+});
+
+it("Customize offers live pages in the menu editor", async () => {
+  await customize();
+  await click("Header");
+  await click("Add link");
+  const opens = host.querySelector<HTMLSelectElement>("#menu-0-kind")!;
+  await act(async () => {
+    opens.value = "page";
+    opens.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(host.querySelector<HTMLSelectElement>("#menu-0-value")!.selectedOptions[0].textContent).toBe("About us");
+});
+
+it("Customize is view only without permission", async () => {
+  canWrite = false;
+  await customize();
+  expect(button("Add section")).toBeUndefined();
+  expect(host.querySelector("ol")!.closest("fieldset")!.disabled).toBe(true);
+});
+
+function PageList({ initial, max = MAX_PAGE_SECTIONS, write = true, onSelect = () => {} }: { initial: LayoutSection[]; max?: number; write?: boolean; onSelect?: (id: string) => void }) {
+  const [sections, setSections] = useState(initial);
+  return <SectionList context="page" sections={sections} types={PAGE_SECTION_TYPES} max={max} title="Page sections" intro="Drag to reorder." canWrite={write} onChange={setSections} onSelect={onSelect} />;
+}
+const text = (id: string) => makeSection("rich_text", id, { title: id });
+
+it("on a page, offers only page sections, adds at the end and stops at the limit", async () => {
+  const onSelect = vi.fn();
+  await act(async () => root.render(<PageList initial={[text("one")]} max={2} onSelect={onSelect} />));
+  const items = await openAddMenu();
+  const names = items.map((item) => item.firstElementChild!.textContent);
+  expect(names).not.toContain("Product grid");
+  expect(names).not.toContain("Profile tabs");
+  expect(document.body.textContent).not.toContain("live covers");
+  await act(async () => items[names.indexOf("Contact details")].click());
+  expect(titles()).toEqual(["one", "Get in touch"]);
+  expect(onSelect.mock.calls[0][0]).toMatch(/^contact_details-/);
+  expect(host.textContent).toContain("2/2");
+  expect(button("Add section")!.disabled).toBe(true);
+});
+
+it("is read-only without permission, but sections still open", async () => {
+  const onSelect = vi.fn();
+  await act(async () => root.render(<PageList initial={[text("one"), text("two")]} write={false} onSelect={onSelect} />));
+  for (const label of ["Move two up", "Move one down", "Hide one", "Remove one"]) expect(button(label)!.disabled).toBe(true);
+  expect(button("Add section")).toBeUndefined();
+  await drag(0, 1);
+  expect(titles()).toEqual(["one", "two"]);
+  await act(async () => host.querySelector<HTMLButtonElement>("ol li button")!.click());
+  expect(onSelect).toHaveBeenCalledWith("one");
+});

@@ -2,15 +2,17 @@
 
 import Link from "next/link";
 import { Plus, Star, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import {
   MAX_MENU_LINKS,
+  MAX_PAGE_FEATURED,
   SECTION_LABELS,
+  SECTION_TEXT_LIMITS,
   STORE_FONTS,
   type LayoutSection,
   type LayoutTokens,
@@ -19,75 +21,46 @@ import {
 } from "@/modules/storefront/layout/schema";
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import { STORE_POLICY_SLUGS, STORE_POLICY_TITLES } from "@/modules/storefront/footer";
-import { ACCENT_PRESETS, HEX_COLOR } from "./parts";
+import { pagePath, pageSlugFromHref, type StorePageLink } from "@/modules/storefront/pages/content";
+import { ContactDetailsForm, FaqForm, ImageTextForm, PhotoField, type UploadImage } from "./page-section-editors";
+import { ACCENT_PRESETS, AreaField, Choice, Field, HEX_COLOR, TextField, selectClass } from "./parts";
 import { ProductPicker, type PickedProduct } from "./product-picker";
+import { sectionDescription, type SectionContext } from "./section-list";
+import styles from "./store-builder.module.css";
 
 export type EditorCategory = { id: string; name: string };
-
-const selectClass = "mt-1 h-9 w-full min-w-0 rounded-md border border-border bg-card px-2 text-xs";
-
-function Field({ id, label, hint, children, count }: { id: string; label: string; hint?: string; children: React.ReactNode; count?: string }) {
-  return (
-    <div className="min-w-0">
-      <div className="flex items-baseline justify-between gap-2">
-        <Label htmlFor={id}>{label}</Label>
-        {count ? <span className="text-[11px] tabular-nums text-muted">{count}</span> : null}
-      </div>
-      {children}
-      {hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
-    </div>
-  );
-}
-
-function TextField({ id, label, value, max, placeholder, hint, onChange, type = "text" }: { id: string; label: string; value: string; max: number; placeholder?: string; hint?: string; onChange: (value: string) => void; type?: string }) {
-  return (
-    <Field id={id} label={label} hint={hint} count={`${value.length}/${max}`}>
-      <Input id={id} type={type} className="mt-1 min-w-0" value={value} maxLength={max} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
-    </Field>
-  );
-}
-
-function AreaField({ id, label, value, max, placeholder, onChange, rows = 3 }: { id: string; label: string; value: string; max: number; placeholder?: string; onChange: (value: string) => void; rows?: number }) {
-  return (
-    <Field id={id} label={label} count={`${value.length}/${max}`}>
-      <Textarea id={id} className="mt-1 min-h-20 min-w-0 resize-y text-xs" rows={rows} value={value} maxLength={max} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
-    </Field>
-  );
-}
-
-function Choice<T extends string>({ id, label, value, options, onChange }: { id: string; label: string; value: T; options: Array<{ value: T; label: string }>; onChange: (value: T) => void }) {
-  return (
-    <Field id={id} label={label}>
-      <select id={id} className={selectClass} value={value} onChange={(event) => onChange(event.target.value as T)}>
-        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-      </select>
-    </Field>
-  );
-}
 
 type Patch<T> = (next: T) => void;
 
 export function SectionSettingsForm({
   section,
+  context = "home",
   categories,
   featuredIds,
   featuredKnown,
   onSettings,
   onFeatured,
+  onUploadImage,
 }: {
   section: LayoutSection;
+  /** Pages have their own featured list and hero photo, and no covers or profile card. */
+  context?: SectionContext;
   categories: EditorCategory[];
   featuredIds: string[];
   featuredKnown?: PickedProduct[];
-  onSettings: (settings: LayoutSection["settings"]) => void;
+  /** Gives a change to apply to the section's current settings, because an upload can finish after other edits. */
+  onSettings: (change: (current: LayoutSection["settings"]) => LayoutSection["settings"]) => void;
+  /** The store-wide list. Never called on a page. */
   onFeatured: (ids: string[]) => void;
+  onUploadImage: UploadImage;
 }) {
   const key = `sec-${section.id}`;
   const meta = SECTION_LABELS[section.type];
   const settings = section.settings as Record<string, unknown>;
-  const set = (patch: Record<string, unknown>) => onSettings({ ...settings, ...patch } as LayoutSection["settings"]);
+  const set = (patch: Record<string, unknown>) => onSettings((current) => ({ ...current, ...patch }) as LayoutSection["settings"]);
+  const onPage = context === "page";
   const titleField = (fallback: string) => (
-    <TextField id={`${key}-title`} label="Heading" value={String(settings.title ?? "")} max={80} placeholder={fallback} onChange={(title) => set({ title })} hint="Leave empty to hide the heading." />
+    <TextField id={`${key}-title`} label="Heading" value={String(settings.title ?? "")} max={SECTION_TEXT_LIMITS.heading} placeholder={fallback} onChange={(title) => set({ title })} hint="Leave empty to hide the heading." />
   );
 
   const displayField = (
@@ -106,17 +79,19 @@ export function SectionSettingsForm({
       const s = section.settings as LayoutSection<"hero">["settings"];
       body = (
         <>
-          <Choice id={`${key}-style`} label="Style" value={s.style} onChange={(style) => set({ style })} options={[
-            { value: "covers", label: "Covers (falls back to intro)" },
+          <Choice id={`${key}-style`} label="Style" value={onPage && (s.style === "covers" || s.style === "profile") ? "intro" : s.style} onChange={(style) => set({ style })} options={[
+            { value: "covers" as const, label: "Covers (falls back to intro)" },
             { value: "intro", label: "Branded intro with product photos" },
             { value: "split", label: "Split: photo and text side by side" },
             { value: "statement", label: "Statement: giant headline with photo" },
             { value: "profile", label: "Profile: round logo, counts and bio, like Instagram" },
-          ]} />
-          <p className="text-xs text-muted">Covers come from Cover Studio and keep their own schedule. <Link className="text-brand underline" href="/dashboard/store-builder/marketing?tab=covers">Manage covers</Link></p>
-          <TextField id={`${key}-ht`} label="Intro headline" value={s.title} max={80} placeholder="Your store name" onChange={(title) => set({ title })} />
-          <AreaField id={`${key}-hs`} label="Intro text" value={s.subtitle} max={200} placeholder="Your SEO description" onChange={(subtitle) => set({ subtitle })} />
-          <TextField id={`${key}-hc`} label="Button label" value={s.ctaLabel} max={30} placeholder="Shop all products" onChange={(ctaLabel) => set({ ctaLabel })} />
+          ].filter((option) => !onPage || (option.value !== "covers" && option.value !== "profile"))} />
+          {onPage ? (
+            <PhotoField key={section.id} id={`${key}-photo`} hint="Without a photo, shoppers see your product photos." url={s.imageUrl} alt="Banner photo" onUploadImage={onUploadImage} onChange={(imageUrl) => set({ imageUrl })} />
+          ) : <p className="text-xs text-muted">Covers come from Cover Studio and keep their own schedule. <Link className="text-brand underline" href="/dashboard/store-builder/marketing?tab=covers">Manage covers</Link></p>}
+          <TextField id={`${key}-ht`} label="Intro headline" value={s.title} max={SECTION_TEXT_LIMITS.heading} placeholder={onPage ? "Your page title" : "Your store name"} onChange={(title) => set({ title })} />
+          <AreaField id={`${key}-hs`} label="Intro text" value={s.subtitle} max={SECTION_TEXT_LIMITS.heroText} placeholder="Your SEO description" onChange={(subtitle) => set({ subtitle })} />
+          <TextField id={`${key}-hc`} label="Button label" value={s.ctaLabel} max={SECTION_TEXT_LIMITS.buttonLabel} placeholder="Shop all products" onChange={(ctaLabel) => set({ ctaLabel })} />
         </>
       );
       break;
@@ -171,15 +146,23 @@ export function SectionSettingsForm({
       );
       break;
     }
-    case "featured_products":
+    case "featured_products": {
+      const { productIds } = (section as LayoutSection<"featured_products">).settings;
       body = (
         <>
           {titleField("Featured picks")}
           {displayField}
-          <ProductPicker id={`${key}-picker`} label="Featured products (first 10 shown)" ids={featuredIds} max={24} known={featuredKnown} onChange={onFeatured} highlightFirst={10} />
+          {onPage ? (
+            <>
+              <p className="text-xs text-muted">Only this page uses this list. Your home page has its own.</p>
+              <ProductPicker id={`${key}-picker`} label="Featured products" ids={productIds} max={MAX_PAGE_FEATURED} onChange={(ids) => set({ productIds: ids })} />
+              {productIds.length >= MAX_PAGE_FEATURED ? <p role="status" className="text-xs text-muted">A page can show up to {MAX_PAGE_FEATURED} products. Remove one to add another.</p> : null}
+            </>
+          ) : <ProductPicker id={`${key}-picker`} label="Featured products (first 10 shown)" ids={featuredIds} max={24} known={featuredKnown} onChange={onFeatured} highlightFirst={10} />}
         </>
       );
       break;
+    }
     case "collection": {
       const s = section.settings as LayoutSection<"collection">["settings"];
       body = (
@@ -231,7 +214,7 @@ export function SectionSettingsForm({
                   <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove video ${index + 1}`} onClick={() => set({ videos: s.videos.filter((_, i) => i !== index) })}><Trash2 /></Button></div>
                 <div className="min-w-0">
                   <Label htmlFor={`${key}-v${index}`}>YouTube or Vimeo link</Label>
-                  <Input id={`${key}-v${index}`} className="mt-1 min-w-0" type="url" value={video.url} placeholder="https://youtu.be/…" aria-invalid={invalid || undefined} onChange={(event) => update({ url: event.target.value })} />
+                  <Input id={`${key}-v${index}`} className="mt-1 min-w-0" type="url" value={video.url} maxLength={SECTION_TEXT_LIMITS.link} placeholder="https://youtu.be/…" aria-invalid={invalid || undefined} onChange={(event) => update({ url: event.target.value })} />
                   {invalid ? <p className="mt-1 text-xs text-red-600">Use a YouTube or Vimeo link.</p> : null}
                 </div>
                 <TextField id={`${key}-vc${index}`} label="Caption" value={video.caption} max={120} onChange={(caption) => update({ caption })} />
@@ -312,16 +295,26 @@ export function SectionSettingsForm({
       );
       break;
     }
+    case "contact_details":
+      body = <ContactDetailsForm id={key} settings={(section as LayoutSection<"contact_details">).settings} set={set} />;
+      break;
+    case "faq":
+      body = <FaqForm id={key} settings={(section as LayoutSection<"faq">).settings} set={set} />;
+      break;
+    case "image_text":
+      body = <ImageTextForm key={section.id} id={key} settings={(section as LayoutSection<"image_text">).settings} set={set} onUploadImage={onUploadImage} />;
+      break;
     case "catalog":
       body = <>{titleField("All products")}<p className="text-xs text-muted">Always shown so shoppers can search, filter and browse everything.</p></>;
       break;
   }
 
+  const largeTargets = onPage || section.type === "contact_details" || section.type === "faq" || section.type === "image_text";
   return (
-    <div className="grid gap-3">
+    <div className={cn("grid gap-3", largeTargets && styles.touch)}>
       <div>
         <p className="text-sm font-semibold">{meta.label}</p>
-        <p className="text-xs text-muted">{meta.description}</p>
+        <p className="text-xs text-muted">{sectionDescription(section.type, context)}</p>
       </div>
       {body}
     </div>
@@ -397,12 +390,21 @@ export function ThemeTokensForm({ tokens, onChange }: { tokens: LayoutTokens; on
   );
 }
 
-export function HeaderForm({ header, sections, categories, onChange }: { header: StoreLayout["header"]; sections: LayoutSection[]; categories: EditorCategory[]; onChange: Patch<StoreLayout["header"]> }) {
+const linkedPage = (link: MenuLink) => {
+  const slug = link.kind === "url" ? pageSlugFromHref(link.value) : null;
+  return slug && link.value === pagePath(slug) ? slug : null;
+};
+
+export function HeaderForm({ header, sections, categories, pages, onChange }: { header: StoreLayout["header"]; sections: LayoutSection[]; categories: EditorCategory[]; /** Live pages. */ pages: StorePageLink[]; onChange: Patch<StoreLayout["header"]> }) {
   const set = (patch: Partial<StoreLayout["header"]>) => onChange({ ...header, ...patch });
   const menu = header.menu;
+  /** The web link being typed, so "/pages/a" does not turn into a page choice halfway through. */
+  const [typing, setTyping] = useState<number | null>(null);
+  const pageOptions = pages.map((page) => ({ value: pagePath(page.slug), label: pages.some((other) => other !== page && other.title === page.title) ? `${page.title} (${pagePath(page.slug)})` : page.title }));
   const updateLink = (index: number, patch: Partial<MenuLink>) => set({ menu: menu.map((link, i) => (i === index ? { ...link, ...patch } : link)) });
-  const valueOptions = (kind: MenuLink["kind"]) =>
-    kind === "category" ? categories.map((c) => ({ value: c.id, label: c.name }))
+  const valueOptions = (kind: MenuLink["kind"] | "page") =>
+    kind === "page" ? pageOptions
+      : kind === "category" ? categories.map((c) => ({ value: c.id, label: c.name }))
       : kind === "policy" ? STORE_POLICY_SLUGS.map((slug) => ({ value: slug, label: STORE_POLICY_TITLES[slug] }))
         : kind === "section" ? sections.filter((s) => s.visible && s.type !== "catalog").map((s) => ({ value: s.id, label: (s.settings as { title?: string }).title || SECTION_LABELS[s.type].label }))
           : [];
@@ -428,19 +430,26 @@ export function HeaderForm({ header, sections, categories, onChange }: { header:
       <section aria-labelledby="hdr-menu" className="grid gap-2">
         <div className="flex items-baseline justify-between"><h4 id="hdr-menu" className="text-xs font-semibold">Menu links</h4><span className="text-[11px] text-muted">{menu.length}/{MAX_MENU_LINKS}</span></div>
         {menu.map((link, index) => {
-          const options = valueOptions(link.kind);
+          const page = typing === index ? null : linkedPage(link);
+          const kind = page ? "page" : link.kind;
+          const hidden = page !== null && !pages.some((live) => live.slug === page);
+          const options = hidden ? [{ value: link.value, label: `${link.value} (not live)` }, ...pageOptions] : valueOptions(kind);
           return (
             <div key={index} className="grid gap-2 rounded-lg border border-border p-2">
               <div className="flex items-center justify-between"><span className="text-xs font-medium">Link {index + 1}</span>
                 <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove link ${index + 1}`} onClick={() => set({ menu: menu.filter((_, i) => i !== index) })}><Trash2 /></Button></div>
               <TextField id={`menu-${index}-label`} label="Label" value={link.label} max={30} onChange={(label) => updateLink(index, { label })} />
-              <Choice id={`menu-${index}-kind`} label="Opens" value={link.kind} onChange={(kind) => updateLink(index, { kind, value: valueOptions(kind)[0]?.value ?? (kind === "url" ? "https://" : "") })} options={[
-                { value: "category", label: "A category" }, { value: "section", label: "A home page section" }, { value: "policy", label: "A policy page" }, { value: "url", label: "A web link" },
+              <Choice id={`menu-${index}-kind`} label="Opens" value={kind} onChange={(kind) => updateLink(index, { kind: kind === "page" ? "url" : kind, value: valueOptions(kind)[0]?.value ?? (kind === "url" ? "https://" : "") })} options={[
+                { value: "category", label: "A category" }, { value: "section", label: "A home page section" }, { value: "policy", label: "A policy page" },
+                pages.length || page ? { value: "page", label: "A page" } : { value: "page", label: "A page (Publish a page first)", disabled: true },
+                { value: "url", label: "A web link" },
               ]} />
-              {link.kind === "url" ? (
-                <TextField id={`menu-${index}-url`} label="URL" type="url" value={link.value} max={300} onChange={(value) => updateLink(index, { value })} />
+              {kind === "url" ? (
+                <div onFocus={() => setTyping(index)} onBlur={() => setTyping(null)}>
+                  <TextField id={`menu-${index}-url`} label="URL" type="url" value={link.value} max={SECTION_TEXT_LIMITS.link} onChange={(value) => updateLink(index, { value })} />
+                </div>
               ) : (
-                <Field id={`menu-${index}-value`} label="Target">
+                <Field id={`menu-${index}-value`} label="Target" hint={hidden ? "This page is not live, so this link is hidden from shoppers." : undefined}>
                   <select id={`menu-${index}-value`} className={selectClass} value={link.value} onChange={(event) => updateLink(index, { value: event.target.value })}>
                     {!options.length ? <option value="">Nothing to link yet</option> : null}
                     {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
