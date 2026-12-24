@@ -43,6 +43,7 @@ import {
   classifyStoredShippingAddress,
   validationPatchPendingPinCheck,
 } from "@/modules/shopify/shipping-contact";
+import { storefrontQuoteFromMetadata } from "@/modules/orders/whatsapp-meta";
 
 type CreateInput = z.infer<typeof createOrderSchema> & { status?: OrderStatus };
 type OrderActor = Pick<TenantContext, "organizationId"> & { userId?: string | null };
@@ -1099,8 +1100,11 @@ export async function confirmWhatsAppOrder(
     .eq("order_id", orderId);
   if (linesError) throw new AppError(ERROR_CODES.VALIDATION_ERROR, linesError.message);
   const savedShipping = roundMoney(Number(order.shipping_amount ?? 0));
-  // Only store WhatsApp orders carry a delivery charge. Their lines stay even if a product was deleted since.
-  const catalogLines = (existingLines ?? []).filter((line) => line.product_id || savedShipping > 0);
+  // Checkout saves the ordered items on every store order. metadata.storefront alone is not enough:
+  // a customer replying YES to a collection link order adds that key too (mergeWhatsappLifecycle).
+  const isStoreOrder = savedShipping > 0 || Boolean(storefrontQuoteFromMetadata(order.metadata).items?.length);
+  // Store order lines stay even if a product was deleted since.
+  const catalogLines = (existingLines ?? []).filter((line) => line.product_id || isStoreOrder);
   const keepCatalog = catalogLines.length > 0;
 
   const lineItems =

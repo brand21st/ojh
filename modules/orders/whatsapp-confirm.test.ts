@@ -26,6 +26,7 @@ const catalogLine = {
 function mockClient(options?: {
   alreadyConfirmed?: boolean;
   shippingAmount?: number | string | null;
+  metadata?: Record<string, unknown>;
   lines?: Array<Record<string, unknown>>;
   linesError?: { message: string };
 }) {
@@ -38,7 +39,7 @@ function mockClient(options?: {
     payment_status: "PENDING",
     customer_id: "cust-1",
     shipping_address_id: "addr-1",
-    metadata: {},
+    metadata: options?.metadata ?? {},
     total_amount: 999,
     ...(options && "shippingAmount" in options ? { shipping_amount: options.shippingAmount } : {}),
   };
@@ -197,5 +198,67 @@ describe("confirmWhatsAppOrder delivery charge", () => {
     ).rejects.toThrow("connection lost");
     expect(client.updates).toEqual([]);
     expect(client.deletedLines()).toBe(false);
+  });
+});
+
+describe("confirmWhatsAppOrder store order without delivery", () => {
+  const line = { ...catalogLine, unit_price: 1000 };
+  const deletedLine = { ...line, id: "line-2", product_id: null, title: "Cotton Saree", unit_price: 500 };
+  const storeMetadata = {
+    storefront: {
+      paymentPreference: "COD",
+      total: 1500,
+      items: [
+        { name: "Premium T-Shirt", quantity: 1, unitPrice: 1000 },
+        { name: "Cotton Saree", quantity: 1, unitPrice: 500 },
+      ],
+    },
+  };
+  // What confirmWhatsAppCollectionOrder sends when the merchant typed no items.
+  const typedNothing = [{ title: "WhatsApp order", quantity: 1, unitPrice: 0 }];
+
+  async function confirm(
+    options: Parameters<typeof mockClient>[0],
+    input: Partial<Parameters<typeof confirmWhatsAppOrder>[3]> = {}
+  ) {
+    const client = mockClient({ shippingAmount: 0, metadata: storeMetadata, ...options });
+    await confirmWhatsAppOrder(client as never, ctx, "order-1", {
+      paymentType: "COD",
+      amount: 0,
+      lineItems: typedNothing,
+      ...input,
+    });
+    return { update: client.updates[0], deletedLines: client.deletedLines() };
+  }
+
+  it("keeps the full amount when one product was deleted after the order", async () => {
+    const { update, deletedLines } = await confirm({ lines: [line, deletedLine] });
+    expect(update).toMatchObject({ subtotal: 1500, total_amount: 1500, payment_status: "COD", cod_amount: 1500 });
+    expect(deletedLines).toBe(false);
+  });
+
+  it("keeps the amount and lines when every product was deleted after the order", async () => {
+    const { update, deletedLines } = await confirm({ lines: [deletedLine] });
+    expect(update).toMatchObject({ subtotal: 500, total_amount: 500, payment_status: "COD", cod_amount: 500 });
+    expect(deletedLines).toBe(false);
+  });
+
+  it("confirms the saved lines when all products still exist", async () => {
+    const { update, deletedLines } = await confirm({ lines: [line, { ...deletedLine, product_id: line.product_id }] });
+    expect(update).toMatchObject({ subtotal: 1500, shipping_amount: 0, total_amount: 1500, cod_amount: 1500 });
+    expect(deletedLines).toBe(false);
+  });
+
+  it.each([
+    ["no items", {}],
+    ["empty items", { items: [] }],
+  ])("uses the merchant's lines for a form order the customer confirmed with YES (%s)", async (_, extra) => {
+    const placeholder = { ...line, product_id: null, title: "WhatsApp order", unit_price: 0 };
+    const { update, deletedLines } = await confirm(
+      { lines: [placeholder], metadata: { storefront: { customer_confirmed_at: "2026-12-24T04:00:00.000Z", ...extra } } },
+      { amount: 750, lineItems: [{ title: "Saree", quantity: 1, unitPrice: 750 }] }
+    );
+    expect(update).toMatchObject({ subtotal: 750, total_amount: 750, payment_status: "PAID", amount_paid: 750 });
+    expect(deletedLines).toBe(true);
   });
 });
