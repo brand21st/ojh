@@ -338,12 +338,13 @@ export async function updateStoreAddress(supabase: SupabaseClient, ctx: TenantCo
   return getStorefrontSettings(supabase, ctx);
 }
 
-export async function uploadStorefrontAsset(
+/** Checks and stores an image; returns its storage path. */
+export async function uploadStorefrontImage(
   supabase: SupabaseClient,
   ctx: TenantContext,
   file: File,
-  kind: "logo" | "slide" | "qr"
-) {
+  kind: "logo" | "slide" | "qr" | "page"
+): Promise<string> {
   if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
     throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Upload a PNG, JPEG, or WebP image.");
   }
@@ -358,6 +359,16 @@ export async function uploadStorefrontAsset(
     cacheControl: "31536000",
   });
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
+  return path;
+}
+
+export async function uploadStorefrontAsset(
+  supabase: SupabaseClient,
+  ctx: TenantContext,
+  file: File,
+  kind: "logo" | "slide" | "qr"
+) {
+  const path = await uploadStorefrontImage(supabase, ctx, file, kind);
 
   if (kind === "logo" || kind === "qr") {
     const column = kind === "logo" ? "logo_path" : "qr_image_path";
