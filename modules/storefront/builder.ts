@@ -152,15 +152,10 @@ async function assertOwnCategories(supabase: SupabaseClient, organizationId: str
   if ((count ?? 0) !== unique.length) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "One or more categories were not found.");
 }
 
-/** Every product/category id these sections (or `extra`) reference must belong to this merchant. */
-export async function assertSectionReferences(
-  supabase: SupabaseClient,
-  organizationId: string,
-  sections: LayoutSection[],
-  extra: { productIds?: string[]; categoryIds?: string[] } = {}
-) {
-  const productIds = new Set(extra.productIds);
-  const categoryIds = new Set(extra.categoryIds);
+/** Every product/category id these sections point at. */
+export function sectionReferences(sections: LayoutSection[]) {
+  const productIds = new Set<string>();
+  const categoryIds = new Set<string>();
   for (const section of sections) {
     const settings = section.settings as Record<string, unknown>;
     if (section.type === "featured_products") ((settings.productIds as string[]) ?? []).forEach((id) => productIds.add(id));
@@ -170,17 +165,18 @@ export async function assertSectionReferences(
     if (section.type === "collection" && typeof settings.categoryId === "string") categoryIds.add(settings.categoryId);
     if (section.type === "category_grid") ((settings.categoryIds as string[]) ?? []).forEach((id) => categoryIds.add(id));
   }
+  return { productIds, categoryIds };
+}
+
+/** Every product/category id a draft references must belong to this merchant. */
+async function assertDraftReferences(supabase: SupabaseClient, organizationId: string, draft: StoreDraft) {
+  const { productIds, categoryIds } = sectionReferences(draft.layout.sections);
+  for (const id of draft.featuredProductIds) productIds.add(id);
+  for (const link of draft.layout.header.menu) if (link.kind === "category") categoryIds.add(link.value);
   await Promise.all([
     assertOwnProducts(supabase, organizationId, [...productIds]),
     assertOwnCategories(supabase, organizationId, [...categoryIds].filter((id) => z.string().uuid().safeParse(id).success)),
   ]);
-}
-
-function assertDraftReferences(supabase: SupabaseClient, organizationId: string, draft: StoreDraft) {
-  return assertSectionReferences(supabase, organizationId, draft.layout.sections, {
-    productIds: draft.featuredProductIds,
-    categoryIds: draft.layout.header.menu.filter((link) => link.kind === "category").map((link) => link.value),
-  });
 }
 
 export function parseDraft(input: z.infer<typeof storeDraftSchema>): StoreDraft {

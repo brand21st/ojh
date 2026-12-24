@@ -4,7 +4,8 @@ import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
 import { productImagePublicUrl } from "@/modules/products/images";
-import { assertSectionReferences } from "../builder";
+import { sectionReferences } from "../builder";
+import type { LayoutSection } from "../layout/schema";
 import { uploadStorefrontImage } from "../service";
 import { freeSlug, isPageSlug, MAX_PAGES, normalizePageContent, publishProblem, slugFromTitle, type PageContent, type PageKind } from "./content";
 import { blankPage, landingPage, readyMadePage, type ReadyMadeStore } from "./ready-made";
@@ -124,6 +125,49 @@ async function writePage(supabase: SupabaseClient, ctx: TenantContext, row: Page
   if (error) throw saveError(error, ctx);
   if (!data) throw stale();
   return data as PageRow;
+}
+
+/** Which of these ids are this merchant's own rows. A failed read throws: it must never look like "all of them are gone". */
+async function ownIds(supabase: SupabaseClient, ctx: TenantContext, table: "products" | "product_categories", ids: Set<string>): Promise<Set<string>> {
+  if (!ids.size) return new Set();
+  const { data, error } = await supabase.from(table).select("id").eq("organization_id", ctx.organizationId).in("id", [...ids]);
+  if (error || !data) throw saveError(error ?? { message: `no rows returned from ${table}` }, ctx);
+  return new Set(data.map((row) => String(row.id)));
+}
+
+/** The content without products and categories that were deleted or belong to another store. */
+async function withoutMissingReferences(supabase: SupabaseClient, ctx: TenantContext, content: PageContent): Promise<PageContent> {
+  const used = sectionReferences(content.sections);
+  const [products, categories] = await Promise.all([
+    ownIds(supabase, ctx, "products", used.productIds),
+    ownIds(supabase, ctx, "product_categories", used.categoryIds),
+  ]);
+  // The database returns ids in lower case, however they were written.
+  const keep = (ids: string[], own: Set<string>) => ids.filter((id) => own.has(id.toLowerCase()));
+  const clean = (section: LayoutSection): LayoutSection => {
+    if (section.type === "featured_products") {
+      const { settings } = section as LayoutSection<"featured_products">;
+      return { ...section, settings: { ...settings, productIds: keep(settings.productIds, products) } };
+    }
+    if (section.type === "video_shopping") {
+      const { settings } = section as LayoutSection<"video_shopping">;
+      return { ...section, settings: { ...settings, videos: settings.videos.map((video) => ({ ...video, productIds: keep(video.productIds, products) })) } };
+    }
+    if (section.type === "collection") {
+      const { settings } = section as LayoutSection<"collection">;
+      const categoryId = settings.categoryId && categories.has(settings.categoryId.toLowerCase()) ? settings.categoryId : null;
+      return { ...section, settings: { ...settings, categoryId } };
+    }
+    if (section.type === "category_grid") {
+      const { settings } = section as LayoutSection<"category_grid">;
+      const categoryIds = keep(settings.categoryIds, categories);
+      // An empty grid shows every category, so one that lost all its picks is hidden instead.
+      const lostAll = settings.categoryIds.length > 0 && !categoryIds.length;
+      return { ...section, visible: section.visible && !lostAll, settings: { ...settings, categoryIds } };
+    }
+    return section;
+  };
+  return { ...content, sections: content.sections.map(clean) };
 }
 
 const CREATE_ATTEMPTS = 3;
@@ -258,8 +302,8 @@ export async function saveStorePageDraft(
     if (row.first_published_at) throw invalid("This page's address can't change after it has been published.");
     if (!isPageSlug(input.slug)) throw invalid("Use lowercase letters, numbers and single hyphens for the address, up to 60 characters.");
   }
-  await assertSectionReferences(supabase, ctx.organizationId, content.sections);
-  return toState(await writePage(supabase, ctx, row, { draft: content, slug: input.slug }));
+  const draft = await withoutMissingReferences(supabase, ctx, content);
+  return toState(await writePage(supabase, ctx, row, { draft, slug: input.slug }));
 }
 
 /** Goes back to the live copy. Without one, the draft is the only copy of the page. */
@@ -278,11 +322,11 @@ export async function publishStorePage(
 ): Promise<StorePageState> {
   const row = await loadRow(supabase, ctx, id);
   assertNotStale(row, input.expectedDraftUpdatedAt);
-  const content = normalizePageContent(row.draft);
-  if (!content) throw invalid("There are no changes to publish.");
+  const draft = normalizePageContent(row.draft);
+  if (!draft) throw invalid("There are no changes to publish.");
+  const content = await withoutMissingReferences(supabase, ctx, draft);
   const problem = publishProblem(content);
   if (problem) throw invalid(problem);
-  await assertSectionReferences(supabase, ctx.organizationId, content.sections);
   const now = new Date().toISOString();
   const published = await writePage(supabase, ctx, row, {
     draft: null,

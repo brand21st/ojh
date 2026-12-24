@@ -47,6 +47,7 @@ type Result = { data: unknown; error: { code?: string; message: string } | null;
 let db: PGlite;
 /** Runs once, just before the next write of that kind reaches the table. */
 let before: { op: string; run: () => Promise<unknown> } | null;
+let failing: string | null;
 const query = async <T = Row>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, params)).rows;
 
 const sqlValue = (value: unknown) => (value && typeof value === "object" ? JSON.stringify(value) : value);
@@ -98,6 +99,7 @@ class Query implements PromiseLike<Result> {
       ${this.sort.length ? `order by ${this.sort.join(", ")}` : ""} limit ${this.max}`;
   }
   private async run(): Promise<Result> {
+    if (failing === this.table) return { data: null, error: { message: "boom" }, count: null };
     if (before?.op === this.op) {
       const { run } = before;
       before = null;
@@ -177,6 +179,7 @@ afterAll(async () => { vi.unstubAllEnvs(); await db?.close(); });
 
 beforeEach(async () => {
   before = null;
+  failing = null;
   uploads.length = 0;
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
   await db.exec(`
@@ -335,22 +338,82 @@ describe("saving a draft", () => {
     const page = await custom();
     await expect(saveStorePageDraft(client, ctx, page.id, { content: "hello", slug: page.slug, expectedDraftUpdatedAt: page.draftUpdatedAt })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
+});
 
-  it("another store's product or category id is refused", async () => {
+describe("products and categories that are gone", () => {
+  const GONE = "90000000-0000-4000-8000-000000000001";
+  const SECOND = "70000000-0000-4000-8000-000000000003";
+  const video = (productIds: string[]) => ({ url: "https://youtu.be/x", caption: "Lamps", productIds });
+  const sections = (products: string[], categories: string[]): LayoutSection[] => [
+    makeSection("rich_text", "text", { body: "Lamps and sweets" }),
+    makeSection("featured_products", "featured", { title: "Picks", display: "grid", productIds: products }),
+    makeSection("video_shopping", "videos", { videos: [video(products), video([])] }),
+    makeSection("collection", "collection", { categoryId: categories[0] ?? null, limit: 4 }),
+    makeSection("category_grid", "grid", { categoryIds: categories }),
+  ];
+  const hidden = (list: LayoutSection[], id: string) => list.map((section) => (section.id === id ? { ...section, visible: false } : section));
+  /** Puts ids in a draft that were fine when it was saved. */
+  const store = (page: StorePageState, list: LayoutSection[]) =>
+    query("update public.storefront_pages set draft = $2 where id = $1", [page.id, JSON.stringify(content({ sections: list }))]);
+
+  beforeEach(() => query("insert into public.products (id, organization_id) values ($1, $2)", [SECOND, ORG]));
+
+  it("are removed on save, with the rest kept in order", async () => {
+    const saved = await save(await custom(), { sections: sections([SECOND, GONE, THEIRS, MINE], [THEIR_CATEGORY, MY_CATEGORY, GONE]) });
+    const expected = sections([SECOND, MINE], [MY_CATEGORY]).map((section) =>
+      section.type === "collection" ? makeSection("collection", "collection", { categoryId: null, limit: 4 }) : section);
+    expect(saved.content).toEqual(content({ sections: expected }));
+    expect((await row(saved.id)).draft).toEqual(saved.content);
+  });
+
+  it("are removed on publish", async () => {
     const page = await custom();
-    const sections = (product: string, category: string): LayoutSection[][] => [
-      [makeSection("featured_products", "a", { productIds: [product] })],
-      [makeSection("video_shopping", "a", { videos: [{ url: "https://youtu.be/x", caption: "", productIds: [product] }] })],
-      [makeSection("collection", "a", { categoryId: category })],
-      [makeSection("category_grid", "a", { categoryIds: [category] })],
-    ];
-    for (const theirs of sections(THEIRS, THEIR_CATEGORY)) {
-      await expect(save(page, { sections: theirs })).rejects.toMatchObject({ code: "VALIDATION_ERROR", message: expect.stringContaining("were not found") });
-      await query("update public.storefront_pages set draft = $2 where id = $1", [page.id, JSON.stringify(content({ sections: theirs }))]);
-      await expect(publish(page)).rejects.toMatchObject({ code: "VALIDATION_ERROR", message: expect.stringContaining("were not found") });
-    }
-    await publish(await save(page, { sections: sections(MINE, MY_CATEGORY).flat().map((section, index) => ({ ...section, id: `s${index}` })) }));
-    expect((await row(page.id)).published).toMatchObject({ sections: { length: 4 } });
+    await store(page, sections([GONE, SECOND, THEIRS, MINE], [MY_CATEGORY, GONE, THEIR_CATEGORY]));
+    const live = await publish(page);
+    expect(live).toMatchObject({ status: "live", content: content({ sections: sections([SECOND, MINE], [MY_CATEGORY]) }) });
+    expect((await row(page.id)).published).toEqual(live.content);
+  });
+
+  it("deleting a picked product or category does not block later edits", async () => {
+    const live = await publish(await save(await custom(), { sections: sections([MINE, SECOND], [MY_CATEGORY]) }));
+    await query("delete from public.products where id = $1", [MINE]);
+    await query("delete from public.product_categories where id = $1", [MY_CATEGORY]);
+    const saved = await saveStorePageDraft(client, ctx, live.id, { content: { ...live.content, title: "Still editable" }, slug: live.slug, expectedDraftUpdatedAt: live.draftUpdatedAt });
+    expect(saved).toMatchObject({ title: "Still editable", hasUnpublishedChanges: true });
+    expect((await publish(saved)).content.sections).toEqual(hidden(sections([SECOND], []), "grid"));
+  });
+
+  it("hides a category grid that lost every pick, because an empty one shows all categories", async () => {
+    const page = await custom();
+    const grid = (ids: string[]) => [makeSection("category_grid", "grid", { categoryIds: ids })];
+    const saved = await save(page, { sections: grid([GONE, THEIR_CATEGORY]) });
+    expect(saved.content.sections).toEqual(hidden(grid([]), "grid"));
+    expect((await save(saved, { sections: grid([]) })).content.sections).toEqual(grid([]));
+  });
+
+  it("publish checks for a visible section after removing them", async () => {
+    const page = await custom();
+    await store(page, [makeSection("category_grid", "grid", { categoryIds: [GONE] })]);
+    const start = await row(page.id);
+    await expect(publish(page)).rejects.toMatchObject({ code: "VALIDATION_ERROR", message: "Show at least one section before publishing." });
+    expect(await row(page.id)).toEqual(start);
+  });
+
+  it("keeps valid ids as written and still sees no changes", async () => {
+    const list = sections([SECOND, MINE.toUpperCase()], [MY_CATEGORY.toUpperCase()]);
+    const live = await publish(await save(await custom(), { sections: list }));
+    expect(live.content.sections).toEqual(list);
+    expect(await save(live, { sections: list })).toMatchObject({ status: "live", hasUnpublishedChanges: false });
+  });
+
+  it.each(["products", "product_categories"])("a failed %s lookup refuses the write and changes nothing", async (table) => {
+    const page = await save(await custom(), { sections: sections([MINE], [MY_CATEGORY]) });
+    const start = await row(page.id);
+    failing = table;
+    const failed = { code: "PROVIDER_ERROR", message: "Could not save the page. Try again." };
+    await expect(save(page, { title: "New", sections: sections([MINE], [MY_CATEGORY]) })).rejects.toMatchObject(failed);
+    await expect(publish(page)).rejects.toMatchObject(failed);
+    expect(await row(page.id)).toEqual(start);
   });
 });
 
