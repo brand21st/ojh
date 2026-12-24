@@ -27,8 +27,8 @@ export default function WebhooksDocsPage() {
 
       <Note tone="info" title="Test and live endpoints">
         An endpoint gets either test events or live events, based on the key or mode it was created with. Test events have{" "}
-        <InlineCode>livemode</InlineCode> set to false. Live events do not include that field. Live webhooks are turned on
-        for each workspace, separately from the live API.
+        <InlineCode>livemode</InlineCode> set to false. Live events do not include that field. Both work in every
+        workspace.
       </Note>
 
       <DocsSection title="How delivery works">

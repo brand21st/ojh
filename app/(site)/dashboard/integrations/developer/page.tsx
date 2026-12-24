@@ -226,6 +226,7 @@ function AccessRow({ label, on }: { label: string; on: boolean }) {
 }
 
 const DOWNLOADS = [
+  { name: "postbus-skill.md", label: "AI skill file" },
   { name: "openapi.json", label: "OpenAPI file" },
   { name: "POSTBUS_API_REFERENCE.md", label: "API reference" },
   { name: "POSTBUS_AI_INTEGRATION_GUIDE.md", label: "AI guide" },
@@ -239,6 +240,7 @@ const GUIDES = [
   { href: "/developers/rates", label: "Rates and PIN codes" },
   { href: "/developers/webhooks", label: "Verify webhooks" },
   { href: "/developers/integrations", label: "Integration guides" },
+  { href: "/developers/build-with-ai", label: "Build with AI" },
 ];
 
 const PROMPTS = [
@@ -288,7 +290,7 @@ function DocsPanel() {
       <Card>
         <CardHeader>
           <CardTitle>Downloads</CardTitle>
-          <CardDescription>Import the OpenAPI file into Postman or a code generator.</CardDescription>
+          <CardDescription>Add the skill file to your AI tool. Import the OpenAPI file into Postman.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
           {DOWNLOADS.map((file) => (

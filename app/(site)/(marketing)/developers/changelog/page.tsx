@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { DocsHeader, Note } from "@/app/(site)/(marketing)/developers/docs-ui";
+import { DocsHeader } from "@/app/(site)/(marketing)/developers/docs-ui";
 import { marketingMetadata } from "@/lib/seo/metadata";
 
 export const metadata: Metadata = marketingMetadata({
@@ -14,8 +14,19 @@ export default function ChangelogPage() {
       <DocsHeader
         kicker="History"
         title="Changelog"
-        description="Documented Merchant API and webhook platform changes. Listing a date here does not mean every workspace is enabled."
+        description="Documented Merchant API and webhook platform changes."
       />
+
+      <article className="mb-6 rounded-2xl border border-border bg-white p-6">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand">2026-12-24</p>
+        <h2 className="mt-1 text-lg font-semibold text-ink">Live access for everyone and a skill file for AI tools</h2>
+        <ul className="mt-4 list-disc space-y-2 pl-5 text-[15px] leading-7 text-zinc-600">
+          <li>Live API keys and live webhooks are now open to every workspace.</li>
+          <li>postbus-skill.md teaches Claude Code, Cursor, Codex, Gemini and ChatGPT how to use the API.</li>
+          <li>The Build with AI page has setup steps and a list of checks.</li>
+          <li>The docs now say to wait for booked_at instead of the BOOKED status. The API has not changed.</li>
+        </ul>
+      </article>
 
       <article className="mb-6 rounded-2xl border border-border bg-white p-6">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand">2026-12-23</p>
@@ -41,9 +52,6 @@ export default function ChangelogPage() {
         </ul>
       </article>
 
-      <div className="mt-6">
-        <Note>This changelog describes the contract. Production allowlists are operated separately.</Note>
-      </div>
     </>
   );
 }

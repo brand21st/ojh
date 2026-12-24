@@ -6,6 +6,7 @@ import { labelPdfFileResponse } from "@/lib/labels/pdf-response";
 import type { MerchantApiKeyContext } from "@/modules/merchant-api/auth";
 import { decodeCursor, encodeCursor } from "@/modules/merchant-api/dto";
 import { MerchantApiError, MERCHANT_ERROR_CODES } from "@/modules/merchant-api/errors";
+import { SANDBOX_FAIL_PINCODE, SANDBOX_MAX_ORDERS } from "@/modules/merchant-api/sandbox-limits";
 import {
   merchantBookOrderSchema,
   merchantCreateOrderSchema,
@@ -26,9 +27,7 @@ import { recordWebhookEvent } from "@/modules/webhooks/outbox";
  */
 
 const TABLE = "merchant_sandbox_objects";
-export const SANDBOX_MAX_ORDERS = 500;
-/** Orders shipped to this PIN code fail to book, so integrations can test the failure path. */
-export const SANDBOX_FAIL_PINCODE = "999999";
+export { SANDBOX_FAIL_PINCODE, SANDBOX_MAX_ORDERS };
 
 type AdvanceStatus = (typeof SANDBOX_ADVANCE_STATUSES)[number];
 

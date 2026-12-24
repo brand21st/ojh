@@ -94,7 +94,7 @@ export function DevelopersNav() {
           </div>
         ))}
         <div className="border-t border-border pt-4">
-          <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-400">Spec</p>
+          <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-400">Files</p>
           <a
             href="/developers/openapi.json"
             className="block rounded-lg px-3 py-1.5 text-sm text-zinc-600 hover:bg-white hover:text-ink"
@@ -106,6 +106,12 @@ export function DevelopersNav() {
             className="block rounded-lg px-3 py-1.5 text-sm text-zinc-600 hover:bg-white hover:text-ink"
           >
             openapi.yaml
+          </a>
+          <a
+            href="/developers/postbus-skill.md"
+            className="block rounded-lg px-3 py-1.5 text-sm text-zinc-600 hover:bg-white hover:text-ink"
+          >
+            postbus-skill.md
           </a>
         </div>
       </nav>
