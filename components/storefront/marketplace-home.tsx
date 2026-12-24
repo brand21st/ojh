@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { Banknote, ChevronRight, Grid2X2, Plus, RotateCcw, Search, ShoppingBag, SlidersHorizontal, Truck, Wallet, X } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { CoverHero } from "./cover-hero";
@@ -8,8 +8,10 @@ import { ProductTile, Rail } from "./marketplace-tile";
 import { StoreImage } from "./store-image";
 import { StorefrontFooter } from "./storefront-footer";
 import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory } from "./store-types";
-import { defaultSections, type LayoutSection } from "@/modules/storefront/layout/schema";
-import { AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat } from "./store-sections";
+import { defaultSections, type LayoutSection, type MenuLink } from "@/modules/storefront/layout/schema";
+import { Action, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
+import { ContactDetailsSection, FaqSection, ImageTextSection } from "./page-sections";
+import { pageHeadingFromHero, pageSlugFromHref } from "@/modules/storefront/pages/content";
 import { formatStorePrice } from "@/modules/storefront/pricing";
 import { cardIds, cardInStock, cardName, collapseGroups, priceLabel } from "@/modules/storefront/variants";
 import s from "./marketplace.module.css";
@@ -39,41 +41,49 @@ function storePromises(products: StoreProduct[]) {
   return items.slice(0, 4);
 }
 
-function StoreIntro({ store, showcase, copy, onBrowseCategories }: { store: StorePayload; showcase: StoreProduct[]; copy?: { title: string; subtitle: string; ctaLabel: string }; onBrowseCategories?: () => void }) {
-  const tagline = copy?.subtitle || store.seoDescription || store.footer?.brand?.tagline || `Order directly from ${store.storeName} and get it delivered to your door.`;
-  const pictures = showcase.filter((p) => p.imageUrls[0]).slice(0, 3);
+function StoreIntro({ store, pictures, copy, shop, browseCategories, heading: Heading = "h1" }: { store: StorePayload; pictures: string[]; copy: { title: string; subtitle: string; ctaLabel: string }; shop: ActionTarget; browseCategories?: ActionTarget; heading?: HeroHeading }) {
+  const tagline = copy.subtitle || store.seoDescription || store.footer?.brand?.tagline || `Order directly from ${store.storeName} and get it delivered to your door.`;
   return (
     <section className={s.intro} aria-labelledby="store-title">
       <div className={s.introCopy}>
         {store.logoUrl ? <span className={s.introLogo}><StoreImage src={store.logoUrl} alt="" sizes="64px" preload /></span> : null}
-        <h1 id="store-title">{copy?.title || store.storeName}</h1>
+        <Heading id="store-title">{copy.title || store.storeName}</Heading>
         <p>{tagline}</p>
         <div className={s.introActions}>
-          <button type="button" className={s.primary} onClick={scrollToCatalog}>{copy?.ctaLabel || "Shop all products"}</button>
-          {onBrowseCategories ? <button type="button" className={s.ghost} onClick={onBrowseCategories}>Browse categories</button> : null}
+          <Action to={shop} className={s.primary}>{copy.ctaLabel || "Shop all products"}</Action>
+          {browseCategories ? <Action to={browseCategories} className={s.ghost}>Browse categories</Action> : null}
         </div>
       </div>
       {pictures.length ? (
         <div className={s.introShowcase} data-count={pictures.length} aria-hidden>
-          {pictures.map((p, i) => <span key={p.id}><StoreImage src={p.imageUrls[0]} alt="" sizes="(max-width: 899px) 30vw, 260px" preload={i === 0} /></span>)}
+          {pictures.map((src, i) => <span key={i}><StoreImage src={src} alt="" sizes="(max-width: 899px) 30vw, 260px" preload={i === 0} /></span>)}
         </div>
       ) : null}
     </section>
   );
 }
 
-export function MarketplaceHome({ store, cart, query, categoryId, searching, filters, onFilters, onQueryChange, onCategoryChange, onOpenCart, onOpenProduct, onAdd, onDecrease, onLoadMore, onBundle, detail, onHome, onCoverEvent }: {
+export function MarketplaceHome({ store, cart, query, categoryId, searching, filters, onFilters, onQueryChange, onCategoryChange, onOpenCart, onOpenProduct, onAdd, onDecrease, onLoadMore, onBundle, detail, onHome, onSearch, onCoverEvent }: {
   store: StorePayload; cart: CartLine[]; query: string; categoryId: string; searching: boolean;
   filters: CatalogFilters; onFilters: (filters: CatalogFilters) => void; onQueryChange: (q: string) => void;
   onCategoryChange: (id: string) => void; onOpenCart: () => void; onOpenProduct: (product: StoreProduct) => void;
   onAdd: (product: StoreProduct) => void; onDecrease: (id: string) => void; onLoadMore: () => void; onBundle: (bundle: StoreBundle) => void;
   detail?: ReactNode; onHome?: () => void;
+  /** Runs before a search on a page leaves for the store home. */
+  onSearch?: (event: FormEvent) => void;
   onCoverEvent?: (type: "COVER_IMPRESSION" | "COVER_CLICK", slideId: string) => void;
 }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
+  /** The website page shown instead of the home page. */
+  const page = store.page?.content ?? null;
   const quantities = useMemo(() => new Map(cart.map((line) => [line.product.id, line.quantity])), [cart]);
   const cartCount = cart.reduce((n, l) => n + l.quantity, 0);
-  const featured = (store.products.featured ?? store.products.items.filter((p) => store.featuredProductIds.includes(p.id))).slice(0, 10);
+  // A page shows its own picks. The store-wide list belongs to the home page.
+  const featured = useMemo(() => {
+    if (!page) return (store.products.featured ?? store.products.items.filter((p) => store.featuredProductIds.includes(p.id))).slice(0, 10);
+    const picks = page.sections.find((section) => section.visible && section.type === "featured_products");
+    return (picks && store.sectionProducts?.[picks.id]) ?? [];
+  }, [page, store]);
   const featuredIds = new Set(featured.flatMap(cardIds));
   const best = (store.products.bestSellers ?? []).filter((p) => !featuredIds.has(p.id)).slice(0, 10);
   const filtered = filters.priceMin !== "" || filters.priceMax !== "" || filters.inStock;
@@ -102,13 +112,28 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const categoryTiles = store.categories.length >= 2;
   const activeCategory = store.categories.find((c) => c.id === categoryId);
   const layout = store.layout ?? null;
-  const sections = layout?.sections ?? DEFAULT_SECTIONS;
+  const homeSections = layout?.sections ?? DEFAULT_SECTIONS;
+  const sections = page?.sections ?? homeSections;
+  const heroIsHeading = !page || pageHeadingFromHero(page);
   const sectionProducts = (ids: string[]) => {
     const known = new Map([...(store.sectionProducts ? Object.values(store.sectionProducts).flat() : []), ...store.products.items, ...featured, ...best].map((p) => [p.id, p]));
     return collapseGroups(ids.map((id) => known.get(id)).filter((p): p is StoreProduct => Boolean(p)));
   };
-  /** Merchant links: "/x" is relative to the store home, "#x" an anchor, anything else absolute. */
-  const linkFor = (href: string) => (href.startsWith("/") ? storeHref(`/store/${store.workspace}${href === "/" ? "" : href}`) : href);
+  const homeHref = (rest = "") => storeHref(`/store/${store.workspace}${rest}`);
+  /** Links in the header and on the home page: "/x" is relative to the store home, "#x" an anchor there, anything else absolute. "" for a page that is not live. */
+  const linkFor = (href: string) => {
+    if (href.startsWith("/pages/") && !store.pageSlugs?.includes(pageSlugFromHref(href) ?? "")) return "";
+    if (href.startsWith("/")) return homeHref(href === "/" ? "" : href);
+    return page && href.startsWith("#") ? homeHref(href) : href;
+  };
+  /** Links in a section, which can also point at another section of the same page. */
+  const sectionLinkFor = (href: string) => (page?.sections.some((section) => section.visible && href === `#section-${section.id}`) ? href : linkFor(href));
+  // Actions that scroll or filter on the home page open the store home, or the category, from a page.
+  const toCatalog: ActionTarget = page ? { href: homeHref("#all-products") } : { onClick: scrollToCatalog };
+  const toCategory = (category: StoreCategory): ActionTarget => (page ? { href: homeHref(`/category/${category.slug}`) } : { onClick: () => pickCategory(category.id) });
+  const homeGrid = homeSections.find((section) => section.visible && section.type === "category_grid");
+  const homeCategories: ActionTarget = { href: homeHref(homeGrid && categoryTiles ? `#section-${homeGrid.id}` : "#all-products") };
+  const scrollToCategories: ActionTarget = { onClick: () => document.querySelector("[data-category-grid]")?.scrollIntoView({ behavior: "smooth" }) };
   const promiseList = <ul className={s.promises} aria-label="Why shop here" style={{ "--promise-cols": promises.length } as CSSProperties}>{promises.map((p) => <li key={p.title}><span className={s.promiseIcon}>{p.icon}</span><span><strong>{p.title}</strong><span>{p.body}</span></span></li>)}</ul>;
   const catalogSection = (section: LayoutSection<"catalog">) => (
         <section className={`${s.section} ${s.catalogSection}`} id="all-products" aria-labelledby="catalog-head">
@@ -147,7 +172,13 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
     switch (section.type) {
       case "hero": {
         const hero = section as LayoutSection<"hero">;
-        if (hero.settings.style === "profile") {
+        const title = hero.settings.title || page?.title || store.storeName;
+        const heading: HeroHeading = heroIsHeading ? "h1" : "h2";
+        const showcase = page ? [...Object.values(store.sectionProducts ?? {}).flat(), ...best, ...store.products.items] : [...featured, ...best, ...store.products.items];
+        const photos = [...new Map(showcase.filter((p) => p.imageUrls[0]).map((p) => [p.id, p.imageUrls[0]])).values()];
+        // Covers belong to the home page. A page has its own image instead.
+        const ownImage = page && !hero.settings.imageUrl.startsWith("#") ? hero.settings.imageUrl : "";
+        if (hero.settings.style === "profile" && !page) {
           const stats = [
             store.products.total ? { value: store.products.total, label: store.products.total === 1 ? "product" : "products" } : null,
             store.categories.length ? { value: store.categories.length, label: store.categories.length === 1 ? "category" : "categories" } : null,
@@ -165,21 +196,21 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
           />;
         }
         if (hero.settings.style === "split" || hero.settings.style === "statement") {
-          const photo = banner?.imageUrl ?? [...featured, ...best, ...store.products.items].find((p) => p.imageUrls[0])?.imageUrls[0] ?? null;
           const props = {
-            title: hero.settings.title || store.storeName,
+            title,
+            heading,
             subtitle: hero.settings.subtitle || store.seoDescription || `Order directly from ${store.storeName}.`,
             ctaLabel: hero.settings.ctaLabel || "Shop all",
-            imageUrl: photo,
-            onCta: scrollToCatalog,
+            imageUrl: (page ? ownImage : banner?.imageUrl) || photos[0] || null,
+            cta: toCatalog,
           };
           return hero.settings.style === "split" ? <HeroSplit {...props} /> : <HeroStatement {...props} />;
         }
-        if (hero.settings.style !== "intro" && banner?.imageUrl) return <>
+        if (hero.settings.style !== "intro" && banner?.imageUrl && !page) return <>
           <h1 className="sr-only">{store.storeName}</h1>
           <section className={s.banner} aria-label="Store offer"><CoverHero slide={banner} preload onVisible={() => onCoverEvent?.("COVER_IMPRESSION", banner.id)} onCtaClick={() => onCoverEvent?.("COVER_CLICK", banner.id)} /></section>
         </>;
-        return <StoreIntro store={store} showcase={[...featured, ...best, ...store.products.items]} copy={hero.settings} onBrowseCategories={categoryTiles ? () => document.querySelector("[data-category-grid]")?.scrollIntoView({ behavior: "smooth" }) : undefined} />;
+        return <StoreIntro store={store} heading={heading} pictures={ownImage ? [ownImage] : photos.slice(0, 3)} copy={{ ...hero.settings, title }} shop={toCatalog} browseCategories={categoryTiles ? (page ? homeCategories : scrollToCategories) : undefined} />;
       }
       case "trust_badges":
         return <TrustBadgesSection items={(section as LayoutSection<"trust_badges">).settings.items} fallback={promiseList} />;
@@ -191,7 +222,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const head = (style === "tiles" || style === "round") && !eyebrow ? <SectionHead id={`cat-head-${section.id}`} title={title} /> : (
           <div className={s.sectionHead}>
             <div>{eyebrow ? <p className={s.eyebrow}>{eyebrow}</p> : null}{title ? <h2 id={`cat-head-${section.id}`}>{title}</h2> : null}</div>
-            {style !== "tiles" && style !== "round" ? <ViewAllPill label="All products" onClick={scrollToCatalog} /> : null}
+            {style !== "tiles" && style !== "round" ? <ViewAllPill label="All products" to={toCatalog} /> : null}
           </div>
         );
         const art = (c: StoreCategory, sizes: string) => c.imageUrl ? <StoreImage src={c.imageUrl} alt="" sizes={sizes} /> : <span aria-hidden>{c.name.trim().charAt(0).toUpperCase()}</span>;
@@ -202,12 +233,12 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
               const items = store.sectionProducts?.[`${section.id}:${c.id}`] ?? [];
               if (!items.length) return null;
               return <div key={c.id} className={s.categoryRow}>
-                <div className={s.categoryRowHead}><h3>{c.name}</h3><button type="button" className={s.textButton} onClick={() => pickCategory(c.id)}>View all</button></div>
+                <div className={s.categoryRowHead}><h3>{c.name}</h3><Action to={toCategory(c)} className={s.textButton}>View all</Action></div>
                 <div className={s.categoryRowBody}>
-                  <button type="button" className={s.categoryBanner} onClick={() => pickCategory(c.id)} aria-label={`Shop ${c.name}`}>
+                  <Action to={toCategory(c)} className={s.categoryBanner} aria-label={`Shop ${c.name}`}>
                     <span className={s.categoryBannerArt}>{art(c, "(max-width: 599px) 45vw, 240px")}</span>
                     <span className={s.categoryBannerLabel}><strong>{c.name}</strong><span>Shop now →</span></span>
-                  </button>
+                  </Action>
                   {items.slice(0, 7).map(card)}
                 </div>
               </div>;
@@ -217,11 +248,11 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         return <section className={s.section} id={`section-${section.id}`} data-category-grid="" aria-labelledby={title ? `cat-head-${section.id}` : undefined} aria-label={title ? undefined : "Shop by category"}>
           {head}
           <div className={style === "mosaic" ? s.categoryMosaic : style === "photo" ? s.categoryPhotos : style === "round" ? s.categoryRound : s.categoryGrid}>{picked.slice(0, style === "mosaic" ? 5 : 12).map((c) => (
-            <button type="button" key={c.id} className={style === "tiles" ? s.categoryTile : s.categoryCard} onClick={() => pickCategory(c.id)}>
+            <Action key={c.id} to={toCategory(c)} className={style === "tiles" ? s.categoryTile : s.categoryCard}>
               <span className={style === "tiles" ? s.categoryArt : s.categoryCardArt}>{art(c, style === "mosaic" ? "(max-width: 599px) 90vw, 560px" : "(max-width: 599px) 45vw, 280px")}</span>
               <span className={style === "tiles" ? s.categoryName : s.categoryCardName}>{c.name}</span>
               {style === "mosaic" ? <span className={s.categoryCardArrow} aria-hidden>↗</span> : null}
-            </button>
+            </Action>
           ))}</div>
         </section>;
       }
@@ -229,7 +260,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const { title, display } = (section as LayoutSection<"featured_products">).settings;
         if (!featured.length) return null;
         return display === "grid"
-          ? <section id={`section-${section.id}`} className={`${s.section} ${s.productGridSection}`} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} aside={<button type="button" className={s.textButton} onClick={scrollToCatalog}>View all</button>} /><div className={s.grid}>{featured.slice(0, 6).map(card)}</div></section>
+          ? <section id={`section-${section.id}`} className={`${s.section} ${s.productGridSection}`} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} /><div className={s.grid}>{(page ? featured : featured.slice(0, 6)).map(card)}</div></section>
           : <section className={s.section} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} /><Rail label={title || "Featured picks"}>{featured.map(card)}</Rail></section>;
       }
       case "collection": {
@@ -239,12 +270,12 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const category = store.categories.find((c) => c.id === collection.settings.categoryId);
         const label = collection.settings.title || category?.name || "Collection";
         return <section id={`section-${section.id}`} className={s.section} aria-labelledby={`col-${section.id}`}>
-          <SectionHead id={`col-${section.id}`} title={label} aside={category ? <button type="button" className={s.textButton} onClick={() => pickCategory(category.id)}>View all</button> : undefined} />
+          <SectionHead id={`col-${section.id}`} title={label} aside={category ? <Action to={toCategory(category)} className={s.textButton}>View all</Action> : undefined} />
           <Rail label={label}>{items.map(card)}</Rail>
         </section>;
       }
       case "promo_banner":
-        return <PromoBannerSection section={section as LayoutSection<"promo_banner">} storeHref={linkFor} />;
+        return <PromoBannerSection section={section as LayoutSection<"promo_banner">} storeHref={sectionLinkFor} />;
       case "video_shopping":
         return <VideoShoppingSection section={section as LayoutSection<"video_shopping">} renderProducts={(ids) => sectionProducts(ids).map(card)} renderChip={(id) => {
           const product = sectionProducts([id])[0];
@@ -281,7 +312,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const { title, display } = (section as LayoutSection<"best_sellers">).settings;
         if (!best.length) return null;
         return display === "grid"
-          ? <section className={`${s.section} ${s.productGridSection}`} id="best-sellers" aria-labelledby="best-head"><SectionHead id="best-head" title={title} aside={<button type="button" className={s.textButton} onClick={scrollToCatalog}>View all</button>} /><div className={s.grid}>{best.slice(0, 6).map(card)}</div></section>
+          ? <section className={`${s.section} ${s.productGridSection}`} id="best-sellers" aria-labelledby="best-head"><SectionHead id="best-head" title={title} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} /><div className={s.grid}>{best.slice(0, 6).map(card)}</div></section>
           : <section className={s.section} id="best-sellers" aria-labelledby="best-head"><SectionHead id="best-head" title={title} /><Rail label={title || "Best sellers"}>{best.map(card)}</Rail></section>;
       }
       case "testimonials":
@@ -289,47 +320,58 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
       case "rich_text":
         return <RichTextSection section={section as LayoutSection<"rich_text">} />;
       case "profile_tabs":
-        return <ProfileTabs
+        return page ? null : <ProfileTabs
           onHome={() => window.scrollTo({ top: 0, behavior: "smooth" })}
           onShop={scrollToCatalog}
           onCategories={categoryTiles ? () => document.querySelector("[data-category-grid]")?.scrollIntoView({ behavior: "smooth" }) : undefined}
           onContact={scrollToFooter}
         />;
       case "countdown":
-        return <CountdownSection section={section as LayoutSection<"countdown">} storeHref={linkFor} />;
+        return <CountdownSection section={section as LayoutSection<"countdown">} storeHref={sectionLinkFor} />;
+      case "contact_details":
+        return <ContactDetailsSection section={section as LayoutSection<"contact_details">} facts={store.facts ?? null} />;
+      case "faq":
+        return <FaqSection section={section as LayoutSection<"faq">} facts={store.facts ?? null} linkFor={linkFor} pageTitle={heroIsHeading ? undefined : page?.title} />;
+      case "image_text":
+        return <ImageTextSection section={section as LayoutSection<"image_text">} linkFor={sectionLinkFor} />;
       default:
         return null;
     }
   }
 
   const header = layout?.header;
-  const menu = header?.menu ?? [];
-  const menuHref = (link: (typeof menu)[number]) => {
-    if (link.kind === "policy") return storeHref(`/store/${store.workspace}/${link.value}`);
-    if (link.kind === "section") return `#section-${link.value}`;
-    if (link.kind === "category") return `#all-products`;
+  const menuHref = (link: MenuLink) => {
+    if (link.kind === "policy") return homeHref(`/${link.value}`);
+    if (link.kind === "section") return linkFor(`#section-${link.value}`);
+    if (link.kind === "category") {
+      const category = page && store.categories.find((c) => c.id === link.value);
+      return linkFor(category ? `/category/${category.slug}` : "#all-products");
+    }
     return linkFor(link.value);
   };
+  const menu = (header?.menu ?? []).filter(menuHref);
   const menuLinks = menu.map((link, index) => (
-    <a key={`${link.kind}-${link.value}-${index}`} href={menuHref(link)} {...(link.kind === "url" && /^https?:\/\//i.test(link.value) ? { target: "_blank", rel: "noopener noreferrer" } : {})} onClick={(event) => {
+    <a key={`${link.kind}-${link.value}-${index}`} href={menuHref(link)} {...(link.kind === "url" && /^https?:\/\//i.test(link.value) ? { target: "_blank", rel: "noopener noreferrer" } : {})} onClick={page ? undefined : (event) => {
       if (link.kind === "category") { event.preventDefault(); if (detail) onHome?.(); pickCategory(link.value); }
       else if (link.kind === "section" && detail) { onHome?.(); }
     }}>{link.label}</a>
   ));
+  const search = <>
+    <Search aria-hidden />
+    <input aria-label="Search products" type="search" name={page ? "q" : undefined} value={query} onChange={(e) => onQueryChange(e.target.value)} placeholder={`Search ${store.storeName}`} enterKeyHint="search" />
+    {query ? <button type="button" aria-label="Clear search" onClick={() => onQueryChange("")}><X size={16} /></button> : null}
+  </>;
   const goHome = () => { if (detail) onHome?.(); onFilters(EMPTY_FILTERS); onQueryChange(""); onCategoryChange("all"); window.scrollTo({ top: 0, behavior: "smooth" }); };
   return <>
     {header?.announcement.enabled ? <AnnouncementBar text={header.announcement.text} href={header.announcement.href} storeHref={linkFor} marquee={header.announcement.style === "marquee"} /> : null}
     <header className={s.header}><div className={`${s.inner} ${s.topbar}`}>
-      <a className={s.brand} href={storeHref(`/store/${store.workspace}`)} onClick={(event) => { if (!detail) return; event.preventDefault(); onHome?.(); }}>
+      <a className={s.brand} href={storeHref(`/store/${store.workspace}`)} onClick={(event) => { if (!detail || page) return; event.preventDefault(); onHome?.(); }}>
         <span className={s.logo}>{store.logoUrl ? <StoreImage src={store.logoUrl} alt="" sizes="36px" /> : <span className={s.monogram}>{store.storeName.trim().charAt(0).toUpperCase()}</span>}</span>
         <span>{store.storeName}</span>
       </a>
       {menu.length ? <nav className={s.inlineMenu} aria-label="Store menu">{menuLinks}</nav> : null}
-      <div className={s.search} role="search">
-        <Search aria-hidden />
-        <input aria-label="Search products" type="search" value={query} onChange={(e) => onQueryChange(e.target.value)} placeholder={`Search ${store.storeName}`} enterKeyHint="search" />
-        {query ? <button type="button" aria-label="Clear search" onClick={() => onQueryChange("")}><X size={16} /></button> : null}
-      </div>
+      {/* The results are on the store home, so a page sends the search there. */}
+      {page ? <form className={s.search} role="search" action={homeHref()} onSubmit={onSearch}>{search}</form> : <div className={s.search} role="search">{search}</div>}
       <button type="button" className={s.icon} aria-label={`Open cart, ${cartCount} items`} onClick={onOpenCart}><ShoppingBag size={21} />{cartCount ? <span className={s.badge}>{cartCount}</span> : null}</button>
     </div>
     {menu.length ? <nav className={`${s.inner} ${s.menu}`} aria-label="Store menu">{menuLinks}</nav> : null}
@@ -337,11 +379,16 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
     <div className={s.inner}>
       {detail ?? <>
       {header?.showCategoryBar === false ? null : <nav className={s.categories} aria-label="Product categories">
-        <button type="button" aria-pressed={categoryId === "all"} onClick={() => onCategoryChange("all")}><Grid2X2 size={16} />All products</button>
-        {store.categories.map((c) => <button type="button" key={c.id} aria-pressed={categoryId === c.id} onClick={() => onCategoryChange(c.id)}>{c.imageUrl ? <span className={s.categoryImage}><StoreImage src={c.imageUrl} alt="" sizes="26px" /></span> : null}{c.name}</button>)}
+        {page ? <a href={homeHref("#all-products")}><Grid2X2 size={16} />All products</a> : <button type="button" aria-pressed={categoryId === "all"} onClick={() => onCategoryChange("all")}><Grid2X2 size={16} />All products</button>}
+        {store.categories.map((c) => {
+          const content = <>{c.imageUrl ? <span className={s.categoryImage}><StoreImage src={c.imageUrl} alt="" sizes="26px" /></span> : null}{c.name}</>;
+          return page ? <a key={c.id} href={homeHref(`/category/${c.slug}`)}>{content}</a> : <button type="button" key={c.id} aria-pressed={categoryId === c.id} onClick={() => onCategoryChange(c.id)}>{content}</button>;
+        })}
       </nav>}
+      {heroIsHeading ? null : <h1 className={s.pageTitle}>{page?.title}</h1>}
       {sections.map((section) => {
         if (!section.visible) return null;
+        if (page) return <Fragment key={section.id}>{renderSection(section)}</Fragment>;
         if (section.type === "catalog") return <Fragment key={section.id}>{catalogSection(section as LayoutSection<"catalog">)}</Fragment>;
         if (!home) return null;
         return <Fragment key={section.id}>{renderSection(section)}</Fragment>;
@@ -349,8 +396,8 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
       </>}
     </div>
     <StorefrontFooter footer={store.footer} />
-    {layout?.tokens.mobileNav ? <MobileTabBar cartCount={cartCount} onHome={goHome} onShop={() => { if (detail) onHome?.(); requestAnimationFrame(scrollToCatalog); }}
-      onCategories={store.categories.length ? () => { if (detail) onHome?.(); requestAnimationFrame(() => (document.querySelector("[data-category-grid]") ?? document.getElementById("all-products"))?.scrollIntoView({ behavior: "smooth" })); } : undefined}
+    {layout?.tokens.mobileNav ? <MobileTabBar cartCount={cartCount} home={page ? { href: homeHref() } : { onClick: goHome }} shop={page ? toCatalog : { onClick: () => { if (detail) onHome?.(); requestAnimationFrame(scrollToCatalog); } }}
+      categories={!store.categories.length ? undefined : page ? homeCategories : { onClick: () => { if (detail) onHome?.(); requestAnimationFrame(() => (document.querySelector("[data-category-grid]") ?? document.getElementById("all-products"))?.scrollIntoView({ behavior: "smooth" })); } }}
       onCart={onOpenCart} /> : null}
     {layout?.whatsappButton.enabled && store.whatsappPhone ? <WhatsAppFloat phone={store.whatsappPhone} message={layout.whatsappButton.message} position={layout.whatsappButton.position} storeName={store.storeName} /> : null}
     <Dialog open={filtersOpen} onOpenChange={setFiltersOpen}><DialogContent className="max-w-sm rounded-lg"><DialogTitle>Filter products</DialogTitle>{filterFields}<button type="button" className="h-11 rounded-md bg-zinc-900 text-sm font-semibold text-white" onClick={() => setFiltersOpen(false)}>Show {store.products.total} products</button></DialogContent></Dialog>

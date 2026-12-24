@@ -128,6 +128,36 @@ describe("StoreApp cart", () => {
     expect(saved()).toEqual([[second.id, 1, second.price]]);
   });
 
+  describe("on a website page", () => {
+    const PAGE = "/store/demo/pages/sale";
+    const lamp = { ...second, slug: "lamp" };
+    const store = {
+      ...marketplaceFixture,
+      page: { kind: "custom" as const, slug: "sale", content: { title: "Diwali sale", sections: [makeSection("collection", "lamps", { title: "Lamps" })], seoTitle: "", seoDescription: "", showInFooter: false, noindex: false } },
+      sectionProducts: { lamps: [lamp] },
+    };
+    beforeEach(() => window.history.replaceState(null, "", PAGE));
+
+    it("adding to cart from a page's collection updates the cart count", async () => {
+      await open(store);
+      expect(cartCount()).toBe("Open cart, 0 items");
+      await press(/^Add to cart$/);
+      expect(cartCount()).toBe("Open cart, 1 items");
+      expect(saved()).toEqual([[second.id, 1, second.price]]);
+    });
+
+    it("opens a product, and Back returns to the page", async () => {
+      await open(store);
+      await press(new RegExp(`^View ${second.name}`));
+      expect(document.querySelector("h1")?.textContent).toBe(second.name);
+      expect(window.location.pathname).toBe("/store/demo/products/lamp");
+      await act(async () => window.history.back());
+      await wait();
+      expect(document.querySelector("h1")?.textContent).toBe("Diwali sale");
+      expect(window.location.pathname).toBe(PAGE);
+    });
+  });
+
   describe("with a grouped product", () => {
     const sizes = [{ ...first, slug: "p1" }, { ...first, id: "p1-large", slug: "p1-large", name: "Large stole", price: 950 }];
     const group = storeGroup({ id: "stole", name: "Stole", options: [{ name: "Size", values: ["S", "L"] }] }, sizes.map((item, i) => ({ product: item, values: { Size: "SL"[i] } })));

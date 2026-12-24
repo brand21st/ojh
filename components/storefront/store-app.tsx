@@ -146,6 +146,8 @@ function StoreAppInner({
 }: Omit<StoreAppProps, "basePath">) {
   const storeHref = useStoreHref();
   const isPreview = Boolean(preview);
+  // A website page has no product list: a search or filter must not change its address or load one.
+  const onPage = Boolean((preview ?? initialStore)?.page);
   const [loadedStore, setLoadedStore] = useState<StorePayload | null>(initialStore ?? null);
   const [loadError, setLoadError] = useState(false);
   const [query, setQuery] = useState("");
@@ -232,13 +234,13 @@ function StoreAppInner({
     return () => window.removeEventListener("popstate", read);
   }, [initialCategoryId, isPreview]);
   useEffect(() => {
-    if (!urlReady || isPreview || product) return;
+    if (!urlReady || isPreview || onPage || product) return;
     const url = new URL(window.location.href);
     for (const [key, value] of Object.entries({ q: query, category: categoryId === "all" ? "" : categoryId, sort: filters.sort === "newest" ? "" : filters.sort, priceMin: filters.priceMin, priceMax: filters.priceMax, inStock: filters.inStock ? "true" : "" })) {
       if (value) url.searchParams.set(key, value); else url.searchParams.delete(key);
     }
     window.history.replaceState(window.history.state, "", url);
-  }, [categoryId, filters, isPreview, product, query, urlReady]);
+  }, [categoryId, filters, isPreview, onPage, product, query, urlReady]);
 
   const loadStore = useCallback(async () => {
     if (isPreview) return;
@@ -348,7 +350,7 @@ function StoreAppInner({
 
   const store = useMemo(() => {
     const current = preview ?? loadedStore;
-    if (!current || !preview) return current;
+    if (!current || !preview || preview.page) return current;
     const needle = query.trim().toLowerCase();
     const matchingCategoryIds = new Set(
       preview.categories
@@ -376,7 +378,7 @@ function StoreAppInner({
   }, [store]);
 
   useEffect(() => {
-    if (isPreview || !urlReady) return;
+    if (isPreview || onPage || !urlReady) return;
     if (requestSequence.current === 0 && !query.trim() && categoryId === "all" && JSON.stringify(filters) === JSON.stringify(EMPTY_FILTERS)) {
       requestSequence.current = 1;
       return;
@@ -399,7 +401,7 @@ function StoreAppInner({
       }
     }, 300);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [apiRef, categoryId, filters, isPreview, query, urlReady]);
+  }, [apiRef, categoryId, filters, isPreview, onPage, query, urlReady]);
 
   const seenCovers = useRef(new Set<string>());
 
@@ -664,7 +666,7 @@ function StoreAppInner({
       ) : bannerCoupon && !promoDismissed && !product ? (
         <CouponBanner {...bannerCoupon} accentColor={store.accentColor} onDismiss={() => setPromoDismissed(true)} />
       ) : null}
-      {store.marketplace ? <MarketplaceHome store={store} cart={cart} query={query} categoryId={categoryId} searching={searching} filters={filters} onFilters={setFilters} onQueryChange={(value) => { setQuery(value); if (product) { pushedProduct.current = false; onProductPath.current = false; setProduct(null); } }} onCategoryChange={setCategoryId} onOpenCart={openCart} onOpenProduct={openProduct} onAdd={addToCart} onDecrease={decrease} onLoadMore={() => void loadMore()} onBundle={addBundle} onHome={closeProduct} onCoverEvent={(type, slideId) => {
+      {store.marketplace ? <MarketplaceHome store={store} cart={cart} query={query} categoryId={categoryId} searching={searching} filters={filters} onFilters={setFilters} onSearch={isPreview ? (event) => event.preventDefault() : undefined} onQueryChange={(value) => { setQuery(value); if (product && !onPage) { pushedProduct.current = false; onProductPath.current = false; setProduct(null); } }} onCategoryChange={setCategoryId} onOpenCart={openCart} onOpenProduct={openProduct} onAdd={addToCart} onDecrease={decrease} onLoadMore={() => void loadMore()} onBundle={addBundle} onHome={closeProduct} onCoverEvent={(type, slideId) => {
           if (type === "COVER_IMPRESSION") {
             if (seenCovers.current.has(slideId)) return;
             seenCovers.current.add(slideId);

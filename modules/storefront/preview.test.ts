@@ -111,6 +111,9 @@ describe("storefront preview payload", () => {
     });
     expect(store.products.featured?.map((item) => item.id)).toEqual(["c", "a"]);
     expect(store.products.bestSellers?.map((item) => item.id)).toEqual(["b"]);
+    const page = { kind: "custom" as const, slug: "sale", content: { title: "Sale", sections: [], seoTitle: "", seoDescription: "", showInFooter: false, noindex: false } };
+    const onPage = buildStorefrontPreview({ settings: settings({ featuredProductIds: ["a"] }), products: [product("a", { bestSeller: true })], categories: [], bundles: [], drafts: { page } });
+    expect(onPage.products.bestSellers?.map((item) => item.id)).toEqual(["a"]);
     expect(store.categories.map((category) => category.id)).toEqual(["cat-1"]);
   });
 

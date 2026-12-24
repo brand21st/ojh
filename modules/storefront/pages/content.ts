@@ -95,7 +95,7 @@ export function pageHeadingFromHero(content: PageContent): boolean {
 }
 
 function sectionText(section: LayoutSection): string {
-  if (section.type === "faq") return (section as LayoutSection<"faq">).settings.items.find((item) => item.answer)?.answer ?? "";
+  if (section.type === "faq") return (section as LayoutSection<"faq">).settings.items.find((item) => item.question && item.answer)?.answer ?? "";
   const settings = section.settings as { subtitle?: string; body?: string };
   return settings.subtitle || settings.body || "";
 }
@@ -107,14 +107,17 @@ function cutAtWord(value: string, max: number): string {
   return end > 0 ? line.slice(0, end) : line.slice(0, max);
 }
 
+/** Link previews need a full web address. */
+const isWebImage = (url: string | null | undefined): url is string => /^https?:\/\//i.test(url ?? "");
+
 export function pageSeo(content: PageContent, store: { storeName: string; logoUrl: string | null }): { title: string; description: string; image: string | null } {
   const sections = visibleSections(content);
   const firstText = sections.map(sectionText).find(Boolean) ?? "";
-  const firstImage = sections.map((section) => (section.settings as { imageUrl?: string }).imageUrl).find(Boolean);
+  const firstImage = sections.map((section) => (section.settings as { imageUrl?: string }).imageUrl).find(isWebImage);
   return {
     title: content.seoTitle || `${content.title} · ${store.storeName}`,
     description: content.seoDescription || cutAtWord(firstText, PAGE_TEXT_LIMITS.seoDescription),
-    image: firstImage ?? store.logoUrl,
+    image: firstImage ?? (isWebImage(store.logoUrl) ? store.logoUrl : null),
   };
 }
 

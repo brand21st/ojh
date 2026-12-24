@@ -30,3 +30,9 @@ it("shows a footer loaded before it had pages", () => {
 it("shows no Pages heading without links", () => {
   expect(render([])).not.toContain("Pages");
 });
+
+it("only a footer with six columns gets the wider grid", () => {
+  const pages = [{ label: "About us", href: "/store/samanga/pages/about" }];
+  expect(render([])).toContain("grid-cols-1 md:grid-cols-4 xl:grid-cols-5");
+  expect(render(pages)).toContain("grid-cols-1 md:grid-cols-3 xl:grid-cols-6");
+});

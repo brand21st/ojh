@@ -72,6 +72,12 @@ export function automaticAnswers(settings: LayoutSection<"faq">["settings"], fac
   return answers;
 }
 
+/** What an FAQ section shows: written questions that have an answer, then the automatic ones. Search engines get the same list. */
+export function faqEntries(settings: LayoutSection<"faq">["settings"], facts: StoreFacts | null): Array<Pick<AutomaticAnswer, "question" | "answer" | "link">> {
+  const written = settings.items.filter((item) => item.question.trim() && item.answer.trim());
+  return [...written, ...(facts ? automaticAnswers(settings, facts) : [])];
+}
+
 const isContact = (section: LayoutSection): section is LayoutSection<"contact_details"> => section.type === "contact_details";
 
 /** Whether anything visible here shows store facts. Without it there is no need to load them. */

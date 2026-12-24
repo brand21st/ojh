@@ -164,6 +164,16 @@ describe("page SEO", () => {
     expect(pageSeo(page({ sections: [makeSection("hero", "h", { subtitle: "Up to half off" }), faq] }), store).description).toBe("Up to half off");
   });
 
+  it("shares only images with a full web address, and never half a question", () => {
+    const banner = (id: string, imageUrl: string) => makeSection("promo_banner", id, { imageUrl });
+    const image = (urls: string[], logoUrl: string | null = null) => pageSeo(page({ sections: urls.map((url, i) => banner(`b${i}`, url)) }), { storeName: "Tekiom", logoUrl }).image;
+    expect(image(["#", "/", "/pages/about", "https://cdn.example/b.jpg"])).toBe("https://cdn.example/b.jpg");
+    expect(image(["#"], store.logoUrl)).toBe(store.logoUrl);
+    expect(image(["#"], "/logo.png")).toBeNull();
+    const faq = makeSection("faq", "f", { items: [{ question: "", answer: "Half written" }, { question: "Where?", answer: "Kochi." }] });
+    expect(pageSeo(page({ sections: [faq] }), store).description).toBe("Kochi.");
+  });
+
   it("prefers the merchant's own words, then the logo, then nothing", () => {
     expect(pageSeo(page({ seoTitle: "Our story", seoDescription: "Since the start" }), store)).toEqual({ title: "Our story", description: "Since the start", image: store.logoUrl });
     expect(pageSeo(page(), { storeName: "Tekiom", logoUrl: null })).toMatchObject({ description: "", image: null });

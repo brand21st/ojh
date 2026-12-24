@@ -126,6 +126,8 @@ export function StorefrontFooter({ footer, clearance = false }: { footer: StoreF
   ];
   const visible = sections.filter((section) => section.show);
   const stacked = appearance.layout === "stacked";
+  // Only a store with pages can have six columns. Two even rows, then one, look better than one group left on its own row.
+  const cells = visible.length + (footer.brand || footer.social.length ? 1 : 0);
 
   return (
     <footer
@@ -140,7 +142,7 @@ export function StorefrontFooter({ footer, clearance = false }: { footer: StoreF
         <div
           className={cn(
             "grid min-w-0 gap-x-8 gap-y-5",
-            stacked ? "grid-cols-1" : "grid-cols-1 md:grid-cols-4 xl:grid-cols-5"
+            stacked ? "grid-cols-1" : cells > 5 ? "grid-cols-1 md:grid-cols-3 xl:grid-cols-6" : "grid-cols-1 md:grid-cols-4 xl:grid-cols-5"
           )}
         >
           {footer.brand ? (

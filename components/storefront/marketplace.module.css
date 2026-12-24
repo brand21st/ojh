@@ -40,8 +40,8 @@
 /* Category chips */
 .categories { display: flex; gap: 6px; overflow-x: auto; padding-block: 10px 4px; scrollbar-width: none; }
 .categories::-webkit-scrollbar { display: none; }
-.categories button { display: flex; align-items: center; gap: 6px; white-space: nowrap; min-height: 38px; padding: 4px 14px; border-radius: 999px; font-size: 13px; font-weight: 550; border: 1px solid var(--line); background: white; color: var(--ink); }
-.categories button:hover { border-color: #c9ccd2; }
+.categories :is(button, a) { display: flex; align-items: center; gap: 6px; white-space: nowrap; min-height: 38px; padding: 4px 14px; border-radius: 999px; font-size: 13px; font-weight: 550; border: 1px solid var(--line); background: white; color: var(--ink); }
+.categories :is(button, a):hover { border-color: #c9ccd2; }
 .categories button[aria-pressed="true"] { color: var(--accent-text); border-color: var(--accent); background: var(--accent); }
 .categoryImage { position: relative; width: 24px; height: 24px; overflow: hidden; border-radius: 999px; margin-left: -8px; }
 
@@ -55,10 +55,11 @@
 .intro::after { content: ""; position: absolute; right: -60px; top: -60px; width: 220px; height: 220px; border-radius: 50%; border: 28px solid color-mix(in srgb, var(--accent) 10%, transparent); pointer-events: none; }
 .introCopy { position: relative; z-index: 1; display: grid; justify-items: start; gap: 10px; max-width: 34rem; }
 .introLogo { position: relative; width: 56px; height: 56px; overflow: hidden; border-radius: 12px; background: white; box-shadow: 0 1px 0 var(--line); }
-.intro h1 { font-size: clamp(30px, 8cqi, 56px); line-height: 1.02; font-weight: 800; overflow-wrap: anywhere; text-wrap: balance; color: var(--ink); }
+.intro :is(h1, h2) { font-size: clamp(30px, 8cqi, 56px); line-height: 1.02; font-weight: 800; overflow-wrap: anywhere; text-wrap: balance; color: var(--ink); }
 .intro p { font-size: 15px; line-height: 1.55; color: color-mix(in srgb, var(--ink) 78%, transparent); max-width: 46ch; text-wrap: pretty; }
 .introActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .primary { min-height: 46px; padding: 0 20px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 14px; font-weight: 700; }
+a.primary { display: inline-flex; align-items: center; }
 .primary:hover { background: color-mix(in srgb, var(--accent) 88%, black); }
 .ghost { min-height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); background: white; font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .ghost:hover { border-color: var(--ink); }
@@ -440,7 +441,7 @@
 .heroSplitMedia img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .heroSplitBlank { position: absolute; inset: 0; background: linear-gradient(135deg, var(--accent), var(--secondary)); opacity: .25; }
 .heroSplitCopy { display: grid; gap: 14px; align-content: center; justify-items: start; padding: 24px; }
-.heroSplitCopy h1 { font-size: clamp(30px, 6cqi, 52px); line-height: 1.08; font-weight: 600; color: var(--ink); text-wrap: balance; }
+.heroSplitCopy :is(h1, h2) { font-size: clamp(30px, 6cqi, 52px); line-height: 1.08; font-weight: 600; color: var(--ink); text-wrap: balance; }
 .heroSplitCopy p { font-size: 15px; line-height: 1.55; color: var(--muted); max-width: 44ch; }
 .heroSplit .primary { border-radius: 2px; }
 @container storefront (min-width: 760px) {
@@ -518,7 +519,7 @@
 
 /* Floating bottom tab bar (phones only). Lifts above the sticky cart bar when the cart has items. */
 .tabBar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 35; display: flex; gap: 2px; padding: 6px; border-radius: 999px; background: color-mix(in srgb, var(--page) 88%, white); border: 1px solid var(--line); box-shadow: 0 10px 30px -10px rgb(0 0 0 / .35); backdrop-filter: blur(10px); }
-.tabBar button { min-width: 62px; min-height: 48px; display: grid; justify-items: center; align-content: center; gap: 2px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.tabBar :is(button, a) { min-width: 62px; min-height: 48px; display: grid; justify-items: center; align-content: center; gap: 2px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .tabBar button:first-child { background: var(--ink); color: var(--page); }
 .tabIcon { position: relative; display: inline-grid; }
 .tabBadge { position: absolute; top: -6px; right: -10px; min-width: 16px; height: 16px; padding-inline: 4px; display: grid; place-items: center; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 10px; font-weight: 700; }
@@ -594,3 +595,49 @@
 .store[data-radius="sharp"] .variantValue, .store[data-radius="sharp"] .variantError button { border-radius: 2px; }
 .store[data-radius="pill"] .variantValue, .store[data-radius="pill"] .variantError button { border-radius: 22px; }
 .purchase button > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; text-wrap: balance; line-height: 1.25; }
+
+/* ---------- Website pages ---------- */
+.pageTitle { max-width: 760px; margin-inline: auto; padding-top: 28px; text-align: center; font-size: clamp(28px, 6cqi, 40px); line-height: 1.15; font-weight: 750; color: var(--ink); overflow-wrap: anywhere; text-wrap: balance; }
+/* On a page "View all" is a link, so it needs its own touch height. The margin keeps the heading row as tall as before. */
+a.textButton { display: inline-flex; align-items: center; min-height: 44px; margin-block: -10px; }
+
+/* Text to read, like the text block: one centred column. */
+.reading { width: 100%; max-width: 760px; margin-inline: auto; }
+.reading > h2 { margin-bottom: 14px; text-align: center; font-size: clamp(22px, 4.5cqi, 30px); font-weight: 750; line-height: 1.2; overflow-wrap: anywhere; }
+.readingLead { margin-bottom: 16px; text-align: center; font-size: 15px; line-height: 1.65; white-space: pre-line; color: color-mix(in srgb, var(--ink) 80%, transparent); }
+
+.contactList { display: grid; gap: 10px; }
+.contactList li { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: #15171a; }
+.contactList li > a, .contactList li:not(:has(> a)) { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 14px; }
+.contactList li:has(> a:hover) { border-color: var(--accent); }
+.contactList li > a { border-radius: inherit; }
+.contactText { display: grid; gap: 2px; min-width: 0; }
+.contactText > span { font-size: 12px; color: var(--muted); }
+.contactText > :is(strong, address) { font-size: 15px; font-style: normal; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
+.contactText address span { display: block; }
+@container storefront (min-width: 600px) { .contactList { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.faq { border-top: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); }
+.faq details { border-bottom: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); }
+.faq summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding-block: 12px; cursor: pointer; list-style: none; font-size: 15px; font-weight: 650; line-height: 1.4; color: var(--ink); }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary > span { min-width: 0; overflow-wrap: anywhere; }
+.faq summary svg { flex: none; transition: transform 150ms; }
+.faq details[open] summary svg { transform: rotate(180deg); }
+.faqAnswer { padding-bottom: 12px; font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; color: color-mix(in srgb, var(--ink) 80%, transparent); }
+.faqAnswer p { white-space: pre-line; }
+.faqAnswer a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 650; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+.imageText { display: grid; gap: 18px; align-items: center; }
+.imageText > img { width: 100%; max-height: 520px; object-fit: cover; border-radius: 14px; }
+.imageTextCopy { display: grid; gap: 12px; justify-items: start; min-width: 0; overflow-wrap: anywhere; }
+.imageTextCopy h2 { font-size: clamp(22px, 4.5cqi, 30px); font-weight: 750; line-height: 1.2; }
+.imageTextCopy p { font-size: 15px; line-height: 1.65; white-space: pre-line; color: color-mix(in srgb, var(--ink) 80%, transparent); }
+.imageTextCopy .primary { margin-top: 4px; }
+.imageText:not([data-side]) { max-width: 760px; margin-inline: auto; }
+.store[data-radius="sharp"] :is(.contactList li, .imageText > img) { border-radius: 2px; }
+.store[data-radius="pill"] :is(.contactList li, .imageText > img) { border-radius: 22px; }
+@container storefront (min-width: 760px) {
+  .imageText[data-side]:has(.imageTextCopy) { grid-template-columns: 1fr 1fr; gap: 40px; }
+  .imageText[data-side="right"] > img { order: 1; }
+}

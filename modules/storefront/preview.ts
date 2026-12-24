@@ -227,7 +227,8 @@ export function buildStorefrontPreview(input: {
     products: {
       items,
       featured,
-      bestSellers: items.filter((item) => item.bestSeller && !featuredSet.has(item.id)),
+      // A page does not show the store-wide featured list, so nothing is left out for it.
+      bestSellers: items.filter((item) => item.bestSeller && (page || !featuredSet.has(item.id))),
       page: 1,
       pageSize: STORE_PREVIEW_PAGE_SIZE,
       total: input.productTotal === undefined ? items.length : input.productTotal - (products.length - items.length),

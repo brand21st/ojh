@@ -4,7 +4,9 @@ import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import type { StoreProductDetail } from "@/components/storefront/store-types";
 import { storeSubdomainUrl, storeSubdomainsEnabled } from "./host";
 import { resolveStoreHost } from "./host-resolver";
-import { pagePath } from "./pages/content";
+import type { LayoutSection } from "./layout/schema";
+import { pagePath, type PageContent, type PageKind } from "./pages/content";
+import { faqEntries, type StoreFacts } from "./pages/facts";
 import { loadSitemapPages } from "./pages/links";
 import { cardName, priceRange } from "./variants";
 
@@ -55,6 +57,36 @@ export function productStructuredData(product: StoreProductDetail, slug: string,
           url: urlFor(canonicalProductSlug(product, slug)),
         }
       : { "@type": "Offer", priceCurrency: "INR", price: product.price, availability, url: urlFor(slug) },
+  };
+}
+
+const PAGE_TYPES: Record<PageKind, string> = { about: "AboutPage", contact: "ContactPage", faq: "FAQPage", custom: "WebPage" };
+
+/** schema.org data for a store page. An FAQ page lists exactly the questions shoppers see on it. */
+export function pageStructuredData({ kind, content, facts, storeName, url, storeUrl }: {
+  kind: PageKind;
+  content: PageContent;
+  facts: StoreFacts | null;
+  storeName: string;
+  url: string;
+  storeUrl: string;
+}) {
+  const questions =
+    kind === "faq"
+      ? content.sections
+          .filter((section): section is LayoutSection<"faq"> => section.visible && section.type === "faq")
+          .flatMap((section) => faqEntries(section.settings, facts))
+      : [];
+  return {
+    "@context": "https://schema.org",
+    // An FAQPage without questions is invalid.
+    "@type": kind === "faq" && !questions.length ? "WebPage" : PAGE_TYPES[kind],
+    name: content.title,
+    url,
+    isPartOf: { "@type": "OnlineStore", name: storeName, url: storeUrl },
+    ...(questions.length
+      ? { mainEntity: questions.map(({ question, answer }) => ({ "@type": "Question", name: question, acceptedAnswer: { "@type": "Answer", text: answer } })) }
+      : {}),
   };
 }
 
