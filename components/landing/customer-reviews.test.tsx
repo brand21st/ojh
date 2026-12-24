@@ -14,7 +14,6 @@ let left = 0;
 let reducedMotion = false;
 
 const track = () => host.querySelector<HTMLElement>("[role=group]")!;
-const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
 const fire = (type: string) =>
   act(async () => void track().dispatchEvent(new MouseEvent(type, { bubbles: true, relatedTarget: document.body })));
@@ -95,16 +94,11 @@ describe("CustomerReviews", () => {
     expect(left).toBe(CARD);
   });
 
-  it("stops on pause and still lets the visitor step through", async () => {
+  it("stops once the visitor taps or swipes the reviews", async () => {
     await render();
-    await act(async () => button("Pause auto-scroll")!.click());
+    await fire("pointerdown");
     await wait(20000);
     expect(left).toBe(0);
-    await act(async () => button("Next review")!.click());
-    expect(left).toBe(CARD);
-    await act(async () => button("Start auto-scroll")!.click());
-    await wait(5000);
-    expect(left).toBe(END);
   });
 
   it("does not auto-scroll for visitors who prefer reduced motion", async () => {
@@ -112,6 +106,5 @@ describe("CustomerReviews", () => {
     await render();
     await wait(20000);
     expect(left).toBe(0);
-    expect(button("Start auto-scroll")).not.toBeNull();
   });
 });

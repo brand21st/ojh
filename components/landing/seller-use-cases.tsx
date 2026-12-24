@@ -62,7 +62,6 @@ export function SellerUseCases() {
       eyebrow="Use cases"
       title="How sellers use PostBus"
       description="Find the way you sell, and see what changes in your India Post work."
-      itemName="use case"
       items={useCases.map((useCase) => ({
         key: useCase.seller,
         content: (

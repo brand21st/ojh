@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import { Container } from "@/components/ui/container";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { cn } from "@/lib/utils";
@@ -15,17 +14,16 @@ function subscribeReducedMotion(onChange: () => void) {
   return () => query.removeEventListener("change", onChange);
 }
 
-const controlClass =
-  "inline-flex size-11 items-center justify-center rounded-full border border-border bg-white text-ink transition-colors hover:border-brand hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2";
-
-/** A section of cards that scrolls on its own, with previous, pause and next buttons. */
+/**
+ * A section of cards that scrolls on its own. It waits while someone points at or
+ * focuses the cards, and stops for good once they click, tap or swipe them.
+ */
 export function AutoSlider({
   id,
   eyebrow,
   title,
   description,
   summary,
-  itemName,
   items,
 }: {
   id: string;
@@ -34,8 +32,6 @@ export function AutoSlider({
   description?: string;
   /** Shown between the heading and the cards. */
   summary?: ReactNode;
-  /** One card, for the button labels: "review" gives "Next review". */
-  itemName: string;
   items: readonly { key: string; content: ReactNode }[];
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -44,12 +40,12 @@ export function AutoSlider({
     () => window.matchMedia(REDUCED_MOTION).matches,
     () => false
   );
-  /** The visitor's own play or pause choice, which wins over the motion setting. */
-  const [choice, setChoice] = useState<boolean | null>(null);
+  /** True once the visitor clicks, taps or swipes the cards. */
+  const [stopped, setStopped] = useState(false);
   /** True while someone is reading: pointer over the cards, or keyboard focus on them. */
   const [held, setHeld] = useState(false);
   const [overflows, setOverflows] = useState(false);
-  const playing = choice ?? !reducedMotion;
+  const playing = !stopped && !reducedMotion;
 
   useEffect(() => {
     const track = trackRef.current;
@@ -59,22 +55,19 @@ export function AutoSlider({
     return () => observer.disconnect();
   }, []);
 
-  function move(direction: 1 | -1) {
+  function next() {
     const track = trackRef.current;
     const cards = track?.querySelectorAll<HTMLElement>("li");
     if (!track || !cards?.length) return;
     const step = cards.length > 1 ? cards[1].offsetLeft - cards[0].offsetLeft : track.clientWidth;
-    const end = track.scrollWidth - track.clientWidth;
-    let left = track.scrollLeft + direction * step;
-    if (direction === 1 && track.scrollLeft >= end - 2) left = 0;
-    if (direction === -1 && track.scrollLeft <= 2) left = end;
-    track.scrollTo({ left, behavior: reducedMotion ? "auto" : "smooth" });
+    const atEnd = track.scrollLeft >= track.scrollWidth - track.clientWidth - 2;
+    track.scrollTo({ left: atEnd ? 0 : track.scrollLeft + step, behavior: "smooth" });
   }
 
   useEffect(() => {
     if (!playing || held || !overflows) return;
     const timer = window.setInterval(() => {
-      if (!document.hidden) move(1);
+      if (!document.hidden) next();
     }, SLIDE_MS);
     return () => window.clearInterval(timer);
   });
@@ -89,6 +82,7 @@ export function AutoSlider({
           role="group"
           aria-label={eyebrow}
           tabIndex={0}
+          onPointerDown={() => setStopped(true)}
           onPointerEnter={() => setHeld(true)}
           onPointerLeave={() => setHeld(false)}
           onFocus={() => setHeld(true)}
@@ -106,24 +100,6 @@ export function AutoSlider({
             ))}
           </ul>
         </div>
-        {overflows ? (
-          <div className="mt-6 flex justify-center gap-3">
-            <button type="button" className={controlClass} aria-label={`Previous ${itemName}`} onClick={() => move(-1)}>
-              <ChevronLeft className="size-5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className={controlClass}
-              aria-label={playing ? "Pause auto-scroll" : "Start auto-scroll"}
-              onClick={() => setChoice(!playing)}
-            >
-              {playing ? <Pause className="size-5" aria-hidden="true" /> : <Play className="size-5" aria-hidden="true" />}
-            </button>
-            <button type="button" className={controlClass} aria-label={`Next ${itemName}`} onClick={() => move(1)}>
-              <ChevronRight className="size-5" aria-hidden="true" />
-            </button>
-          </div>
-        ) : null}
       </Container>
     </section>
   );

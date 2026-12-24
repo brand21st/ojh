@@ -49,7 +49,6 @@ export function CustomerReviews({ reviews }: { reviews: readonly CustomerReview[
       id="reviews"
       eyebrow="Customer reviews"
       title="What sellers say about PostBus"
-      itemName="review"
       summary={<AverageRating reviews={reviews} />}
       items={reviews.map((review, index) => ({
         key: `${review.name}-${review.business}`,
