@@ -76,7 +76,8 @@ export function TrustedIntegrations() {
             <h3 className="mt-4 text-lg font-semibold text-ink">WooCommerce</h3>
             <p className="mt-2 text-sm leading-relaxed text-muted">
               Connect your store with WooCommerce REST API keys. Orders import automatically, and
-              the India Post AWB and tracking link are saved back to each WooCommerce order.
+              PostBus can save the India Post AWB and tracking link to each WooCommerce order when you
+              turn that on.
             </p>
             <Link href="/woocommerce-india-post" className="mt-4 inline-block text-sm font-semibold text-brand hover:underline">
               Explore WooCommerce and India Post

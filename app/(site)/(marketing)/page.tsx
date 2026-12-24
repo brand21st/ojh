@@ -11,8 +11,8 @@ import { IndiaPostSection } from "@/components/landing/india-post-section";
 import { PricingPreview } from "@/components/landing/pricing-preview";
 import { ProblemSection } from "@/components/landing/problem-section";
 import { customerReviews } from "@/components/landing/reviews-data";
+import { SellerUseCases } from "@/components/landing/seller-use-cases";
 import { TrustedIntegrations } from "@/components/landing/trusted-integrations";
-import { Workflow } from "@/components/landing/workflow";
 import { faqJsonLd, serializeJsonLd, webPageJsonLd } from "@/lib/seo/json-ld";
 import { marketingMetadata } from "@/lib/seo/metadata";
 import { siteConfig } from "@/lib/site-config";
@@ -48,7 +48,8 @@ export default function HomePage() {
       <Features />
       <TrustedIntegrations />
       <CodSection />
-      {customerReviews.length ? <CustomerReviews reviews={customerReviews} /> : <Workflow />}
+      <SellerUseCases />
+      {customerReviews.length ? <CustomerReviews reviews={customerReviews} /> : null}
       <PricingPreview />
       <Faq />
       <FinalCta />

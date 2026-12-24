@@ -11,6 +11,6 @@ export type CustomerReview = {
 
 /**
  * Real customers only, with their permission to be named. The homepage shows the
- * review slider once this list has an entry; until then it shows the trust section.
+ * review slider once this list has an entry.
  */
 export const customerReviews: readonly CustomerReview[] = [];
