@@ -78,6 +78,15 @@ const videoSchema = z.object({
 });
 const trustItemSchema = z.object({ title: z.string().trim().min(1).max(40), body: text(80).default("") });
 
+/** Half-written questions are kept so a merchant's draft never loses them. */
+const faqItemSchema = z.object({ question: text(150), answer: text(1000) });
+const MAX_FAQ_ITEMS = 30;
+const faqItems = z.preprocess(
+  (value) => (Array.isArray(value) ? value.filter((item) => item && typeof item === "object").slice(0, MAX_FAQ_ITEMS) : []),
+  z.array(faqItemSchema)
+);
+const shown = z.boolean().catch(true).default(true);
+
 /** rail: one swipeable row; grid: a few rows of product tiles. */
 const productDisplay = z.enum(["rail", "grid"]).catch("rail").default("rail");
 
@@ -89,6 +98,8 @@ export const SECTION_SETTINGS = {
     ctaLabel: text(30).default(""),
     /** covers: Cover Studio banner; intro: brand intro; split: image half + copy half; statement: oversized headline over a photo; profile: social-profile card (round logo, counts, bio, buttons). */
     style: z.enum(["covers", "intro", "split", "statement", "profile"]).catch("covers").default("covers"),
+    /** Used on store pages only; the home page shows covers or product photos. */
+    imageUrl: href.default(""),
   }),
   trust_badges: z.object({ items: z.array(trustItemSchema).max(4).catch([]).default([]) }),
   category_grid: z.object({
@@ -98,7 +109,12 @@ export const SECTION_SETTINGS = {
     /** tiles: square tiles; round: circular photos in a swipeable row; mosaic: one large + smaller photo tiles; photo: photos with captions; rows: banner tile + products per category. */
     style: z.enum(["tiles", "round", "mosaic", "photo", "rows"]).catch("tiles").default("tiles"),
   }),
-  featured_products: z.object({ title: title("Featured picks"), display: productDisplay }),
+  featured_products: z.object({
+    title: title("Featured picks"),
+    display: productDisplay,
+    /** Used on store pages only; the home page shows the store-wide featured list. */
+    productIds: z.array(z.string().uuid()).max(12).catch([]).default([]),
+  }),
   collection: z.object({ title: title("Collection"), categoryId: z.string().uuid().nullable().catch(null).default(null), limit: z.number().int().min(2).max(12).catch(8).default(8) }),
   promo_banner: z.object({
     title: title("Limited time offer"),
@@ -127,6 +143,33 @@ export const SECTION_SETTINGS = {
     ctaLabel: text(30).default("Shop the drop"),
     ctaHref: href.default("#all-products"),
   }),
+  /** Values come from the business profile when the page loads, so they are never saved here. */
+  contact_details: z.object({
+    title: title("Get in touch"),
+    body: text(300).default(""),
+    showWhatsapp: shown,
+    showPhone: shown,
+    showEmail: shown,
+    showAddress: shown,
+  }),
+  /** Written questions plus automatic answers worked out from live store settings. */
+  faq: z.object({
+    title: title("Questions and answers"),
+    items: faqItems,
+    autoDelivery: shown,
+    autoPayment: shown,
+    autoTracking: shown,
+    autoReturns: shown,
+  }),
+  image_text: z.object({
+    title: text(80).default(""),
+    body: text(1500).default(""),
+    imageUrl: href.default(""),
+    imageAlt: text(120).default(""),
+    side: z.enum(["left", "right"]).catch("left").default("left"),
+    ctaLabel: text(30).default(""),
+    ctaHref: href.default(""),
+  }),
   /** Profile-style tab row (Home, Shop, Categories, Contact) that jumps around the page. */
   profile_tabs: z.object({}),
   catalog: z.object({ title: title("All products") }),
@@ -151,6 +194,9 @@ export const SECTION_LABELS: Record<SectionType, { label: string; description: s
   testimonials: { label: "Testimonials", description: "Customer reviews and ratings." },
   rich_text: { label: "Text block", description: "A heading and a paragraph about your brand." },
   countdown: { label: "Countdown", description: "A limited-time drop with a live timer." },
+  contact_details: { label: "Contact details", description: "Your WhatsApp, phone, email and address, always up to date." },
+  faq: { label: "Questions and answers", description: "Your own answers, plus automatic ones about delivery, payment and tracking." },
+  image_text: { label: "Image with text", description: "A photo beside a heading, text and an optional button." },
   profile_tabs: { label: "Profile tabs", description: "Home, Shop, Categories and Contact tabs, like a social profile." },
   catalog: { label: "Product grid", description: "All products with search, filters and sort." },
 };
@@ -180,24 +226,30 @@ function parseSection(raw: unknown): LayoutSection | null {
   };
 }
 
-/** Drops unknown/invalid sections, duplicate ids and duplicate singletons, and guarantees a catalog. */
-export function normalizeSections(raw: unknown): LayoutSection[] {
+/** Valid sections of the allowed types, up to max, without duplicate ids or duplicate singletons. */
+export function collectSections(raw: unknown, max: number, allowed: SectionType[] = SECTION_TYPES): LayoutSection[] {
   const list = Array.isArray(raw) ? raw : [];
   const out: LayoutSection[] = [];
   const ids = new Set<string>();
   const singles = new Set<SectionType>();
   for (const item of list) {
     const section = parseSection(item);
-    if (!section || ids.has(section.id)) continue;
+    if (!section || !allowed.includes(section.type) || ids.has(section.id)) continue;
     if (SINGLETON_SECTIONS.includes(section.type)) {
       if (singles.has(section.type)) continue;
       singles.add(section.type);
     }
     ids.add(section.id);
     out.push(section);
-    if (out.length >= MAX_SECTIONS) break;
+    if (out.length >= max) break;
   }
-  if (!singles.has("catalog")) {
+  return out;
+}
+
+/** The home page's sections: whatever is valid, plus a guaranteed catalog. */
+export function normalizeSections(raw: unknown): LayoutSection[] {
+  const out = collectSections(raw, MAX_SECTIONS);
+  if (!out.some((section) => section.type === "catalog")) {
     if (out.length >= MAX_SECTIONS) out.pop();
     out.push(makeSection("catalog", "catalog"));
   }

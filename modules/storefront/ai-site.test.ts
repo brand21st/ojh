@@ -68,6 +68,22 @@ describe("AI website builder: turning the model reply into a safe layout", () =>
     expect(seo.title).toContain("Kala");
   });
 
+  it("never writes contact details, answers or image with text, and can't add page-only images or products", () => {
+    const reply = {
+      sections: [
+        { type: "hero", settings: { style: "split", imageUrl: "https://evil.example/x.jpg" } },
+        { type: "faq", settings: { items: [{ question: "Returns?", answer: "Free for 30 days" }] } },
+        { type: "contact_details", settings: { body: "Call 99999" } },
+        { type: "image_text", settings: { body: "Since 1950" } },
+        { type: "featured_products", settings: { productIds: [prod(99)] } },
+      ],
+    };
+    const { layout } = buildLayoutFromAi(reply, store, "x".repeat(20), "auto", null);
+    expect(layout.sections.map((s) => s.type)).toEqual(["hero", "featured_products", "catalog"]);
+    expect(layout.sections[0].settings).toMatchObject({ imageUrl: "" });
+    expect(layout.sections[1].settings).toMatchObject({ productIds: [] });
+  });
+
   it("allows video sections only for links the merchant wrote", () => {
     const reply = { sections: [{ type: "video_shopping", settings: { layout: "reels", videos: [{ url: "https://youtube.com/shorts/abcdefghijk", productIds: [prod(1), prod(77)] }] } }] };
     const { layout } = buildLayoutFromAi(reply, store, "Use my short https://youtube.com/shorts/abcdefghijk", "auto", null);

@@ -10,7 +10,7 @@ import {
   normalizeStoreLayout,
   storeLayoutSchema,
 } from "./schema";
-import { BUSINESS_CATEGORIES, BUSINESS_CATEGORY_IDS, STORE_THEMES, findTheme, installTheme, isRecommended, recommendThemes } from "./themes";
+import { BUSINESS_CATEGORIES, BUSINESS_CATEGORY_IDS, STORE_THEMES, findTheme, hasMerchantContent, installTheme, isRecommended, recommendThemes } from "./themes";
 import { applyLayoutPreset, findLayout, isLayoutRecommended, recommendLayouts, STORE_LAYOUTS } from "./layouts";
 import { videoEmbed } from "./video";
 
@@ -74,6 +74,38 @@ describe("store layout schema", () => {
     expect(layoutProductIds(layout)).toEqual([uuid(1), uuid(2)]);
     expect(layoutCollectionCategoryIds(layout)).toEqual([uuid(9)]);
   });
+
+  it("the home layout still normalizes to the same sections", () => {
+    const saved = JSON.parse(JSON.stringify(defaultSections()));
+    expect(normalizeSections(saved)).toEqual(defaultSections());
+    const old = normalizeSections([{ id: "h", type: "hero", settings: { style: "covers" } }, { id: "f", type: "featured_products" }]);
+    expect(old.map((s) => s.settings)).toEqual([
+      { title: "", subtitle: "", ctaLabel: "", style: "covers", imageUrl: "" },
+      { title: "Featured picks", display: "rail", productIds: [] },
+      { title: "All products" },
+    ]);
+  });
+
+  it("the home page accepts contact details, questions and image with text", () => {
+    const sections = normalizeSections([
+      { id: "c", type: "contact_details" },
+      { id: "q", type: "faq", settings: { items: [{ question: "Open?" }, "junk"], autoReturns: false } },
+      { id: "i", type: "image_text", settings: { side: "top" } },
+      { id: "i2", type: "image_text", settings: { side: "right" } },
+    ]);
+    expect(sections.map((s) => s.type)).toEqual(["contact_details", "faq", "image_text", "image_text", "catalog"]);
+    expect(sections[0].settings).toEqual({ title: "Get in touch", body: "", showWhatsapp: true, showPhone: true, showEmail: true, showAddress: true });
+    expect(sections[1].settings).toEqual({
+      title: "Questions and answers",
+      items: [{ question: "Open?", answer: "" }],
+      autoDelivery: true,
+      autoPayment: true,
+      autoTracking: true,
+      autoReturns: false,
+    });
+    expect(sections[2].settings).toEqual({ title: "", body: "", imageUrl: "", imageAlt: "", side: "left", ctaLabel: "", ctaHref: "" });
+    expect(sections[3].settings).toMatchObject({ side: "right" });
+  });
 });
 
 describe("themes", () => {
@@ -121,6 +153,20 @@ describe("themes", () => {
     expect(fresh.sections.find((s) => s.id === "reviews")).toMatchObject({ visible: false });
     expect(fresh.sections.find((s) => s.id === "vids")).toMatchObject({ visible: false });
     expect(fresh.sections.at(-1)?.type).toBe("catalog");
+  });
+
+  it("keeps written questions, image with text and contact details when a theme is applied", () => {
+    const filled = [
+      makeSection("faq", "faq", { items: [{ question: "Open?", answer: "Yes" }] }),
+      makeSection("image_text", "story", { body: "Made in Kochi" }),
+      makeSection("image_text", "photo", { imageUrl: "https://cdn.example/a.jpg" }),
+      makeSection("contact_details", "contact"),
+    ];
+    expect(filled.map(hasMerchantContent)).toEqual([true, true, true, true]);
+    expect(hasMerchantContent(makeSection("faq"))).toBe(false);
+    expect(hasMerchantContent(makeSection("image_text"))).toBe(false);
+    const next = installTheme(storeLayoutSchema.parse({ sections: filled }), findTheme("fresh-mart"), { applyLayout: true });
+    for (const { id, settings } of filled) expect(next.sections.find((s) => s.id === id)).toMatchObject({ visible: false, settings });
   });
 
   it("style-only install keeps sections and can keep brand colours", () => {

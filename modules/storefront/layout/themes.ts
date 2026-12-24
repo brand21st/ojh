@@ -240,11 +240,16 @@ export function hasMerchantContent(section: LayoutSection) {
   const settings = section.settings as Record<string, unknown>;
   switch (section.type) {
     case "testimonials":
+    case "faq":
       return Array.isArray(settings.items) && settings.items.length > 0;
     case "video_shopping":
       return Array.isArray(settings.videos) && settings.videos.length > 0;
     case "rich_text":
       return Boolean(settings.body);
+    case "image_text":
+      return Boolean(settings.body || settings.imageUrl);
+    case "contact_details":
+      return true;
     case "promo_banner":
       return Boolean(settings.body || settings.ctaHref || settings.imageUrl);
     case "collection":
