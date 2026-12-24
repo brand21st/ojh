@@ -363,7 +363,9 @@ export async function loadLayoutSectionProducts(
     ...collections.flatMap((section) => inCategory(section.settings.categoryId!).slice(0, 40)),
     ...Object.values(rowCategories).flat().flatMap((id) => inCategory(id).slice(0, 24)),
   ])];
-  const { rows } = await readPublicRows(supabase, organizationId, wanted.slice(0, 300));
+  const { rows, error } = await readPublicRows(supabase, organizationId, wanted.slice(0, 300));
+  // The rest of the store still renders without these products.
+  if (error) logError("storefront.sections.read_failed", { organizationId, message: error.message });
   const groups = await readStoreGroups(supabase, organizationId, rows);
   const byId = new Map(rows.map((row) => [String(row.id), toDetail(row, groups)]));
   const categoryCards = (categoryId: string) =>

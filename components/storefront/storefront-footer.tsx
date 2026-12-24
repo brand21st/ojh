@@ -78,6 +78,8 @@ function FooterColumn({ title, children, headingColor }: { title: string; childr
 export function StorefrontFooter({ footer, clearance = false }: { footer: StoreFooter | null | undefined; clearance?: boolean }) {
   if (!footer) return null;
   const { appearance } = footer;
+  // Missing from a payload loaded before footers had pages.
+  const pages = footer.pages ?? [];
   const year = new Date().getFullYear();
   const sections: Array<{ id: string; title: string; content: ReactNode; show: boolean }> = [
     {
@@ -89,8 +91,8 @@ export function StorefrontFooter({ footer, clearance = false }: { footer: StoreF
     {
       id: "pages",
       title: "Pages",
-      show: footer.pages.length > 0,
-      content: footer.pages.map((item) => <FooterLink key={item.href} item={item} />),
+      show: pages.length > 0,
+      content: pages.map((item) => <FooterLink key={item.href} item={item} />),
     },
     {
       id: "support",

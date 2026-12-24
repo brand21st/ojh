@@ -148,8 +148,8 @@ async function withoutMissingReferences(supabase: SupabaseClient, ctx: TenantCon
     ownIds(supabase, ctx, "products", productIds),
     ownIds(supabase, ctx, "product_categories", used.categoryIds),
   ]);
-  // The database returns ids in lower case, however they were written.
-  const keep = (ids: string[], own: Set<string>) => ids.filter((id) => own.has(id.toLowerCase()));
+  // The database returns ids in lowercase, so they are stored that way however they were written.
+  const keep = (ids: string[], own: Set<string>) => ids.map((id) => id.toLowerCase()).filter((id) => own.has(id));
   const clean = (section: LayoutSection): LayoutSection => {
     if (section.type === "featured_products") {
       const { settings } = section as LayoutSection<"featured_products">;
@@ -161,7 +161,7 @@ async function withoutMissingReferences(supabase: SupabaseClient, ctx: TenantCon
     }
     if (section.type === "collection") {
       const { settings } = section as LayoutSection<"collection">;
-      const categoryId = settings.categoryId && categories.has(settings.categoryId.toLowerCase()) ? settings.categoryId : null;
+      const [categoryId = null] = keep(settings.categoryId ? [settings.categoryId] : [], categories);
       return { ...section, settings: { ...settings, categoryId } };
     }
     if (section.type === "category_grid") {

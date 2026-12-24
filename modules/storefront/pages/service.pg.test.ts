@@ -413,10 +413,10 @@ describe("products and categories that are gone", () => {
     expect(await row(page.id)).toEqual(start);
   });
 
-  it("keeps valid ids as written and still sees no changes", async () => {
+  it("stores ids in lowercase, however they were written, and still sees no changes", async () => {
     const list = sections([SECOND, MINE.toUpperCase()], [MY_CATEGORY.toUpperCase()]);
     const live = await publish(await save(await custom(), { sections: list }));
-    expect(live.content.sections).toEqual(list);
+    expect(live.content.sections).toEqual(sections([SECOND, MINE], [MY_CATEGORY]));
     expect(await save(live, { sections: list })).toMatchObject({ status: "live", hasUnpublishedChanges: false });
   });
 

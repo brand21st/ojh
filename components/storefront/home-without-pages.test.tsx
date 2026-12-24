@@ -1,6 +1,8 @@
 /**
- * The home page of a store that has no website pages, as live stores render it. The snapshot was taken before
- * pages existed. Never update it: a difference means the change reaches stores that did not ask for pages.
+ * The home page markup of a store that has no website pages. The store comes from the dashboard preview builder, so
+ * this covers what is rendered, not what the live server loads: pages/public.pg.test.ts pins that payload.
+ * The snapshot was taken before pages existed. Never update it: a difference means the change reaches stores that
+ * did not ask for pages.
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

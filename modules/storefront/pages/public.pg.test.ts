@@ -123,6 +123,7 @@ const missing = { code: "RESOURCE_NOT_FOUND" };
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(`
+    set timezone to 'UTC';
     create role anon; create role authenticated; create role service_role bypassrls;
     create table public.organizations(id uuid primary key, name text, slug text, phone text, line1 text, line2 text, city text, state text, pincode text);
     create function public.is_org_member(org_id uuid) returns boolean language sql stable as $$ select false $$;
@@ -158,6 +159,356 @@ beforeEach(async () => {
       ('${LAMP}', '${ORG}', 'Lamp', 'lamp', true, true), ('${BELL}', '${ORG}', 'Bell', 'bell', true, true), ('${TRAY}', '${ORG}', 'Tray', 'tray', true, true),
       ('${HIDDEN}', '${ORG}', 'Hidden', 'hidden', true, false), ('${OLD}', '${ORG}', 'Old', 'old', false, true);
   `);
+});
+
+const CATEGORY = "80000000-0000-4000-8000-000000000001";
+async function lampCategory() {
+  await query("insert into public.product_categories (id, organization_id, name, slug) values ($1, $2, 'Lamps', 'lamps')", [CATEGORY, ORG]);
+  await query("insert into public.product_category_members values ($1, $2, $3)", [ORG, LAMP, CATEGORY]);
+}
+
+describe("a store without pages", () => {
+  it("gets exactly this payload", async () => {
+    await lampCategory();
+    const sections = [
+      makeSection("hero", "hero"),
+      makeSection("category_grid", "rows", { style: "rows" }),
+      makeSection("collection", "lamps", { categoryId: CATEGORY }),
+      makeSection("video_shopping", "videos", { videos: [{ url: "https://youtu.be/aaaaaaaaaaa", caption: "", productIds: [TRAY] }] }),
+      makeSection("featured_products", "picks", { productIds: [TRAY] }),
+      makeSection("catalog", "catalog"),
+    ];
+    await design(sections);
+    const { layout, ...store } = await home();
+    expect(layout).toEqual(normalizeStoreLayout({ sections }));
+    expect(store).toMatchInlineSnapshot(`
+      {
+        "accentColor": "#E11D48",
+        "bundles": [],
+        "categories": [
+          {
+            "active": true,
+            "createdAt": "2026-01-01T00:00:00+00:00",
+            "description": null,
+            "id": "80000000-0000-4000-8000-000000000001",
+            "imagePath": null,
+            "imageUrl": null,
+            "name": "Lamps",
+            "productCount": 0,
+            "productIds": [],
+            "slug": "lamps",
+            "sortOrder": 0,
+            "updatedAt": "2026-01-01T00:00:00+00:00",
+          },
+        ],
+        "coverAutoplay": false,
+        "delivery": {
+          "charge": 0,
+          "codFee": 0,
+          "freeAbove": null,
+          "version": 1,
+        },
+        "facts": null,
+        "featuredProductIds": [
+          "70000000-0000-4000-8000-000000000002",
+        ],
+        "footer": {
+          "appearance": {
+            "accentColor": "#E11D48",
+            "backgroundColor": "#18181b",
+            "borderColor": "#3f3f46",
+            "headingColor": "#fafafa",
+            "layout": "columns",
+            "textColor": "#d4d4d8",
+          },
+          "brand": {
+            "logoUrl": null,
+            "name": "Kala Ghar",
+            "tagline": null,
+          },
+          "business": {
+            "lines": [
+              "Kochi, Kerala",
+              "India",
+            ],
+            "name": "Kala Traders",
+          },
+          "copyrightName": "Kala Ghar",
+          "pages": [],
+          "policies": [],
+          "poweredBy": true,
+          "shop": [
+            {
+              "href": "/store/kala#all-products",
+              "label": "All Products",
+            },
+            {
+              "href": "/store/kala/category/lamps",
+              "label": "Lamps",
+            },
+            {
+              "href": "/store/kala#best-sellers",
+              "label": "Best Sellers",
+            },
+          ],
+          "social": [],
+          "support": [
+            {
+              "href": "tel:9876543210",
+              "label": "9876543210",
+            },
+            {
+              "href": "mailto:hello@kala.example",
+              "label": "hello@kala.example",
+            },
+            {
+              "external": true,
+              "href": "https://wa.me/919876543210",
+              "label": "WhatsApp",
+            },
+          ],
+          "trust": [
+            {
+              "label": "Secure Checkout",
+            },
+            {
+              "label": "Prepaid",
+            },
+            {
+              "label": "COD",
+            },
+            {
+              "href": "/track",
+              "label": "Order Tracking",
+            },
+          ],
+        },
+        "logoUrl": null,
+        "marketplace": true,
+        "onlinePayment": false,
+        "onlinePaymentProvider": null,
+        "page": null,
+        "pageSlugs": [],
+        "products": {
+          "bestSellers": [],
+          "featured": [
+            {
+              "codAdvancePercent": 0,
+              "codEnabled": true,
+              "compareAtPrice": null,
+              "createdAt": "2026-01-01T00:00:00+00:00",
+              "description": null,
+              "discountPercent": null,
+              "id": "70000000-0000-4000-8000-000000000002",
+              "imageUrls": [],
+              "inStock": true,
+              "lowStockThreshold": 5,
+              "name": "Bell",
+              "onHand": 5,
+              "prepaidEnabled": true,
+              "price": 100,
+              "returnAvailable": true,
+              "sku": "",
+              "slug": "bell",
+              "weightGrams": 100,
+            },
+          ],
+          "items": [
+            {
+              "bestSeller": false,
+              "categoryIds": [
+                "80000000-0000-4000-8000-000000000001",
+              ],
+              "codAdvancePercent": 0,
+              "codEnabled": true,
+              "compareAtPrice": null,
+              "createdAt": "2026-01-01T00:00:00+00:00",
+              "crossSellIds": [],
+              "description": null,
+              "discountPercent": null,
+              "id": "70000000-0000-4000-8000-000000000001",
+              "imageUrls": [],
+              "inStock": true,
+              "lowStockThreshold": 5,
+              "name": "Lamp",
+              "onHand": 5,
+              "prepaidEnabled": true,
+              "price": 100,
+              "returnAvailable": true,
+              "sku": "",
+              "slug": "lamp",
+              "upsellIds": [],
+              "weightGrams": 100,
+            },
+            {
+              "bestSeller": false,
+              "categoryIds": [],
+              "codAdvancePercent": 0,
+              "codEnabled": true,
+              "compareAtPrice": null,
+              "createdAt": "2026-01-01T00:00:00+00:00",
+              "crossSellIds": [],
+              "description": null,
+              "discountPercent": null,
+              "id": "70000000-0000-4000-8000-000000000002",
+              "imageUrls": [],
+              "inStock": true,
+              "lowStockThreshold": 5,
+              "name": "Bell",
+              "onHand": 5,
+              "prepaidEnabled": true,
+              "price": 100,
+              "returnAvailable": true,
+              "sku": "",
+              "slug": "bell",
+              "upsellIds": [],
+              "weightGrams": 100,
+            },
+            {
+              "bestSeller": false,
+              "categoryIds": [],
+              "codAdvancePercent": 0,
+              "codEnabled": true,
+              "compareAtPrice": null,
+              "createdAt": "2026-01-01T00:00:00+00:00",
+              "crossSellIds": [],
+              "description": null,
+              "discountPercent": null,
+              "id": "70000000-0000-4000-8000-000000000003",
+              "imageUrls": [],
+              "inStock": true,
+              "lowStockThreshold": 5,
+              "name": "Tray",
+              "onHand": 5,
+              "prepaidEnabled": true,
+              "price": 100,
+              "returnAvailable": true,
+              "sku": "",
+              "slug": "tray",
+              "upsellIds": [],
+              "weightGrams": 100,
+            },
+          ],
+          "page": 1,
+          "pageSize": 12,
+          "related": [],
+          "total": 3,
+        },
+        "promo": null,
+        "published": true,
+        "sectionProducts": {
+          "lamps": [
+            {
+              "codAdvancePercent": 0,
+              "codEnabled": true,
+              "compareAtPrice": null,
+              "createdAt": "2026-01-01T00:00:00+00:00",
+              "description": null,
+              "discountPercent": null,
+              "id": "70000000-0000-4000-8000-000000000001",
+              "imageUrls": [],
+              "inStock": true,
+              "lowStockThreshold": 5,
+              "name": "Lamp",
+              "onHand": 5,
+              "prepaidEnabled": true,
+              "price": 100,
+              "returnAvailable": true,
+              "sku": "",
+              "slug": "lamp",
+              "weightGrams": 100,
+            },
+          ],
+          "rows:80000000-0000-4000-8000-000000000001": [
+            {
+              "codAdvancePercent": 0,
+              "codEnabled": true,
+              "compareAtPrice": null,
+              "createdAt": "2026-01-01T00:00:00+00:00",
+              "description": null,
+              "discountPercent": null,
+              "id": "70000000-0000-4000-8000-000000000001",
+              "imageUrls": [],
+              "inStock": true,
+              "lowStockThreshold": 5,
+              "name": "Lamp",
+              "onHand": 5,
+              "prepaidEnabled": true,
+              "price": 100,
+              "returnAvailable": true,
+              "sku": "",
+              "slug": "lamp",
+              "weightGrams": 100,
+            },
+          ],
+          "videos": [
+            {
+              "codAdvancePercent": 0,
+              "codEnabled": true,
+              "compareAtPrice": null,
+              "createdAt": "2026-01-01T00:00:00+00:00",
+              "description": null,
+              "discountPercent": null,
+              "id": "70000000-0000-4000-8000-000000000003",
+              "imageUrls": [],
+              "inStock": true,
+              "lowStockThreshold": 5,
+              "name": "Tray",
+              "onHand": 5,
+              "prepaidEnabled": true,
+              "price": 100,
+              "returnAvailable": true,
+              "sku": "",
+              "slug": "tray",
+              "weightGrams": 100,
+            },
+          ],
+        },
+        "seoDescription": null,
+        "seoTitle": null,
+        "slides": [],
+        "storeName": "Kala Ghar",
+        "theme": {
+          "font": "geist",
+          "secondaryColor": "#0f766e",
+          "version": 1,
+        },
+        "tracking": {
+          "clarity": {
+            "delivery": "direct",
+            "enabled": false,
+            "id": "",
+          },
+          "ga4": {
+            "delivery": "direct",
+            "enabled": false,
+            "id": "",
+          },
+          "gtm": {
+            "enabled": false,
+            "id": "",
+          },
+          "meta": {
+            "delivery": "direct",
+            "enabled": false,
+            "id": "",
+          },
+          "version": 1,
+        },
+        "whatsappPhone": null,
+        "workspace": "kala",
+      }
+    `);
+  });
+});
+
+describe("section products", () => {
+  it("a failed read is logged and leaves the sections empty", async () => {
+    await lampCategory();
+    failing = "products";
+    expect(await loadLayoutSectionProducts(client, ORG, { sections: [makeSection("collection", "lamps", { categoryId: CATEGORY })] })).toEqual({ lamps: [] });
+    expect(logError).toHaveBeenCalledExactlyOnceWith("storefront.sections.read_failed", { organizationId: ORG, message: "boom" });
+  });
 });
 
 describe("page links", () => {
@@ -340,11 +691,9 @@ describe("featured products", () => {
   });
 
   it("a page gets products for its own sections, not the home page's", async () => {
-    const category = "80000000-0000-4000-8000-000000000001";
-    await query("insert into public.product_categories (id, organization_id, name, slug) values ($1, $2, 'Lamps', 'lamps')", [category, ORG]);
-    await query("insert into public.product_category_members values ($1, $2, $3)", [ORG, LAMP, category]);
-    await design([makeSection("collection", "home", { categoryId: category })]);
-    await page("sale", { published: content({ sections: [makeSection("collection", "lamps", { categoryId: category })] }) });
+    await lampCategory();
+    await design([makeSection("collection", "home", { categoryId: CATEGORY })]);
+    await page("sale", { published: content({ sections: [makeSection("collection", "lamps", { categoryId: CATEGORY })] }) });
     expect(Object.keys((await home()).sectionProducts)).toEqual(["home"]);
     const { store } = await open("sale");
     expect(Object.keys(store.sectionProducts!)).toEqual(["lamps"]);
