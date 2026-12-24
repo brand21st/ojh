@@ -98,6 +98,13 @@ it("Customize still lists, moves, hides, removes and adds sections", async () =>
   expect(titles()).toEqual(["Hero banner", "Our story", "Questions and answers", "All products"]);
 });
 
+it("in Customize everything that sticks stops under the dashboard's top bar, not behind it", async () => {
+  await customize();
+  expect(button("Publish")!.closest(".sticky")!.classList.contains("top-14")).toBe(true);
+  expect(host.querySelector("aside")!.classList.contains("lg:top-28")).toBe(true);
+  expect(host.querySelector("#customize-tabs")!.classList.contains("scroll-mt-44")).toBe(true);
+});
+
 it("Customize shows the store's real details in a contact section", async () => {
   state.current.draft.layout.sections.push(makeSection("contact_details", "contact"));
   await customize();

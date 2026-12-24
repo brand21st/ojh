@@ -114,7 +114,7 @@ export function AiWebsiteBuilder() {
           <p className="mt-1 max-w-2xl text-sm text-muted">AI designs your home page and product page with sections, colours, fonts and copy, using your real products and categories. It goes into your draft, so you can edit everything before customers see it.</p>
         </div>
 
-        <div className="grid gap-4 p-5 sm:p-6">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 p-5 sm:p-6">
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <Label htmlFor="ai-prompt">What do you sell, and how should the store feel?</Label>

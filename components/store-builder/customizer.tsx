@@ -186,8 +186,8 @@ export function StoreCustomizer() {
 
   return (
     <div className="w-full min-w-0">
-      {/* Sticky action bar: draft status, history, discard, publish. */}
-      <div className="sticky top-0 z-20 -mx-1 mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/95 px-1 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+      {/* Sticky action bar: draft status, history, discard, publish. Everything that sticks stops under the dashboard's top bar, which is 3.5rem high. */}
+      <div className="sticky top-14 z-20 -mx-1 mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/95 px-1 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         <div className="flex min-w-0 items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 rounded-md bg-surface-soft px-2 py-1 font-medium"><Palette className="size-3.5" aria-hidden />{theme.name}</span>
           <span role="status" aria-live="polite" className="flex items-center gap-1 text-muted">
@@ -224,7 +224,7 @@ export function StoreCustomizer() {
 
       <div className="grid w-full min-w-0 gap-5 lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
         <div className={styles.editor}>
-          <div id={TABS_ID} role="tablist" aria-label="Editor panels" className="flex scroll-mt-32 gap-1 overflow-x-auto rounded-lg border border-border bg-surface-soft p-1">
+          <div id={TABS_ID} role="tablist" aria-label="Editor panels" className="flex scroll-mt-44 gap-1 overflow-x-auto rounded-lg border border-border bg-surface-soft p-1">
             {PANELS.map((item) => (
               <button key={item.id} type="button" role="tab" aria-selected={panel === item.id} onClick={() => setPanel(item.id)}
                 className={cn("h-8 shrink-0 rounded-md px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-brand", panel === item.id ? "bg-card text-ink shadow-sm" : "text-muted hover:text-ink")}>
@@ -307,7 +307,7 @@ export function StoreCustomizer() {
           </fieldset>
         </div>
 
-        <aside className="w-full min-w-0 lg:sticky lg:top-14 lg:self-start">
+        <aside className="w-full min-w-0 lg:sticky lg:top-28 lg:self-start">
           <StorefrontPreviewPane store={deferredPreview} published={storefront.data.published} label="Draft preview" note="your draft · customers see it after you publish" onSelect={openFromPreview} selectedId={panel === "sections" ? selected?.id ?? null : null} />
         </aside>
       </div>
