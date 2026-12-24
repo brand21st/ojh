@@ -1,19 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useMutation } from "@tanstack/react-query";
 import { Field } from "@/components/affiliates/partner-portal";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { enterSignedIn } from "@/lib/auth/leave-session";
 import { api } from "@/lib/hooks/use-api";
 
 export default function PartnerLoginPage() {
-  const router = useRouter();
   const mutation = useMutation({
     mutationFn: (data: Record<string, FormDataEntryValue>) => api("/api/partner/register", { method: "PUT", body: JSON.stringify(data) }),
     retry: false,
-    onSuccess: () => router.push("/partner/dashboard"),
+    onSuccess: () => enterSignedIn("/partner/dashboard"),
   });
   return (
     <main id="main-content" className="mx-auto w-full max-w-lg p-8">

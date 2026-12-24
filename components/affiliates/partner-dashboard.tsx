@@ -5,8 +5,7 @@ import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip } from "recharts";
 import { api } from "@/lib/hooks/use-api";
-import { resetAnalyticsUser } from "@/lib/analytics/posthog";
-import { createClient } from "@/lib/supabase/client";
+import { signOutTo } from "@/lib/auth/leave-session";
 import { formatBasisPoints, formatPaiseInr } from "@/modules/affiliates/policy";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -295,12 +294,7 @@ export function PartnerDashboard() {
           {profile ? <span className="rounded-full bg-surface-soft px-4 py-2 text-sm font-medium">{profile.status}</span> : null}
           <Button
             variant="secondary"
-            onClick={() => {
-              resetAnalyticsUser();
-              void createClient().auth.signOut().then(() => {
-                window.location.href = "/partner/login";
-              });
-            }}
+            onClick={() => void signOutTo("/partner/login")}
           >
             Sign out
           </Button>

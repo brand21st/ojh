@@ -211,35 +211,26 @@ describe("wiring", () => {
     expect(read(file)).toContain("useIdentifyAnalyticsUser()");
   });
 
-  it.each([
-    "components/dashboard/topbar.tsx",
-    "components/admin/account-menu.tsx",
-    "components/affiliates/partner-dashboard.tsx",
-    "components/affiliates/partner-shell.tsx",
-  ])("%s resets analytics before signing out", (file) => {
-    const src = read(file);
+  it("signing out resets analytics first", () => {
+    const src = read("lib/auth/leave-session.ts");
     const reset = src.indexOf("resetAnalyticsUser()");
     expect(reset).toBeGreaterThan(-1);
     expect(reset).toBeLessThan(src.indexOf("auth.signOut()"));
   });
 
-  it("every client sign-out in the app resets analytics", () => {
-    const offenders: string[] = [];
+  it("every sign-out in the app goes through signOutTo, which resets analytics and clears cached data", () => {
+    const callers: string[] = [];
     const walk = (dir: string) => {
       for (const entry of readdirSync(path.join(root, dir), { withFileTypes: true })) {
         const rel = path.join(dir, entry.name);
         if (entry.isDirectory()) walk(rel);
         else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
-          const src = read(rel);
-          if (!src.includes('"use client"')) continue;
-          const signOuts = src.split("auth.signOut(").length - 1;
-          const resets = src.split("resetAnalyticsUser()").length - 1;
-          if (signOuts > resets) offenders.push(rel);
+          if (read(rel).includes("auth.signOut(")) callers.push(rel.split(path.sep).join("/"));
         }
       }
     };
     ["app", "components", "lib"].forEach(walk);
-    expect(offenders).toEqual([]);
+    expect(callers).toEqual(["lib/auth/leave-session.ts"]);
   });
 
   it("CSP allows PostHog ingest (connect-src) and its asset host scripts (script-src)", async () => {
