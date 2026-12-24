@@ -465,7 +465,9 @@ export async function handleInventoryRoutes(
       if (action === "GET") return pages.getStorePage(supabase, ctx, id);
       if (action === "DELETE") return pages.deleteStorePage(supabase, ctx, id);
       if (action === "PUT draft") return pages.saveStorePageDraft(supabase, ctx, id, pages.saveStorePageSchema.parse(await request.json()));
-      if (action === "DELETE draft") return pages.discardStorePageDraft(supabase, ctx, id);
+      if (action === "DELETE draft") {
+        return pages.discardStorePageDraft(supabase, ctx, id, pages.discardStorePageQuery.parse(Object.fromEntries(request.nextUrl.searchParams)));
+      }
       if (action === "POST publish") return pages.publishStorePage(supabase, ctx, id, pages.publishStorePageSchema.parse(await request.json()));
       if (action === "POST hide") return pages.hideStorePage(supabase, ctx, id);
       if (action === "POST duplicate") return pages.duplicateStorePage(supabase, ctx, id);

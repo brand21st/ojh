@@ -6,6 +6,7 @@ import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantContext } from "@/lib/api/context";
 import { handleInventoryRoutes } from "@/lib/api/v1/inventory";
+import { logError } from "@/lib/logger";
 import { makeSection, type LayoutSection } from "../layout/schema";
 import type { PageContent } from "./content";
 import {
@@ -143,6 +144,7 @@ const custom = (title = "Diwali sale", template: "blank" | "landing" = "blank") 
 const save = (page: StorePageState, over: Partial<PageContent> = {}, slug = page.slug) =>
   saveStorePageDraft(client, ctx, page.id, { content: content(over), slug, expectedDraftUpdatedAt: page.draftUpdatedAt });
 const publish = (page: StorePageState) => publishStorePage(client, ctx, page.id, { expectedDraftUpdatedAt: page.draftUpdatedAt });
+const discard = (page: StorePageState) => discardStorePageDraft(client, ctx, page.id, { expectedDraftUpdatedAt: page.draftUpdatedAt });
 const livePage = async (title?: string) => publish(await save(await custom(title)));
 const row = async (id: string) => (await query("select * from public.storefront_pages where id = $1", [id]))[0];
 const seedPages = (count: number) =>
@@ -181,6 +183,7 @@ beforeEach(async () => {
   before = null;
   failing = null;
   uploads.length = 0;
+  vi.mocked(logError).mockClear();
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
   await db.exec(`
     delete from public.organizations;
@@ -334,6 +337,17 @@ describe("saving a draft", () => {
     }
   });
 
+  it.each([
+    ["title", "title", 80],
+    ["seoTitle", "Google title", 70],
+    ["seoDescription", "Google description", 160],
+  ])("text that is too long for %s is refused, not lost", async (field, name, max) => {
+    const page = await save(await custom(), { [field]: `  ${"a".repeat(max)}  ` });
+    expect(page.content).toMatchObject({ [field]: "a".repeat(max) });
+    await expect(save(page, { [field]: "b".repeat(max + 1) })).rejects.toMatchObject({ code: "VALIDATION_ERROR", message: `Keep the ${name} to ${max} characters or fewer.` });
+    expect(await getStorePage(client, ctx, page.id)).toEqual(page);
+  });
+
   it("content that is not a page is refused", async () => {
     const page = await custom();
     await expect(saveStorePageDraft(client, ctx, page.id, { content: "hello", slug: page.slug, expectedDraftUpdatedAt: page.draftUpdatedAt })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
@@ -446,6 +460,13 @@ describe("publishing", () => {
     expect(audit[1]).toMatchObject({ organization_id: ORG, actor_id: MANAGER, action: "storefront.page_published", entity_type: "storefront_page", entity_id: live.id, after: { slug: "diwali-sale", title: "Diwali offers" } });
   });
 
+  it("a failed audit entry is logged and the page still goes live", async () => {
+    failing = "audit_logs";
+    const live = await livePage();
+    expect((await getStorePage(client, ctx, live.id)).status).toBe("live");
+    expect(logError).toHaveBeenCalledExactlyOnceWith("storefront.pages.audit_failed", { organizationId: ORG, pageId: live.id, message: "boom" });
+  });
+
   it("shows unpublished changes only when they differ from the live copy", async () => {
     const live = await livePage();
     const same = await save(live);
@@ -502,18 +523,40 @@ describe("hiding and discarding", () => {
 
   it("discarding a never-published page's draft is refused", async () => {
     const page = await custom();
-    await expect(discardStorePageDraft(client, ctx, page.id)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(discard(page)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     const hidden = await hideStorePage(client, ctx, (await livePage("Sale")).id);
-    await expect(discardStorePageDraft(client, ctx, hidden.id)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(discard(hidden)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     expect((await getStorePage(client, ctx, hidden.id)).content).toEqual(content());
   });
 
   it("discarding a live page's draft returns the live copy", async () => {
     const draft = await save(await livePage(), { title: "Not this" });
-    const live = await discardStorePageDraft(client, ctx, draft.id);
+    const live = await discard(draft);
     expect(live).toMatchObject({ status: "live", title: "Diwali sale", hasUnpublishedChanges: false });
     expect((await row(draft.id)).draft).toBeNull();
     await expect(save(draft, { title: "Old tab" })).rejects.toThrow(STALE);
+  });
+
+  it("discard keeps what someone else saved since the page was opened", async () => {
+    const opened = await save(await livePage(), { title: "Mine" });
+    const theirs = await save(opened, { title: "Theirs" });
+    await expect(discard(opened)).rejects.toMatchObject({ code: "CONFLICT", message: STALE });
+    before = { op: "update", run: () => save(theirs, { title: "Newest" }) };
+    await expect(discard(theirs)).rejects.toMatchObject({ code: "CONFLICT", message: STALE });
+    expect(await getStorePage(client, ctx, opened.id)).toMatchObject({ title: "Newest", hasUnpublishedChanges: true });
+  });
+
+  it("discard after someone else published does not report success", async () => {
+    const opened = await save(await livePage(), { title: "Mine" });
+    await publish(opened);
+    await expect(discard(opened)).rejects.toThrow(STALE);
+  });
+
+  it("discard accepts a page that has no draft time", async () => {
+    const draft = await save(await livePage(), { title: "Not this" });
+    await query("update public.storefront_pages set draft_updated_at = null where id = $1", [draft.id]);
+    await expect(discard(draft)).rejects.toThrow(STALE);
+    expect(await discard({ ...draft, draftUpdatedAt: null })).toMatchObject({ title: "Diwali sale" });
   });
 });
 
@@ -564,7 +607,7 @@ describe("who can change a page", () => {
     await expect(saveStorePageDraft(viewer, as, page.id, { content: content(), slug: page.slug, expectedDraftUpdatedAt: page.draftUpdatedAt })).rejects.toMatchObject({ code: "CONFLICT" });
     await expect(publishStorePage(viewer, as, page.id, { expectedDraftUpdatedAt: page.draftUpdatedAt })).rejects.toMatchObject({ code: "CONFLICT" });
     await expect(hideStorePage(viewer, as, page.id)).rejects.toMatchObject({ code: "CONFLICT" });
-    await expect(discardStorePageDraft(viewer, as, page.id)).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(discardStorePageDraft(viewer, as, page.id, { expectedDraftUpdatedAt: page.draftUpdatedAt })).rejects.toMatchObject({ code: "CONFLICT" });
     await expect(deleteStorePage(viewer, as, page.id)).rejects.toMatchObject({ code: "RESOURCE_NOT_FOUND" });
     expect(await query("select 1 from public.audit_logs")).toHaveLength(1);
   });
@@ -585,10 +628,10 @@ describe("page images", () => {
 });
 
 describe("routes", () => {
-  const call = (method: string, path = "", body?: unknown) => {
+  const call = (method: string, path = "", body?: unknown, search: Record<string, string> = {}) => {
     const slugs = `inventory/storefront/pages${path}`.split("/");
     const isForm = body instanceof FormData;
-    const request = new NextRequest(`http://localhost/api/v1/${slugs.join("/")}`, {
+    const request = new NextRequest(`http://localhost/api/v1/${slugs.join("/")}?${new URLSearchParams(search)}`, {
       method,
       body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
       headers: body === undefined || isForm ? {} : { "Content-Type": "application/json" },
@@ -602,8 +645,11 @@ describe("routes", () => {
     const saved: StorePageState = await call("PUT", `/${page.id}/draft`, { content: content(), slug: "sale-1", expectedDraftUpdatedAt: page.draftUpdatedAt });
     const live: StorePageState = await call("POST", `/${page.id}/publish`, { expectedDraftUpdatedAt: saved.draftUpdatedAt });
     expect(live).toMatchObject({ status: "live", slug: "sale-1" });
-    await call("PUT", `/${page.id}/draft`, { content: content({ title: "Other" }), slug: "sale-1", expectedDraftUpdatedAt: live.draftUpdatedAt });
-    expect(await call("DELETE", `/${page.id}/draft`)).toMatchObject({ title: "Diwali sale" });
+    const other: StorePageState = await call("PUT", `/${page.id}/draft`, { content: content({ title: "Other" }), slug: "sale-1", expectedDraftUpdatedAt: live.draftUpdatedAt });
+    const drop = (expected: string) => call("DELETE", `/${page.id}/draft`, undefined, { expectedDraftUpdatedAt: expected });
+    await expect(drop(live.draftUpdatedAt!)).rejects.toThrow(STALE);
+    await expect(drop("")).rejects.toThrow(STALE);
+    expect(await drop(other.draftUpdatedAt!)).toMatchObject({ title: "Diwali sale" });
     expect(await call("POST", `/${page.id}/duplicate`)).toMatchObject({ title: "Copy of Diwali sale" });
     expect(await call("POST", `/${page.id}/hide`)).toMatchObject({ status: "hidden" });
     expect(await call("DELETE", `/${page.id}`)).toEqual({ deleted: true });
@@ -623,6 +669,8 @@ describe("routes", () => {
     const page = await custom();
     await expect(call("GET", "/not-an-id")).rejects.toMatchObject({ name: "ZodError" });
     await expect(call("POST", `/${page.id}/publish`, {})).rejects.toMatchObject({ name: "ZodError" });
+    await expect(call("DELETE", `/${page.id}/draft`)).rejects.toMatchObject({ name: "ZodError" });
+    await expect(call("DELETE", `/${page.id}/draft`, undefined, { expectedDraftUpdatedAt: "yesterday" })).rejects.toMatchObject({ name: "ZodError" });
     await expect(call("POST", "", { kind: "blog" })).rejects.toMatchObject({ name: "ZodError" });
     for (const [method, path] of [["PATCH", `/${page.id}`], ["POST", `/${page.id}/revert`], ["GET", `/${page.id}/draft/extra`], ["DELETE", ""]]) {
       await expect(call(method, path)).rejects.toMatchObject({ code: "RESOURCE_NOT_FOUND" });

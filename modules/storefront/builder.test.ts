@@ -99,6 +99,14 @@ describe("store builder draft helpers", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 
+  it("does not look at the pages-only product list of featured products, on save or on publish", async () => {
+    const layout = storeLayoutSchema.parse({ sections: [makeSection("featured_products", "a", { productIds: [org] })] });
+    const { client, calls } = fakeSupabase({ draft_layout: { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] } }, { count: 0 });
+    await saveStoreDraft(client, ctx, { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] });
+    await publishStoreDraft(client, ctx, {});
+    expect(calls.some((call) => call.table === "products")).toBe(false);
+  });
+
   it("publishes through the RPC with tenant-scoped arguments", async () => {
     const stored = { layout: storeLayoutSchema.parse({ sections: [] }), footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] };
     const { client, rpc } = fakeSupabase({ draft_layout: stored, draft_updated_at: "2026-11-20T10:00:00.000Z" });

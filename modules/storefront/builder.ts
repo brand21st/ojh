@@ -152,13 +152,12 @@ async function assertOwnCategories(supabase: SupabaseClient, organizationId: str
   if ((count ?? 0) !== unique.length) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "One or more categories were not found.");
 }
 
-/** Every product/category id these sections point at. */
+/** Every product/category id these sections point at, except featured_products.productIds: only store pages use that list. */
 export function sectionReferences(sections: LayoutSection[]) {
   const productIds = new Set<string>();
   const categoryIds = new Set<string>();
   for (const section of sections) {
     const settings = section.settings as Record<string, unknown>;
-    if (section.type === "featured_products") ((settings.productIds as string[]) ?? []).forEach((id) => productIds.add(id));
     if (section.type === "video_shopping") {
       for (const video of (settings.videos as Array<{ productIds: string[] }>) ?? []) video.productIds.forEach((id) => productIds.add(id));
     }

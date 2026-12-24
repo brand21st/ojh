@@ -7,7 +7,7 @@ import { productImagePublicUrl } from "@/modules/products/images";
 import { sectionReferences } from "../builder";
 import type { LayoutSection } from "../layout/schema";
 import { uploadStorefrontImage } from "../service";
-import { freeSlug, isPageSlug, MAX_PAGES, normalizePageContent, publishProblem, slugFromTitle, type PageContent, type PageKind } from "./content";
+import { freeSlug, isPageSlug, MAX_PAGES, normalizePageContent, PAGE_TEXT_LIMITS, publishProblem, slugFromTitle, type PageContent, type PageKind } from "./content";
 import { blankPage, landingPage, readyMadePage, type ReadyMadeStore } from "./ready-made";
 
 type ReadyMadeKind = Exclude<PageKind, "custom">;
@@ -24,7 +24,7 @@ export type StorePageSummary = {
 
 export type StorePageState = StorePageSummary & {
   content: PageContent;
-  /** Changes with every write to the page. Send it back to save or publish. */
+  /** Changes with every write to the page. Send it back to save, publish or discard. */
   draftUpdatedAt: string | null;
   slugLocked: boolean;
 };
@@ -41,7 +41,6 @@ type PageRow = {
 };
 
 const READY_MADE: ReadyMadeKind[] = ["about", "contact", "faq"];
-const MAX_TITLE = 80;
 const COLUMNS = "id, kind, slug, draft, published, draft_updated_at, first_published_at, published_at";
 
 export const createStorePageSchema = z.discriminatedUnion("kind", [
@@ -52,6 +51,8 @@ export const createStorePageSchema = z.discriminatedUnion("kind", [
 const expectedDraftUpdatedAt = z.string().datetime({ offset: true }).nullable();
 export const saveStorePageSchema = z.object({ content: z.unknown(), slug: z.string(), expectedDraftUpdatedAt });
 export const publishStorePageSchema = z.object({ expectedDraftUpdatedAt });
+/** Sent in the address, where an empty value means null. */
+export const discardStorePageQuery = z.object({ expectedDraftUpdatedAt: z.string().transform((value) => value || null).pipe(expectedDraftUpdatedAt) });
 
 function dbError(error: { code?: string; message: string }, ctx: TenantContext, message: string): AppError {
   if (error.code === "42501") return new AppError(ERROR_CODES.FORBIDDEN, "You don't have permission to change store pages.");
@@ -62,6 +63,9 @@ const loadError = (error: { code?: string; message: string }, ctx: TenantContext
 const saveError = (error: { code?: string; message: string }, ctx: TenantContext) => dbError(error, ctx, "Could not save the page. Try again.");
 
 const invalid = (message: string) => new AppError(ERROR_CODES.VALIDATION_ERROR, message);
+const TEXT_NAMES = { title: "title", seoTitle: "Google title", seoDescription: "Google description" };
+type TextField = keyof typeof TEXT_NAMES;
+const tooLong = (field: TextField) => invalid(`Keep the ${TEXT_NAMES[field]} to ${PAGE_TEXT_LIMITS[field]} characters or fewer.`);
 const notFound = () => new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Page not found.");
 const stale = () => new AppError(ERROR_CODES.CONFLICT, "Someone else changed this page. Reload to see the latest version.");
 const slugTaken = () => new AppError(ERROR_CODES.CONFLICT, "Another page already uses that address.");
@@ -138,8 +142,10 @@ async function ownIds(supabase: SupabaseClient, ctx: TenantContext, table: "prod
 /** The content without products and categories that were deleted or belong to another store. */
 async function withoutMissingReferences(supabase: SupabaseClient, ctx: TenantContext, content: PageContent): Promise<PageContent> {
   const used = sectionReferences(content.sections);
+  const featured = content.sections.filter((section): section is LayoutSection<"featured_products"> => section.type === "featured_products");
+  const productIds = new Set([...used.productIds, ...featured.flatMap((section) => section.settings.productIds)]);
   const [products, categories] = await Promise.all([
-    ownIds(supabase, ctx, "products", used.productIds),
+    ownIds(supabase, ctx, "products", productIds),
     ownIds(supabase, ctx, "product_categories", used.categoryIds),
   ]);
   // The database returns ids in lower case, however they were written.
@@ -168,6 +174,15 @@ async function withoutMissingReferences(supabase: SupabaseClient, ctx: TenantCon
     return section;
   };
   return { ...content, sections: content.sections.map(clean) };
+}
+
+/** The normalizer empties text that is too long, so saving it would lose what the merchant wrote. */
+function assertTextFits(raw: unknown) {
+  const values = raw as Record<string, unknown>;
+  for (const field of Object.keys(TEXT_NAMES) as TextField[]) {
+    const value = values[field];
+    if (typeof value === "string" && value.trim().length > PAGE_TEXT_LIMITS[field]) throw tooLong(field);
+  }
 }
 
 const CREATE_ATTEMPTS = 3;
@@ -278,7 +293,7 @@ export async function createStorePage(supabase: SupabaseClient, ctx: TenantConte
   }
   const title = input.title.trim();
   if (!title) throw invalid("Give the page a title.");
-  if (title.length > MAX_TITLE) throw invalid(`Keep the title to ${MAX_TITLE} characters or fewer.`);
+  if (title.length > PAGE_TEXT_LIMITS.title) throw tooLong("title");
   return insertPage(supabase, ctx, "custom", slugFromTitle(title), async () =>
     input.template === "landing" ? landingPage(title, await landingCategoryId(supabase, ctx)) : blankPage(title)
   );
@@ -296,6 +311,7 @@ export async function saveStorePageDraft(
 ): Promise<StorePageState> {
   const content = normalizePageContent(input.content);
   if (!content) throw invalid("The page content is not valid.");
+  assertTextFits(input.content);
   const row = await loadRow(supabase, ctx, id);
   assertNotStale(row, input.expectedDraftUpdatedAt);
   if (input.slug !== row.slug) {
@@ -307,8 +323,14 @@ export async function saveStorePageDraft(
 }
 
 /** Goes back to the live copy. Without one, the draft is the only copy of the page. */
-export async function discardStorePageDraft(supabase: SupabaseClient, ctx: TenantContext, id: string): Promise<StorePageState> {
+export async function discardStorePageDraft(
+  supabase: SupabaseClient,
+  ctx: TenantContext,
+  id: string,
+  input: { expectedDraftUpdatedAt: string | null }
+): Promise<StorePageState> {
   const row = await loadRow(supabase, ctx, id);
+  assertNotStale(row, input.expectedDraftUpdatedAt);
   if (!row.published) throw invalid("This page isn't live, so there is no live version to go back to.");
   if (!row.draft) return toState(row);
   return toState(await writePage(supabase, ctx, row, { draft: null }));
@@ -334,7 +356,7 @@ export async function publishStorePage(
     published_at: now,
     first_published_at: row.first_published_at ?? now,
   });
-  await supabase.from("audit_logs").insert({
+  const { error: auditError } = await supabase.from("audit_logs").insert({
     organization_id: ctx.organizationId,
     actor_id: ctx.userId,
     action: "storefront.page_published",
@@ -342,6 +364,7 @@ export async function publishStorePage(
     entity_id: row.id,
     after: { kind: row.kind, slug: row.slug, title: content.title, sections: content.sections.length },
   });
+  if (auditError) logError("storefront.pages.audit_failed", { organizationId: ctx.organizationId, pageId: row.id, message: auditError.message });
   return toState(published);
 }
 
@@ -355,7 +378,7 @@ export async function hideStorePage(supabase: SupabaseClient, ctx: TenantContext
 export async function duplicateStorePage(supabase: SupabaseClient, ctx: TenantContext, id: string): Promise<StorePageState> {
   const { content } = await getStorePage(supabase, ctx, id);
   // Cutting an emoji in half leaves text the database refuses.
-  const title = `Copy of ${content.title}`.slice(0, MAX_TITLE).replace(/[\uD800-\uDBFF]$/, "").trim();
+  const title = `Copy of ${content.title}`.slice(0, PAGE_TEXT_LIMITS.title).replace(/[\uD800-\uDBFF]$/, "").trim();
   return insertPage(supabase, ctx, "custom", slugFromTitle(title), () => ({ ...content, title, showInFooter: false }));
 }
 

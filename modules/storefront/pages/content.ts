@@ -8,7 +8,8 @@ export type PageKind = "about" | "contact" | "faq" | "custom";
 export const MAX_PAGES = 30;
 export const MAX_PAGE_SECTIONS = 20;
 const MAX_SLUG = 60;
-const MAX_DESCRIPTION = 160;
+/** Longest allowed text per field. The normalizer empties anything longer, so writers check first. */
+export const PAGE_TEXT_LIMITS = { title: 80, seoTitle: 70, seoDescription: 160 } as const;
 
 /** The product grid and profile tabs belong to the home page. */
 export const PAGE_SECTION_TYPES: SectionType[] = SECTION_TYPES.filter((type) => type !== "catalog" && type !== "profile_tabs");
@@ -33,10 +34,10 @@ export function normalizePageSections(raw: unknown): LayoutSection[] {
 
 const text = (max: number) => z.string().trim().max(max).catch("");
 const pageContentSchema = z.object({
-  title: text(80),
+  title: text(PAGE_TEXT_LIMITS.title),
   sections: z.unknown().transform(normalizePageSections),
-  seoTitle: text(70),
-  seoDescription: text(MAX_DESCRIPTION),
+  seoTitle: text(PAGE_TEXT_LIMITS.seoTitle),
+  seoDescription: text(PAGE_TEXT_LIMITS.seoDescription),
   showInFooter: z.boolean().catch(false),
   noindex: z.boolean().catch(false),
 });
@@ -109,7 +110,7 @@ export function pageSeo(content: PageContent, store: { storeName: string; logoUr
   const firstImage = sections.map((section) => (section.settings as { imageUrl?: string }).imageUrl).find(Boolean);
   return {
     title: content.seoTitle || `${content.title} · ${store.storeName}`,
-    description: content.seoDescription || cutAtWord(firstText, MAX_DESCRIPTION),
+    description: content.seoDescription || cutAtWord(firstText, PAGE_TEXT_LIMITS.seoDescription),
     image: firstImage ?? store.logoUrl,
   };
 }
