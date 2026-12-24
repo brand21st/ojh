@@ -41,6 +41,30 @@ export function CharCount({ value, max }: { value: string; max: number }) {
   return <span className={cn("text-[11px] tabular-nums", near ? "text-amber-600" : "text-muted")}>{value.length}/{max}</span>;
 }
 
+/** Keep the notice while `retrying`, so its button doesn't disappear under the keyboard. */
+export function useRetry(retry: () => Promise<unknown>) {
+  const [retrying, setRetrying] = useState(false);
+  async function run() {
+    if (retrying) return;
+    setRetrying(true);
+    try {
+      await retry();
+    } finally {
+      setRetrying(false);
+    }
+  }
+  return { retrying, retry: () => void run() };
+}
+
+/** Stays focusable while busy: a disabled button loses the keyboard's place. */
+export function RetryButton({ retry: { retrying, retry }, label = "Retry", className, ...props }: { retry: ReturnType<typeof useRetry>; label?: string; className?: string; size?: "xs" | "sm"; variant?: "primary" | "secondary" }) {
+  return (
+    <Button type="button" {...props} className={cn("max-sm:min-h-11 max-sm:min-w-11 aria-disabled:opacity-50", className)} aria-busy={retrying} aria-disabled={retrying || undefined} onClick={retry}>
+      {retrying ? <Loader2 className="animate-spin" aria-hidden /> : null}{label}
+    </Button>
+  );
+}
+
 export const selectClass = "mt-1 h-9 w-full min-w-0 rounded-md border border-border bg-card px-2 text-xs";
 
 export function Field({ id, label, hint, children, count }: { id: string; label: string; hint?: string; children: ReactNode; count?: string }) {

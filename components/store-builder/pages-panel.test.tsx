@@ -398,6 +398,35 @@ it("a store address that failed to load says so, and Retry brings the links", as
   expect(text()).not.toContain("Could not load your store address");
 });
 
+it.each([
+  ["the list", `GET ${PAGES}`, "Could not load your pages."],
+  ["your rights", "GET /api/v1/me", "Could not check whether you can change pages."],
+  ["the store address", "GET /api/v1/inventory/storefront", "Could not load your store address"],
+])("Retry for %s stays, busy and focused, until the answer comes", async (_, call, message) => {
+  const failed = () => new Response(JSON.stringify({ success: false, message: "Down.", data: null, errors: [{ code: "AUTH_REQUIRED" }] }), { status: 401 });
+  pages = [live("two", "Two")];
+  override[call] = failed;
+  await show();
+  const retry = control("Retry")!;
+  retry.focus();
+  let finish = () => {};
+  override[call] = () => new Promise((resolve) => { finish = () => resolve(failed()); });
+  const before = count(call);
+  await click("Retry");
+  expect(text()).toContain(message);
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-busy")).toBe("true");
+  await click("Retry");
+  expect(count(call)).toBe(before + 1);
+  await act(async () => finish());
+  await settle();
+  expect(document.activeElement).toBe(retry);
+  expect(retry.getAttribute("aria-busy")).toBe("false");
+  delete override[call];
+  await click("Retry");
+  expect(text()).not.toContain(message);
+});
+
 it("the Pages screen lists pages above the menu and policy panels", async () => {
   override["GET /api/v1/settings/policies"] = () => new Promise(() => {});
   const { default: PagesScreen } = await import("@/app/(site)/dashboard/store-builder/pages/page");

@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { MAX_PAGES, PAGE_TEXT_LIMITS, pagePath } from "@/modules/storefront/pages/content";
 import type { StorePageSummary } from "@/modules/storefront/pages/service";
-import { TextField } from "./parts";
+import { RetryButton, TextField, useRetry } from "./parts";
 import { Panel } from "./settings-panels";
 import { useCanEditStore, useStorefront } from "./use-store-builder";
 import { useStorePageMutations, useStorePages, type NewStorePage, type StorePageList } from "./use-store-pages";
@@ -78,6 +78,9 @@ export function StorePagesPanel() {
   const store = useStorefront();
   const { create, hide, duplicate, remove } = useStorePageMutations();
   const { busy, run } = useBusy();
+  const listRetry = useRetry(list.refetch);
+  const roleRetry = useRetry(retryRole);
+  const storeRetry = useRetry(store.refetch);
   const [adding, setAdding] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const openedBy = useRef<string | null>(null);
@@ -182,22 +185,22 @@ export function StorePagesPanel() {
       ) : null}
     >
       {!list.data ? (
-        list.isError ? (
+        list.isError || listRetry.retrying ? (
           <div role="alert" className="rounded-lg bg-surface-soft p-6 text-center">
             <AlertTriangle className="mx-auto size-6 text-amber-500" aria-hidden />
             <p className="mt-2 text-sm font-semibold">Could not load your pages.</p>
             <p className="mt-1 text-xs text-muted">Your pages are safe. Check your connection and try again.</p>
-            <Button type="button" size="sm" className="mt-3 max-sm:min-h-11" disabled={list.isFetching} onClick={() => void list.refetch()}>Retry</Button>
+            <RetryButton size="sm" className="mt-3" retry={listRetry} />
           </div>
         ) : (
           <div role="status" aria-label="Loading pages" className="space-y-2"><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></div>
         )
       ) : (
         <div className="space-y-3">
-          {list.isError ? <Notice onRetry={() => void list.refetch()}>Could not refresh this list, so it may be out of date.</Notice> : null}
+          {list.isError ? <Notice retry={listRetry}>Could not refresh this list, so it may be out of date.</Notice> : null}
           {canWrite && full ? <p id="store-pages-limit" className="rounded-md bg-surface-soft px-2 py-1.5 text-xs text-muted">You have {pages.length} pages, the most a store can have. Delete one to add another.</p> : null}
-          {roleFailed ? (
-            <Notice onRetry={retryRole}>Could not check whether you can change pages.</Notice>
+          {roleFailed || (roleLoading && roleRetry.retrying) ? (
+            <Notice retry={roleRetry}>Could not check whether you can change pages.</Notice>
           ) : !roleLoading && !canWrite ? <p className="rounded-md bg-surface-soft px-2 py-1.5 text-xs text-muted">You can see the store’s pages. Ask an owner, admin or manager to make changes.</p> : null}
           {pages.some((page) => page.status === "live") ? (
             store.data ? (
@@ -206,8 +209,8 @@ export function StorePagesPanel() {
               ) : !store.data.storeUrl ? (
                 <Notice>Your store has no address yet, so its pages have no link. Set one in <Link href="/dashboard/store-builder/domains" className="font-medium underline">Domains</Link>.</Notice>
               ) : null
-            ) : store.isError ? (
-              <Notice onRetry={() => void store.refetch()}>Could not load your store address, so page links are missing.</Notice>
+            ) : store.isError || storeRetry.retrying ? (
+              <Notice retry={storeRetry}>Could not load your store address, so page links are missing.</Notice>
             ) : null
           ) : null}
           <ul className="divide-y divide-border rounded-lg border border-border">
@@ -296,11 +299,11 @@ function MenuItem({ icon, hint, className, children, ...props }: { icon: ReactNo
   );
 }
 
-function Notice({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
+function Notice({ children, retry }: { children: ReactNode; retry?: ReturnType<typeof useRetry> }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-200">
       <p className="min-w-0">{children}</p>
-      {onRetry ? <Button type="button" size="xs" variant="secondary" className="max-sm:min-h-11" onClick={onRetry}>Retry</Button> : null}
+      {retry ? <RetryButton size="xs" variant="secondary" retry={retry} /> : null}
     </div>
   );
 }

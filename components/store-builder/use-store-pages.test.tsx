@@ -117,6 +117,7 @@ it("tells a conflict from other errors and keeps the server's message", async ()
 it.each([
   ["the connection dropped", () => { throw new TypeError("Failed to fetch"); }],
   ["the server failed", () => new Response("<html>", { status: 504 })],
+  ["the database did not answer", () => new Response(JSON.stringify({ success: false, message: "Could not save the page. Try again.", data: null, errors: [{ code: "PROVIDER_ERROR" }] }), { status: 422 })],
 ])("a change whose answer was lost because %s marks everything it may have changed as out of date", async (_, lost) => {
   answer = lost;
   const input = { id: "a", expectedDraftUpdatedAt: null };

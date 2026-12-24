@@ -42,8 +42,8 @@ function toSummary({ id, kind, slug, title, status, hasUnpublishedChanges, publi
   return { id, kind, slug, title, status, hasUnpublishedChanges, publishedAt };
 }
 
-/** No clear answer from the server: the change may still have been made. */
-const mayHaveWorked = (error: Error) => !(error instanceof ApiError) || error.status < 400 || error.status >= 500;
+/** No clear answer: the change may still have been made. A database that failed to answer the server is a PROVIDER_ERROR (422). */
+export const mayHaveWorked = (error: unknown) => !(error instanceof ApiError) || error.status < 400 || error.status >= 500 || error.code === "PROVIDER_ERROR";
 
 const stampOf = (page: StorePageState | undefined) => (page?.draftUpdatedAt ? new Date(page.draftUpdatedAt).getTime() : 0);
 
