@@ -8,7 +8,7 @@ import { HERO_TRUST_POINTS } from "./types";
 export function HeroCTA({ className }: { className?: string }) {
   return (
     <div className={cn("space-y-5", className)}>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+      <div id="hero-cta" className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <Link
           href={siteConfig.getStartedUrl}
           className={cn(
@@ -29,6 +29,9 @@ export function HeroCTA({ className }: { className?: string }) {
           See How It Works
         </Link>
       </div>
+      <p className="text-sm font-medium text-ink">
+        Free for 7 days with every feature. No card needed.
+      </p>
 
       <ul className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-6 sm:gap-y-2">
         {HERO_TRUST_POINTS.map((item) => (

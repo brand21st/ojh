@@ -1,3 +1,5 @@
+import { CodSection } from "@/components/landing/cod-section";
+import { ContactBar } from "@/components/landing/contact-bar";
 import { Faq } from "@/components/landing/faq";
 import { faqs } from "@/components/landing/faq-data";
 import { Features } from "@/components/landing/features";
@@ -43,10 +45,12 @@ export default function HomePage() {
       <IndiaPostSection />
       <Features />
       <TrustedIntegrations />
+      <CodSection />
       <Workflow />
       <PricingPreview />
       <Faq />
       <FinalCta />
+      <ContactBar />
     </>
   );
 }

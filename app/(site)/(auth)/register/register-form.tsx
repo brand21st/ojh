@@ -12,6 +12,7 @@ import { RegisterPincodeLookup } from "@/components/auth/register-pincode-lookup
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { trackSignUp } from "@/lib/analytics/google";
 import {
   registerAccountSchema,
   type RegisterAccountInput,
@@ -144,6 +145,7 @@ function PasswordRegister() {
         method: "POST",
         body: JSON.stringify(values),
       });
+      trackSignUp("email");
       if (result.needsEmailConfirmation) {
         setSentTo(values.email);
         return;
@@ -377,6 +379,7 @@ function WhatsappRegister() {
         setBusy(false);
         return;
       }
+      trackSignUp("whatsapp");
       router.replace("/dashboard");
       router.refresh();
     } catch (caught) {

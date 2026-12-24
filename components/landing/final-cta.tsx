@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 
 export function FinalCta() {
   return (
-    <section className="relative overflow-hidden bg-ink py-16 sm:py-24">
+    <section id="final-cta" className="relative overflow-hidden bg-ink py-16 sm:py-24">
       <div className="pointer-events-none absolute inset-0" aria-hidden>
         <div className="absolute left-1/2 top-0 h-72 w-[520px] -translate-x-1/2 rounded-full bg-brand/30 blur-[110px]" />
       </div>
@@ -17,7 +17,7 @@ export function FinalCta() {
           Keep shipping with India Post. Make the paperwork easier.
         </h2>
         <p className="mx-auto mt-5 max-w-2xl text-lg text-zinc-400">
-          Connect your Customer ID. Import Shopify or manual orders. Book, label and track from
+          Connect your Customer ID. Import Shopify, WooCommerce or manual orders. Book, label and track from
           PostBus.
         </p>
         <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
