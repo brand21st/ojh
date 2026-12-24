@@ -5,12 +5,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ApiError } from "@/lib/hooks/use-api";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
-import { isAutomaticSlug, isPageSlug, normalizePageContent, slugFromTitle, withoutUnfinishedRows, type PageContent } from "@/modules/storefront/pages/content";
+import { isAutomaticSlug, isPageSlug, normalizePageContent, slugFromTitle, type PageContent } from "@/modules/storefront/pages/content";
 import type { StorePageState } from "@/modules/storefront/pages/service";
+import { hasUnfinishedRow, RowHistory, type StoredRows, type Unfinished } from "@/modules/storefront/pages/unfinished-rows";
 import { AUTOSAVE_MS } from "./use-store-builder";
 import { isStalePageError, mayHaveWorked, stampOf, storePageKey, useStorePageMutations } from "./use-store-pages";
 
 type PageDraft = { content: PageContent; slug: string };
+/** A draft on its way: `content` is what was on screen, `stored` is what the server gets. */
+type Sent = PageDraft & { stored: PageContent; rows: StoredRows };
 
 type State = {
   /** What is on screen. The address can be empty or half-typed. */
@@ -26,7 +29,12 @@ type State = {
   /** What could not be saved, so autosave waits for something new. */
   failed: PageDraft | null;
   error: string | null;
+  /** Sent without a clear answer. One of these may be what the server holds now. */
+  unanswered: Sent[];
+  /** Videos, reviews and badges on screen that are not stored as they are. */
+  unfinished: Unfinished | null;
   conflict: boolean;
+  deleted: boolean;
   busy: "saving" | "publishing" | "discarding" | "reloading" | null;
   /** Goes up when the whole draft is replaced, which ends forms and uploads that belong to the old one. */
   revision: number;
@@ -43,7 +51,10 @@ function open(page: StorePageState, revision = 0): State {
     takenSlug: null,
     failed: null,
     error: null,
+    unanswered: [],
+    unfinished: null,
     conflict: false,
+    deleted: false,
     busy: null,
     revision,
   };
@@ -55,26 +66,31 @@ function toSave({ draft, server, takenSlug }: State): PageDraft {
   return { content: draft.content, slug: usable ? draft.slug : server.slug };
 }
 
-const isDirty = (state: State) => !same(state.draft.content, state.saved) || toSave(state).slug !== state.server.slug;
-const canAutosave = (state: State) => isDirty(state) && !state.conflict && !(state.failed && same(state.failed, toSave(state)));
+/** There is something to send. After a save without an answer the server may hold anything, also when the edit was undone. */
+const isDirty = (state: State) => !same(state.draft.content, state.saved) || toSave(state).slug !== state.server.slug || state.unanswered.length > 0;
+/** Closing now would lose something that is on screen. */
+const isUnsaved = (state: State) => isDirty(state) || state.draft.slug !== state.server.slug || state.unfinished !== null;
+const isStuck = (state: State) => state.conflict || state.deleted;
+const canAutosave = (state: State) => isDirty(state) && !isStuck(state) && !(state.failed && same(state.failed, toSave(state)));
 const isPublished = (page: StorePageState) => page.status === "live" && !page.hasUnpublishedChanges;
-const holds = (page: StorePageState, { content, slug }: PageDraft) =>
-  page.slug === slug && same(normalizePageContent(page.content), normalizePageContent(withoutUnfinishedRows(content)));
+const holds = (page: StorePageState, { stored, slug }: Sent) => page.slug === slug && same(normalizePageContent(page.content), normalizePageContent(stored));
+const isMissing = (error: unknown) => error instanceof ApiError && error.status === 404;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** Takes over what the server removed, like deleted products. Text and unfinished rows stay as they are on screen. */
-function withServerCleaning<T>(mine: T, theirs: unknown): T {
+/** Takes over what the server removed, like deleted products. Text, and lists with an unfinished row, stay as they are on screen. */
+function withServerCleaning(mine: PageContent, theirs: PageContent): PageContent {
   const merge = (a: unknown, b: unknown): unknown => {
     if (typeof a === "string" && typeof b === "string") return a;
     if (Array.isArray(a) && Array.isArray(b)) {
       if (a.every((item) => typeof item === "string")) return b;
       return a.length === b.length ? a.map((item, index) => merge(item, b[index])) : a;
     }
+    if (mine.sections.some((section) => section === a && hasUnfinishedRow(section))) return a;
     if (isObject(a) && isObject(b)) return Object.fromEntries(Object.entries(a).map(([key, value]) => [key, key in b ? merge(value, b[key]) : value]));
     return b;
   };
-  const merged = merge(mine, theirs) as T;
+  const merged = merge(mine, theirs) as PageContent;
   return same(merged, mine) ? mine : merged;
 }
 
@@ -91,11 +107,14 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
   const queryClient = useQueryClient();
   const mutations = useStorePageMutations();
   const [state, setState] = useState(() => open(initial));
+  const [history] = useState(() => {
+    const rows = new RowHistory();
+    rows.opened(initial.content);
+    return rows;
+  });
   /** The same state for work that finishes later. */
   const latest = useRef(state);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-  /** Sent without a clear answer. One of these may be what the server holds now. */
-  const unanswered = useRef<PageDraft[]>([]);
 
   function set(patch: Partial<State>) {
     latest.current = { ...latest.current, ...patch };
@@ -116,23 +135,32 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
     return next;
   }
 
+  function outgoing(): Sent {
+    const draft = toSave(latest.current);
+    const { content, rows } = history.toStore(draft.content);
+    return { ...draft, stored: content, rows };
+  }
+
   /** The server holds `sent`. Newer edits stay unsaved. */
-  function accept(page: StorePageState, sent: PageDraft) {
+  function accept(page: StorePageState, sent: Sent) {
     const { draft } = latest.current;
     const content = draft.content === sent.content ? withServerCleaning(draft.content, page.content) : draft.content;
-    unanswered.current = [];
+    history.stored(sent.rows);
+    history.edited(draft.content, content);
     set({
       draft: { content, slug: page.slugLocked ? page.slug : draft.slug },
       saved: draft.content === sent.content ? content : sent.content,
       server: page,
       failed: null,
       error: null,
+      unanswered: [],
+      unfinished: history.unfinished(content),
       conflict: false,
     });
   }
 
   function replace(page: StorePageState) {
-    unanswered.current = [];
+    history.opened(page.content);
     set({ ...open(page, latest.current.revision + 1), busy: latest.current.busy });
   }
 
@@ -145,18 +173,21 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
   }
 
   /** Resolves with the reason when the server does not hold `sent`, else null. */
-  async function write(sent: PageDraft, request: (expectedDraftUpdatedAt: string | null) => Promise<StorePageState>): Promise<string | null> {
+  async function write(sent: Sent, request: (expectedDraftUpdatedAt: string | null) => Promise<StorePageState>): Promise<string | null> {
     try {
       accept(await request(currentStamp()), sent);
       return null;
     } catch (error) {
       const unclear = mayHaveWorked(error);
-      if (unclear) unanswered.current.push(sent);
-      if (unclear || (isStalePageError(error) && unanswered.current.length)) {
-        const { isSuccess, data: page } = await refetch();
+      if (unclear) set({ unanswered: [...latest.current.unanswered, sent] });
+      if (isMissing(error)) {
+        set({ deleted: true });
+      } else if (unclear || (isStalePageError(error) && latest.current.unanswered.length)) {
+        const { isSuccess, data: page, error: readError } = await refetch();
+        if (isMissing(readError)) set({ deleted: true });
         if (!isSuccess || !page) return unclear ? reason(error) : "Could not check the saved copy. Try again.";
         if (stampOf(page) <= stampOf(latest.current.server)) return reason(error);
-        const mine = unanswered.current.findLast((item) => holds(page, item));
+        const mine = latest.current.unanswered.findLast((item) => holds(page, item));
         if (mine) {
           accept(page, mine);
           return null;
@@ -171,22 +202,27 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
     }
   }
 
-  async function saveOnce(): Promise<boolean> {
-    const sent = toSave(latest.current);
-    const stored = { content: withoutUnfinishedRows(sent.content), slug: sent.slug };
-    const problem = await write(sent, (expectedDraftUpdatedAt) => mutations.saveDraft.mutateAsync({ id, ...stored, expectedDraftUpdatedAt }));
-    if (problem === null) return true;
-    // A conflict and a taken address are shown in their own place.
-    const { conflict, takenSlug } = latest.current;
-    set({ failed: sent, error: conflict || takenSlug === sent.slug ? null : problem });
-    return false;
+  async function saveOnce(): Promise<"saved" | "taken" | "failed"> {
+    const sent = outgoing();
+    const problem = await write(sent, (expectedDraftUpdatedAt) => mutations.saveDraft.mutateAsync({ id, content: sent.stored, slug: sent.slug, expectedDraftUpdatedAt }));
+    if (problem === null) return "saved";
+    // A conflict, a deleted page and a taken address are shown in their own place.
+    const taken = latest.current.takenSlug === sent.slug;
+    set({ failed: { content: sent.content, slug: sent.slug }, error: isStuck(latest.current) || taken ? null : problem });
+    return taken ? "taken" : "failed";
   }
 
+  /** Whether everything that can be sent was saved. A taken address refuses the whole save, so the rest goes again with the stored one. */
   async function saveAll(): Promise<boolean> {
+    let taken = false;
     while (isDirty(latest.current)) {
-      if (latest.current.conflict || !(await saveOnce())) return false;
+      if (isStuck(latest.current)) return false;
+      const result = await saveOnce();
+      if (result === "failed" || (result === "taken" && taken)) return false;
+      if (result === "taken") taken = true;
     }
-    return true;
+    set({ failed: null, error: null });
+    return !taken;
   }
 
   /** Saves now, also what failed before. */
@@ -200,9 +236,10 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
   /** Resolves with why it could not publish, or null. A failed save is shown by the editor itself. */
   function publish(): Promise<{ ok: boolean; problem: string | null }> {
     return run("publishing", async () => {
-      if (!(await saveAll())) return { ok: false, problem: null };
-      const problem = await write(toSave(latest.current), (expectedDraftUpdatedAt) => mutations.publish.mutateAsync({ id, expectedDraftUpdatedAt }));
-      if (latest.current.conflict) return { ok: false, problem: null };
+      // Publishing fixes the stored address, so the one on screen has to be that one.
+      if (!(await saveAll()) || latest.current.draft.slug !== latest.current.server.slug) return { ok: false, problem: null };
+      const problem = await write(outgoing(), (expectedDraftUpdatedAt) => mutations.publish.mutateAsync({ id, expectedDraftUpdatedAt }));
+      if (isStuck(latest.current)) return { ok: false, problem: null };
       if (problem === null && !isPublished(latest.current.server)) return { ok: false, problem: "Could not publish the page. Try again." };
       return { ok: problem === null, problem };
     });
@@ -211,11 +248,23 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
   /** Goes back to the live copy. */
   function discard(): Promise<{ ok: boolean; problem: string | null }> {
     return run("discarding", async () => {
+      const request = async () => replace(await mutations.discard.mutateAsync({ id, expectedDraftUpdatedAt: currentStamp() }));
       try {
-        replace(await mutations.discard.mutateAsync({ id, expectedDraftUpdatedAt: currentStamp() }));
+        await request().catch(async (error) => {
+          if (!isStalePageError(error) || !latest.current.unanswered.length) throw error;
+          // The newer copy can be the merchant's own save, whose answer was lost.
+          const { isSuccess, data: page, error: readError } = await refetch();
+          if (!isSuccess || !page) throw readError;
+          const mine = latest.current.unanswered.findLast((item) => holds(page, item));
+          if (!mine) throw error;
+          accept(page, mine);
+          await request();
+        });
         return { ok: true, problem: null };
       } catch (error) {
-        if (mayHaveWorked(error)) {
+        if (isMissing(error)) {
+          set({ deleted: true });
+        } else if (mayHaveWorked(error)) {
           const { isSuccess, data: page } = await refetch();
           if (isSuccess && page && stampOf(page) > stampOf(latest.current.server)) {
             if (isPublished(page)) {
@@ -227,23 +276,33 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
         } else if (isStalePageError(error)) {
           set({ conflict: true });
         }
-        return { ok: false, problem: latest.current.conflict ? null : reason(error) };
+        return { ok: false, problem: isStuck(latest.current) ? null : reason(error) };
       }
     });
   }
 
-  /** Drops what is on screen for the server's copy. Resolves with why it could not, or null. */
-  function reload(): Promise<string | null> {
+  /** Drops what is on screen for the server's copy. */
+  function reload(): Promise<{ ok: boolean; problem: string | null }> {
     return run("reloading", async () => {
       const { isSuccess, data: page, error } = await refetch();
-      if (!isSuccess || !page) return reason(error);
+      if (isMissing(error)) {
+        set({ deleted: true });
+        return { ok: false, problem: null };
+      }
+      if (!isSuccess || !page) return { ok: false, problem: reason(error) };
       replace(page);
-      return null;
+      return { ok: true, problem: null };
     });
   }
 
   function edit(change: (draft: PageDraft) => PageDraft, more: Partial<State> = {}) {
-    if (canWrite) set({ draft: change(latest.current.draft), ...more });
+    if (!canWrite) return;
+    const before = latest.current.draft.content;
+    const draft = change(latest.current.draft);
+    history.edited(before, draft.content);
+    set({ draft, unfinished: draft.content === before ? latest.current.unfinished : history.unfinished(draft.content), ...more });
+    // Undoing what could not be saved leaves nothing to retry.
+    if (!isDirty(latest.current)) set({ failed: null, error: null });
   }
   const setContent = (patch: Partial<PageContent>) => edit((draft) => ({ ...draft, content: { ...draft.content, ...patch } }));
 
@@ -279,14 +338,14 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
   }
 
   const autosaves = canWrite && canAutosave(state);
-  const autosave = useEffectEvent(() => void run("saving", async () => canAutosave(latest.current) && saveOnce()));
+  const autosave = useEffectEvent(() => void run("saving", async () => canAutosave(latest.current) && (await saveOnce())));
   useEffect(() => {
     if (!autosaves) return;
     const timer = window.setTimeout(() => autosave(), AUTOSAVE_MS);
     return () => window.clearTimeout(timer);
   }, [autosaves, state.draft, state.server, state.failed]);
 
-  const unsaved = canWrite && (isDirty(state) || state.draft.slug !== state.server.slug);
+  const unsaved = canWrite && isUnsaved(state);
   useEffect(() => {
     if (!unsaved) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -295,10 +354,14 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
   }, [unsaved]);
 
   const leave = useEffectEvent(() => {
-    if (!canWrite || !isDirty(latest.current) || latest.current.conflict) return;
-    const title = latest.current.draft.content.title.trim() || "Untitled page";
-    void run("saving", saveAll).then((ok) => {
-      if (!ok) toast.error(`Your last changes to “${title}” could not be saved.`);
+    if (!canWrite || !isUnsaved(latest.current) || isStuck(latest.current)) return;
+    void run("saving", saveAll).then(() => {
+      const { draft, server, unfinished } = latest.current;
+      const title = draft.content.title.trim() || "Untitled page";
+      if (isDirty(latest.current)) return toast.error(`Your last changes to “${title}” could not be saved.`);
+      const left = unfinished?.left ?? "";
+      if (draft.slug !== server.slug) toast.warning(`“${title}”: the address “${draft.slug}” wasn’t saved. ${left || "Everything else was."}`);
+      else if (left) toast.warning(`“${title}”: ${left}`);
     });
   });
   useEffect(() => () => leave(), []);
@@ -312,6 +375,9 @@ export function usePageDraft(initial: StorePageState, { canWrite, refetch }: { c
     busy: state.busy,
     error: state.error,
     conflict: state.conflict,
+    deleted: state.deleted,
+    unfinished: state.unfinished?.notice ?? null,
+    /** There is something to send. `unsaved` also covers what can't be sent, like a half-typed address. */
     dirty: isDirty(state),
     unsaved,
     setContent,

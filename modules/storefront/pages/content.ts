@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SECTION_SETTINGS, SECTION_TYPES, collectSections, type LayoutSection, type SectionType } from "../layout/schema";
+import { SECTION_TYPES, collectSections, type LayoutSection, type SectionType } from "../layout/schema";
 
 /** Content of a store page (About, Contact, FAQ, landing pages). Client-safe: no server imports. */
 
@@ -54,21 +54,6 @@ export function normalizePageContent(raw: unknown): PageContent | null {
   return parsed.success ? parsed.data : null;
 }
 
-/**
- * The content as it can be stored. The schema empties a whole list of videos, reviews or badges when one
- * of them is unfinished, so only that one is left out.
- */
-export function withoutUnfinishedRows(content: PageContent): PageContent {
-  const clean = (section: LayoutSection): LayoutSection => {
-    const settings = section.settings as Record<string, unknown>;
-    const list = ["items", "videos"].find((key) => Array.isArray(settings[key]));
-    if (!list) return section;
-    const isFinished = (row: unknown) => (SECTION_SETTINGS[section.type].parse({ [list]: [row] }) as Record<string, unknown[]>)[list].length > 0;
-    return { ...section, settings: { ...settings, [list]: (settings[list] as unknown[]).filter(isFinished) } as LayoutSection["settings"] };
-  };
-  return { ...content, sections: content.sections.map(clean) };
-}
-
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export function isPageSlug(value: string): boolean {
@@ -100,8 +85,10 @@ export function freeSlug(base: string, taken: string[]): string {
 /** Whether the address was made from this title, with or without the number `freeSlug` adds. */
 export function isAutomaticSlug(slug: string, title: string): boolean {
   const base = slugFromTitle(title);
-  const number = /-\d+$/.exec(slug)?.[0];
-  return slug === base || (number !== undefined && slug === cutSlug(base, MAX_SLUG - number.length) + number);
+  const number = /-([1-9]\d?)$/.exec(slug);
+  // A store has at most MAX_PAGES pages, so a higher number, like a year, was the merchant's choice.
+  const isAdded = number && Number(number[1]) >= 2 && Number(number[1]) <= MAX_PAGES;
+  return slug === base || Boolean(isAdded && slug === cutSlug(base, MAX_SLUG - number[0].length) + number[0]);
 }
 
 export function pagePath(slug: string): string {

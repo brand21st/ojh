@@ -96,7 +96,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
   });
   const bundles = useQuery({ queryKey: ["inventory-bundles"], retry: false, queryFn: () => api<PreviewBundle[]>("/api/v1/inventory/bundles") });
   const draft = usePageDraft(initial, { canWrite, refetch });
-  const { content, server, busy, conflict, revision } = draft;
+  const { content, server, busy, conflict, deleted, unfinished, revision } = draft;
   const { kind, slug: savedSlug } = server;
 
   const [panel, setPanel] = useState<Panel>("sections");
@@ -114,8 +114,9 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
   const factsRetry = useRetry(facts.refetch);
   const saveRetry = useRetry(draft.save);
   const reload = useRetry(async () => {
-    const problem = await draft.reload();
-    if (problem) return toast.error(problem);
+    const { ok, problem: refusal } = await draft.reload();
+    if (refusal) toast.error(refusal);
+    if (!ok) return;
     setSelectedId(null);
     focusFirst(HEADING_ID);
   });
@@ -143,7 +144,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
   const unpublished = !isLive || server.hasUnpublishedChanges || draft.dirty;
   const problem = !unpublished ? null
     : publishProblem(content) ?? (draft.slugTaken ? "Another page uses this address. Change it in Page settings." : !isPageSlug(draft.slug) ? "Finish the address in Page settings." : null);
-  const url = publicPageUrl(store, server);
+  const url = deleted ? null : publicPageUrl(store, server);
   const hint = canWrite ? HINTS[kind] : undefined;
 
   function ask(question: "publish" | "discard") {
@@ -153,7 +154,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
   async function doPublish() {
     const { ok, problem: refusal } = await draft.publish();
     setAsking(null);
-    if (ok) toast.success(store && !store.published ? "Published. Customers can open it once your store is visible." : "Published. Customers can open this page now.");
+    if (ok) toast.success(unfinished ? "Published, except what isn’t finished." : store && !store.published ? "Published. Customers can open it once your store is visible." : "Published. Customers can open this page now.");
     else if (refusal) toast.error(refusal);
   }
   async function doDiscard() {
@@ -172,23 +173,24 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <Link href={PAGES_PATH} aria-label="Back to Pages" className={cn(buttonVariants({ size: "xs", variant: "ghost" }), bigButton, "-ml-2")}><ArrowLeft aria-hidden />Pages</Link>
             <h2 id={HEADING_ID} className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{title}</h2>
-            <PageStatusBadge page={{ status: server.status, hasUnpublishedChanges: server.hasUnpublishedChanges || draft.dirty }} />
+            <PageStatusBadge page={{ status: server.status, hasUnpublishedChanges: server.hasUnpublishedChanges || draft.unsaved }} />
             {canWrite ? (
               <span role="status" aria-live="polite" data-save-status className="flex items-center gap-1 text-muted">
                 {busy === "saving" ? <><Loader2 className="size-3 animate-spin" aria-hidden />Saving draft…</>
+                  : deleted ? <span className="flex items-center gap-1 text-red-600 dark:text-red-400"><X className="size-3" aria-hidden />Deleted</span>
                   : conflict ? <span className="flex items-center gap-1 text-red-600 dark:text-red-400"><X className="size-3" aria-hidden />Changed elsewhere</span>
                     : draft.error ? <span className="flex items-center gap-1 text-red-600 dark:text-red-400"><X className="size-3" aria-hidden />Not saved</span>
-                      : draft.unsaved ? "Unsaved changes"
+                      : draft.unsaved ? (unfinished && !draft.dirty && draft.slug === server.slug ? "Unfinished items not saved" : "Unsaved changes")
                         : <><Check className="size-3" aria-hidden />{unpublished ? "Draft saved · not published" : "Published"}</>}
               </span>
             ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {url ? <a href={url} target="_blank" rel="noreferrer" className={cn(buttonVariants({ size: "xs", variant: "secondary" }), bigButton)}>View<ExternalLink className="size-3.5" aria-hidden /></a> : null}
-            {canWrite ? (
+            {canWrite && !deleted ? (
               <>
-                {isLive && unpublished && !conflict ? <Button id={DISCARD_ID} type="button" size="xs" variant="ghost" onClick={() => ask("discard")}><Undo2 />Discard changes</Button> : null}
-                <Button type="button" size="xs" variant="secondary" disabled={!draft.unsaved || conflict || busy !== null} onClick={() => void draft.save().then((ok) => ok && toast.success("Draft saved."))}>Save draft</Button>
+                {isLive && (unpublished || draft.unsaved) && !conflict ? <Button id={DISCARD_ID} type="button" size="xs" variant="ghost" onClick={() => ask("discard")}><Undo2 />Discard changes</Button> : null}
+                <Button type="button" size="xs" variant="secondary" disabled={!(draft.dirty || draft.slug !== server.slug) || conflict || busy !== null} onClick={() => void draft.save().then((ok) => ok && toast.success(unfinished ? "Draft saved, except what isn’t finished." : "Draft saved."))}>Save draft</Button>
                 <Button id={PUBLISH_ID} type="button" size="xs" disabled={!unpublished || Boolean(problem) || conflict || busy === "publishing"} aria-describedby={problem ? "page-editor-problem" : undefined} onClick={() => ask("publish")}>
                   {busy === "publishing" ? <Loader2 className="animate-spin" /> : <Rocket />}Publish
                 </Button>
@@ -196,11 +198,16 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
             ) : null}
           </div>
         </div>
-        {canWrite && problem ? <p id="page-editor-problem" className="mt-1 text-xs text-amber-700 sm:text-right dark:text-amber-300">{problem}</p> : null}
+        {canWrite && !deleted && problem ? <p id="page-editor-problem" className="mt-1 text-xs text-amber-700 sm:text-right dark:text-amber-300">{problem}</p> : null}
       </div>
 
       <div className="mb-3 space-y-2 empty:hidden">
-        {conflict ? (
+        {deleted ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+            <span className="min-w-0">This page was deleted. Your text is still on screen, so you can copy it.</span>
+            <Link href={PAGES_PATH} className={cn(buttonVariants({ size: "xs", variant: "secondary" }), bigButton)}>Go to Pages</Link>
+          </div>
+        ) : conflict ? (
           <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
             <span>Someone else changed this page. Reload to see their version (your unsaved edits here will be replaced).</span>
             <RetryButton size="xs" variant="secondary" label="Reload" retry={reload} />
@@ -211,6 +218,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
             <RetryButton size="xs" variant="secondary" retry={saveRetry} />
           </div>
         ) : null}
+        {unfinished && !deleted ? <p role="status" className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">{unfinished}</p> : null}
         {roleFailed || (roleLoading && roleRetry.retrying) ? <Notice retry={roleRetry}>Could not check whether you can change pages.</Notice>
           : !roleLoading && !canWrite ? <p className="rounded-lg bg-surface-soft px-3 py-2 text-xs text-muted">You can look at this page. Ask an owner, admin or manager to make changes.</p> : null}
       </div>
@@ -300,6 +308,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
                       : `Customers can open it at ${pagePath(draft.slug)}. You can’t change this address after publishing.`}
                 </DialogDescription>
               </DialogHeader>
+              {unfinished ? <p className="rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-200">{unfinished}</p> : null}
               {store && !store.published ? <p className="rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-200">Your store is hidden, so customers won’t see the page until you turn on Store visible in Settings.</p> : null}
               <DialogFooter>
                 <Button type="button" variant="ghost" disabled={busy === "publishing"} onClick={() => setAsking(null)}>Cancel</Button>

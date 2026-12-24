@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules
 import { normalizePageContent, STALE_PAGE_MESSAGE, type PageContent } from "@/modules/storefront/pages/content";
 import type { StorePageState } from "@/modules/storefront/pages/service";
 
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 const route = vi.hoisted(() => ({ path: "" }));
 vi.mock("next/navigation", () => ({ usePathname: () => route.path, useRouter: () => ({ push: () => {} }) }));
@@ -107,8 +107,9 @@ const saves = (id = "a") => calls.filter(({ call }) => call === `PUT ${PAGES}/${
 const count = (call: string) => calls.filter((item) => item.call.startsWith(call)).length;
 const status = () => host.querySelector("[data-save-status]")!.textContent;
 const badge = () => host.querySelector("[data-status]")!.textContent;
-const render = async (id: string | null) => {
-  await act(async () => root.render(<QueryClientProvider client={client}>{id ? <StorePageEditor id={id} /> : null}</QueryClientProvider>));
+const render = async (id: string | null, strict = false) => {
+  const screen = <QueryClientProvider client={client}>{id ? <StorePageEditor id={id} /> : null}</QueryClientProvider>;
+  await act(async () => root.render(strict ? <StrictMode>{screen}</StrictMode> : screen));
   await settle();
 };
 const defer = (call: string, answer?: () => Response) => {
@@ -125,6 +126,21 @@ const uploadPhoto = async () => {
   await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
   await settle();
 };
+const closes = () => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return !event.defaultPrevented;
+};
+const reviews = (...names: string[]) => makeSection("testimonials", "reviews", { title: "Reviews", items: names.map((name) => ({ name, quote: `From ${name}`, rating: 5, location: "" })) });
+const storedNames = (content: PageContent | null) => (content!.sections[0].settings as { items: Array<{ name: string }> }).items.map((item) => item.name);
+const nthField = (label: string, index: number) => document.getElementById([...host.querySelectorAll("label")].filter((item) => item.textContent === label)[index].htmlFor) as HTMLInputElement;
+async function typeInto(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const lost = () => { throw new TypeError("Failed to fetch"); };
 const savedText = (id = "a") => (rows[id].draft!.sections[0].settings as { body: string }).body;
 
 beforeEach(async () => {
@@ -357,9 +373,78 @@ describe("saving", () => {
     expect(toast.error).toHaveBeenCalledWith("Your last changes to “Sale” could not be saved.");
   });
 
+  it("undoing an edit after a lost answer still settles what the server holds", async () => {
+    await render("a");
+    await openRow("Our story");
+    override[`PUT ${PAGES}/a/draft`] = (serve) => { serve(); return lost(); };
+    override[`GET ${PAGES}/a`] = lost;
+    await type("Text", "Mine");
+    await autosave();
+    override = {};
+    await type("Text", "Hello");
+    expect(closes()).toBe(false);
+    expect(status()).toBe("Not saved");
+    await click("Retry");
+    expect(savedText()).toBe("Hello");
+    expect(status()).toBe("Draft saved · not published");
+    expect(closes()).toBe(true);
+  });
+
+  it("leaving after undoing an edit whose answer was lost puts the old text back on the server", async () => {
+    await render("a");
+    await openRow("Our story");
+    override[`PUT ${PAGES}/a/draft`] = (serve) => { serve(); return lost(); };
+    override[`GET ${PAGES}/a`] = lost;
+    await type("Text", "Mine");
+    await autosave();
+    override = {};
+    await type("Text", "Hello");
+    await render(null);
+    expect(savedText()).toBe("Hello");
+  });
+
+  it("undoing an edit after a refused save leaves nothing to retry", async () => {
+    await render("a");
+    await openRow("Our story");
+    override[`PUT ${PAGES}/a/draft`] = () => refuse(403, "Not allowed.", "FORBIDDEN");
+    await type("Text", "Mine");
+    await autosave();
+    expect(status()).toBe("Not saved");
+    await type("Text", "Hello");
+    expect(status()).toBe("Draft saved · not published");
+    expect(control("Retry")).toBeUndefined();
+    await autosave();
+    expect(saves()).toHaveLength(1);
+  });
+
+  it("leaving before the first autosave with a taken address saves everything else and names the address", async () => {
+    await render("a");
+    await click("Page settings");
+    override[`PUT ${PAGES}/a/draft`] = (serve) => (saves().at(-1)!.slug === "faq" ? taken() : serve());
+    await type("Title", "New title");
+    await type("Address", "faq");
+    await render(null);
+    expect(rows.a).toMatchObject({ slug: "sale", draft: { title: "New title" } });
+    expect(saves()).toHaveLength(2);
+    expect(toast.warning).toHaveBeenCalledWith("“New title”: the address “faq” wasn’t saved. Everything else was.");
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("Publish does not continue when the address turns out to be taken", async () => {
+    await render("a");
+    await click("Page settings");
+    override[`PUT ${PAGES}/a/draft`] = (serve) => (saves().at(-1)!.slug === "faq" ? taken() : serve());
+    await type("Title", "New title");
+    await type("Address", "faq");
+    await click("Publish");
+    await inDialog("Publish");
+    expect(count("POST")).toBe(0);
+    expect(rows.a).toMatchObject({ slug: "sale", published: null, draft: { title: "New title" } });
+    expect(field("Address").getAttribute("aria-invalid")).toBe("true");
+  });
+
   it("the browser asks before closing a tab with unsaved edits", async () => {
     await render("a");
-    const closes = () => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return !event.defaultPrevented; };
     expect(closes()).toBe(true);
     await openRow("Our story");
     await type("Text", "Last words");
@@ -438,7 +523,194 @@ describe("saving", () => {
   });
 });
 
+describe("unfinished rows", () => {
+  it("clearing a stored review's name to retype it never removes the review, from the draft or the live page", async () => {
+    const content = body("Sale", [reviews("Asha", "Ben")]);
+    rows.a = live({ published: content, draft: body("Sale 2", [reviews("Asha", "Ben")]) });
+    await render("a");
+    await openRow("Reviews");
+    await typeInto(nthField("Customer name", 0), "");
+    await autosave();
+    expect(storedNames(rows.a.draft)).toEqual(["Asha", "Ben"]);
+    expect(nthField("Customer name", 0).value).toBe("");
+    expect(status()).toBe("Unfinished items not saved");
+    expect(closes()).toBe(false);
+    await click("Publish");
+    expect(document.querySelector("[role=dialog]")!.textContent).toContain("1 review isn’t finished");
+    await inDialog("Publish");
+    expect(storedNames(rows.a.published)).toEqual(["Asha", "Ben"]);
+    expect(status()).toBe("Unfinished items not saved");
+    await typeInto(nthField("Customer name", 0), "Asha K");
+    await autosave();
+    expect(storedNames(rows.a.draft)).toEqual(["Asha K", "Ben"]);
+    expect(closes()).toBe(true);
+    await click("Remove review 1");
+    await autosave();
+    expect(storedNames(rows.a.draft)).toEqual(["Ben"]);
+  });
+
+  it("a new unfinished review is left out, says so, and warns on closing and leaving", async () => {
+    rows.a = row({ draft: body("Sale", [reviews("Asha")]) });
+    await render("a");
+    await openRow("Reviews");
+    await click("Add review");
+    await typeInto(nthField("Customer name", 1), "");
+    await autosave();
+    expect(storedNames(rows.a.draft)).toEqual(["Asha"]);
+    expect(text()).toContain("1 review isn’t finished, so it isn’t saved or published yet.");
+    expect(closes()).toBe(false);
+    await wait(10_000);
+    expect(saves()).toHaveLength(1);
+    await render(null);
+    expect(toast.warning).toHaveBeenCalledWith("“Sale”: 1 review wasn’t finished, so it wasn’t saved.");
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("a video is still known as stored after the server removed a deleted product from it", async () => {
+    const video = { url: "https://youtu.be/abc", caption: "", productIds: ["00000000-0000-4000-8000-000000000001"] };
+    rows.a = row({ draft: body("Sale", [makeSection("video_shopping", "videos", { title: "Watch", videos: [video] })]) });
+    const videos = () => (rows.a.draft!.sections[0].settings as { videos: Array<{ url: string; productIds: string[] }> }).videos;
+    override[`PUT ${PAGES}/a/draft`] = (serve) => { serve(); for (const item of videos()) item.productIds = []; return reply(state("a")); };
+    await render("a");
+    await openRow("Watch");
+    await type("Caption", "New");
+    await autosave();
+    expect(text()).toContain("0 of 4");
+    await type("YouTube or Vimeo link", "");
+    await autosave();
+    expect(videos().map((item) => item.url)).toEqual(["https://youtu.be/abc"]);
+  });
+
+  it("other changes to an unfinished video stay on screen when the server answers with the stored one", async () => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    const video = { url: "https://youtu.be/abc", caption: "Old", productIds: [id] };
+    rows.a = row({ draft: body("Sale", [makeSection("video_shopping", "videos", { title: "Watch", videos: [video] })]) });
+    await render("a");
+    await openRow("Watch");
+    await type("YouTube or Vimeo link", "");
+    await click("Remove Loading…");
+    await autosave();
+    expect((rows.a.draft!.sections[0].settings as { videos: unknown[] }).videos).toEqual([video]);
+    expect(text()).toContain("0 of 4");
+  });
+});
+
+describe("a deleted page", () => {
+  it.each(["saving", "publishing"])("found while %s says so, keeps the text and offers no Retry", async (how) => {
+    await render("a");
+    await openRow("Our story");
+    if (how === "saving") await type("Text", "Mine");
+    delete rows.a;
+    if (how === "saving") await autosave();
+    else { await click("Publish"); await inDialog("Publish"); }
+    expect(text()).toContain("This page was deleted.");
+    expect(field("Text").value).toBe(how === "saving" ? "Mine" : "Hello");
+    expect(control("Retry")).toBeUndefined();
+    expect(control("Go to Pages")!.getAttribute("href")).toBe("/dashboard/store-builder/pages");
+    for (const name of ["Publish", "Save draft"]) expect(control(name)).toBeUndefined();
+    const sent = calls.length;
+    await type("Text", "Mine too");
+    await wait(10_000);
+    expect(calls.length).toBe(sent);
+  });
+
+  it("found by Reload says so", async () => {
+    await render("a");
+    await openRow("Our story");
+    rows.a.stamp = 9;
+    await type("Text", "Mine");
+    await autosave();
+    delete rows.a;
+    await click("Reload");
+    expect(text()).toContain("This page was deleted.");
+    expect(control("Reload")).toBeUndefined();
+    expect(field("Text").value).toBe("Mine");
+  });
+});
+
+it("works in React strict mode", async () => {
+  await render("a", true);
+  await openRow("Our story");
+  expect(saves()).toEqual([]);
+  await type("Text", "One");
+  await autosave();
+  expect(savedText()).toBe("One");
+  await type("Text", "Two");
+  await render(null, true);
+  expect(savedText()).toBe("Two");
+  expect(saves()).toHaveLength(2);
+});
+
 describe("publishing and discarding", () => {
+  it("edits made while publishing stay, and are saved after it as unpublished changes", async () => {
+    await render("a");
+    await openRow("Our story");
+    const finish = defer(`POST ${PAGES}/a/publish`);
+    await click("Publish");
+    await inDialog("Publish");
+    await type("Text", "Later");
+    await autosave();
+    expect(saves()).toEqual([]);
+    await finish();
+    await autosave();
+    expect((rows.a.published!.sections[0].settings as { body: string }).body).toBe("Hello");
+    expect(savedText()).toBe("Later");
+    expect(saves().map((item) => item.expectedDraftUpdatedAt)).toEqual([stamp(2)]);
+    expect(badge()).toBe("Live · unpublished changes");
+  });
+
+  it("a discard pressed during a save waits for it and wins", async () => {
+    rows.a = live();
+    await render("a");
+    await openRow("Our story");
+    const finish = defer(`PUT ${PAGES}/a/draft`);
+    await type("Text", "Mine");
+    await autosave();
+    await click("Discard changes");
+    await inDialog("Discard changes");
+    expect(count("DELETE")).toBe(0);
+    await finish();
+    await autosave();
+    expect(count("DELETE")).toBe(1);
+    expect(rows.a.draft).toBeNull();
+    expect(saves()).toHaveLength(1);
+    await openRow("Our story");
+    expect(field("Text").value).toBe("Hello");
+    expect(text()).not.toContain("Someone else changed this page.");
+  });
+
+  it("a discard after the merchant's own lost save works, without blaming someone else", async () => {
+    rows.a = live();
+    await render("a");
+    await openRow("Our story");
+    override[`PUT ${PAGES}/a/draft`] = (serve) => { serve(); return lost(); };
+    override[`GET ${PAGES}/a`] = lost;
+    await type("Text", "Mine");
+    await autosave();
+    override = {};
+    await click("Discard changes");
+    await inDialog("Discard changes");
+    expect(text()).not.toContain("Someone else changed this page.");
+    expect(rows.a.draft).toBeNull();
+    expect(badge()).toBe("Live");
+  });
+
+  it("a discard after a lost save still stops at someone else's change", async () => {
+    rows.a = live();
+    await render("a");
+    await openRow("Our story");
+    override[`PUT ${PAGES}/a/draft`] = lost;
+    override[`GET ${PAGES}/a`] = lost;
+    await type("Text", "Mine");
+    await autosave();
+    override = {};
+    rows.a = live({ draft: body("Sale", [story("Theirs")]), stamp: 9 });
+    await click("Discard changes");
+    await inDialog("Discard changes");
+    expect(text()).toContain("Someone else changed this page.");
+    expect(savedText()).toBe("Theirs");
+  });
+
   it.each([
     ["an empty title", body("  ", [story()]), "Give the page a title."],
     ["no visible section", body("Sale", [{ ...story(), visible: false }]), "Show at least one section before publishing."],
@@ -562,6 +834,14 @@ describe("page settings", () => {
     expect(field("Address").value).toBe("sale-2");
     await type("Title", "Offer");
     expect(field("Address").value).toBe("offer");
+  });
+
+  it("a year the merchant put in the address stays when the title changes after reopening", async () => {
+    rows.a = row({ slug: "sale-2024" });
+    await render("a");
+    await click("Page settings");
+    await type("Title", "Offer");
+    expect(field("Address").value).toBe("sale-2024");
   });
 
   it("an empty or half-typed address is never saved and does not clear the stored one", async () => {
