@@ -38,7 +38,7 @@ const RAVI = "40000000-0000-4000-8000-0000000000a2";
 const IG = "17841405793187218";
 const IG_2 = "17841405793187219";
 const TOKEN = "IGAA-private-token";
-const ALL = "instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments";
+const ALL = "instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments,instagram_business_manage_insights";
 const DAY = 86_400_000;
 
 let pg: PGlite;
@@ -103,7 +103,7 @@ beforeAll(async () => {
     insert into profiles values ('${ASHA}', 'asha@shop.test'), ('${RAVI}', 'ravi@shop.test');
     insert into organization_members(organization_id, user_id, role) values ('${ORG}', '${ASHA}', 'OWNER'), ('${ORG}', '${RAVI}', 'ADMIN'), ('${OTHER_ORG}', '${RAVI}', 'OWNER');
   `);
-  for (const file of ["090000_instagram_automation", "094000_instagram_sweep"]) await pg.exec(readFileSync(`supabase/migrations/20261227${file}.sql`, "utf8"));
+  for (const file of ["090000_instagram_automation", "094000_instagram_sweep", "100000_instagram_campaigns"]) await pg.exec(readFileSync(`supabase/migrations/20261227${file}.sql`, "utf8"));
   mocks.db = createPgSupabase(pg, []);
 }, 60_000);
 afterAll(() => pg.close());
@@ -234,11 +234,25 @@ describe("connecting", () => {
     expect(calls).toEqual([]);
   });
 
-  it("refuses when a permission was unticked", async () => {
-    const grant = (permissions: string) => (meta.code = { body: { access_token: "IGAA-short", user_id: "27", permissions } });
-    grant("instagram_business_basic,instagram_business_manage_comments");
+  const grant = (permissions: string) => (meta.code = { body: { access_token: "IGAA-short", user_id: "27", permissions } });
+  const insights = async () => (await rows()).map((row) => row.insights_allowed);
+
+  it("connects without the insights permission and saves insights_allowed false", async () => {
+    // Connected before this permission existed.
+    await seed({ status: "RECONNECT_NEEDED" });
+    expect(await insights()).toEqual([false]);
+    await connect();
+    expect(await insights()).toEqual([true]);
+    // Unticked at a later login: the earlier answer must not stay.
+    grant(ALL.replace(",instagram_business_manage_insights", ""));
+    expect(await connect()).toMatchObject({ status: "CONNECTED" });
+    expect(await insights()).toEqual([false]);
+  });
+
+  it("still refuses when messages or comments was unticked", async () => {
+    grant("instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_insights");
     await expect(connect()).rejects.toThrow(/messages/);
-    grant("instagram_business_basic,instagram_business_manage_messages");
+    grant("instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_insights");
     await expect(connect()).rejects.toThrow(/comments/);
     expect(await rows()).toEqual([]);
     expect(calls).not.toContain("subscribe");

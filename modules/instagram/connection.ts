@@ -144,7 +144,7 @@ function stateIsValid(ctx: TenantContext, state: string | null, cookieState: str
   return Boolean(nonce && signature) && safeEqual(signature, stateSignature(nonce, ctx));
 }
 
-type Login = { token: string; expiresIn: number; appScopedId: string; igUserId: string; username: string };
+type Login = { token: string; expiresIn: number; appScopedId: string; igUserId: string; username: string; insightsAllowed: boolean };
 
 /** The code works once, so any failure from here on means a new login, never another try with it. */
 async function readLogin(code: string): Promise<Login> {
@@ -159,7 +159,13 @@ async function readLogin(code: string): Promise<Login> {
   if (!PROFESSIONAL.has(account.accountType)) {
     throw refuse("personal", "This is a personal Instagram account. Switch it to a professional account in the Instagram app, then connect again.");
   }
-  return { ...grant, igUserId: account.igUserId, username: account.username };
+  return {
+    ...grant,
+    igUserId: account.igUserId,
+    username: account.username,
+    // Optional: without it only Instagram's own post numbers are missing.
+    insightsAllowed: permissions.includes("instagram_business_manage_insights"),
+  };
 }
 
 /** The old row to use again, or null for a new one. Refuses when either side is already connected elsewhere. */
@@ -209,6 +215,7 @@ async function saveLogin(admin: SupabaseClient, ctx: TenantContext, login: Login
     app_scoped_id: login.appScopedId,
     username: login.username,
     status: "CONNECTED",
+    insights_allowed: login.insightsAllowed,
     connected_by: ctx.userId,
     login_at: now(),
     // An earlier request to delete the data does not end this login.

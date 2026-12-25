@@ -1,0 +1,172 @@
+-- Instagram campaigns: a DM with products for people who comment on chosen posts, and Instagram's numbers for those posts.
+-- Needs 20261227090000_instagram_automation.sql and 20261227094000_instagram_sweep.sql. Apply BEFORE deploying the code.
+-- Everything here belongs to one Instagram account, because a workspace can change accounts and post ids belong to the
+-- account. It goes when the account's connection is deleted. A disconnect keeps the row, and so keeps all of this.
+
+-- False until the owner allows it at a login. Campaigns work without it; Instagram's numbers are then not shared.
+alter table public.instagram_connections add column if not exists insights_allowed boolean not null default false;
+
+create table if not exists public.instagram_campaigns (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  connection_id uuid not null references public.instagram_connections(id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 80),
+  all_posts boolean not null default false,
+  post_ids text[] not null default '{}' check (cardinality(post_ids) <= 50),
+  -- Empty means any comment.
+  words text[] not null default '{}' check (cardinality(words) <= 20),
+  product_mode text not null default 'pick' check (product_mode in ('pick', 'ai')),
+  product_ids uuid[] not null default '{}' check (cardinality(product_ids) <= 3),
+  message text not null check (char_length(message) between 1 and 300),
+  public_replies text[] not null default '{}' check (cardinality(public_replies) <= 5),
+  -- The status is worked out from these times. Null launched_at is a draft.
+  launched_at timestamptz,
+  starts_at timestamptz,
+  ends_at timestamptz,
+  paused_at timestamptz,
+  archived_at timestamptz,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists instagram_campaigns_org_idx on public.instagram_campaigns (organization_id, created_at desc);
+create index if not exists instagram_campaigns_connection_idx on public.instagram_campaigns (connection_id);
+create index if not exists instagram_campaigns_creator_idx on public.instagram_campaigns (created_by);
+
+-- One row per comment that a campaign took on.
+create table if not exists public.instagram_campaign_sends (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  connection_id uuid not null references public.instagram_connections(id) on delete cascade,
+  -- No cascade: a campaign with sends can be archived but not deleted, so its orders stay counted.
+  campaign_id uuid not null references public.instagram_campaigns(id),
+  media_id text not null,
+  comment_id text not null,
+  -- Taken away after 180 days. The row stays for the numbers.
+  person_id text,
+  chat_id uuid references public.instagram_chats(id) on delete set null,
+  state text not null default 'sending' check (state in ('sending', 'sent', 'unknown', 'failed', 'no_products')),
+  answered_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique (organization_id, comment_id)
+);
+create index if not exists instagram_campaign_sends_campaign_idx on public.instagram_campaign_sends (campaign_id, created_at);
+create index if not exists instagram_campaign_sends_chat_idx on public.instagram_campaign_sends (chat_id, created_at desc);
+create index if not exists instagram_campaign_sends_connection_idx on public.instagram_campaign_sends (connection_id);
+
+-- Keyed by account, not workspace: someone who logs in again while a deletion runs gets a new connection with the
+-- same post ids, and the deletion must take only the old rows.
+create table if not exists public.instagram_posts (
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  connection_id uuid not null references public.instagram_connections(id) on delete cascade,
+  media_id text not null,
+  permalink text,
+  thumbnail_url text,
+  -- Null when Instagram does not give it.
+  caption text,
+  is_reel boolean not null default false,
+  posted_at timestamptz,
+  -- When Instagram first said that the post does not exist any more.
+  missing_at timestamptz,
+  -- When its numbers were last asked for.
+  checked_at timestamptz,
+  primary key (connection_id, media_id)
+);
+create index if not exists instagram_posts_org_idx on public.instagram_posts (organization_id, media_id);
+
+-- Totals since the post was published, as they stood on that day in India. Null means Instagram did not give the number.
+create table if not exists public.instagram_post_numbers (
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  connection_id uuid not null,
+  media_id text not null,
+  day date not null,
+  views bigint,
+  reach bigint,
+  likes bigint,
+  comments bigint,
+  saves bigint,
+  shares bigint,
+  primary key (connection_id, media_id, day),
+  foreign key (connection_id, media_id) references public.instagram_posts(connection_id, media_id) on delete cascade
+);
+create index if not exists instagram_post_numbers_org_idx on public.instagram_post_numbers (organization_id, day);
+
+alter table public.instagram_clicks add column if not exists campaign_send_id uuid
+  references public.instagram_campaign_sends(id) on delete set null;
+create index if not exists instagram_clicks_campaign_send_idx on public.instagram_clicks (campaign_send_id);
+
+-- Nothing has written to this table before, so it is empty.
+alter table public.instagram_rule_sends add column if not exists connection_id uuid not null
+  references public.instagram_connections(id) on delete cascade;
+create index if not exists instagram_rule_sends_connection_idx on public.instagram_rule_sends (connection_id);
+
+-- As before, and saves which account sends. The limit still counts per workspace.
+drop function if exists public.instagram_claim_rule_send(uuid, text, text, text, int);
+create or replace function public.instagram_claim_rule_send(
+  p_org uuid, p_connection uuid, p_kind text, p_person text, p_target text, p_hours int
+)
+returns boolean
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  if not exists (select 1 from public.instagram_connections where id = p_connection and organization_id = p_org) then
+    raise exception 'instagram_claim_rule_send: connection not found';
+  end if;
+  insert into public.instagram_rule_sends as s (organization_id, connection_id, kind, person_id, target_id)
+  values (p_org, p_connection, p_kind, p_person, p_target)
+  on conflict (organization_id, kind, person_id, target_id) do update
+     set sent_at = now(), connection_id = excluded.connection_id
+   where s.sent_at <= now() - make_interval(hours => p_hours);
+  return found;
+end;
+$$;
+
+-- As before, but rule sends now go with their connection, like campaigns, their sends, posts and post numbers.
+create or replace function public.instagram_delete_account(p_org uuid, p_connection uuid)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_code text;
+begin
+  select deletion_code into v_code from public.instagram_connections
+    where organization_id = p_org and id = p_connection and deletion_code is not null for update;
+  if not found then
+    return;
+  end if;
+  delete from public.notifications n
+   where n.organization_id = p_org
+     and ((n.entity_type = 'instagram_connection' and n.entity_id = p_connection)
+       or (n.entity_type = 'instagram_chat' and n.entity_id in (
+             select c.id from public.instagram_chats c where c.organization_id = p_org and c.connection_id = p_connection)));
+
+  -- Rules belong to the workspace. When it has connected another account since, that account keeps them.
+  if not exists (
+    select 1 from public.instagram_connections
+     where organization_id = p_org and id <> p_connection and status in ('CONNECTED', 'RECONNECT_NEEDED')
+  ) then
+    delete from public.instagram_rules where organization_id = p_org;
+  end if;
+  delete from public.instagram_connections where organization_id = p_org and id = p_connection;
+  update public.instagram_deletions set deleted = deleted + 1 where code = v_code;
+end;
+$$;
+
+alter table public.instagram_campaigns enable row level security;
+alter table public.instagram_campaign_sends enable row level security;
+alter table public.instagram_posts enable row level security;
+alter table public.instagram_post_numbers enable row level security;
+-- Service role only: the server checks the team member's permission on every request.
+revoke all on public.instagram_campaigns, public.instagram_campaign_sends, public.instagram_posts,
+  public.instagram_post_numbers from anon, authenticated;
+grant all on public.instagram_campaigns, public.instagram_campaign_sends, public.instagram_posts,
+  public.instagram_post_numbers to service_role;
+
+revoke all on function public.instagram_claim_rule_send(uuid, uuid, text, text, text, int) from public, anon, authenticated;
+revoke all on function public.instagram_delete_account(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.instagram_claim_rule_send(uuid, uuid, text, text, text, int) to service_role;
+grant execute on function public.instagram_delete_account(uuid, uuid) to service_role;

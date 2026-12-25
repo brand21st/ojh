@@ -113,6 +113,7 @@ beforeAll(async () => {
     "20261120100000_merchant_cashfree_payments.sql",
     "20261227090000_instagram_automation.sql",
     "20261227093000_instagram_stats.sql",
+    "20261227100000_instagram_campaigns.sql",
   ]) {
     await pg.exec(readFileSync(`supabase/migrations/${file}`, "utf8"));
   }

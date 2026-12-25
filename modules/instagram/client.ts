@@ -4,7 +4,8 @@ import { publicAppOrigin } from "@/lib/auth/urls";
 /** The only file that calls Meta. It never retries: callers decide from the error's kind. */
 const GRAPH = "https://graph.instagram.com";
 const API = `${GRAPH}/v27.0`;
-const SCOPES = "instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments";
+const SCOPES =
+  "instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments,instagram_business_manage_insights";
 const EVENTS = "messages,message_echoes,messaging_postbacks,comments";
 const TIMEOUT_MS = 10_000;
 const MAX_TEXT_BYTES = 1000;

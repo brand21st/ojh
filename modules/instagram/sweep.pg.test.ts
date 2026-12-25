@@ -614,7 +614,7 @@ describe("requests from Meta", () => {
     await says("Hello");
     await savedEvent("m1", "555");
     await rows("insert into instagram_rules (organization_id, kind) values ($1, 'comment'), ($2, 'comment')", [ORG, OTHER_ORG]);
-    await rows("insert into instagram_rule_sends (organization_id, kind, person_id, target_id) values ($1, 'comment', '555', 'post'), ($2, 'comment', '999', 'post')", [ORG, OTHER_ORG]);
+    await rows("insert into instagram_rule_sends (organization_id, connection_id, kind, person_id, target_id) select organization_id, id, 'comment', 'person', 'post' from instagram_connections");
     await rows("insert into instagram_clicks (code, organization_id, chat_id) values ('link', $1, $2)", [ORG, chatId]);
     await openReply("billed", { ago: 0 });
     await rows("insert into notifications (organization_id, type, title, body, entity_type, entity_id) select $1, 'instagram.reconnect_needed', 't', '@demoshop', 'instagram_connection', id from instagram_connections where organization_id = $1", [ORG]);
@@ -800,11 +800,12 @@ describe("requests from Meta", () => {
 
   it("keeps the rules and sent rules of another account that is live", async () => {
     await rows("update instagram_connections set status = 'DISCONNECTED' where organization_id = $1", [ORG]);
-    const send = (person: string, ago: number) =>
-      rows("insert into instagram_rule_sends (organization_id, kind, person_id, target_id, sent_at) values ($1, 'comment', $2, 'post', $3)", [ORG, person, at(ago)]);
-    await send("old", 3 * DAY);
+    const send = (person: string, account: string, ago: number) =>
+      rows("insert into instagram_rule_sends (organization_id, connection_id, kind, person_id, target_id, sent_at) select $1, id, 'comment', $2, 'post', $4 from instagram_connections where ig_user_id = $3", [ORG, person, account, at(ago)]);
+    // The account of a send decides, not its time.
+    await send("old", "1784", MINUTE);
     await rows("insert into instagram_connections (organization_id, ig_user_id, app_scoped_id, encrypted_token, created_at) values ($1, '1799', 'another', 'x', $2)", [ORG, at(DAY)]);
-    await send("new", MINUTE);
+    await send("new", "1799", 3 * DAY);
     await rows("insert into instagram_rules (organization_id, kind) values ($1, 'comment')", [ORG]);
     await askDeletion();
     expect(await rows("select person_id from instagram_rule_sends")).toEqual([{ person_id: "new" }]);

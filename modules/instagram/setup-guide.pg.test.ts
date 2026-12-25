@@ -27,7 +27,7 @@ async function customer(org: string, igsid: string, username: string, text: stri
   );
   const tag = `${org === ORG ? "ours" : "theirs"}:${username}`;
   await rows("select instagram_save_message(p_org => $1, p_chat => $2, p_sender => 'customer', p_status => 'received', p_at => now(), p_text => $3, p_mid => $4)", [org, id, text, tag]);
-  await rows("insert into instagram_rule_sends (organization_id, kind, person_id, target_id) values ($1, 'comment', $2, 'post')", [org, igsid]);
+  await rows("insert into instagram_rule_sends (organization_id, connection_id, kind, person_id, target_id) values ($1, $2, 'comment', $3, 'post')", [org, connection_id, igsid]);
   await rows("insert into notifications (organization_id, type, title, body, entity_type, entity_id) values ($1, 'instagram.needs_you', 't', $2, 'instagram_chat', $3)", [org, tag, id]);
   await rows("insert into instagram_clicks (code, organization_id, chat_id) values ($2, $1, $3)", [org, tag, id]);
   for (const [kind, payload] of [

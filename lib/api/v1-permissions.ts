@@ -140,9 +140,11 @@ export function permissionForTenantRoute(
     return readable ? undefined : "integrations.manage";
   }
 
-  // Reading and answering chats is its own permission. Connecting and settings are for managers of integrations.
+  // Reading and answering chats, and reading campaigns and analytics, is its own permission. Connecting, settings,
+  // changing campaigns and choosing posts are for managers of integrations.
   if (root === "instagram") {
-    const chat = key === "GET instagram" || slugs[1] === "chats" || slugs[1] === "stats";
+    const report = method === "GET" && (slugs[1] === "campaigns" || slugs[1] === "analytics");
+    const chat = key === "GET instagram" || slugs[1] === "chats" || slugs[1] === "stats" || report;
     return chat ? "instagram.chat" : "integrations.manage";
   }
 

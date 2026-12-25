@@ -142,10 +142,17 @@ describe("Instagram API", () => {
 
   it("asks for the right permission on every route", async () => {
     const needs = (method: string, path: string) => permissionForTenantRoute(method, path, path.split("/"));
-    for (const [method, path] of [["GET", "instagram"], ["GET", "instagram/chats"], ["POST", "instagram/chats/1/messages"], ["PATCH", "instagram/chats/1"], ["GET", "instagram/stats"]]) {
+    for (const [method, path] of [
+      ["GET", "instagram"], ["GET", "instagram/chats"], ["POST", "instagram/chats/1/messages"], ["PATCH", "instagram/chats/1"], ["GET", "instagram/stats"],
+      ["GET", "instagram/campaigns"], ["GET", "instagram/campaigns/1"], ["GET", "instagram/campaigns/1/report"], ["GET", "instagram/analytics"], ["GET", "instagram/analytics/export"],
+    ]) {
       expect(needs(method, path)).toBe("instagram.chat");
     }
-    for (const [method, path] of [["POST", "instagram"], ["POST", "instagram/connect"], ["POST", "instagram/disconnect"], ["PATCH", "instagram/settings"], ["POST", "instagram/try"]]) {
+    for (const [method, path] of [
+      ["POST", "instagram"], ["POST", "instagram/connect"], ["POST", "instagram/disconnect"], ["PATCH", "instagram/settings"], ["POST", "instagram/try"],
+      ["GET", "instagram/media"], ["POST", "instagram/campaigns"], ["PATCH", "instagram/campaigns/1"], ["DELETE", "instagram/campaigns/1"],
+      ...["launch", "pause", "resume", "end", "archive"].map((action) => ["POST", `instagram/campaigns/1/${action}`]),
+    ]) {
       expect(needs(method, path)).toBe("integrations.manage");
     }
     await expect(call("PATCH", "instagram/settings", { aiOn: true }, member(["instagram.chat"]))).rejects.toMatchObject({ status: 403 });

@@ -55,7 +55,7 @@ describe("connecting", () => {
       client_id: "990602627938098",
       redirect_uri: expect.stringMatching(/^https?:\/\/[^/]+\/api\/instagram\/callback$/),
       response_type: "code",
-      scope: "instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments",
+      scope: "instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments,instagram_business_manage_insights",
       state: "org.nonce",
     });
   });

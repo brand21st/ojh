@@ -21,7 +21,7 @@ const FUNCTIONS = [
   "instagram_claim_events(int,uuid)",
   "instagram_save_message(uuid,uuid,text,text,timestamptz,text,text,jsonb,text,uuid,int,text,uuid[],boolean)",
   "instagram_count_ai_run(uuid,uuid,int)",
-  "instagram_claim_rule_send(uuid,text,text,text,int)",
+  "instagram_claim_rule_send(uuid,uuid,text,text,text,int)",
   "instagram_reserve_reply(uuid,uuid,text,int,int,timestamptz)",
 ];
 const DEC = "2026-12-20T06:00:00Z";
@@ -84,7 +84,7 @@ describe("Instagram tables", () => {
       create table public.orders(id uuid primary key);
       insert into public.organizations values ('${ORG}'), ('${OTHER_ORG}');
     `);
-    await db.exec(readFileSync("supabase/migrations/20261227090000_instagram_automation.sql", "utf8"));
+    for (const file of ["090000_instagram_automation", "100000_instagram_campaigns"]) await db.exec(readFileSync(`supabase/migrations/20261227${file}.sql`, "utf8"));
   }, 60_000);
   afterAll(() => db.close());
   beforeEach(async () => {
@@ -195,11 +195,12 @@ describe("Instagram tables", () => {
   });
 
   describe("claiming a rule send", () => {
-    const send = (target = "post", org = ORG, hours: number | null = 24) =>
-      one<boolean>("select instagram_claim_rule_send($1, 'comment', 'person', $2, $3) as value", [org, target, hours]);
+    const send = (target = "post", org = ORG, hours: number | null = 24, conn = connection) =>
+      one<boolean>("select instagram_claim_rule_send($1, $2, 'comment', 'person', $3, $4) as value", [org, conn, target, hours]);
 
     it("sends once per person and target in the given hours", async () => {
-      expect([await send(), await send(), await send("post-2"), await send("post", OTHER_ORG)]).toEqual([true, false, true, true]);
+      const theirs = await connect(OTHER_ORG, "their-account");
+      expect([await send(), await send(), await send("post-2"), await send("post", OTHER_ORG, 24, theirs)]).toEqual([true, false, true, true]);
       await db.query("update instagram_rule_sends set sent_at = sent_at - interval '25 hours'");
       expect([await send(), await send()]).toEqual([true, false]);
     });
