@@ -337,10 +337,10 @@ describe("review round 2", () => {
 
   const OFFER = (f: AllowedFacts) => f.addCustomerText("149900 mein doge?");
   it.each([
-    "We can give it for 149900", "We can give it at 149900.", "We can give you this for 149900", "Deal at 149900", "Done for 149900", "Final 149900", "We can sell it for 149900", "You can have it for 149900", "You can get it for 149900",
+    "We can give it for 149900", "We can give it at 149900.", "We can give you this for 149900", "We can give it to you for 149900", "Deal at 149900", "Done for 149900", "Final 149900", "We can sell it for 149900", "You can have it for 149900", "You can get it for 149900",
     "Okay, we can do it for 149900", "It is yours for 149900", "Our offer is 149900", "149900 mein de denge", "149900 done", "149900 final", "149900-ന് തരാം",
   ])("does not agree to the customer's own six-digit offer: %s", (text) => expect(ok(text, OFFER)).toBe(false));
-  it.each(["Okay, 149908 is in our delivery area.", "Thanks! 149908 noted.", "Done! 149908 is covered.", "Yes, we deliver there, 149908 is fine."])(
+  it.each(["Okay, 149908 is in our delivery area.", "Thanks! 149908 noted.", "Done! 149908 is covered.", "Yes, we deliver there, 149908 is fine.", "We can get it to 149908 in 3 days"])(
     "still repeats the customer's PIN code: %s", (text) => expect(ok(text, (f) => f.addCustomerText("149908"))).toBe(true));
 
   it.each([
@@ -378,9 +378,11 @@ describe("review round 2", () => {
   it.each([
     "100% money back guarantee", "100% guarantee", "We give a 100% guarantee", "100% guaranteed", "100% refundable", "Your money is 100% refunded", "100% cash returned to you", "100% paisa wapas", "100% paise vapas milega",
     "100% garanti hai", "100% gaurantee", "100% पैसे वापस", "100% पैसा वापसी", "100% गारंटी", "100% मनी बैक", "100% പണം തിരികെ", "പണം 100% തിരിച്ചു തരാം", "100% ഗ്യാരണ്ടി", "100% ഗ്യാരന്റി", "100% panam thirike", "100% panam thirichu tharum",
+    "100% paisa wapsi", "100% paisa vapsi", "100% paise lauta denge",
   ])("does not take a promise for a material: %s", (text) => {
     expect(ok(text, (f) => f.addText("100% cotton"))).toBe(false);
   });
+  it("still takes a plain fabric for one", () => expect(ok("100% cotton hai", (f) => f.addText("100% cotton"))).toBe(true));
 
   it("never claims 100% for a shop that did not say it", () => {
     for (const text of ["यह 100% कॉटन है।", "100% കോട്ടൺ ആണ്.", "It is 100% cotton"]) {

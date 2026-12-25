@@ -162,8 +162,8 @@ function DisconnectButton({ username }: { username: string | null }) {
           <DialogHeader>
             <DialogTitle>Disconnect {username ? `@${username}` : "Instagram"}?</DialogTitle>
             <DialogDescription>
-              PostBus stops answering at once, and new messages no longer arrive here. Your existing chats stay. Connect the same
-              account again to see them.
+              PostBus stops answering at once, and new messages no longer arrive here. Your existing chats stay. If you
+              connect a different account, they are hidden until you connect this one again.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

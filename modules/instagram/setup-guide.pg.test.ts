@@ -12,7 +12,7 @@ vi.hoisted(() => {
 
 /** Runs the SQL of docs/instagram-setup.md, part 10, as it stands there. */
 const guide = readFileSync("docs/instagram-setup.md", "utf8").replace(/\r\n/g, "\n");
-const [FIND_CHAT, DELETE_CHAT, FIND_SHOP, DELETE_SHOP] = [...guide.slice(guide.indexOf("## 10.")).matchAll(/```sql\n([\s\S]*?)```/g)].map((match) => match[1]);
+const [FIND_CHAT, DELETE_CHAT, FIND_SHOP, FIND_RUNNING, DELETE_SHOP] = [...guide.slice(guide.indexOf("## 10.")).matchAll(/```sql\n([\s\S]*?)```/g)].map((match) => match[1]);
 const fill = (sql: string, values: Record<string, string>) => Object.entries(values).reduce((text, [name, value]) => text.replaceAll(name, value), sql);
 
 let pg: PGlite;
@@ -101,9 +101,16 @@ it("deletes one shop as a request from Meta does, and leaves the other shop alon
   expect(await deletionState(admin, started.request_code)).toBe("running");
 
   vi.stubEnv("INSTAGRAM_ENABLED", "false");
+  // A run that breaks off after it has emptied the username: only the second select still finds the account.
+  const broken = { from: admin.from, rpc: (name: string, args: object) => (name === "instagram_delete_chats" ? { data: null, error: { message: "broken" } } : admin.rpc(name, args)) };
+  await runInstagramSweep(broken as unknown as SupabaseClient);
+  expect(await rows(fill(FIND_SHOP, { "SHOP-USERNAME": "demoshop" }))).toEqual([]);
+  expect(await rows(FIND_RUNNING)).toEqual([{ deletion_code: started.request_code, workspace: "Demo Shop", owner: "owner@demo.test" }]);
+  await pg.exec("update instagram_jobs set started_at = started_at - interval '61 minutes'");
   await runInstagramSweep(admin);
   vi.unstubAllEnvs();
   expect(await deletionState(admin, started.request_code)).toBe("done");
+  expect(await rows(FIND_RUNNING)).toEqual([]);
   expect(await list("select username as v from instagram_connections")).toEqual(["rivalshop"]);
   expect(await left()).toEqual({
     chats: ["rivalshop:asha.k"],

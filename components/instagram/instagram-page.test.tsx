@@ -102,7 +102,7 @@ it("shows the daily limit as fixed", async () => {
 it("says after a disconnect question how the old chats come back", async () => {
   await show(<InstagramPage />);
   await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent === "Disconnect")!.click());
-  expect(document.body.textContent).toContain("Your existing chats stay. Connect the same account again to see them.");
+  expect(document.body.textContent).toContain("Your existing chats stay. If you connect a different account, they are hidden until you connect this one again.");
 });
 
 it.each([

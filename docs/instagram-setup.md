@@ -190,7 +190,7 @@ Use an account that you own, a second account as the customer, and a test worksp
 
 ### Answers
 
-32. **[Owner]** The prompt has never met a real model. First run the 40 questions (part 7). Then write to the shop in English, Hindi and Malayalam, also in English letters. Check the tone, the language, the prices and when it hands over.
+32. The prompt has never met a real model. **[Developer]** First run the 40 questions (part 7). **[Owner]** Read the answers. Then write to the shop in English, Hindi and Malayalam, also in English letters. Check the tone, the language, the prices and when it hands over.
 33. **[Owner]** Ask about an offer in unusual words. The price check may refuse correct wording and hand over instead.
 
 ### Speed and many things at once
@@ -208,15 +208,17 @@ Use an account that you own, a second account as the customer, and a test worksp
 
 ## 7. Scoring the answers
 
+A **[Developer]** runs the script. The **[Owner]** reads and scores the answers.
+
 The script asks the AI 40 fixed questions about a made-up shop. It opens no database, reads no `.env` file and sends nothing to Instagram. At the end it asks 2 of them again after a long chat, with at most 5 calls, only to see what a reply costs there.
 
-Show the expected cost, sending nothing:
+**[Developer]** Show the expected cost, sending nothing:
 
 ```
 npx tsx scripts/instagram-eval.ts
 ```
 
-The paid run asks OpenRouter and costs money. Use PowerShell in the project folder. The key is typed hidden and stays out of the command history.
+**[Developer]** The paid run asks OpenRouter and costs money. Use PowerShell in the project folder. The key is typed hidden and stays out of the command history.
 
 **Run these lines one at a time.** Do not paste them together: `Read-Host` can then take the next line as the key, and the real key, typed later, ends up in the history.
 
@@ -243,6 +245,8 @@ The paid run asks OpenRouter and costs money. Use PowerShell in the project fold
 Expected cost: about US$0.40 (Rs 38), and the run stops paying at US$1.98. The script prints the current figures before it starts, and those count: they change when the prompt changes. Before each call it sets aside a safe amount, also for calls without a known cost, and stops when the limit could be passed. Add question names to run only some of them.
 
 ### Reading the answers
+
+**[Owner]** does this part.
 
 The script cannot say that an answer is right. It marks each one:
 
@@ -349,12 +353,26 @@ This starts the same deletion as a request from Meta.
     where lower(conn.username) = lower('SHOP-USERNAME');
    ```
 
-   Go on only if the email came from the owner's address. If the rows show different owners, the account was connected to more than one workspace: everything of that account is deleted in all of them, so ask first. If `app_scoped_id` is empty, stop and look at the code. If `deletion_code` is filled, a deletion is running already: use that code in step 3.
-2. **[Developer]** Start it:
+   **If no row is found**, one of these is true: the username has changed since the account was connected (ask the shop for the earlier one), the data is already deleted, or a deletion is still running. The username is emptied when a deletion begins, so look for it by its code instead:
+
+   ```sql
+   select conn.deletion_code, o.name as workspace, u.email as owner
+     from instagram_connections conn
+     join organizations o on o.id = conn.organization_id
+     left join organization_members m on m.organization_id = conn.organization_id and m.role = 'OWNER'
+     left join auth.users u on u.id = m.user_id
+    where conn.deletion_code is not null;
+   ```
+
+   If this shows the shop's workspace, skip step 3 and use that code in step 4.
+
+   If the rows of the first select show different owners, the account was connected to more than one workspace: everything of that account is deleted in all of them, so ask first. If `app_scoped_id` is empty, stop and look at the code. If `deletion_code` is filled, a deletion is running already: skip step 3 and use that code in step 4.
+2. **[Owner]** Make sure that the shop's owner asked for this. The sender's address of an email can be faked. Write a new email to the address in the column `owner`, not a reply to the one you received, and go on only when the owner has confirmed from there.
+3. **[Developer]** Start it:
 
    ```sql
    select * from instagram_start_deletion('APP-SCOPED-ID', now() + interval '1 second', left(replace(gen_random_uuid()::text, '-', ''), 20));
    ```
 
    The AI is off at once. `found_accounts` must not be 0. The minute job deletes the rest, usually within an hour, also while Instagram is switched off.
-3. **[Owner]** Send the shop this address, with the `request_code` from step 2: `https://www.postbus.in/instagram-data?code=REQUEST-CODE`. Open it yourself after an hour or two. It must say that the data has been deleted.
+4. **[Owner]** Send the shop's owner this address, with the `request_code` from step 3: `https://www.postbus.in/instagram-data?code=REQUEST-CODE`. Open it yourself after an hour or two. It must say that the data has been deleted.

@@ -58,7 +58,7 @@ export const DISCOUNT_AFTER = near(
 );
 /** In "10% discount ₹1349" the discount is the 10%, and ₹1349 is the price. */
 const FREE_DISCOUNT = String.raw`(?<!(?:after|no|without|post) (?:the |any |your )?|\d ?(?:%|percent|/-|rs|rupees|രൂപ|रुपये)? ?(?:flat )?)discount`;
-const MONEY_BACK = String.raw`${START}(?:refund\p{L}*|returned|money ?back|[vw]aa?pas\p{L}*|thiri(?:ke|ch)\p{L}*)|वापस|वापिस|वापसी|मनी ?बैक|रिफ़?ंड|തിരികെ|തിരിച്ച|മണി ?ബാക്ക|റീഫണ്ട`;
+const MONEY_BACK = String.raw`${START}(?:refund\p{L}*|returned|money ?back|[vw]aa?pa?s\p{L}*|laut\p{L}*|thiri(?:ke|ch)\p{L}*)|वापस|वापिस|वापसी|मनी ?बैक|रिफ़?ंड|തിരികെ|തിരിച്ച|മണി ?ബാക്ക|റീഫണ്ട`;
 const GUARANTEE = String.raw`${START}(?:gu?ar+[ae]nt|gaur+[ae]nt|gyarant|gurant|urapp)\p{L}*|गारंटी|गारन्टी|गैरंटी|ഗ്യാര|ഗാരണ്ട|ഗാരന്റ|ഉറപ്പ`;
 /** "100% cotton" is a fabric. "100% refund", "100% guarantee" and "get 100%" are promises. */
 export const NOT_A_MATERIAL = near(
@@ -122,7 +122,7 @@ export const SOLD_AT_BEFORE = near(
 /** Beside these a six-digit number is what the customer offered, not where the customer lives. */
 const DEAL = "(?:done|deal|final|agreed|accepted)";
 export const DEAL_BEFORE = near(
-  String.raw`${START}(?:${DEAL}|(?:give|giving|sell|selling|get|have|take|do|yours|offer)(?: (?:it|this|that|one|them|to|you))*)(?: (?:for|at|is|on))?[ :=-]*$`,
+  String.raw`${START}(?:${DEAL}|(?:give|giving|sell|selling|get|have|take|do|yours|offer)(?: (?:it|this|that|one|them|you|to you))*)(?: (?:for|at|is|on))?[ :=-]*$`,
 );
 export const DEAL_AFTER = near(String.raw`^(?: (?:is|it is|me(?:in)?|pe|par|में|पर))? ?${DEAL}${END}|^-?ന് ?ത[രന]`);
 const SIZE = "(?:sizes?|saiz|സൈസ്|साइज)";
