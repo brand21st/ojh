@@ -46,6 +46,15 @@ class AlertSettings extends ChangeNotifier {
     return vibrate ? AlertChannel.vibrate : AlertChannel.silent;
   }
 
+  /// Why a new order would make no sound right now, or null when it plays the chime.
+  String? silentReason(DateTime now) {
+    if (!sound) return 'Sound is off. New orders arrive silently.';
+    if (!quietOn || !isQuiet(quietFrom, quietTo, now)) return null;
+    final hour = quietTo ~/ 60, minute = '${quietTo % 60}'.padLeft(2, '0');
+    final clock = '${hour % 12 == 0 ? 12 : hour % 12}:$minute ${hour < 12 ? 'AM' : 'PM'}';
+    return 'Quiet hours are on now. New orders make no sound until $clock.';
+  }
+
   static bool isQuiet(int from, int to, DateTime time) {
     if (from == to) return false;
     final utc = time.toUtc();
