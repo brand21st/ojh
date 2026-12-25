@@ -106,7 +106,7 @@ function CampaignTable({ campaigns, onOpen }: { campaigns: CampaignRow[]; onOpen
         <tbody className="divide-y divide-border max-lg:block">
           {campaigns.map((campaign) => {
             const failed = failedText(campaign);
-            const warnings = [productWarning(campaign), failed && `${failed} Open the campaign to see what to do.`].filter((text) => text !== null);
+            const warnings = [productWarning(campaign), failed && (campaign.current ? `${failed} Open the campaign to see what to do.` : failed)].filter((text) => text !== null);
             return (
               <tr key={campaign.id} className="relative transition-colors hover:bg-surface-soft max-lg:grid max-lg:grid-cols-3 max-lg:gap-x-3 max-lg:gap-y-2 max-lg:p-4">
                 <td className="align-top max-lg:col-span-3 lg:w-2/5 lg:px-4 lg:py-3">

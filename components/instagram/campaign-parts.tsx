@@ -146,9 +146,11 @@ export function CampaignWarnings({ row, canManage }: { row: CampaignRow; canMana
         </Notice>
       ) : null}
       {failed ? (
-        <Notice title="Some DMs did not go out" action={canManage ? <ConnectButton label="Reconnect" /> : null}>
+        <Notice title="Some DMs did not go out" action={canManage && row.current ? <ConnectButton label="Reconnect" /> : null}>
           <p>
-            {failed} {canManage ? "Reconnect" : "Ask an owner or admin to reconnect Instagram"} and leave every permission on. If it happens again, ask PostBus for help.
+            {failed}
+            {/* Connecting again does not help a campaign of an earlier account. */}
+            {row.current ? ` ${canManage ? "Reconnect" : "Ask an owner or admin to reconnect Instagram"} and leave every permission on. If it happens again, ask PostBus for help.` : null}
           </p>
         </Notice>
       ) : null}
@@ -210,11 +212,14 @@ const LABELS: Record<Action, string> = { pause: "Pause", resume: "Resume", end: 
 export function CampaignActions({
   campaign,
   unsaved = false,
+  offered = false,
   onDeleted,
   onOver,
 }: {
   campaign: CampaignDetail;
   unsaved?: boolean;
+  /** Text from an earlier visit is still offered. It is lost only with the draft. */
+  offered?: boolean;
   onDeleted: () => void;
   /** The seller ended or archived it here. */
   onOver?: () => void;
@@ -267,7 +272,7 @@ export function CampaignActions({
       {question ? (
         <Confirm
           title={`${question.title} “${campaign.name}”?`}
-          text={`${question.text}${unsaved ? " Your unsaved changes are lost." : ""}`}
+          text={`${question.text}${unsaved || (offered && asking === "delete") ? " Your unsaved changes are lost." : ""}`}
           action={question.action}
           busy={run.isPending}
           onClose={() => setAsking(null)}

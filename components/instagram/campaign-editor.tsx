@@ -128,6 +128,7 @@ const CLOSED: Record<Closed, { title: string; text: string }> = {
   ended: { title: "This campaign has ended", text: "The campaign cannot be changed any more. Save this as a new campaign to go on." },
   archived: { title: "This campaign is archived", text: "The campaign cannot be changed any more. Save this as a new campaign to go on." },
 };
+const CHOOSE_FIRST = "First choose: use your unsaved changes, or discard them.";
 const NOT_CONNECTED = { title: "Instagram is not connected", text: "Connect it again to save this campaign." };
 
 function CampaignForm({
@@ -196,20 +197,21 @@ function CampaignForm({
 
   const organizationId = useMe().data?.organization?.id;
   const place = organizationId ? unsavedCampaignKey(organizationId, base?.id ?? NEW_CAMPAIGN) : null;
+  /** Text from an earlier visit. While it is offered the stored copy is its only one: just the seller's choice may replace or drop it. */
   const [offer, setOffer] = useState(() => {
     const left = place ? asUnsaved(readUnsavedCampaign(place)) : null;
     return left && JSON.stringify(left.form) !== JSON.stringify(saved) ? left : null;
   });
   useEffect(() => {
-    if (!place) return;
+    if (!place || offer) return;
     if (unsaved) keepUnsavedCampaign(place, { form, base, newId, sent: sentBefore, posts: form.posts.flatMap((id) => known.get(id) ?? []) } satisfies Unsaved);
-    else if (!offer) dropUnsavedCampaign(place);
+    else dropUnsavedCampaign(place);
   }, [place, unsaved, offer, form, base, newId, sentBefore, known]);
 
   useEffect(() => {
-    setUnsaved(unsaved ? () => (place ? dropUnsavedCampaign(place) : undefined) : null);
+    setUnsaved(unsaved ? () => (place && !offer ? dropUnsavedCampaign(place) : undefined) : null);
     return () => setUnsaved(null);
-  }, [setUnsaved, unsaved, place]);
+  }, [setUnsaved, unsaved, offer, place]);
 
   const restore = ({ form, base, newId, sent, posts }: Unsaved) => {
     setForm(form);
@@ -264,7 +266,6 @@ function CampaignForm({
     setNewId(crypto.randomUUID());
     setSentBefore(null);
     setLaunching(null);
-    setOffer(null);
     onSaved(fresh);
   };
 
@@ -372,7 +373,7 @@ function CampaignForm({
   /** `id`: for a new campaign, when it must be another one than before. */
   const submit = (launch: boolean, id = newId) => {
     // A second press can come before the button is drawn as busy.
-    if (busy.current) return;
+    if (busy.current || offer) return;
     const typed = withTypedWord(form);
     // What cannot be changed any more is only ever copied.
     const { form: sent, leftOut } = closed ? withoutPassedDates(typed) : { form: typed, leftOut: false };
@@ -407,8 +408,9 @@ function CampaignForm({
     saveNew: { label: "Save as a new campaign", go: () => submit(false, crypto.randomUUID()) },
   };
   const over = closed && (closed === "blocked" && canManage ? NOT_CONNECTED : CLOSED[closed]);
+  const chooseFirst = offer ? "campaign-choose-first" : undefined;
   const copy = canCopy ? (
-    <Button type="button" className="h-auto min-h-11 whitespace-normal py-2" disabled={save.isPending} onClick={() => submit(false)}>
+    <Button type="button" className="h-auto min-h-11 whitespace-normal py-2" disabled={save.isPending || offer !== null} aria-describedby={chooseFirst} onClick={() => submit(false)}>
       {save.isPending ? <Loader2 aria-hidden className="animate-spin" /> : null}
       Save as a new campaign
     </Button>
@@ -423,19 +425,20 @@ function CampaignForm({
           <CampaignActions
             campaign={now}
             unsaved={unsaved}
+            offered={offer !== null}
             onDeleted={() => {
               if (place) dropUnsavedCampaign(place);
               onDeleted();
             }}
             onOver={() => {
-              if (place) dropUnsavedCampaign(place);
+              if (place && !offer) dropUnsavedCampaign(place);
               onOver();
             }}
           />
         ) : null}
       </TopBar>
       {over ? (
-        <Notice title={over.title} action={copy}>
+        <Notice title={over.title} action={offer ? null : copy}>
           <p>
             {unsaved ? "What you typed is still here. " : ""}
             {over.text}
@@ -725,6 +728,7 @@ function CampaignForm({
             <p className="text-sm text-muted">Campaign replies are off now. Launching turns them on, also for your other running campaigns.</p>
           ) : null}
           {willBeDraft ? null : <p className="text-sm text-muted">Changes count for new comments only. DMs that went out stay as they are.</p>}
+          {offer && (canCopy || !closed) ? <p id={chooseFirst} className="text-sm text-muted">{CHOOSE_FIRST}</p> : null}
           {closed ? (
             copy
           ) : (
@@ -733,14 +737,15 @@ function CampaignForm({
                 type="button"
                 variant={isDraft ? "secondary" : "primary"}
                 className="max-sm:order-last"
-                disabled={save.isPending || (!isDraft && !unsaved)}
+                disabled={save.isPending || offer !== null || (!isDraft && !unsaved)}
+                aria-describedby={chooseFirst}
                 onClick={() => submit(false)}
               >
                 {save.isPending && !save.variables.launch ? <Loader2 aria-hidden className="animate-spin" /> : null}
                 {isDraft ? "Save as draft" : "Save changes"}
               </Button>
               {isDraft ? (
-                <Button type="button" className="h-auto min-h-11 whitespace-normal py-2" disabled={save.isPending} onClick={() => submit(true)}>
+                <Button type="button" className="h-auto min-h-11 whitespace-normal py-2" disabled={save.isPending || offer !== null} aria-describedby={chooseFirst} onClick={() => submit(true)}>
                   {save.isPending && save.variables.launch ? <Loader2 aria-hidden className="animate-spin" /> : null}
                   {connection.commentsOn ? "Launch" : "Launch and turn on campaign replies"}
                 </Button>
@@ -858,7 +863,7 @@ export function CampaignEditor({
 
   if (campaign && !campaign.launchedAt && !asDraft) setAsDraft(true);
   const row = campaigns.find(({ id }) => id === campaignId);
-  const warnings = row ? <CampaignWarnings row={row} canManage={editable && row.current} /> : null;
+  const warnings = row ? <CampaignWarnings row={row} canManage={canManage} /> : null;
   const changeable = editable && (!campaign || !isOver(campaign));
   if (campaign && !deleted && !((editing || asDraft) && (changeable || formOpen))) {
     const status = statusNow(campaign);

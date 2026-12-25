@@ -85,6 +85,7 @@ vi.mock("@/lib/hooks/use-api", async (original) => ({
     if (action === "pause") return keep({ ...campaign, status: "paused", pausedAt: "2026-12-21T05:00:00Z" });
     if (action === "resume") return keep({ ...campaign, status: "active", pausedAt: null });
     if (action === "end") return keep({ ...campaign, status: "ended", endsAt: "2026-12-21T05:00:00Z" });
+    if (action === "archive") return keep({ ...campaign, status: "archived", archivedAt: "2026-12-21T05:00:00Z" });
     return campaign;
   },
 }));
@@ -1087,6 +1088,136 @@ it("shows the page and not the form after the seller ends the campaign in the ed
   expect(text()).toContain("This campaign is over and cannot be changed.");
   expect(text()).not.toContain("were not saved");
   expect(window.sessionStorage.length).toBe(0);
+});
+
+// ---------------------------------------------------------------- while the offer of unsaved text is open
+
+const chooseFirst = "First choose: use your unsaved changes, or discard them.";
+const waitingText = () => {
+  const [key] = Object.keys(window.sessionStorage);
+  return key ? (JSON.parse(window.sessionStorage.getItem(key)!) as { form: { message: string } }).form.message : null;
+};
+/** Types "Mine" for a campaign, leaves the page, lets something happen to it, and opens the editor again. */
+async function openWithOffer(campaign: Record<string, unknown>, how?: "ended" | "archived" | "deleted") {
+  keep({ id: "c1", ...input, ...campaign });
+  await show("tab=campaigns&campaign=c1&edit=1");
+  await type("Message in the DM", "Mine");
+  await goAway();
+  if (how === "ended") keep({ ...state.details.get("c1")!, status: "ended", endsAt: "2026-12-21T05:00:00Z" });
+  if (how === "archived") keep({ ...state.details.get("c1")!, status: "archived", archivedAt: "2026-12-22T05:00:00Z" });
+  if (how === "deleted") state.details.delete("c1");
+  await show(`tab=campaigns&campaign=c1${how ? "" : "&edit=1"}`);
+  if (how) await press("Open the editor");
+  expect(field("Message in the DM").value).toBe("Here it is");
+  expect(waitingText()).toBe("Mine");
+}
+const writes = () => state.calls.filter((call) => /^(POST|PATCH) instagram\/campaigns/.test(call));
+
+it.each(["ended", "archived", "deleted"] as const)("copies no text of a campaign that was %s before the seller chose which", async (how) => {
+  await openWithOffer(active, how);
+  expect(text()).toContain(chooseFirst);
+  await press(saveNew);
+  expect(writes()).toEqual([]);
+  expect(button("Use them")).toBeDefined();
+  expect(waitingText()).toBe("Mine");
+  await press("Use them");
+  expect(text()).not.toContain(chooseFirst);
+  expect(waitingText()).toBe("Mine");
+  await press(saveNew);
+  expect(state.details.get("c-new")).toMatchObject({ message: "Mine" });
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+it.each(["ended", "archived", "deleted"] as const)("copies the old text of a campaign that was %s after Discard", async (how) => {
+  await openWithOffer(active, how);
+  await press("Discard");
+  expect(window.sessionStorage.length).toBe(0);
+  await press(saveNew);
+  expect(state.details.get("c-new")).toMatchObject({ message: "Here it is" });
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+it.each([
+  ["a draft", {}, ["Save as draft", "Launch"]],
+  ["a running campaign", active, ["Save changes"]],
+])("saves and launches nothing of %s before the seller chose which text", async (_, campaign, names) => {
+  await openWithOffer(campaign);
+  expect(text()).toContain(chooseFirst);
+  // Something typed beside the offer takes neither its place nor its copy.
+  await type("Message in the DM", "Third");
+  expect(waitingText()).toBe("Mine");
+  for (const name of names) await press(name);
+  expect(writes()).toEqual([]);
+  expect(waitingText()).toBe("Mine");
+  await press("Use them");
+  await press(names.at(-1)!);
+  expect(state.details.get("c1")).toMatchObject({ message: "Mine" });
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+it("keeps what is typed instead of the offer after Discard", async () => {
+  await openWithOffer({});
+  await type("Message in the DM", "Third");
+  await press("Discard");
+  expect(waitingText()).toBe("Third");
+  await press("Save as draft");
+  expect(state.details.get("c1")).toMatchObject({ message: "Third" });
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+it("keeps the offer when the seller leaves, or loads a newer version", async () => {
+  await openWithOffer(active);
+  await type("Message in the DM", "Third");
+  keep({ ...state.details.get("c1")!, message: "Theirs" });
+  await act(async () => void client.invalidateQueries({ queryKey: ["instagram"] }));
+  await settle();
+  await press("Load the newer version");
+  expect(field("Message in the DM").value).toBe("Theirs");
+  expect(waitingText()).toBe("Mine");
+  await type("Message in the DM", "Third");
+  await press("Results");
+  await press("Leave");
+  expect(waitingText()).toBe("Mine");
+  expect(text()).toContain("You have changes that were not saved");
+});
+
+it("keeps the offer after Pause", async () => {
+  await openWithOffer(active);
+  await press("Pause");
+  expect(state.details.get("c1")).toMatchObject({ status: "paused" });
+  expect(waitingText()).toBe("Mine");
+  await press("Use them");
+  await press("Save changes");
+  expect(state.details.get("c1")).toMatchObject({ message: "Mine", status: "paused" });
+});
+
+it.each([["End", "End campaign"], ["Archive", "Archive campaign"]])("keeps the offer after %s", async (name, sure) => {
+  await openWithOffer(active);
+  await press(name);
+  expect(text()).not.toContain("Your unsaved changes are lost.");
+  await press(sure);
+  expect(waitingText()).toBe("Mine");
+  await press("Open the editor");
+  await press("Use them");
+  await press(saveNew);
+  expect(state.details.get("c-new")).toMatchObject({ message: "Mine" });
+});
+
+it("says that the offered text is lost with its draft", async () => {
+  await openWithOffer({});
+  await press("Delete draft");
+  expect(text()).toContain("Your unsaved changes are lost.");
+  await act(async () => all<HTMLButtonElement>('[role="dialog"] button').find((item) => item.textContent === "Delete draft")!.click());
+  await settle();
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+it("gives no advice to reconnect for a campaign of an earlier account", async () => {
+  state.campaigns = [row({ current: false, failed: { count: 3, lastAt: "2026-12-24T20:00:00Z" } })];
+  keep({ id: "c1", ...input, ...active, current: false });
+  await show("tab=campaigns&campaign=c1");
+  expect(text()).toContain("3 DMs did not go out in the last 7 days");
+  expect(text()).not.toMatch(/reconnect|Ask an owner/i);
 });
 
 // ---------------------------------------------------------------- words that must be true
