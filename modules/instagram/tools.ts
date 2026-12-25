@@ -434,8 +434,8 @@ const CONDITION =
 const MONTHS = "january|february|april|june|july|august|september|october|november|december";
 /** "1 January", "May 5" and "the 5th". "You may order" is no date. */
 const DATE = String.raw`(?:${MONTHS})|\p{Nd}{1,2}(?:st|nd|rd|th)? (?:of )?(?:jan|feb|mar|march|apr|may|jun|jul|aug|sept?|oct|nov|dec)|(?:mar|march|may) \p{Nd}{1,2}(?:st|nd|rd|th)?|(?:on|from) (?:the )?\p{Nd}{1,2}(?:(?:st|nd|rd|th)|[/.-]\p{Nd}{1,2}(?:[/.-]\p{Nd}{2,4})?(?! (?:working )?(?:days?|hours?|weeks?)))`;
-/** "10% off". Fine for a picked code, so it is looked at apart (R45). */
-const PERCENT_OFF = /\p{Nd} ?% ?(?:off|discount|chh?oot|छूट|കിഴിവ്|ഡിസ്കൗണ്ട്)/iu;
+/** "10% off" and "₹100 off", not "2 offers". Fine for a picked code, so it is looked at apart (R45, R46). */
+const AMOUNT_OFF = /\p{Nd} ?(?:%|\/-|rs|rupees|रुपये|രൂപ)? ?(?:off(?!\p{L})|discount|chh?oot|छूट|കിഴിവ്|ഡിസ്കൗണ്ട്)/iu;
 /** Words that offer a denied code again, or for later (R39). Not wanted anywhere else in an answer that denies a code. */
 const OFFERS_AGAIN = new RegExp(
   [
@@ -451,8 +451,7 @@ const OFFERS_AGAIN = new RegExp(
     word("जनवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|सितम्बर|अक्टूबर|नवंबर|नवम्बर|दिसंबर|दिसम्बर"),
     "ജനുവരി|ഫെബ്രുവരി|മാർച്ച്|ഏപ്രിൽ|മേയ് \\p{Nd}|ജൂൺ|ജൂലൈ|ഓഗസ്റ്റ്|സെപ്റ്റംബർ|ഒക്ടോബർ|നവംബർ|ഡിസംബർ",
     "നാളെ|മറ്റന്നാൾ|മുതൽ|മുതല്\u200d|വരെ|പിന്നീട്|ഉടൻ|വീണ്ടും|ാഴ്ച|അടുത്ത (?:ആഴ്ച|മാസ)|(?<!\\p{L})(?:തിങ്കൾ|ഞായർ|ശനി)",
-    // "Rs 100 off", "but is on prepaid" and "the other one is".
-    String.raw`\p{Nd} ?(?:rs|rupees)? ?(?:off|discount|chh?oot|छूट|കിഴിവ്|ഡിസ്കൗണ്ട്)`,
+    // "But is on prepaid" and "the other one is".
     String.raw`^[^\p{L}\p{N}]*(?:(?:it|that|this|one)(?: code| coupon)?(?: is|'s)|is)(?: available)? (?:on|for|with|when|if)(?!\p{L})|(?<!\p{L})is(?: too| also)?[^\p{L}\p{N}]*$`,
   ].join("|"),
   "iu"
@@ -503,12 +502,12 @@ function hasUnknownCode(text: string, { offers, known, asked = [] }: CodeFacts):
   let denied = false;
   let offersAgain = false;
   let pickedBefore = false;
-  /** Looks for an offer that is not about a picked code. A percentage may follow the clause or line that names one. */
+  /** Looks for an offer that is not about a picked code. An amount off may follow the clause or line that names one. */
   const readOffers = (clause: string) => {
     for (const part of clause.split(PART_END)) {
       if (!/[§\p{L}\p{N}]/u.test(part)) continue;
       const picks = namesPicked(part);
-      offersAgain ||= ((part.includes("§") || !picks) && OFFERS_AGAIN.test(part)) || (!picks && !pickedBefore && PERCENT_OFF.test(part));
+      offersAgain ||= ((part.includes("§") || !picks) && OFFERS_AGAIN.test(part)) || (!picks && !pickedBefore && AMOUNT_OFF.test(part));
       pickedBefore = picks;
     }
   };

@@ -475,6 +475,26 @@ describe("codes and links in an answer", () => {
       "FEST20 is not valid. Use ONAM15. Get 20% off tomorrow.",
     ])("still refuses beside a denial (R45): %s", (text) => expect(both(text)).toEqual(refused));
 
+    // R46: a flat amount is treated like a percentage.
+    const flat = (text: string) =>
+      checkCodesAndLinks(`FEST20 is not valid.${text}`, { offers: ["FLAT100", "ONAM15", "DIWALI10"].map((code) => ({ code, text: "" })), known: [], asked: ["FEST20?"] });
+    it.each([
+      " Use FLAT100 and get Rs 100 off.",
+      " Use FLAT100 and get ₹100 off.",
+      " Use FLAT100 (₹100 off).",
+      " Use FLAT100 at checkout. It gives ₹100 off.",
+      " Our current offer is FLAT100, ₹100 off on orders over ₹999.",
+      "\nFLAT100: ₹100 off on orders over ₹999",
+      " FLAT100 lagao aur ₹100 off pao.",
+      " FLAT100 लगाने पर ₹100 छूट मिलेगी।",
+      " FLAT100 ഉപയോഗിക്കൂ, ₹100 കിഴിവ് കിട്ടും.",
+      " We have 2 offers: ONAM15 for 15% off, DIWALI10 for 10% off.",
+    ])("allows the amount of a picked code (R46): %s", (text) => expect(flat(text)).toEqual({ ok: true }));
+    it.each([" From Monday you get ₹100 off.", " You still get ₹100 off.", " Use FLAT100 and get ₹100 off from Monday."])(
+      "still refuses an amount off (R46): %s",
+      (text) => expect(flat(text)).toEqual(refused)
+    );
+
     it("holds for every order of denial, picked code and offer", () => {
       const joiners = [", ", ". ", " but ", " and ", " - ", "\n", " aur ", " पर ", " പക്ഷേ ", " then ", ": "];
       const wrong: string[] = [];
