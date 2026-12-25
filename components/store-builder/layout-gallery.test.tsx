@@ -149,7 +149,7 @@ describe("the drawings", () => {
     expect(moves("rise").length).toBeGreaterThanOrEqual(6);
     const css = readFileSync("components/store-builder/store-builder.module.css", "utf8");
     // Everything that plays does so when pointed at or focused, where less motion was not asked for, and ends.
-    const block = /@media \(prefers-reduced-motion: no-preference\) \{\n([\s\S]*?)\n\}/.exec(css)![1];
+    const block = /@media \(prefers-reduced-motion: no-preference\) \{\r?\n([\s\S]*?)\r?\n\}/.exec(css)![1];
     for (const how of ["ring", "tab"]) expect(block).toContain(`.plays:is(:hover, :focus-visible) [data-move="${how}"]`);
     expect(css.replace(block, "")).not.toMatch(/animation:[^;]*pick/);
     expect(block).not.toContain("infinite");
