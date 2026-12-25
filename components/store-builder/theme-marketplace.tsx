@@ -23,7 +23,7 @@ import { cardStyle, FONT_STACK, RADIUS, thumbColors } from "./theme-tokens";
 import { useBuilderMutations, useCanEditStore, useStoreBuilder, useStorefront } from "./use-store-builder";
 
 /** A small static mock of the theme: header, hero, product cards. Rendered with the theme tokens. */
-function ThemeThumbnail({ theme, storeName }: { theme: StoreThemeDefinition; storeName: string }) {
+export function ThemeThumbnail({ theme, storeName }: { theme: StoreThemeDefinition; storeName: string }) {
   const t = theme.tokens;
   const radius = RADIUS[t.radius];
   const colors = thumbColors(t);

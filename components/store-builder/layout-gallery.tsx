@@ -52,7 +52,7 @@ const HIDDEN_LABELS = { photos: "Add photos after", other: "Fill in after" };
 
 /** Hero styles that show the store's live covers. */
 const COVER_STYLES: Array<LayoutSection<"hero">["settings"]["style"]> = ["covers", "split", "statement"];
-const showsCovers = ({ sections }: StoreLayout) => sections.some((section) => section.visible && section.type === "hero" && COVER_STYLES.includes((section as LayoutSection<"hero">).settings.style));
+export const showsCovers = ({ sections }: StoreLayout) => sections.some((section) => section.visible && section.type === "hero" && COVER_STYLES.includes((section as LayoutSection<"hero">).settings.style));
 
 const GOALS = Object.keys(LAYOUT_GOAL_LABELS) as LayoutGoal[];
 
@@ -172,18 +172,24 @@ export function LayoutGallery() {
     return <div className="rounded-xl border border-border bg-card p-6 text-center text-sm">Could not load layouts. <Button size="xs" variant="ghost" onClick={() => void builder.refetch()}>Retry</Button></div>;
   }
 
-  const catalogRead = products.isSuccess && categories.isSuccess;
+  const storeRead = storefront.isSuccess && products.isSuccess && categories.isSuccess;
   /** Said beside a section of the layout, by section id. */
   const notes = new Map<string, string>();
-  if (applying?.premium && preview && catalogRead) {
+  if (applying?.premium && preview && storeRead) {
     for (const [id, missing] of hiddenSections(preview)) notes.set(id, HIDDEN_LABELS[missing]);
   } else if (applying && design && !applying.premium) {
     const fill = sectionsToFill(builder.data?.draft.layout ?? null, applying);
     for (const section of design.sections) if (section.visible && fill.includes(section.type)) notes.set(section.id, "Fill in after");
   }
-  const hiddenStatus = products.isError || categories.isError
+  const hiddenStatus = storefront.isError
+    ? "Your store settings could not be read, so we can’t tell which sections stay hidden or whether your live cover shows."
+    : products.isError || categories.isError
     ? "Your products could not be read, so sections that need photos are not marked."
-    : !catalogRead ? "Checking which sections need photos…" : notes.size ? "Marked sections stay hidden from customers until you fill them in." : "";
+    : !storeRead ? "Checking which sections need photos…" : notes.size ? "Marked sections stay hidden from customers until you fill them in." : "";
+
+  const lookSentence = !look
+    ? "Your colours and fonts stay the same."
+    : keepBrandColors ? "Your fonts change to match. Your brand colours stay." : "Your colours and fonts change to match.";
 
   const goalItems = [
     { value: "all" as const, label: "All layouts", count: allLayouts.length },
@@ -264,7 +270,7 @@ export function LayoutGallery() {
             <DialogTitle>Apply the {applying?.name} layout?</DialogTitle>
             <DialogDescription>
               {applying?.premium
-                ? `Your home page sections are rearranged in your draft, with lively motion. Your colours and fonts ${look ? "change to match" : "stay the same"}. Customers keep seeing your current store until you publish.`
+                ? `Your home page sections are rearranged in your draft, with lively motion. ${lookSentence} Customers keep seeing your current store until you publish.`
                 : "Your home page sections are rearranged in your draft. Your theme, colours and fonts stay the same, and customers keep seeing your current store until you publish."} Nothing you wrote is deleted: sections this layout doesn’t use are kept, hidden.
             </DialogDescription>
           </DialogHeader>

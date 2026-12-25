@@ -6,22 +6,27 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MotionGlobalConfig } from "motion/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { LayoutGallery, sectionsToFill } from "@/components/store-builder/layout-gallery";
+import { LayoutGallery, sectionsToFill, showsCovers } from "@/components/store-builder/layout-gallery";
 import { lookOf, WireBlock } from "@/components/store-builder/layout-wireframe";
+import styles from "@/components/store-builder/store-builder.module.css";
+import { ThemeThumbnail } from "@/components/store-builder/theme-marketplace";
 import { thumbColors } from "@/components/store-builder/theme-tokens";
+import { PreviewModeProvider } from "@/components/storefront/preview-mark";
 import { hiddenSections } from "@/components/storefront/section-content";
+import { StoreApp } from "@/components/storefront/store-app";
 import type { StorePayload } from "@/components/storefront/store-types";
 import type { StoreBuilderState, StoreDraft } from "@/modules/storefront/builder";
 import { DEFAULT_FOOTER_CONFIG } from "@/modules/storefront/footer";
-import { contrastRatio } from "@/modules/storefront/layout/contrast";
+import { contrastRatio, darkSurface } from "@/modules/storefront/layout/contrast";
 import { applyLayoutPreset, findLayout, recommendLayouts, STORE_LAYOUTS, type LayoutBlock } from "@/modules/storefront/layout/layouts";
 import { defaultSections, makeSection, normalizeStoreLayout, SECTION_LABELS, SECTION_SETTINGS, SECTION_TYPES, storeLayoutSchema, type LayoutSection, type SectionType, type StoreLayout } from "@/modules/storefront/layout/schema";
 import { findTheme, STORE_THEMES } from "@/modules/storefront/layout/themes";
+import { buildStorefrontPreview, isStorePreviewMessage, STORE_PREVIEW_MESSAGE } from "@/modules/storefront/preview";
 
 const push = vi.hoisted(() => vi.fn());
 /** The stores the preview was given, render by render. */
 const shown = vi.hoisted(() => ({ list: [] as StorePayload[] }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/store-builder/parts", () => ({ StorefrontPreviewPane: ({ store }: { store: StorePayload }) => { shown.list.push(store); return null; } }));
 
@@ -48,15 +53,15 @@ const row = (type: SectionType) => [...dialog().querySelectorAll("ol li")].find(
 const isOn = (label: string) => button(label)!.getAttribute("aria-checked");
 const swatches = () => [...dialog().querySelectorAll("dl > div")].map((side) => `${side.querySelector("dt")!.textContent}: ${side.querySelector("[role=img]")!.getAttribute("aria-label")} ${side.querySelector("dd > span:last-child")!.textContent}`);
 
-async function open({ sections = defaultSections(), photos = true, live = false, category = null as string | null, products = 4 } = {}) {
+async function open({ sections = defaultSections(), photos = true, live = false, category = null as string | null, products = 4, featured = [] as string[], total = null as number | null } = {}) {
   const layout = normalizeStoreLayout({ themeId: "aurum", tokens: { ...findTheme("aurum").tokens, ...BRAND }, sections })!;
   answers = {
     "/api/v1/me": { role: "OWNER" },
     "/api/v1/inventory/storefront": { storeName: "Demo", logoUrl: null, accentColor: BRAND.accent, seoTitle: null, seoDescription: null, featuredProductIds: [], slides: live ? [cover] : [], workspace: "demo", footer: DEFAULT_FOOTER_CONFIG, published: true, storeUrl: "#" },
-    "/api/v1/inventory/storefront/builder": { draft: { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] }, draftUpdatedAt: "s1", publishedLayout: null, publishedAt: null, hasUnpublishedChanges: true, businessCategory: category },
+    "/api/v1/inventory/storefront/builder": { draft: { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: featured }, draftUpdatedAt: "s1", publishedLayout: null, publishedAt: null, hasUnpublishedChanges: true, businessCategory: category },
     "/api/v1/inventory/categories": [],
     "/api/v1/inventory/bundles": [],
-    "/api/v1/products": { items: Array.from({ length: products }, (_, i) => product(i + 1, photos)), page: 1, pageSize: 100, total: products },
+    "/api/v1/products": { items: Array.from({ length: products }, (_, i) => product(i + 1, photos)), page: 1, pageSize: 100, total: total ?? products },
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => root.render(<QueryClientProvider client={client}><LayoutGallery /></QueryClientProvider>));
@@ -105,6 +110,24 @@ describe("the list", () => {
 });
 
 describe("the drawings", () => {
+  it("of every card can play", async () => {
+    await open();
+    expect(styles.plays).toBeTruthy();
+    const drawings = [...host.querySelectorAll("li button[aria-label^=Preview]")];
+    expect(drawings).toHaveLength(17);
+    for (const drawing of drawings) {
+      expect(drawing.classList.contains(styles.plays)).toBe(true);
+      expect(drawing.querySelector("[data-move]")).not.toBeNull();
+    }
+  });
+
+  const dark = STORE_THEMES.filter((theme) => darkSurface(theme.tokens));
+  it.each([...dark, ...dark.map((theme) => ({ ...theme, id: `${theme.id} in the usual type size`, tokens: { ...theme.tokens, header: "classic" as const, scale: "standard" as const } }))].map((theme) => [theme.id, theme] as const))("of the dark theme %s has no white header bar", (_, theme) => {
+    const bar = /^<div[^>]*><div[^>]*style="background:(#[0-9a-f]{6});/i.exec(renderToStaticMarkup(<ThemeThumbnail theme={theme} storeName="Demo" />))?.[1];
+    expect(bar).toBeDefined();
+    expect(contrastRatio(bar!, "#ffffff")).toBeGreaterThan(4.5);
+  });
+
   const options = (type: SectionType, key: string) => (z.toJSONSchema(SECTION_SETTINGS[type], { io: "input", unrepresentable: "any" }).properties![key] as { enum: string[] }).enum;
   const STYLED: Partial<Record<SectionType, [setting: string, block: string]>> = { hero: ["style", "style"], category_grid: ["style", "style"], video_shopping: ["layout", "style"], featured_products: ["display", "display"], best_sellers: ["display", "display"], countdown: ["style", "style"] };
   const blocks = SECTION_TYPES.flatMap((type) => {
@@ -152,6 +175,18 @@ describe("the preview", () => {
     expect(push).toHaveBeenCalledWith("/dashboard/store-builder/customize");
   });
 
+  it.each([[false, "lively"], [true, null]] as const)("of a premium layout moves in the store, unless the device asks for less motion (%s)", async (reduced, motion) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: reduced && query.includes("reduced-motion: reduce"), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+    await open();
+    await click("Preview the Runway layout");
+    const store = shown.list.at(-1)!;
+    // What the pane sends to its frame, and what the frame then renders.
+    expect(isStorePreviewMessage({ type: STORE_PREVIEW_MESSAGE, store })).toBe(true);
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><StoreApp preview={store} workspace={store.workspace} /></QueryClientProvider>));
+    expect(host.querySelector("h1")).not.toBeNull();
+    expect(host.querySelector("[data-motion]")?.getAttribute("data-motion") ?? null).toBe(motion);
+  });
+
   it("gives the keyboard back to what opened each window", async () => {
     await open();
     const press = async (item: HTMLElement) => { await act(async () => { item.focus(); item.click(); }); await settle(); };
@@ -189,6 +224,8 @@ describe("the apply window of a premium layout", () => {
 
     await click("Keep my brand colours");
     expect(swatches()[1]).toContain(`Accent ${BRAND.accent}, Secondary ${BRAND.secondary}, Background ${tokens.background}`);
+    expect(dialog().textContent).toContain("Your fonts change to match. Your brand colours stay.");
+    expect(dialog().textContent).not.toContain("colours and fonts change");
 
     await click("Use the matching colours and fonts");
     expect(button("Keep my brand colours")!.disabled).toBe(true);
@@ -239,6 +276,32 @@ describe("the apply window of a premium layout", () => {
     expect(dialog().querySelector("[role=status]")!.textContent).toContain("could not be read");
   });
 
+  it("says it can't tell when the store settings could not be read", async () => {
+    await open({ photos: false, live: true });
+    act(() => root.render(null));
+    delete answers["/api/v1/inventory/storefront"];
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><LayoutGallery /></QueryClientProvider>));
+    await settle();
+    await apply("Living");
+    expect(dialog().textContent).not.toMatch(/Add photos after|Fill in after/);
+    expect(dialog().querySelector("[role=status]")!.textContent).toBe("Your store settings could not be read, so we can’t tell which sections stay hidden or whether your live cover shows.");
+  });
+
+  it("does not ask for photos when the only featured pick is the one in the spotlight", async () => {
+    await open({ featured: [uuid(2)], sections: [...defaultSections(), makeSection("product_spotlight", "spot", { productId: uuid(2) })] });
+    await apply("Spotlight");
+    expect(row("product_spotlight")).not.toContain("after");
+    expect(row("featured_products")).toContain("Fill in after");
+  });
+
+  it("does not mark what an older product, which was not read, may fill", async () => {
+    await open({ photos: false, products: 100, total: 130, featured: [uuid(120)] });
+    await apply("Spotlight");
+    expect(row("product_spotlight")).not.toContain("after");
+    expect(row("featured_products")).not.toContain("after");
+    expect(row("story_steps")).toContain("Add photos after");
+  });
+
   it("says that a live cover won’t show", async () => {
     await open({ live: true });
     await apply("Cinema");
@@ -281,6 +344,51 @@ describe("what a premium layout would not show yet", () => {
     expect([of("product_spotlight"), of("featured_products"), of("story_steps")]).toEqual([undefined, "other", "photos"]);
   });
 
+  const built = (sections: LayoutSection[], { products: count = 100, total = null as number | null, photos = false, featured = [] as string[], categories = 0 } = {}) => buildStorefrontPreview({
+    settings: { ...SETTINGS, featuredProductIds: featured },
+    products: Array.from({ length: count }, (_, i) => product(i + 1, photos)) as never,
+    productTotal: total ?? count,
+    categories: Array.from({ length: categories }, (_, i) => ({ id: `c${i}`, name: `Category ${i}`, slug: `c${i}`, imageUrl: null, description: null, active: true })),
+    bundles: [],
+    drafts: { layout: normalizeStoreLayout({ sections })! },
+  });
+  const SETTINGS = { storeName: "Demo", logoUrl: null, accentColor: BRAND.accent, seoTitle: null, seoDescription: null, slides: [], workspace: "demo", footer: DEFAULT_FOOTER_CONFIG };
+  const list = makeSection("featured_products", "list", { autoFill: true });
+  const spotlight = (productId: string | null) => makeSection("product_spotlight", "spot", { productId });
+
+  it("is not sure about a spotlight product, a featured pick or the photos of a category that were not read", () => {
+    const old = uuid(120);
+    // The whole store was read: the product is gone.
+    expect(hiddenSections(built([spotlight(old), list]))).toEqual(new Map([["spot", "photos"], ["list", "photos"]]));
+    // No featured picks, and photos on none of the newest, so the list is empty whatever the spotlight shows.
+    expect(hiddenSections(built([spotlight(old), list], { total: 130 }))).toEqual(new Map([["list", "photos"]]));
+    // The spotlight shows the old product, which leaves the pick to the list.
+    expect(hiddenSections(built([spotlight(old), list], { total: 130, featured: [uuid(2)] })).size).toBe(0);
+    expect(hiddenSections(built([spotlight(null), list], { total: 130, featured: [uuid(2), old] })).size).toBe(0);
+    // Every product has a photo, and more of them would not fill the list.
+    expect(hiddenSections(built([spotlight(uuid(2)), list], { photos: true, featured: [uuid(2)] }))).toEqual(new Map([["list", "other"]]));
+    expect(hiddenSections(built([spotlight(null), list], { total: 130, featured: [uuid(2)] }))).toEqual(new Map([["list", "other"]]));
+    const mosaic = makeSection("tile_mosaic", "tiles");
+    expect(hiddenSections(built([mosaic], { categories: 6 }))).toEqual(new Map([["tiles", "photos"]]));
+    expect(hiddenSections(built([mosaic], { categories: 6, total: 130 })).size).toBe(0);
+    expect(hiddenSections(built([mosaic], { categories: 1, total: 130 }))).toEqual(new Map([["tiles", "photos"]]));
+  });
+
+  const cases = STORE_LAYOUTS.filter((layout) => layout.premium).flatMap((layout) => [
+    { name: layout.name, layout, about: "no photos", store: { products: 4 } },
+    { name: layout.name, layout, about: "photos", store: { products: 4, photos: true, categories: 6 } },
+    { name: layout.name, layout, about: "photos and one featured pick", store: { products: 4, photos: true, featured: [uuid(2)] } },
+    { name: layout.name, layout, about: "no products", store: { products: 0 } },
+  ]);
+  it.each(cases)("is what the store leaves out: $name with $about", async ({ layout, store: options }) => {
+    const store = built(applyLayoutPreset(null, layout).sections, options);
+    // In Browse, sections are marked but look as they do to shoppers.
+    await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><PreviewModeProvider value={{ edit: false, selectedId: null }}><StoreApp preview={store} workspace="demo" /></PreviewModeProvider></QueryClientProvider>));
+    const marks = [...host.querySelectorAll<HTMLElement>("[data-preview-section]")];
+    expect(marks.map((mark) => mark.dataset.previewSection).sort()).toEqual(store.layout!.sections.filter((section) => section.visible).map((section) => section.id).sort());
+    expect(marks.filter((mark) => !mark.childNodes.length).map((mark) => mark.dataset.previewSection).sort()).toEqual([...hiddenSections(store).keys()].sort());
+  });
+
   it("covers every section that premium layouts use", () => {
     const types = new Set(STORE_LAYOUTS.filter((layout) => layout.premium).flatMap((layout) => layout.blocks.map((block) => block.type)));
     const always: SectionType[] = ["hero", "catalog", "countdown"];
@@ -301,4 +409,11 @@ describe("what an older layout still needs from the merchant", () => {
     }
     expect(sectionsToFill(withReviews(sample, review), preset)).toEqual([]);
   });
+});
+
+it("knows which heroes show the store's live covers", () => {
+  const shows = (style: LayoutSection<"hero">["settings"]["style"], visible = true) => showsCovers(storeLayoutSchema.parse({ sections: [{ ...makeSection("hero", "hero", { style }), visible }] }));
+  expect((["covers", "split", "statement"] as const).map((style) => shows(style))).toEqual([true, true, true]);
+  expect((["intro", "profile", "moving", "duo"] as const).map((style) => shows(style))).toEqual([false, false, false, false]);
+  expect(shows("covers", false)).toBe(false);
 });
