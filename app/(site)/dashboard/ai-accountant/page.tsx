@@ -17,9 +17,9 @@ import { cn } from "@/lib/utils";
 
 type Overview = {
   period: { label: string };
-  pnl: { revenuePaise: number; netProfitPaise: number; grossMarginBps: number | null; completeness: string; notes: string[] };
-  cod: { unmatched: number; needsReview: number };
-  gst: { registered: boolean | null; outputThisMonthPaise: number; inputThisMonthPaise: number };
+  pnl: { revenuePaise: number; netProfitPaise: number; coverage: { orders: number; costed: number }; completeness: string; notes: string[] };
+  cod: { needsReview: number };
+  gst: { registered: boolean | null; payablePaise: number | null; ordersMissingRate: number };
 };
 
 type Pnl = { series: Array<{ month: string; revenuePaise: number; expensePaise: number; netProfitPaise: number }> };
@@ -78,8 +78,6 @@ export default function AiAccountantOverviewPage() {
   if (overview.isLoading) return <Skeleton className="h-72 w-full rounded-2xl" />;
   if (!data) return <p className="text-sm text-muted">{overview.error?.message ?? "Could not load your books."}</p>;
 
-  const netGst = data.gst.outputThisMonthPaise - data.gst.inputThisMonthPaise;
-  const codOpen = data.cod.unmatched + data.cod.needsReview;
   const chart = (trend.data?.series ?? []).map((row) => ({
     month: row.month,
     Revenue: row.revenuePaise / 100,
@@ -160,17 +158,25 @@ export default function AiAccountantOverviewPage() {
           tone={data.pnl.completeness === "INCOMPLETE" ? "warn" : data.pnl.netProfitPaise >= 0 ? "good" : "bad"}
           hint={
             data.pnl.completeness === "INCOMPLETE"
-              ? "Not verified: costs missing"
-              : data.pnl.grossMarginBps !== null
-                ? `Gross margin ${(data.pnl.grossMarginBps / 100).toFixed(1)}%`
-                : undefined
+              ? `Not verified: costs missing for ${data.pnl.coverage.orders - data.pnl.coverage.costed} of ${data.pnl.coverage.orders} orders`
+              : undefined
           }
         />
-        <Kpi label="COD to review" value={codOpen} tone={codOpen ? "warn" : "good"} hint={`${data.cod.unmatched} unmatched · ${data.cod.needsReview} mismatched`} />
+        <Kpi label="COD to review" value={data.cod.needsReview} tone={data.cod.needsReview ? "warn" : "good"} hint="Short, unknown or listed twice" />
         <Kpi
           label="GST payable (draft)"
-          value={data.gst.registered ? formatPaise(Math.max(0, netGst)) : "—"}
-          hint={data.gst.registered ? `Output ${formatPaise(data.gst.outputThisMonthPaise)} − credit ${formatPaise(data.gst.inputThisMonthPaise)}` : "GST registration not confirmed"}
+          value={data.gst.payablePaise === null ? "—" : formatPaise(data.gst.payablePaise)}
+          hint={
+            data.gst.registered === null
+              ? "GST registration not confirmed"
+              : !data.gst.registered
+                ? "Not registered for GST"
+                : data.gst.payablePaise === null
+                  ? "Worked out in the next update"
+                  : data.gst.ordersMissingRate
+                    ? `${data.gst.ordersMissingRate} orders have no GST rate`
+                    : "Estimate from the last update"
+          }
         />
       </div>
       <Notes notes={data.pnl.notes} />

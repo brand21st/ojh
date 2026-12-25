@@ -119,6 +119,10 @@ async function soldItems(org: string, since: string) {
   return rows;
 }
 
+async function itemsTodo(org: string, since: string) {
+  return (await db.query("select * from public.accounting_items_todo($1::uuid, $2::date)", [org, since])).rows;
+}
+
 async function coverage(org: string, from: string | null, to: string | null) {
   const { rows } = await db.query("select * from public.accounting_cost_coverage($1::uuid, $2::date, $3::date)", [org, from, to]);
   return rows;
@@ -263,6 +267,34 @@ describe("accounting_sold_items", () => {
   });
 });
 
+describe("accounting_items_todo", () => {
+  it("counts an order with two uncosted items once", async () => {
+    const org = await newOrg();
+    const bookedAt = "2026-12-10T06:00:00Z";
+    await newOrder(org, [{ title: "Cap" }, { title: "Bag" }], [{ bookedAt }, { bookedAt }]);
+    await newOrder(org, [{ title: "cap" }, { variantId: "1", title: "Tee" }], [{ bookedAt }]);
+    await newOrder(org, [{ variantId: "1", title: "Tee" }], [{ bookedAt }]);
+    await newOrder(org, [{ variantId: "2", title: "Later" }], [{ bookedAt }]);
+    await newOrder(org, [{ title: "Never sent" }], [{ bookedAt, status: "CANCELLED" }]);
+    await newOrder(org, [{ title: "Too old" }], [{ bookedAt: "2026-11-30T18:29:00Z" }]);
+    await db.query("insert into public.accounting_items (organization_id, item_key, title, rate_bps) values ($1, 'v:1', 'x', 0), ($1, 't:cap|', 'x', null)", [org]);
+    // A cost that starts in the future is not a cost yet.
+    await db.query(
+      "insert into public.accounting_item_costs (organization_id, item_key, effective_from, unit_cost_paise) values ($1, 'v:1', '2000-01-01', 5000), ($1, 'v:2', '2999-01-01', 7000)",
+      [org]
+    );
+    expect(await itemsTodo(org, "2026-12-01")).toEqual([{ items: 4, items_missing_cost: 3, orders_missing_cost: 3, items_missing_rate: 3 }]);
+
+    // The same answer as the list of sold items gives.
+    const listed = await soldItems(org, "2026-12-01");
+    expect([listed.length, listed.filter((row) => row.unit_cost_paise === null).length, listed.filter((row) => row.rate_bps === null).length]).toEqual([4, 3, 3]);
+  });
+
+  it("answers zeros when nothing was sold", async () => {
+    expect(await itemsTodo(await newOrg(), "2026-12-01")).toEqual([{ items: 0, items_missing_cost: 0, orders_missing_cost: 0, items_missing_rate: 0 }]);
+  });
+});
+
 describe("accounting_cost_coverage", () => {
   it("coverage ignores returned orders", async () => {
     const org = await newOrg();
@@ -334,11 +366,13 @@ describe("tenant isolation", () => {
     }
 
     expect(await soldItems(other, "2026-12-01")).toEqual([]);
+    expect(await itemsTodo(other, "2026-12-01")).toMatchObject([{ items: 0, orders_missing_cost: 0 }]);
     expect(await coverage(other, "2026-12-01", "2026-12-31")).toEqual([{ orders: 0, costed: 0 }]);
     expect(await codOutstanding(other, "2026-12-31")).toEqual([]);
     expect(await storedEntries(other)).toEqual({ entries: 0, lines: 0 });
     // The same item sold elsewhere does not pick up this workspace's cost or rate.
     await newOrder(other, [{ title: "Tee" }], [{ bookedAt: "2026-12-10T06:00:00Z" }]);
+    expect(await itemsTodo(other, "2026-12-01")).toMatchObject([{ items: 1, items_missing_cost: 1, items_missing_rate: 1 }]);
     expect(await soldItems(other, "2026-12-01")).toMatchObject([{ item_key: "t:tee|", rate_bps: null, unit_cost_paise: null }]);
     // Posting the same source in another workspace makes its own entry there and leaves this one alone.
     await postBatch(other, [entry(orderId, "sale")]);
@@ -352,6 +386,7 @@ describe("tenant isolation", () => {
       "accounting_item_key('1', '', '', '')",
       `accounting_post_entries('${org}', '[]')`,
       `accounting_sold_items('${org}', '2026-12-01')`,
+      `accounting_items_todo('${org}', '2026-12-01')`,
       `accounting_cost_coverage('${org}', '2026-12-01', '2026-12-31')`,
       `accounting_cod_outstanding('${org}', '2026-12-31')`,
     ];

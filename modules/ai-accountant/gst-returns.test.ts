@@ -56,15 +56,17 @@ describe("GSTR-3B set-off", () => {
 });
 
 describe("order supply lines", () => {
+  const line = { variantId: null, title: "Item", variant: null, quantity: 1 };
+
   it("scales lines to the order total and taxes shipping at the principal rate", () => {
     const rates: Record<string, { rateBps: number; hsn: string }> = { tee: { rateBps: 500, hsn: "6109" }, mug: { rateBps: 1800, hsn: "6912" } };
     const { lines, missing } = orderSupplyLines({
       order: { id: "o", orderNumber: "#1", date: "2026-10-05", totalPaise: 2_000_00 + 50_00, shippingPaise: 50_00, customerGstin: null },
       lines: [
-        { sku: "tee", quantity: 1, unitPricePaise: 1_000_00 },
-        { sku: "mug", quantity: 1, unitPricePaise: 1_200_00 },
+        { ...line, sku: "tee", unitPricePaise: 1_000_00 },
+        { ...line, sku: "mug", unitPricePaise: 1_200_00 },
       ],
-      rateForSku: (sku) => (sku ? rates[sku] ?? null : null),
+      rateFor: ({ sku }) => (sku ? rates[sku] ?? null : null),
       merchantState: "32",
       placeOfSupply: "32",
       inclusive: true,
@@ -80,13 +82,13 @@ describe("order supply lines", () => {
   it("reports missing rate or place of supply instead of guessing", () => {
     const common = {
       order: { id: "o", orderNumber: "#1", date: "2026-10-05", totalPaise: 100, shippingPaise: 0, customerGstin: null },
-      lines: [{ sku: "x", quantity: 1, unitPricePaise: 100 }],
+      lines: [{ ...line, sku: "x", unitPricePaise: 100 }],
       merchantState: "32",
       inclusive: true,
       isReturn: false,
     };
-    expect(orderSupplyLines({ ...common, rateForSku: () => null, placeOfSupply: "32" }).missing).toBe("tax_rate");
-    expect(orderSupplyLines({ ...common, rateForSku: () => ({ rateBps: 0, hsn: null }), placeOfSupply: null }).missing).toBe("place_of_supply");
+    expect(orderSupplyLines({ ...common, rateFor: () => null, placeOfSupply: "32" }).missing).toBe("tax_rate");
+    expect(orderSupplyLines({ ...common, rateFor: () => ({ rateBps: 0, hsn: null }), placeOfSupply: null }).missing).toBe("place_of_supply");
   });
 
   it("allocates with largest remainder", () => {

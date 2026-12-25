@@ -10,6 +10,13 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   accounting_item_costs: ["organization_id", "item_key", "effective_from"],
   accounting_settings: ["organization_id"],
   ledger_accounts: ["organization_id", "code"],
+  gst_return_drafts: ["organization_id", "return_type", "period_month", "period_year"],
+};
+
+/** Deleting a row deletes the rows that point at it. */
+const CHILDREN: Record<string, { table: string; column: string }> = {
+  cod_reports: { table: "cod_report_rows", column: "report_id" },
+  cod_report_rows: { table: "cod_reconciliations", column: "report_row_id" },
 };
 
 /** In-memory tables that, like PostgREST, return at most 1,000 rows a read. */
@@ -24,6 +31,20 @@ export function fakeDb(
   const writes: Write[] = [];
   const rpcs: Array<{ name: string; args: Row }> = [];
   let lastId = 0;
+  const remove = (table: string, gone: Row[]) => {
+    tables[table] = (tables[table] ?? []).filter((row) => !gone.includes(row));
+    const child = CHILDREN[table];
+    if (!child || !gone.length) return;
+    const ids = gone.map((row) => row.id);
+    remove(child.table, (tables[child.table] ?? []).filter((row) => ids.includes(row[child.column])));
+  };
+  /** A column, or `parent.column` for a filter on the row this one points at. */
+  const valueOf = (row: Row, column: string) => {
+    const [parent, name] = column.split(".");
+    if (!name) return row[column];
+    const link = Object.entries(CHILDREN).find(([table]) => table === parent)![1].column;
+    return tables[parent!]?.find((candidate) => candidate.id === row[link])?.[name];
+  };
   const failure = { data: null, error: { message: "database is down" } };
 
   function read(table: string, source: Row[]) {
@@ -33,13 +54,14 @@ export function fakeDb(
     let deleting = false;
     let patch: Row | null = null;
     let returning = false;
+    let counted: { count?: string; head?: boolean } = {};
     const run = () => {
       const kind = deleting ? ("delete" as const) : patch ? ("update" as const) : ("read" as const);
       if (options.fail?.({ table, kind })) return failure;
       const hits = source.filter((row) => filters.every((test) => test(row)));
       if (deleting) {
         writes.push({ table, kind: "delete" });
-        tables[table] = source.filter((row) => !hits.includes(row));
+        remove(table, hits);
         return { data: null, error: null };
       }
       if (patch) {
@@ -54,18 +76,28 @@ export function fakeDb(
         }
         return 0;
       });
-      return { data: hits.slice(range[0]!, Math.min(range[1]! + 1, range[0]! + 1000)), error: null };
+      return {
+        data: counted.head ? null : hits.slice(range[0]!, Math.min(range[1]! + 1, range[0]! + 1000)),
+        error: null,
+        ...(counted.count ? { count: hits.length } : {}),
+      };
     };
     const query = {
-      select: () => ((returning = true), query),
+      select: (_columns?: string, how: { count?: string; head?: boolean } = {}) => ((returning = true), (counted = how), query),
       delete: () => ((deleting = true), query),
       update: (values: Row) => ((patch = values), query),
-      eq: (column: string, value: unknown) => (filters.push((row) => row[column] === value), query),
+      eq: (column: string, value: unknown) => (filters.push((row) => valueOf(row, column) === value), query),
       is: (column: string, value: null) => (filters.push((row) => (row[column] ?? null) === value), query),
       neq: (column: string, value: unknown) => (filters.push((row) => row[column] !== value), query),
       in: (column: string, values: unknown[]) => (filters.push((row) => values.includes(row[column])), query),
       gte: (column: string, value: string) => (filters.push((row) => row[column] != null && (row[column] as string) >= value), query),
       lt: (column: string, value: string) => (filters.push((row) => row[column] != null && (row[column] as string) < value), query),
+      /** Only `column.in.(a,b)` parts, joined by commas. */
+      or: (parts: string) => {
+        const tests = [...parts.matchAll(/(\w+)\.in\.\(([^)]*)\)/g)].map(([, column, values]) => ({ column: column!, values: values!.split(",") }));
+        filters.push((row) => tests.some(({ column, values }) => values.includes(row[column] as string)));
+        return query;
+      },
       not: (column: string, _is: "is", value: null) => (filters.push((row) => (row[column] ?? null) !== value), query),
       order: (column: string, how?: { ascending?: boolean }) => (orders.push({ column, up: how?.ascending ?? true }), query),
       range: (from: number, to: number) => ((range = [from, to]), query),
@@ -81,18 +113,24 @@ export function fakeDb(
   }
 
   const client = {
+    storage: { from: () => ({ upload: async () => ({ data: null, error: null }) }) },
     from: (table: string) => ({
       ...read(table, (tables[table] ??= [])),
-      insert: (row: Row) => {
+      insert: (input: Row | Row[]) => {
         const failed = options.fail?.({ table, kind: "insert" });
-        const stored = { id: `${table}-${(lastId += 1)}`, ...row };
+        const rows = (Array.isArray(input) ? input : [input]).map((row): Row => ({ id: `${table}-${(lastId += 1)}`, ...row }));
         if (!failed) {
           writes.push({ table, kind: "insert" });
-          tables[table]!.push(stored);
+          tables[table]!.push(...rows);
         }
+        const answer = <T>(data: T) => Promise.resolve(failed ? failure : { data, error: null });
+        const copies = () => rows.map((row) => ({ ...row }));
         return {
-          select: () => ({ single: async () => (failed ? failure : { data: { ...stored }, error: null }) }),
-          then: (resolve: (value: unknown) => unknown) => Promise.resolve(failed ? failure : { data: null, error: null }).then(resolve),
+          select: () => ({
+            single: () => answer(copies()[0]),
+            then: (resolve: (value: unknown) => unknown) => answer(copies()).then(resolve),
+          }),
+          then: (resolve: (value: unknown) => unknown) => answer(null).then(resolve),
         };
       },
       upsert: async (input: Row | Row[]) => {

@@ -15,7 +15,10 @@ function columnMapFrom(form: FormData) {
 /** COD remittance report upload, preview, review queue and manual resolution. */
 export async function handleCodRoutes({ request, admin, ctx, key, slugs }: AccountantRoute) {
   const org = ctx.organizationId;
-  if (key === "GET ai-accountant/cod") return listCodReports(admin, org, request.nextUrl.searchParams.get("status"));
+  if (key === "GET ai-accountant/cod") {
+    const status = request.nextUrl.searchParams.get("status");
+    return listCodReports(admin, org, status ? [status] : undefined);
+  }
   if (key === "POST ai-accountant/cod/preview") {
     const { file, form } = await formFile(request);
     return previewCodReport(file, columnMapFrom(form));

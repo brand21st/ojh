@@ -17,7 +17,7 @@ export const settingsSchema = z.object({
 });
 
 export async function loadAccountingWorkspace(supabase: SupabaseClient, organizationId: string) {
-  const [{ data: settings }, { data: registration }, { data: costs }] = await Promise.all([
+  const [settingsRead, registrationRead, costsRead] = await Promise.all([
     supabase.from("accounting_settings").select("*").eq("organization_id", organizationId).maybeSingle(),
     supabase
       .from("gst_registrations")
@@ -26,10 +26,14 @@ export async function loadAccountingWorkspace(supabase: SupabaseClient, organiza
       .order("effective_from", { ascending: false })
       .limit(1)
       .maybeSingle(),
-    supabase.from("product_costs").select("id").eq("organization_id", organizationId).limit(1),
+    supabase.from("accounting_item_costs").select("item_key").eq("organization_id", organizationId).limit(1),
   ]);
+  const error = settingsRead.error ?? registrationRead.error ?? costsRead.error;
+  if (error) throw new Error(error.message, { cause: error });
+  const settings = settingsRead.data;
+  const registration = registrationRead.data;
   const gstReady = settings?.gst_registered === false || Boolean(registration?.gstin);
-  const costsReady = Boolean(costs?.length) || Boolean(settings?.costs_acknowledged);
+  const costsReady = Boolean(costsRead.data?.length) || Boolean(settings?.costs_acknowledged);
   return {
     settings,
     registration,
@@ -71,11 +75,13 @@ export async function saveAccountingSettings(
       .order("effective_from", { ascending: false })
       .limit(1)
       .maybeSingle();
+    if (current.error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not check your GSTIN. Please try again.");
     if (current.data?.gstin !== gstin) {
-      await supabase.from("gst_registrations").upsert(
+      const { error: gstinError } = await supabase.from("gst_registrations").upsert(
         { organization_id: organizationId, gstin, legal_name: body.legalName ?? null, state_code: state, effective_from: new Date().toISOString().slice(0, 10) },
         { onConflict: "organization_id,gstin,effective_from" }
       );
+      if (gstinError) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not save your GSTIN. Please try again.");
     }
   }
 

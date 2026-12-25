@@ -2,10 +2,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { defineTool, runTool, toolSpecs, type AgentToolDef } from "@/modules/agent-core/tools";
 import { listCodReports } from "@/modules/ai-accountant/cod/ingest";
+import { COD_NEEDS_REVIEW, codOutstanding } from "@/modules/ai-accountant/cod/outstanding";
 import { listExpenses } from "@/modules/ai-accountant/expenses";
 import { computeGstReturn } from "@/modules/ai-accountant/gst-service";
 import { loadOverview } from "@/modules/ai-accountant/overview";
-import { addDays } from "@/modules/ai-accountant/period";
+import { addDays, istDate } from "@/modules/ai-accountant/period";
 import { orderContribution } from "@/modules/ai-accountant/profit";
 import { balanceSheet, cashflow, profitAndLoss, trialBalance } from "@/modules/ai-accountant/reports/service";
 
@@ -35,7 +36,7 @@ function tool<S extends z.ZodTypeAny>(def: AgentToolDef<S, AccountantToolContext
 
 export const ASSISTANT_TOOLS = {
   get_books_status: tool({
-    description: "Setup status, last ledger sync, this month's headline P&L, COD review queue and GST registration.",
+    description: "This month's profit and what it is made of, for how many orders product costs are known, COD outstanding by age, the GST estimate and what is still missing.",
     schema: z.object({}).strict(),
     parameters: { type: "object", properties: {}, additionalProperties: false },
     run: ({ supabase, organizationId: org }) => loadOverview(supabase, org),
@@ -76,15 +77,15 @@ export const ASSISTANT_TOOLS = {
     run: async ({ supabase, organizationId: org }, args) => (await computeGstReturn(supabase, org, { type: "GSTR3B", ...args })).payload,
   }),
   get_cod_status: tool({
-    description: "COD remittance reconciliation: counts by status and the latest rows needing review.",
+    description: "COD outstanding by days since booking, COD remittance reconciliation counts by status and the latest rows needing review.",
     schema: z.object({}).strict(),
     parameters: { type: "object", properties: {}, additionalProperties: false },
     run: async ({ supabase, organizationId: org }) => {
-      const cod = await listCodReports(supabase, org);
+      const [cod, outstanding] = await Promise.all([listCodReports(supabase, org, COD_NEEDS_REVIEW), codOutstanding(supabase, org, istDate())]);
       return {
+        outstanding,
         summary: cod.summary,
         needsAttention: (cod.reconciliations as Array<Record<string, unknown>>)
-          .filter((row) => row.status !== "RECONCILED")
           .slice(0, 10)
           .map((row) => ({ status: row.status, reason: row.reason, expectedRupees: row.expected_cod, reportedRupees: row.reported_cod })),
         recentReports: cod.reports.slice(0, 5),

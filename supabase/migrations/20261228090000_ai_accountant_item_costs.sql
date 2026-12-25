@@ -189,6 +189,49 @@ as $$
 $$;
 
 -- ---------------------------------------------------------------------------
+-- How many of the items above lack a cost or a GST rate, and how many orders
+-- hold at least one item without a cost. An order with two such items counts
+-- once. Booking and key rules must stay the same as in accounting_sold_items.
+-- ---------------------------------------------------------------------------
+create or replace function public.accounting_items_todo(p_org uuid, p_since date)
+returns table (items integer, items_missing_cost integer, orders_missing_cost integer, items_missing_rate integer)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  with lines as (
+    select distinct li.order_id, public.accounting_item_key(li.shopify_variant_id, li.sku, li.title, li.variant) as key
+    from public.shipments s
+    join public.order_line_items li
+      on li.order_id = s.order_id
+     and li.organization_id = p_org
+    where s.organization_id = p_org
+      and s.booked_at >= p_since::timestamp at time zone 'Asia/Kolkata'
+      and s.status::text not in ('DRAFT', 'VALIDATING', 'QUEUED', 'BOOKING', 'FAILED', 'CANCELLED', 'RECOVERY_REQUIRED')
+  ),
+  sold as (
+    select k.key,
+           exists (
+             select 1 from public.accounting_item_costs ic
+             where ic.organization_id = p_org
+               and ic.item_key = k.key
+               and ic.effective_from <= (now() at time zone 'Asia/Kolkata')::date
+           ) as has_cost,
+           exists (
+             select 1 from public.accounting_items i
+             where i.organization_id = p_org and i.item_key = k.key and i.rate_bps is not null
+           ) as has_rate
+    from (select distinct l.key from lines l) k
+  )
+  select count(*)::integer,
+         (count(*) filter (where not sold.has_cost))::integer,
+         (select count(distinct l.order_id)::integer from lines l join sold o on o.key = l.key where not o.has_cost),
+         (count(*) filter (where not sold.has_rate))::integer
+  from sold;
+$$;
+
+-- ---------------------------------------------------------------------------
 -- Of the sales in a period that were not returned, how many have a product
 -- cost. A return in any later period counts. A null bound is open, as in
 -- accounting_account_totals. One pass over the workspace's order entries.
@@ -264,6 +307,8 @@ revoke all on function public.accounting_post_entries(uuid, jsonb) from public, 
 grant execute on function public.accounting_post_entries(uuid, jsonb) to service_role;
 revoke all on function public.accounting_sold_items(uuid, date) from public, anon, authenticated;
 grant execute on function public.accounting_sold_items(uuid, date) to service_role;
+revoke all on function public.accounting_items_todo(uuid, date) from public, anon, authenticated;
+grant execute on function public.accounting_items_todo(uuid, date) to service_role;
 revoke all on function public.accounting_cost_coverage(uuid, date, date) from public, anon, authenticated;
 grant execute on function public.accounting_cost_coverage(uuid, date, date) to service_role;
 revoke all on function public.accounting_cod_outstanding(uuid, date) from public, anon, authenticated;

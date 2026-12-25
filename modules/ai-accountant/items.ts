@@ -6,6 +6,7 @@ import { logError } from "@/lib/logger";
 import { fetchAll, fetchAllIn } from "@/lib/supabase/fetch-all";
 import { writeAccountingAudit } from "@/modules/ai-accountant/audit";
 import { queueUpdateAfterSave } from "@/modules/ai-accountant/ledger/update-job";
+import { paiseFromNumeric } from "@/modules/ai-accountant/money";
 import { addDays, istDate } from "@/modules/ai-accountant/period";
 
 /** An item's first cost starts here, so it covers every past order. */
@@ -14,6 +15,9 @@ const SOLD_WITHIN_DAYS = 90;
 const DELETES_AT_ONCE = 20;
 
 export type ItemLine = { variantId: string | null; sku: string | null; title: string; variant: string | null; quantity: number };
+
+/** An item in an order, with its price each. */
+export type OrderLine = ItemLine & { unitPricePaise: number };
 
 /** Costs per item key, oldest first. */
 export type CostBook = Map<string, Array<{ effectiveFrom: string; unitCostPaise: number }>>;
@@ -90,16 +94,17 @@ export async function loadOrderLines(supabase: SupabaseClient, organizationId: s
     sku: string | null;
     shopify_variant_id: string | null;
     quantity: number | null;
+    unit_price: string | number | null;
   }>(orderIds, (ids, from, to) =>
     supabase
       .from("order_line_items")
-      .select("order_id, title, variant, sku, shopify_variant_id, quantity")
+      .select("order_id, title, variant, sku, shopify_variant_id, quantity, unit_price")
       .eq("organization_id", organizationId)
       .in("order_id", ids)
       .order("id")
       .range(from, to)
   );
-  const lines = new Map<string, ItemLine[]>();
+  const lines = new Map<string, OrderLine[]>();
   for (const row of rows) {
     const list = lines.get(row.order_id) ?? [];
     list.push({
@@ -108,6 +113,7 @@ export async function loadOrderLines(supabase: SupabaseClient, organizationId: s
       title: row.title,
       variant: row.variant,
       quantity: Number(row.quantity ?? 1),
+      unitPricePaise: paiseFromNumeric(row.unit_price),
     });
     lines.set(row.order_id, list);
   }
@@ -156,6 +162,26 @@ export async function listSoldItems(supabase: SupabaseClient, organizationId: st
     missingCost: items.filter((item) => item.unitCostPaise === null).length,
     missingRate: items.filter((item) => item.rateBps === null).length,
   };
+}
+
+export type ItemsTodo = { items: number; missingCost: number; ordersMissingCost: number; missingRate: number };
+
+/** What is still missing for the items of listSoldItems, without reading them all. */
+export async function loadItemsTodo(supabase: SupabaseClient, organizationId: string, today: string): Promise<ItemsTodo> {
+  const { data, error } = await supabase.rpc("accounting_items_todo", { p_org: organizationId, p_since: addDays(today, -SOLD_WITHIN_DAYS) });
+  const row = (data as Array<Record<string, number>> | null)?.[0];
+  if (error || !row) throw new Error(error?.message ?? "The item counts are missing.", { cause: error });
+  return {
+    items: Number(row.items),
+    missingCost: Number(row.items_missing_cost),
+    ordersMissingCost: Number(row.orders_missing_cost),
+    missingRate: Number(row.items_missing_rate),
+  };
+}
+
+/** Items that need a GST rate: none when the seller is not registered or has a default rate. */
+export function itemsMissingRate(settings: { gst_registered?: boolean | null; default_rate_bps?: number | null } | null, todo: ItemsTodo) {
+  return settings?.gst_registered === false || settings?.default_rate_bps != null ? 0 : todo.missingRate;
 }
 
 const saveItemSchema = z.object({

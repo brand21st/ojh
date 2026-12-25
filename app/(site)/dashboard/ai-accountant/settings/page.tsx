@@ -222,7 +222,7 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
 
         <Section id="products" title="Product costs" description="Unit costs give you cost of goods sold and verified profit.">
           <p className="text-sm text-ink">
-            {status ? `${status.counts.activeProducts - status.counts.productsMissingCost} of ${status.counts.activeProducts} active products have a cost.` : "—"}
+            {status ? `${status.counts.activeProducts - status.counts.productsMissingCost} of ${status.counts.activeProducts} products sold in the last 90 days have a cost.` : "—"}
           </p>
           <LinkRow href="/dashboard/ai-accountant/gst#products">Add unit costs</LinkRow>
           <Toggle
