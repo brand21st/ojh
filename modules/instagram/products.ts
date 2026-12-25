@@ -7,9 +7,10 @@ import { shorten, type Card } from "@/modules/instagram/client";
 import { unwrap } from "@/modules/instagram/db";
 import { storePublicUrl } from "@/modules/storefront/host";
 import { formatStorePrice } from "@/modules/storefront/pricing";
+import { QUESTION_WORDS } from "@/modules/instagram/search-words";
 import { hasPublicProducts, loadPublicProductDetails, organizationFromLink } from "@/modules/storefront/public";
 import { storefrontPublicPath } from "@/modules/storefront/service";
-import { cardIds, cardInStock, cardName, priceLabel, priceRange, variantLabel } from "@/modules/storefront/variants";
+import { cardInStock, cardName, priceLabel, priceRange, variantLabel } from "@/modules/storefront/variants";
 
 export type StoreReady = { ok: true; workspace: string; storeName: string } | { ok: false; reason: "unpublished" | "no_products" };
 
@@ -88,17 +89,15 @@ const MAX_FACTS = 8;
 const MAX_QUERY_CHARS = 100;
 const MAX_WORDS = 6;
 const MAX_CATEGORIES = 3;
-/** The most the catalog search returns at once. */
-const PAGE = 48;
-/** The most cards loadPublicProductDetails returns. */
-const MAX_CANDIDATES = 24;
 
 export type ProductSearch = { query?: string; category?: string; priceMin?: number; priceMax?: number };
 
-/** Only letters and digits reach the database. One letter alone would match nearly every name. */
+/** Letters and digits only, without question words. One letter alone would match nearly every name. */
 function wordsIn(text = "") {
   const words = text.slice(0, MAX_QUERY_CHARS).toLowerCase().match(/[\p{L}\p{M}\p{N}\u200c\u200d]+/gu) ?? [];
-  return [...new Set(words)].filter((word) => [...word].length > 1).slice(0, MAX_WORDS);
+  const longer = [...new Set(words)].filter((word) => [...word].length > 1);
+  const named = longer.filter((word) => !QUESTION_WORDS.has(word));
+  return (named.length ? named : longer).slice(0, MAX_WORDS);
 }
 
 /** The shop's categories that fit best: "saree" finds "Sarees", but "men" does not find "Women". */
@@ -117,35 +116,6 @@ async function categoriesFor(admin: SupabaseClient, organizationId: string, word
   return best ? scored.filter(({ score }) => score === best).slice(0, MAX_CATEGORIES).map(({ id }) => id) : [];
 }
 
-/** Visible products from the store's own search, one id per card. Without a word it lists the newest. */
-async function matchingIds(
-  admin: SupabaseClient,
-  organizationId: string,
-  search: ProductSearch,
-  filter: { word: string | null; categoryId: string | null; inStock: boolean; pages: number }
-) {
-  const read = async (page: number) =>
-    unwrap<Array<{ product_id: string; total_count: number | string }>>(
-      "search the products",
-      await admin.rpc("public_store_catalog_page", {
-        p_organization_id: organizationId,
-        p_query: filter.word,
-        p_category_query: filter.word,
-        p_category_id: filter.categoryId,
-        p_price_min: search.priceMin ?? null,
-        p_price_max: search.priceMax ?? null,
-        p_in_stock: filter.inStock,
-        p_sort: "newest",
-        p_limit: PAGE,
-        p_offset: page * PAGE,
-      })
-    );
-  const first = await read(0);
-  const pages = Math.min(filter.pages, Math.ceil(Number(first[0]?.total_count ?? 0) / PAGE));
-  const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, index) => read(index + 1)));
-  return [first, ...rest].flat().map((row) => String(row.product_id));
-}
-
 /** At most 8 products. Any word may match, anywhere in the name or category; more matching words rank higher. */
 export async function searchProducts(admin: SupabaseClient, organizationId: string, search: ProductSearch): Promise<ProductFact[]> {
   if (!(await storeReady(admin, organizationId)).ok) return [];
@@ -156,53 +126,20 @@ export async function searchProducts(admin: SupabaseClient, organizationId: stri
   // Something was asked for, but only in signs or emoji.
   if (!words.length && !categoryIds.length && `${search.query ?? ""}${search.category ?? ""}`.trim()) return [];
 
-  // Several words need more pages: the product that has them all may be far down each word's list.
-  const pages = words.length > 1 ? 4 : 1;
-  const idsFor = async (word: string | null, inStock: boolean) => {
-    const scopes = categoryIds.length ? categoryIds : [null];
-    return new Set((await Promise.all(scopes.map((categoryId) => matchingIds(admin, organizationId, search, { word, categoryId, inStock, pages })))).flat());
-  };
-  const hits = await Promise.all(
-    (words.length ? words : [null]).map(async (word) => {
-      const ids = await idsFor(word, false);
-      const letters = [...(word ?? "")];
-      if (ids.size || letters.length < 4 || /\p{N}/u.test(word!)) return { word, ids, weight: 1 };
-      // Misspelt or in another form: "mugs" and "kurthis" start like "Mug" and "Kurti", and "tshirt" ends like "T-Shirt".
-      const length = Math.min(4, letters.length - 1);
-      for (const part of [letters.slice(0, length).join(""), letters.slice(-length).join("")]) {
-        const close = await idsFor(part, false);
-        if (close.size) return { word: part, ids: close, weight: 0.5 };
-      }
-      return { word, ids, weight: 0 };
+  const found = unwrap<Array<{ product_id: string }>>(
+    "search the products",
+    await admin.rpc("instagram_product_search", {
+      p_organization_id: organizationId,
+      p_words: words,
+      p_category_ids: categoryIds,
+      p_price_min: search.priceMin ?? null,
+      p_price_max: search.priceMax ?? null,
     })
   );
-  const score = (ids: string[]) => hits.reduce((sum, hit) => sum + (ids.some((id) => hit.ids.has(id)) ? hit.weight : 0), 0);
-
-  const found = () => [...new Set(hits.flatMap((hit) => [...hit.ids]))];
-  const available = new Set<string>();
-  if (found().length > MAX_CANDIDATES) {
-    // Only some can be loaded, so those in stock go first among equals.
-    await Promise.all(
-      hits.filter((hit) => hit.weight).map(async (hit) => {
-        for (const id of await idsFor(hit.word, true)) {
-          available.add(id);
-          hit.ids.add(id);
-        }
-      })
-    );
-  }
-  const candidates = found()
-    .map((id) => ({ id, score: score([id]) }))
-    .sort((a, b) => b.score - a.score || Number(available.has(b.id)) - Number(available.has(a.id)));
-  const cards = await loadPublicProductDetails(admin, organizationId, candidates.map(({ id }) => id));
-  // One size can match a word that another size does not, so cards are scored again as a whole.
-  const inStockFirst = (a: Detail, b: Detail) => Number(cardInStock(b)) - Number(cardInStock(a));
-  const scores = new Map(cards.map((card) => [card, score(cardIds(card))]));
   // The best 8 are chosen first, so an exact match that is sold out is still named as sold out.
-  return cards
-    .sort((a, b) => scores.get(b)! - scores.get(a)! || inStockFirst(a, b))
-    .slice(0, MAX_FACTS)
-    .sort(inStockFirst)
+  const best = found.slice(0, MAX_FACTS).map((row) => String(row.product_id));
+  return (await loadPublicProductDetails(admin, organizationId, best))
+    .sort((a, b) => Number(cardInStock(b)) - Number(cardInStock(a)))
     .map(toFact);
 }
 

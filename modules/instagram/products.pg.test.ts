@@ -3,7 +3,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPgSupabase } from "@/modules/merchant-api/sandbox.testkit";
-import { loadPublicProductDetails } from "@/modules/storefront/public";
+import { loadPublicProductCards, loadPublicProductDetails } from "@/modules/storefront/public";
 import { catalogClient, createCatalogDb, type CatalogProbe } from "@/modules/storefront/public-catalog.testkit";
 
 /** Real product, store and click tables, read through the store's own code. */
@@ -70,7 +70,9 @@ beforeAll(async () => {
     create table customer_order_links(id uuid primary key default gen_random_uuid(), organization_id uuid, status text,
       public_workspace text, public_code text, expires_at timestamptz, created_at timestamptz default now());
   `);
-  await pg.exec(readFileSync("supabase/migrations/20261227090000_instagram_automation.sql", "utf8"));
+  for (const file of ["20261227090000_instagram_automation.sql", "20261227092000_instagram_product_search.sql"]) {
+    await pg.exec(readFileSync(`supabase/migrations/${file}`, "utf8"));
+  }
   const catalog = await catalogClient(pg, probe);
   const other = createPgSupabase(pg, []);
   const fromCatalog = new Set(["products", "product_groups", "product_categories", "product_category_members"]);
@@ -214,11 +216,18 @@ describe("cards", () => {
 
   it("reports a failed read instead of having no products", async () => {
     const mug = await product("Mug");
-    probe.failing = "public_store_catalog_page";
+    probe.failing = "instagram_product_search";
     await expect(search({ query: "mug" })).rejects.toThrow();
     probe.failing = "products";
     await expect(cards([mug])).rejects.toThrow();
     await expect(loadPublicProductDetails(admin, ORG, [mug])).rejects.toThrow("boom");
+    // Without the other sizes, a sold-out size would look like the whole product.
+    const { S } = await tee();
+    probe.failing = "product_groups";
+    await expect(loadPublicProductDetails(admin, ORG, [S])).rejects.toThrow("boom");
+    await expect(search({ query: "tee" })).rejects.toThrow("boom");
+    await expect(cards([S])).rejects.toThrow("boom");
+    expect(await loadPublicProductCards(admin, ORG, [S])).toHaveLength(1);
   });
 });
 
@@ -327,8 +336,81 @@ describe("search", () => {
     for (const query of ["%", "_", "*", "?!", "\\", "👗", "zz%", "x'),id.neq.(", "zz,active.eq.false"]) expect(await names({ query })).toEqual([]);
     for (const query of ["", "   "]) expect(await names({ query })).toHaveLength(2);
     expect(await names({ query: "100% cotton" })).toEqual(["100% cotton_bag"]);
-    probe.reads = [];
     expect(await names({ query: `mug ${Array.from({ length: 5000 }, (_, i) => `w${i}`).join(" ")}` })).toEqual(["Mug"]);
-    expect(probe.reads.filter((name) => name === "public_store_catalog_page").length).toBeLessThan(20);
+  });
+
+  it("asks the database twice at most, whatever the query", async () => {
+    const mug = await product("Mug");
+    for (let i = 0; i < 4; i += 1) await category(`Gifts ${i}`, [mug]);
+    for (const q of [{}, { query: "mug" }, { query: "mugz kurthis earings tshirt bellz sareez" }, { query: "red blue green mug bell comb", category: "gifts", priceMin: 1 }]) {
+      probe.reads = [];
+      await search(q);
+      // The products and groups after it are the details of the ones found.
+      const asked = probe.reads.slice(0, probe.reads.indexOf("instagram_product_search") + 1).filter((name) => name !== "products");
+      expect(asked.length).toBeLessThanOrEqual(2);
+      expect(probe.reads.filter((name) => name === "instagram_product_search" || name === "public_store_catalog_page")).toEqual(["instagram_product_search"]);
+    }
+  });
+
+  it("finds the oldest of 5,000 products when only it matches every word", async () => {
+    const oldest = await product("Long Red Cotton Kurti");
+    await rows("update products set created_at = '2020-01-01' where id = $1", [oldest]);
+    await rows(`insert into product_groups (organization_id, name, options)
+      select $1, (array['Red', 'Cotton', 'Long'])[1 + n % 3] || ' Kurti ' || n, '[{"name":"Size","values":["S","M","L","XL"]}]' from generate_series(1, 500) n`, [ORG]);
+    await rows(`insert into products (organization_id, name, sku, price, weight_grams, public_slug, group_id, option_values, variant_position)
+      select $1, g.name || ' ' || s.size, 'G' || row_number() over (), 500, 200, 'g-' || row_number() over (), g.id, jsonb_build_object('Size', s.size), s.n
+      from product_groups g, unnest(array['S', 'M', 'L', 'XL']) with ordinality s(size, n)`, [ORG]);
+    await rows(`insert into products (organization_id, name, sku, price, weight_grams, public_slug)
+      select $1, (array['Red Cotton Bag ', 'Cotton Kurti ', 'Long Red Scarf '])[1 + n % 3] || n, 'P' || n, 500, 200, 'p-' || n from generate_series(1, 2999) n`, [ORG]);
+    await rows("insert into inventory_balances (organization_id, product_id, on_hand) select $1, id, 5 from products on conflict do nothing", [ORG]);
+    expect(await rows("select count(*)::int as n from products")).toEqual([{ n: 5000 }]);
+    const found = await search({ query: "do you have any long red cotton kurti" });
+    expect(found).toHaveLength(8);
+    expect(found[0].id).toBe(oldest);
+    // Also when it is sold out: it keeps its place among the 8.
+    await rows("update inventory_balances set on_hand = 0 where product_id = $1", [oldest]);
+    expect((await search({ query: "long red cotton kurti" })).map((fact) => fact.id)).toContain(oldest);
+  }, 60_000);
+
+  it("drops question words in English, Hindi and Malayalam", async () => {
+    await product("Long Red Cotton Kurti");
+    for (const name of ["Havelock Bag", "Anything Box", "Kyanite Ring"]) await product(name);
+    for (const query of [
+      "do you have any long red cotton kurti", "mujhe ek long red cotton kurti chahiye kya milega", "क्या आपके पास cotton kurti है",
+      "ningalude kayyil red cotton kurti undo ethra", "എനിക്ക് ഒരു cotton kurti വേണം ഉണ്ടോ",
+    ]) {
+      expect(await names({ query })).toEqual(["Long Red Cotton Kurti"]);
+    }
+    // Nothing else is left, so these words are searched.
+    expect(await names({ query: "any" })).toEqual(["Anything Box"]);
+  });
+
+  it("opens the size that fits the words, among those in stock", async () => {
+    const [red, blue] = [await product("Red scarf"), await product("Blue scarf")];
+    await group("Scarf", "Colour", [["Red", red], ["Blue", blue]]);
+    expect((await search({ query: "blue scarf" }))[0].id).toBe(blue);
+    expect((await search({ query: "scarf" }))[0].id).toBe(red);
+    await rows("update inventory_balances set on_hand = 0 where product_id = $1", [blue]);
+    expect((await search({ query: "blue scarf" }))[0]).toMatchObject({ id: red, inStock: true });
+  });
+});
+
+describe("the search function", () => {
+  const ids = async (words: string[]) =>
+    (await rows<{ product_id: string }>("select product_id from instagram_product_search($1, $2, null, null, null)", [ORG, words])).map((row) => row.product_id);
+
+  it("reads % _ and \\ as plain characters", async () => {
+    const odd = await product("100%_a\\b");
+    await product("100 xayb");
+    for (const word of ["%", "_", "\\", "0%_A", "a\\b"]) expect(await ids([word])).toEqual([odd]);
+  });
+
+  it("returns 24 at most, and is closed to signed-in and public visitors", async () => {
+    for (let i = 0; i < 30; i += 1) await product(`Mug ${i}`);
+    expect(await ids(["mug"])).toHaveLength(24);
+    expect(await rows(`select role, has_function_privilege(role, 'instagram_product_search(uuid,text[],uuid[],numeric,numeric)', 'execute') as allowed
+      from unnest(array['anon', 'authenticated', 'service_role']) role`)).toEqual([
+      { role: "anon", allowed: false }, { role: "authenticated", allowed: false }, { role: "service_role", allowed: true },
+    ]);
   });
 });

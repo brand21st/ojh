@@ -174,8 +174,8 @@ function takeCards(ids: string[], rows: Row[], limit: number) {
   return taken;
 }
 
-/** The visible variants of every group these products belong to, in one query. */
-async function readStoreGroups(supabase: SupabaseClient, organizationId: string, rows: Row[]) {
+/** The visible variants of every group these products belong to, in one query. `required` turns a failed read into an error. */
+async function readStoreGroups(supabase: SupabaseClient, organizationId: string, rows: Row[], { required = false } = {}) {
   const groups = new Map<string, StoreGroup>();
   const ids = [...new Set(rows.flatMap((row) => (row.group_id ? [String(row.group_id)] : [])))];
   if (!ids.length) return groups;
@@ -189,6 +189,7 @@ async function readStoreGroups(supabase: SupabaseClient, organizationId: string,
     .eq("products.store_visible", true)
     .order("variant_position", { referencedTable: "products" })
     .order("id", { referencedTable: "products" });
+  if (error && required) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
   // The products can still be sold one by one.
   if (error) logError("storefront.groups.read_failed", { organizationId, message: error.message });
   for (const row of (data ?? []) as Row[]) {
@@ -510,7 +511,7 @@ export async function loadPublicProductDetails(supabase: SupabaseClient, organiz
   const { rows, error } = await readPublicRows(supabase, organizationId, unique);
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
   const cards = takeCards(unique, rows, MAX_CARDS);
-  const groups = await readStoreGroups(supabase, organizationId, cards);
+  const groups = await readStoreGroups(supabase, organizationId, cards, { required: true });
   return collapseGroups(cards.map((row) => toDetail(row, groups))).map((card) => inStockCard(card));
 }
 
