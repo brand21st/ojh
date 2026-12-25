@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
+import { lookupIndiaPostPincodeDirectory } from "@/lib/india-post/pincode-directory";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
 import { hashSecret } from "@/lib/security/crypto";
 import {
@@ -9,11 +10,6 @@ import {
   normalizeCustomerOrderLinkToken,
   type SubmitCustomerOrderLinkInput,
 } from "@/modules/customer-order-links/schema";
-import {
-  indiaPostOfficeToApiRow,
-  indiaPostOfficesForSelection,
-} from "@/modules/india-post/endpoints";
-import { indiaPostFromRow } from "@/modules/india-post/provider";
 import { createOrderSchema } from "@/modules/orders/schema";
 import { formatWhatsAppOrderNumber } from "@/modules/orders/order-number";
 import { createManualOrder } from "@/modules/orders/service";
@@ -164,33 +160,7 @@ export async function lookupPublicOrderLinkPincode(
   const row = await findLink(supabase, ref);
   if (!row || row.status !== "ACTIVE") invalidLink();
 
-  const { data } = await supabase
-    .from("india_post_connections")
-    .select("*")
-    .eq("organization_id", row.organization_id)
-    .maybeSingle();
-  if (!data?.encrypted_username || !data?.encrypted_password) {
-    return { pincode, offices: [] };
-  }
-
-  try {
-    const offices = await indiaPostFromRow(data).searchPostOffices(pincode);
-    const selected = indiaPostOfficesForSelection(offices);
-    const shown = selected.length ? selected : offices.filter((office) => office.office_name);
-    return {
-      pincode,
-      offices: shown.map((office) => {
-        const rowOffice = indiaPostOfficeToApiRow(office, pincode);
-        return {
-          name: rowOffice.name,
-          city: rowOffice.city,
-          state: rowOffice.state,
-        };
-      }),
-    };
-  } catch {
-    return { pincode, offices: [] };
-  }
+  return lookupIndiaPostPincodeDirectory(pincode);
 }
 
 function catalogOnHand(row: { inventory_balances?: unknown }) {

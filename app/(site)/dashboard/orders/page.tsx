@@ -22,6 +22,7 @@ import {
   FileSpreadsheet,
 } from "lucide-react";
 import { toast } from "sonner";
+import { PinWarningNote, usePinWarnings } from "@/components/orders/pin-warning";
 import { BookingErrorCell, BookingErrorDialog, type FinalErrorStatus } from "@/components/orders/address-check-cell";
 import type { ErrorQuickAction } from "@/modules/orders/error-facts";
 import { OrderDimensionBadge } from "@/components/orders/order-dimension-badge";
@@ -410,6 +411,7 @@ export default function OrdersPage() {
       }),
   });
   const errorByOrder = new Map((errorStatuses.data?.orders ?? []).map((row) => [row.orderId, row]));
+  const pinWarnings = usePinWarnings(list.items);
   const errorDialogOrder = errorDialog ? list.items.find((row) => row.id === errorDialog.orderId) ?? null : null;
   const dateCounts = query.data?.counts ?? { all: list.total, today: undefined, yesterday: undefined };
   const tariffSender = tariffCapabilities.data?.senderChoices.find((choice) => choice.id === "pickup")
@@ -882,6 +884,7 @@ export default function OrdersPage() {
           <div className="min-w-0 leading-tight">
             <p className="truncate font-medium text-ink">{customerName(row)}</p>
             {phone ? <p className="truncate text-[11px] text-muted">{phone}</p> : null}
+            <PinWarningNote message={pinWarnings.get(row.id)} />
           </div>
         );
       },
@@ -1428,6 +1431,7 @@ export default function OrdersPage() {
                           {customerPhone(row) ? (
                             <p className="truncate text-xs text-muted">{customerPhone(row)}</p>
                           ) : null}
+                          <PinWarningNote message={pinWarnings.get(row.id)} />
                         </div>
                         <StatusBadge value={orderStatusBadgeValue(orderVisibleStatus(row))} />
                       </div>

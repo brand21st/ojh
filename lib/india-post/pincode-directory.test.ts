@@ -3,6 +3,7 @@ import {
   indiaPostDirectoryOfficesFromFallbackResponse,
   indiaPostDirectoryOfficesFromResponse,
   lookupIndiaPostPincodeDirectory,
+  lookupPincodeStates,
 } from "./pincode-directory";
 
 const sample = [
@@ -130,5 +131,19 @@ describe("indiaPostDirectoryOfficesFromFallbackResponse", () => {
       { name: "Ulliyeri So", city: "Kozhikode", state: "Kerala" },
       { name: "Oravil Bo", city: "Kozhikode", state: "Kerala" },
     ]);
+  });
+});
+
+describe("lookupPincodeStates", () => {
+  const reply = (body: unknown, ok = true) =>
+    vi.fn(async () => ({ ok, json: async () => body })) as unknown as typeof fetch;
+
+  it("returns the states, none for an unknown PIN, and null when there is no real answer", async () => {
+    expect(await lookupPincodeStates("560001", reply(sample))).toEqual(["Karnataka"]);
+    expect(await lookupPincodeStates("999999", reply([{ Status: "Error", Message: "No records found", PostOffice: null }]))).toEqual([]);
+    expect(await lookupPincodeStates("560001", reply([{ Status: "Error", Message: "Too many requests" }]))).toBeNull();
+    expect(await lookupPincodeStates("560001", reply(sample, false))).toBeNull();
+    const broken = vi.fn(async () => Promise.reject(new Error("down"))) as unknown as typeof fetch;
+    expect(await lookupPincodeStates("560001", broken)).toBeNull();
   });
 });

@@ -290,6 +290,13 @@ export async function handleCommerceRoutes(
     return explainOrderErrorStatuses(supabase, ctx, body.orderIds ?? []);
   }
 
+  if (key === "POST orders/pin-warnings") {
+    const { loadPinWarnings } = await import("@/modules/orders/pin-check");
+    const body = (await request.json().catch(() => ({}))) as { orderIds?: unknown };
+    const orderIds = Array.isArray(body.orderIds) ? body.orderIds.map(String) : [];
+    return loadPinWarnings(supabase, ctx, orderIds);
+  }
+
   if (key === "POST orders/bulk/status") {
     const body = bulkOrderStatusSchema.parse(await request.json());
     return bulkUpdateOrderStatus(supabase, ctx, body);
