@@ -5,8 +5,8 @@ const inter = Inter({ variable: "--font-store-inter", subsets: ["latin"], displa
 const manrope = Manrope({ variable: "--font-store-manrope", subsets: ["latin"], display: "swap" });
 // Store Builder theme fonts; preload off so classic stores don't download them.
 const poppins = Poppins({ variable: "--font-store-poppins", subsets: ["latin"], weight: ["400", "500", "600", "700", "800"], display: "swap", preload: false });
-const playfair = Playfair_Display({ variable: "--font-store-playfair", subsets: ["latin"], display: "swap", preload: false });
-const dmSerif = DM_Serif_Display({ variable: "--font-store-dm-serif", subsets: ["latin"], weight: "400", display: "swap", preload: false });
+const playfair = Playfair_Display({ variable: "--font-store-playfair", subsets: ["latin"], style: ["normal", "italic"], display: "swap", preload: false });
+const dmSerif = DM_Serif_Display({ variable: "--font-store-dm-serif", subsets: ["latin"], weight: "400", style: ["normal", "italic"], display: "swap", preload: false });
 
 export default function StorefrontLayout({ children }: { children: ReactNode }) {
   return (

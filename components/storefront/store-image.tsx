@@ -41,14 +41,21 @@ export function StoreImage({
   sizes,
   className,
   preload = false,
+  eager = false,
   objectPosition,
+  onLoad,
+  onFail,
 }: {
   src?: string | null;
   alt: string;
   sizes: string;
   className?: string;
   preload?: boolean;
+  /** Load it now, even where the browser would wait until it is on screen. */
+  eager?: boolean;
   objectPosition?: string;
+  onLoad?: () => void;
+  onFail?: () => void;
 }) {
   const { props } = useLoaded(src);
   if (!src) {
@@ -66,10 +73,15 @@ export function StoreImage({
       fill
       sizes={sizes}
       preload={preload}
-      loading={preload ? undefined : "lazy"}
+      loading={preload ? undefined : eager ? "eager" : "lazy"}
       className={cn("object-cover", className)}
       style={objectPosition ? { objectPosition } : undefined}
       {...props}
+      onLoad={(event) => {
+        props.onLoad(event);
+        onLoad?.();
+      }}
+      onError={onFail}
     />
   );
 }

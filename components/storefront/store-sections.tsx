@@ -5,6 +5,7 @@ import { ArrowUpRight, House, LayoutGrid, Mail, MessageCircle, Play, Quote, Shie
 import { completeTestimonials } from "@/modules/storefront/layout/premium";
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
+import { openHere } from "./marketplace-tile";
 import { usePreviewEditing } from "./preview-mark";
 import { PlainImage } from "./store-image";
 import { PauseButton, useLoop } from "./store-motion";
@@ -12,12 +13,14 @@ import s from "./marketplace.module.css";
 
 /** Store Builder sections that only need their own settings (no cart or catalog state). */
 
-/** Where an action leads: something on this page, or the store home when shown on a website page. */
-export type ActionTarget = { onClick: () => void; href?: undefined } | { href: string; onClick?: undefined };
+/** Where an action leads: something on this page, or the store home when shown on a website page. `open` shows what is at the address without leaving. */
+export type ActionTarget = { onClick: () => void; href?: undefined } | { href: string; open?: () => void; onClick?: undefined };
 
 /** A button for an action on this page, a link for one that opens another. */
-export function Action({ to, ...props }: { to: ActionTarget } & Pick<ComponentProps<"button">, "className" | "children" | "aria-label"> & { "data-text-tile"?: string }) {
-  return to.href === undefined ? <button type="button" onClick={to.onClick} {...props} /> : <a href={to.href} {...props} />;
+export function Action({ to, ...props }: { to: ActionTarget } & Pick<ComponentProps<"button">, "className" | "children" | "aria-label" | "tabIndex"> & { [data: `data-${string}`]: string | undefined }) {
+  if (to.href === undefined) return <button type="button" onClick={to.onClick} {...props} />;
+  const external = /^https?:\/\//i.test(to.href) ? { target: "_blank", rel: "noopener noreferrer" } : {};
+  return <a href={to.href} onClick={to.open && openHere(to.open)} {...external} {...props} />;
 }
 
 /** Reports an image that can't be shown. One that failed before React took over sends no event, so it is checked too. */

@@ -8,6 +8,7 @@ import { ProductRow, ProductTile, Rail } from "./marketplace-tile";
 import { PlainImage, StoreImage } from "./store-image";
 import { StorefrontFooter } from "./storefront-footer";
 import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory } from "./store-types";
+import { HeroDuo, HeroMoving, heroPhotos, mosaicTiles, PhotoStrip, ScrollingWords, shownWords, stripPhotos, TileMosaic, type PhotoLinks } from "./premium-photo-sections";
 import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { defaultSections, type LayoutSection, type MenuLink } from "@/modules/storefront/layout/schema";
 import { Action, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
@@ -36,11 +37,15 @@ const CATEGORY_SIZES = {
   tiles: "(max-width: 599px) 30vw, 160px",
   round: "112px",
   photo: "(max-width: 759px) 46vw, 340px",
-  mosaic: "(max-width: 759px) 94vw, 560px",
+  mosaic: "(max-width: 759px) 46vw, 560px",
 };
+/** The first tile of a mosaic is as wide as a phone. */
+const FIRST_MOSAIC_SIZES = "(max-width: 759px) 94vw, 560px";
 
 /** How many photos of the first product list or category grid load at once, when nothing pictured comes before it. */
 const FIRST_PHOTOS = 4;
+
+const isPhotoHero = (style: LayoutSection<"hero">["settings"]["style"]) => style === "moving" || style === "duo";
 
 /** Promises the shopper can rely on, derived only from what the catalog actually offers. */
 function storePromises(products: StoreProduct[]) {
@@ -135,22 +140,16 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const banner = store.slides[0];
   const categoryTiles = store.categories.length >= 2;
   const activeCategory = store.categories.find((c) => c.id === categoryId);
+  /** A grid's categories, or none when it doesn't show. */
+  const gridCategories = ({ settings: { categoryIds, style } }: LayoutSection<"category_grid">) => {
+    const picked = categoryIds.length ? categoryIds.map((id) => store.categories.find((c) => c.id === id)).filter((c): c is StoreCategory => Boolean(c)) : categoryTiles ? store.categories : [];
+    return picked.slice(0, style === "rows" ? 4 : style === "mosaic" ? 5 : 12);
+  };
+  const categoryPhoto = (c: StoreCategory) => c.imageUrl || c.photoUrl;
+  const rowProducts = (section: LayoutSection, c: StoreCategory) => store.sectionProducts?.[`${section.id}:${c.id}`] ?? [];
   const layout = store.layout ?? null;
   const homeSections = layout?.sections ?? DEFAULT_SECTIONS;
   const sections = page?.sections ?? homeSections;
-  /** The first section with photos. They are on the first screen, so they load before the rest. */
-  const firstPictured = sections.find((section) => {
-    if (!section.visible || (!page && !home && section.type !== "catalog")) return false;
-    switch (section.type) {
-      case "hero": return (section as LayoutSection<"hero">).settings.style !== "profile";
-      case "category_grid": return categoryTiles;
-      case "featured_products": return featured.length > 0;
-      case "best_sellers": return best.length > 0;
-      case "collection": return Boolean(store.sectionProducts?.[section.id]?.length);
-      case "catalog": return !page;
-      default: return false;
-    }
-  });
   const heroIsHeading = !page || pageHeadingFromHero(page);
   const sectionProducts = (ids: string[]) => {
     const known = new Map([...(store.sectionProducts ? Object.values(store.sectionProducts).flat() : []), ...store.products.items, ...featured, ...best].map((p) => [p.id, p]));
@@ -168,6 +167,37 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   // Actions that scroll or filter on the home page open the store home, or the category, from a page.
   const toCatalog: ActionTarget = page ? { href: homeHref("#all-products") } : { onClick: scrollToCatalog };
   const toCategory = (category: StoreCategory): ActionTarget => (page ? { href: homeHref(`/category/${category.slug}`) } : { onClick: () => pickCategory(category.id) });
+  const autoProducts = store.sectionProducts?.[AUTO_PRODUCTS] ?? [];
+  const photoLinks: PhotoLinks = {
+    seller: (href) => (href && sectionLinkFor(href) ? { href: sectionLinkFor(href) } : undefined),
+    category: toCategory,
+    product: (product) => {
+      const href = productHref(product);
+      const open = () => onOpenProduct(product);
+      return href ? { href, open } : { onClick: open };
+    },
+  };
+  /** The first section with photos. They are on the first screen, so they load before the rest. */
+  const firstPictured = sections.find((section) => {
+    if (!section.visible || (!page && !home && section.type !== "catalog")) return false;
+    switch (section.type) {
+      case "hero": {
+        const { settings } = section as LayoutSection<"hero">;
+        return page || !isPhotoHero(settings.style) ? settings.style !== "profile" : heroPhotos(settings, autoProducts).length > 0;
+      }
+      case "category_grid": {
+        const grid = section as LayoutSection<"category_grid">;
+        return gridCategories(grid).some((c) => (grid.settings.style === "rows" ? rowProducts(grid, c).length : categoryPhoto(c)));
+      }
+      case "photo_strip": return stripPhotos(section as LayoutSection<"photo_strip">, autoProducts, photoLinks).length > 0;
+      case "tile_mosaic": return mosaicTiles(section as LayoutSection<"tile_mosaic">, store.categories, autoProducts, photoLinks).length > 0;
+      case "featured_products": return featured.length > 0;
+      case "best_sellers": return best.length > 0;
+      case "collection": return Boolean(store.sectionProducts?.[section.id]?.length);
+      case "catalog": return !page;
+      default: return false;
+    }
+  });
   const homeGrid = homeSections.find((section) => section.visible && section.type === "category_grid");
   const homeCategories: ActionTarget = { href: homeHref(homeGrid && categoryTiles ? `#section-${homeGrid.id}` : "#all-products") };
   const scrollToCategories: ActionTarget = { onClick: () => document.querySelector("[data-category-grid]")?.scrollIntoView({ behavior: "smooth" }) };
@@ -237,6 +267,10 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
             onContact={scrollToFooter}
           />;
         }
+        if (isPhotoHero(hero.settings.style) && !page) {
+          const Hero = hero.settings.style === "moving" ? HeroMoving : HeroDuo;
+          return <Hero id={section.id} title={title} subtitle={hero.settings.subtitle || store.seoDescription || store.footer?.brand?.tagline || ""} ctaLabel={hero.settings.ctaLabel || "Shop all"} photos={heroPhotos(hero.settings, autoProducts)} cta={toCatalog} heading={heading} />;
+        }
         if (hero.settings.style === "split" || hero.settings.style === "statement") {
           const props = {
             title,
@@ -260,30 +294,30 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
       case "category_grid": {
         const grid = section as LayoutSection<"category_grid">;
         const { style, title, eyebrow } = grid.settings;
-        const picked = grid.settings.categoryIds.length ? grid.settings.categoryIds.map((id) => store.categories.find((c) => c.id === id)).filter((c): c is StoreCategory => Boolean(c)) : store.categories;
-        if (grid.settings.categoryIds.length ? !picked.length : !categoryTiles) return null;
+        const picked = gridCategories(grid);
+        if (!picked.length) return null;
         const head = (style === "tiles" || style === "round") && !eyebrow ? <SectionHead id={`cat-head-${section.id}`} title={title} /> : (
           <div className={s.sectionHead}>
             <div>{eyebrow ? <p className={s.eyebrow}>{eyebrow}</p> : null}{title ? <h2 id={`cat-head-${section.id}`}>{title}</h2> : null}</div>
             {style !== "tiles" && style !== "round" ? <ViewAllPill label="All products" to={toCatalog} /> : null}
           </div>
         );
-        const photo = (c: StoreCategory) => c.imageUrl || c.photoUrl;
         if (style === "rows") {
+          const firstRow = first ? picked.find((c) => rowProducts(section, c).length) : undefined;
           return <section className={s.section} id={`section-${section.id}`} data-category-grid="" aria-labelledby={title ? `cat-head-${section.id}` : undefined} aria-label={title ? undefined : "Shop by category"}>
             {head}
-            {picked.slice(0, 4).map((c) => {
-              const items = store.sectionProducts?.[`${section.id}:${c.id}`] ?? [];
+            {picked.map((c) => {
+              const items = rowProducts(section, c);
               if (!items.length) return null;
-              const src = photo(c);
+              const src = categoryPhoto(c);
               return <div key={c.id} className={s.categoryRow}>
                 <div className={s.categoryRowHead}><h3>{c.name}</h3><Action to={toCategory(c)} className={s.textButton}>View all</Action></div>
                 <div className={s.categoryRowBody}>
                   <Action to={toCategory(c)} className={src ? s.categoryBanner : `${s.categoryBanner} ${s.textTile}`} aria-label={`Shop ${c.name}`} data-text-tile={src ? undefined : ""}>
-                    {src ? <span className={s.categoryBannerArt}><StoreImage src={src} alt="" sizes="(max-width: 599px) 45vw, 280px" /></span> : null}
+                    {src ? <span className={s.categoryBannerArt}><StoreImage src={src} alt="" sizes="(max-width: 599px) 45vw, 280px" preload={c === firstRow} /></span> : null}
                     <span className={s.categoryBannerLabel}><strong>{c.name}</strong><span>Shop now →</span></span>
                   </Action>
-                  {cards(items.slice(0, 7))}
+                  {cards(items.slice(0, 7), c === firstRow)}
                 </div>
               </div>;
             })}
@@ -291,12 +325,12 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         }
         return <section className={s.section} id={`section-${section.id}`} data-category-grid="" aria-labelledby={title ? `cat-head-${section.id}` : undefined} aria-label={title ? undefined : "Shop by category"}>
           {head}
-          <div className={style === "mosaic" ? s.categoryMosaic : style === "photo" ? s.categoryPhotos : style === "round" ? s.categoryRound : s.categoryGrid}>{picked.slice(0, style === "mosaic" ? 5 : 12).map((c, index) => {
-            const src = photo(c);
+          <div className={style === "mosaic" ? s.categoryMosaic : style === "photo" ? s.categoryPhotos : style === "round" ? s.categoryRound : s.categoryGrid}>{picked.map((c, index) => {
+            const src = categoryPhoto(c);
             const art = style === "tiles" ? s.categoryArt : s.categoryCardArt;
             return <Action key={c.id} to={toCategory(c)} className={style === "tiles" ? s.categoryTile : s.categoryCard}>
               {src
-                ? <span className={art}><StoreImage src={src} alt="" sizes={CATEGORY_SIZES[style]} preload={first && index < FIRST_PHOTOS} /></span>
+                ? <span className={art}><StoreImage src={src} alt="" sizes={style === "mosaic" && !index ? FIRST_MOSAIC_SIZES : CATEGORY_SIZES[style]} preload={first && index < FIRST_PHOTOS} /></span>
                 // A name doesn't fit in the small circle, so there it stays underneath.
                 : <span className={`${art} ${s.textTile}`} data-text-tile="">{style === "round" ? <ShoppingBag aria-hidden /> : <span>{c.name}</span>}</span>}
               {src || style === "round" ? <span className={style === "tiles" ? s.categoryName : s.categoryCardName}>{c.name}</span> : null}
@@ -383,6 +417,16 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         return <FaqSection section={section as LayoutSection<"faq">} facts={store.facts ?? null} linkFor={linkFor} pageTitle={heroIsHeading ? undefined : page?.title} />;
       case "image_text":
         return <ImageTextSection section={section as LayoutSection<"image_text">} linkFor={sectionLinkFor} />;
+      case "photo_strip": {
+        const strip = section as LayoutSection<"photo_strip">;
+        return <PhotoStrip id={section.id} title={strip.settings.title} photos={stripPhotos(strip, autoProducts, photoLinks)} first={first} />;
+      }
+      case "scrolling_words":
+        return <ScrollingWords id={section.id} words={shownWords(section as LayoutSection<"scrolling_words">, store.categories)} />;
+      case "tile_mosaic": {
+        const mosaic = section as LayoutSection<"tile_mosaic">;
+        return <TileMosaic id={section.id} title={mosaic.settings.title} tiles={mosaicTiles(mosaic, store.categories, autoProducts, photoLinks)} first={first} />;
+      }
       default:
         return null;
     }

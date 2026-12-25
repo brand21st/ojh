@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
 import { StoreImage } from "./store-image";
 import type { StoreProduct } from "./store-types";
@@ -19,6 +19,15 @@ export function stockNote(product: StoreProduct) {
   const threshold = product.lowStockThreshold ?? 5;
   if (product.onHand > 0 && product.onHand <= threshold) return `Only ${product.onHand} left`;
   return null;
+}
+
+/** For a link to something this page can also show itself. Opening it in a new tab still works. */
+export function openHere(open: () => void) {
+  return (event: MouseEvent) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return;
+    event.preventDefault();
+    open();
+  };
 }
 
 export function ProductTile({
@@ -50,11 +59,7 @@ export function ProductTile({
   const off = min < max ? null : savingsPercent(product);
   const inStock = cardInStock(product);
   const note = product.group && inStock ? null : stockNote(product);
-  const open = (event: React.MouseEvent) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return;
-    event.preventDefault();
-    onOpen();
-  };
+  const open = openHere(onOpen);
   return (
     <article className={s.product} data-soldout={!inStock || undefined} data-wide={wide || undefined}>
       <a className={s.productImage} href={href ?? "#"} onClick={open} aria-label={`View ${name}`}>
