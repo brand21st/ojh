@@ -57,7 +57,7 @@ Owners and admins can connect Instagram and make campaigns:
 
 **Why did no DM go out?** Check these:
 
-- **Campaign replies** is off, or the campaign is paused, ended or not started yet. Comments made in that time are never answered later. If you end a campaign yourself, comments that still wait get no DM either. After a planned end date, comments made before it are still answered.
+- **Campaign replies** is off, or the campaign is paused, ended or not started yet. Comments made in that time are never answered later. If you end a campaign yourself, comments that are still waiting get no DM either. After a planned end date, comments made before it are still answered.
 - The comment was made before you launched.
 - The comment has none of your words. Only whole words count.
 - It was an answer to somebody else's comment. Only comments on the post itself count.
@@ -66,10 +66,10 @@ Owners and admins can connect Instagram and make campaigns:
 - Your Mini Store is not published.
 - Your Instagram account is private, needs **Reconnect**, or your PostBus plan has ended.
 - Instagram's limit is reached. The page says until when DMs wait. They go out by themselves, up to 7 days after the comment.
-- Instagram refused the message. The campaign shows how many were refused in the last 7 days.
+- The campaign says "Some DMs did not go out": Instagram refused them, or sending them failed. Click **Reconnect** there and leave every permission on. If it happens again, ask the PostBus team.
 - It did go out: people who do not follow you find it in their message requests.
 
-**Where are the results?** **Campaigns** shows DMs, taps, orders and sales of each campaign. Click one for its posts and days. **Analytics** shows all of Instagram for 7, 30 or 90 days. Orders and sales are an estimate. If views and reach say "Not shared", reconnect and leave every permission on.
+**Where are the results?** **Campaigns** shows DMs, taps, orders and sales of each campaign. Click one for its posts and days. An ended campaign cannot be changed. If it ends while you edit it, click **Save as a new campaign**. **Analytics** shows all of Instagram for 7, 30 or 90 days. Orders and sales are an estimate. If views and reach say "Not shared", reconnect and leave every permission on.
 
 ## Razorpay and Cashfree (payments on your Mini Store)
 

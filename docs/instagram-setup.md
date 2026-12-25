@@ -236,13 +236,13 @@ Use an account that you own, a second account as the customer, and a test worksp
 
 A person gets one DM per post in 24 hours, across all campaigns. So use another post, or another customer account, for each test. New posts are fine. Unless a test says otherwise, the campaign is running and is set to "Any comment".
 
-41. **[Owner]** **The whole way.** Turn AI replies on. In Campaigns, press New campaign, choose a reel, one product with cash on delivery, and a message, and launch. Comment on the reel from the customer account. Expected: a DM arrives with the message, the product, its price and a link. Usually this takes seconds, and at most a few minutes. Answer the DM: the AI replies. Tap Buy now, or the link in the DM, and place a cash on delivery order in the same browser. Expected: the campaign shows 1 DM, 1 tap, 1 order and its sales, and its page counts the order under that reel. Then cancel the order: it leaves the numbers.
+41. **[Owner]** **The whole way.** Turn AI replies on. In Campaigns, press New campaign, choose a reel, one product with cash on delivery, and a message, and launch. Comment on the reel from the customer account. Expected: a DM arrives with the message, the product, its price and a link. Usually this takes seconds, and at most a few minutes. Answer the DM: the AI replies. Tap Buy now, or the link in the DM, and place a cash on delivery order in the same browser. Expected: the campaign list shows 1 under DMed, 1 under Tapped, 1 order and its sales, and its page counts the order under that reel. Then cancel the order: it leaves the numbers.
 42. **[Owner]** Comment twice on the same post from the same account. Expected: one DM.
 43. **[Owner]** Comment from an account that does not follow the shop. Expected: the DM is in its message requests. **[Meta]** An account that follows the shop finds it among its normal messages. **[Assumed]**
 44. **[Owner]** Make the shop's account private for a moment and comment from an account that follows it. Expected: no DM. **[Assumed]** Make it public again. Then comment from a customer account that is private: the DM arrives. **[Assumed]**
 45. **[Developer]** **The comment is deleted before the DM goes out.** This is hard to time: comment and delete at once, several times. Expected: no DM, and no second try. Note the code in the log line `instagram.campaign_dm_failed`. If Meta gives a code that we do not know, the DM is counted as "not confirmed".
 46. **[Owner]** **Pause.** Pause the campaign, comment, wait a minute, and press Resume. Expected: no DM, also not after Resume. A new comment after Resume gets one.
-47. **[Owner]** **End.** End the campaign and comment. Expected: no DM. The campaign cannot be started again, and its numbers stay. Ending it by hand also drops comments that still wait for Instagram's limit. A planned end date does not: comments made before it are still answered.
+47. **[Owner]** **End.** End the campaign and comment. Expected: no DM. The campaign cannot be started again, and its numbers stay. Ending it by hand also stops the DMs for comments that are still waiting, as PostBus says before you confirm. A planned end date does not: comments made before it are still answered. Then give another campaign an end a few minutes away, open it for editing, change the message, and press Save changes after that time. Expected: "This campaign has ended", your text stays, and "Save as a new campaign" makes a new draft with it.
 48. **[Owner]** Turn **Campaign replies** off and comment. Expected: no DM, and the page says that comments are not answered. Turn it on again: the old comment still gets none.
 49. **[Owner]** Comment on a post, then launch a campaign for it. Expected: that comment gets no DM.
 50. **[Owner]** **Words.** Set the words "price", "വില" and "कीमत". Comments with "PRICE?", "price😍", "വില എത്ര" and "कीमत" get a DM. "priceless" and "@price.shop" get none. A word inside a longer word does not count, so try the forms that your customers really write.
@@ -257,8 +257,8 @@ A person gets one DM per post in 24 hours, across all campaigns. So use another 
 59. **[Owner]** Sold out: set the stock of the campaign's only product to zero and comment. Expected: no DM, and the campaign says "No product available". With stock again, new comments get a DM.
 60. **[Developer]** Instagram's limit for DMs in an hour: do not cause it on purpose. If it happens, the Campaigns tab says until when DMs wait, and they go out later, up to 7 days after the comment. Note the code in the log.
 61. **[Owner]** An operator sees the campaigns and their numbers but cannot create, change or stop one. A viewer sees none of it.
-62. **[Owner]** Compare the numbers in the Campaigns and Analytics tabs with what you did in these tests. A person counts once in DMs and taps of a campaign, however often they commented.
-63. **[Owner]** **Refused DMs.** After a DM that Instagram refused, for example in test 45, look at the campaign. Expected: it says how many messages Instagram refused in the last 7 days. A DM that is "not confirmed" is not counted there, because it may have arrived.
+62. **[Owner]** Compare the numbers in the Campaigns and Analytics tabs with what you did in these tests. Under DMed and Tapped in the campaign list a person counts once, however often they commented.
+63. **[Owner]** **DMs that did not go out.** After a DM that Instagram refused, for example in test 45, look at the campaign while it is not ended. Expected: "Some DMs did not go out", with the number of the last 7 days and "Instagram refused them, or sending them failed." The number also holds DMs that waited longer than 7 days and those that failed 5 times. A DM that is "not confirmed" is not counted there, because it may have arrived.
 
 ## 7. Scoring the answers
 
@@ -455,8 +455,19 @@ Database backups keep the old data until they are replaced. Say so if the person
     order by has_the_word desc;
    ```
 
-   Go on only if exactly one row has `true` in the last column, and the customer and the shop are those in the email. Rows with `false` are chats in which nobody ever answered, with the same username or with an id from this person's campaign records: a campaign's DM that was "not confirmed" can stand in a chat of its own. Write down every `chat_id` now, because the word is gone after step 3. If such a chat has another username and no such id, this query cannot find it. It holds only the shop's own DM and is deleted after 180 days. If the word cannot arrive, because the shop is no longer connected, do not delete on a username alone. Ask for another proof first.
-3. **[Developer]** Run this once for each `chat_id`. The whole block runs together, or not at all:
+   Go on only if exactly one row has `true` in the last column, and the customer and the shop are those in the email. Write down every `chat_id` now, because the word is gone after step 3.
+
+   Rows with `false` are chats in which nobody ever answered: a campaign's DM that was "not confirmed" can stand in a chat of its own. They were found by the same username, or by an id from this person's campaign records. Look at each one before step 3:
+
+   - **Its username is the same.** It is probably this person, but an earlier holder of that username is possible.
+   - **Its username is another one, or empty.** The id shows that the chat is this person's. If it has another username, stop and check: step 3 also matches comments by username, and somebody else may have that name now. Ask the person which usernames they had, and look on Instagram who has that name today.
+
+   In doubt, leave a `false` row out. It holds only the shop's own DM and is deleted after 180 days.
+
+   A chat with another username and no such id is not listed at all. It too holds only the shop's own DM and is deleted after 180 days.
+
+   If the word cannot arrive, because the shop is no longer connected, do not delete on a username alone. Ask for another proof first.
+3. **[Developer]** Run this once for each `chat_id` that you decided to delete. The whole block runs together, or not at all:
 
    ```sql
    begin;
