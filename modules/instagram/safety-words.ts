@@ -58,6 +58,10 @@ export const DISCOUNT_AFTER = near(
 );
 /** In "10% discount ₹1349" the discount is the 10%, and ₹1349 is the price. */
 const FREE_DISCOUNT = String.raw`(?<!(?:after|no|without|post) (?:the |any |your )?|\d ?(?:%|percent|/-|rs|rupees|രൂപ|रुपये)? ?(?:flat )?)discount`;
+/** "100% cotton" is a fabric. "100% refund" and "get 100%" are promises. */
+export const NOT_A_MATERIAL = near(
+  String.raw`${DISCOUNT_WORD}|${START}(?:refund|money ?back|free|offers?|get|give|save|extra|advance|cheaper|kizhiv\p{L}*)${END}|फ्री|मुफ्त|ऑफर|ഫ്രീ|റീഫണ്ട|रिफंड`,
+);
 export const DISCOUNT_BEFORE = near(
   String.raw`(?:${START}(?:saves?|saving|${FREE_DISCOUNT}|coupon|voucher|less|minus|flat|cash ?back|(?:reduced?|lower|cut|drop|deduct|knock off|take off)(?: (?:the|its|your|price|rate|cost|it|this)){0,3})|छूट|കിഴിവ്|ഡിസ്കൗണ്ട്)(?: (?:of|is|are|will|be|up ?to|by|an?|the|flat|you|for|worth|amount|extra|give))*[ :=-]*${SIGN}\s*$`,
 );
@@ -106,7 +110,12 @@ export const GIVING = near(
 const PLACES =
   "india|kerala|kochi|cochin|ernakulam|kozhikode|calicut|thrissur|kannur|kollam|kottayam|palakkad|malappuram|alappuzha|trivandrum|thiruvananthapuram|bangalore|bengaluru|chennai|coimbatore|hyderabad|mumbai|pune|delhi|kolkata|ahmedabad|surat|jaipur|lucknow|കേരള\\p{M}*|കൊച്ചി|दिल्ली|मुंबई";
 export const PIN_BEFORE = near(
-  String.raw`(?:${START}(?:pin(?: ?code)?|postal code|zip(?: code)?)${END}|പിൻ(?: ?കോഡ്)?|पिन(?: ?कोड)?|${START}(?:${PLACES})${END}|${START}(?:deliver(?:s|ed|y)?|ship(?:s|ped|ping)?|courier)(?: (?:it|this|orders?))? to(?: (?:your|the|pin|code|pincode|area|address))*)(?: (?:is|no|number))?[ :,.-]*$`,
+  String.raw`(?:${START}(?:pin(?: ?code)?|postal code|zip(?: code)?)${END}|പിൻ(?: ?കോഡ്)?|पिन(?: ?कोड)?|${START}(?:${PLACES})${END}|${START}(?:deliver(?:s|ed|y)?|ship(?:s|ped|ping)?|courier|cod)(?: (?:it|this|orders?|charges?|fees?|cost|is|are|also|available|possible|hai))* (?:to|at|for|in)(?: (?:your|the|pin|code|pincode|area|address))*)(?: (?:is|no|number))?[ :,.-]*$`,
+);
+export const PIN_AFTER = near(String.raw`^[ -]?(?:ലേക്ക|ilekk?u?${END}|lekk?u?${END})`);
+/** With these even the customer's own PIN code would read as a price. */
+export const SOLD_AT_BEFORE = near(
+  String.raw`(?:${START}(?:prices?|costs?|priced|rate|mrp|charges?|fees?|vila|kee?mat|daam|total|advance|balance|deposit|pay|only|just|sirf|bas|it is|it's|this is)${END}|വില|ചാർജ്?|कीमत|दाम|चार्ज|सिर्फ)(?: (?:is|are|of|only|just|will|be|hai|है|now|aanu|sirf))*[ :=-]*$`,
 );
 const SIZE = "(?:sizes?|saiz|സൈസ്|साइज)";
 /** "sizes 38, 40 and 42": earlier sizes may stand in between. */

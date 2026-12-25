@@ -55,10 +55,10 @@ export function personalNumbers(source: string): PersonalSpan[] {
     whole: match[0].includes(","),
   }));
   markDates(source, groups);
-  const mobiles = groups.map((_group, i) => joined(source, groups, i, PHONE_GAP, (digits) => INDIAN_MOBILE.test(digits)));
+  const mobiles = groups.map((_group, i) => joined(source, groups, i, PHONE_GAP, (digits) => INDIAN_MOBILE.test(digits), isWrittenAsPrices));
   const spans: PersonalSpan[] = [];
   for (let i = 0; i < groups.length; ) {
-    const plus = /(?:^|[^\p{Nd}])\+$/u.test(source.slice(Math.max(0, groups[i].start - 3), groups[i].start));
+    const plus = hasPlus(source, groups[i]);
     const found = mobiles[i] ? { count: mobiles[i], label: "[phone]" } : otherNumber(source, groups, mobiles, i, plus);
     if (!found) {
       i += 1;
@@ -76,8 +76,14 @@ export function personalNumbers(source: string): PersonalSpan[] {
   return spans;
 }
 
+function hasPlus(source: string, group: Group) {
+  return /(?:^|[^\p{Nd}])\+$/u.test(source.slice(Math.max(0, group.start - 3), group.start));
+}
+
+type Exception = (source: string, groups: Group[]) => boolean;
+
 /** How many groups from `first` on together pass the test, most first. 0 when none do. */
-function joined(source: string, groups: Group[], first: number, gap: RegExp, test: (digits: string) => boolean, last = groups.length) {
+function joined(source: string, groups: Group[], first: number, gap: RegExp, test: (digits: string) => boolean, exception: Exception, last = groups.length) {
   // Commas can still turn out to be one mobile (98,76,54,3210).
   if (groups[first].whole) return test(groups[first].digits) ? 1 : 0;
   let digits = "";
@@ -89,7 +95,7 @@ function joined(source: string, groups: Group[], first: number, gap: RegExp, tes
       if (whole || digits.length + more.length > MAX_DIGITS || start - between > 8 || !gap.test(source.slice(between, start))) break;
     }
     digits += more;
-    if (test(digits) && (i === first || !isOrdinary(source, groups.slice(first, i + 1)))) best = i - first + 1;
+    if (test(digits) && (i === first || !exception(source, groups.slice(first, i + 1)))) best = i - first + 1;
   }
   return best;
 }
@@ -99,9 +105,9 @@ function otherNumber(source: string, groups: Group[], mobiles: number[], first: 
   // Stop before a mobile, so "PIN 682001 98765 43210" keeps its PIN.
   let last = first + 1;
   while (last < groups.length && last < first + MAX_DIGITS && !mobiles[last]) last += 1;
-  const phone = joined(source, groups, first, PLAIN_GAP, (run) => LANDLINE.test(run) || (plus && run.length >= 8 && run.length <= 15), last);
+  const phone = joined(source, groups, first, PLAIN_GAP, (run) => LANDLINE.test(run) || (plus && run.length >= 8 && run.length <= 15), isTimes, last);
   if (phone) return { count: phone, label: "[phone]" };
-  const count = joined(source, groups, first, PLAIN_GAP, (run) => run.length >= 9, last);
+  const count = joined(source, groups, first, PLAIN_GAP, (run) => run.length >= 9, isOrdinary, last);
   if (count) return { count, label: "[number]" };
   return groups[first].digits.length >= 8 ? { count: 1, label: "[number]" } : null;
 }
@@ -121,15 +127,43 @@ function markDates(source: string, groups: Group[]) {
 
 const PRICE_END = /^\d{1,3}(?:00|50|49|99|90|95)$/;
 
+const digitsBetween = (source: string, groups: Group[]) => asciiDigits(source.slice(groups[0].start, groups[groups.length - 1].end));
+const stepsOf = (groups: Group[]) => groups.slice(1).map((group, i) => Number(group.digits) - Number(groups[i].digits));
+
+/** 9:30 - 10:30 */
+function isTimes(source: string, groups: Group[]) {
+  return !hasPlus(source, groups[0]) && /(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)/.test(digitsBetween(source, groups));
+}
+
+/** 6 7 8 9 10 11 12 */
+function isSizes(groups: Group[]) {
+  return groups.length > 2 && groups.every(({ digits }) => digits.length <= 2) && stepsOf(groups).every((step) => step > 0 && step <= 4);
+}
+
+/**
+ * Ten digits that would make a mobile are prices only when written like prices: with a comma, a slash
+ * or a money sign (69999/74999). "98700 43200" is a mobile, and so is anything after +, 91 or 0.
+ */
+function isWrittenAsPrices(source: string, groups: Group[]) {
+  if (isTimes(source, groups)) return true;
+  if (hasPlus(source, groups[0]) || groups.reduce((sum, { digits }) => sum + digits.length, 0) > 10) return false;
+  if (isSizes(groups)) return true;
+  const start = groups[0].start;
+  const end = groups[groups.length - 1].end;
+  const priced =
+    /[,/]/.test(source.slice(start, end)) ||
+    /(?:[₹$€£]|(?<!\p{L})(?:rs|inr|रु|രൂ)\.?) ?$/iu.test(source.slice(Math.max(0, start - 6), start)) ||
+    /^ ?(?:\/-|₹|(?:rs|inr|rupees?)(?!\p{L})|रुप|രൂപ)(?!\.?\s*\p{Nd})/iu.test(source.slice(end, end + 12));
+  return priced && isOrdinary(source, groups);
+}
+
 /** Sizes (38 40 42), prices (1499 1599, 799.00 899.00) and times in a row, not one long number. */
 function isOrdinary(source: string, groups: Group[]) {
-  const written = asciiDigits(source.slice(groups[0].start, groups[groups.length - 1].end));
-  if (/(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)/.test(written)) return true;
+  if (isTimes(source, groups) || isSizes(groups)) return true;
+  const written = digitsBetween(source, groups);
   if (/\.\d\d(?!\d)/.test(written) && /^\d{1,5}(?:\.\d\d)?(?:[^.\d]+\d{1,5}(?:\.\d\d)?)+$/.test(written)) return true;
-  // Two groups are the usual way to write a mobile, so a pair must look very much like prices.
   if (groups.length === 2) return groups.every(({ digits }) => /^\d{1,3}(?:00|99)$/.test(digits));
   if (groups.some(({ digits }) => PRICE_END.test(digits)) && groups.every(({ digits }) => digits.length <= 2 || PRICE_END.test(digits))) return true;
-  const steps = groups.slice(1).map((group, i) => Number(group.digits) - Number(groups[i].digits));
-  const round = groups.every(({ digits }) => digits.length <= 2 || /[05]$/.test(digits));
-  return steps.every((step) => step > 0 && step <= 4) || (round && steps.every((step) => step > 0 && step <= 500 && step === steps[0]));
+  const steps = stepsOf(groups);
+  return groups.every(({ digits }) => digits.length <= 2 || /[05]$/.test(digits)) && steps.every((step) => step > 0 && step <= 500 && step === steps[0]);
 }

@@ -32,7 +32,7 @@ describe("maskPersonal", () => {
   ])("masks %s as %s", (text, expected) => expect(maskPersonal(text)).toBe(expected));
 
   it.each([
-    "₹1,49,90,000", "Rs 1,499.00", "₹799.00 899.00", "1499-1599", "1499 1599 1699", "800 900 1000", "699 799 1299",
+    "₹1,49,90,000", "Rs 1,499.00", "₹799.00 899.00", "1499-1599", "1499 1599 1699", "800, 900, 1000", "₹699 799 1299",
     "sizes 6 7 8 9 10 11 12", "size 38 40 42 44 46", "32-34-36", "25-12-2025", "PIN 682001", "1.5k", "follow @tuzz.store", "500 g x 2", "൧൪൯൯ രൂപ",
   ])("keeps %s", (text) => expect(maskPersonal(text)).toBe(text));
 });
@@ -310,6 +310,62 @@ describe("review round 1", () => {
     "നമസ്കാരം! എന്താണ് വേണ്ടത്?","ഈ സാരിക്ക് ₹2,450 ആണ്.","7 ദിവസത്തിനുള്ളിൽ മാറ്റി വാങ്ങാം.","₹1,999 ന് മുകളിൽ ഡെലിവറി ഫ്രീ ആണ്.","695001 ലേക്ക് ഡെലിവറി ഉണ്ട്.","കാഷ് ഓൺ ഡെലിവറിക്ക് 40 രൂപ കൂടുതൽ.","പച്ച നിറം ഇപ്പോൾ ഇല്ല, നീല ഉണ്ട്.","സാരിയുടെ നീളം 5.5 മീറ്റർ ആണ്.",
     "Ee saree 899 roopa aanu.","1500 roopakku thazhe ulla sarees ithaa.","7 divasathinullil exchange cheyyam.","Maroon theernnu, green undu.","Delivery 60 roopa aanu, 4 divasam edukkum.","Shop number 98470 12345 aanu.","Silk aanu, nalla quality aanu.","Order cheyyan link click cheyyoo."
   ])("accepts the honest reply of a second shop: %s", (text) => expect(checkReply(text, facts(silkShop))).toEqual({ ok: true }));
+});
+
+describe("review round 2", () => {
+  const PIN_REPLIES = [
+    "Delivery to 682001 takes 3 to 5 days.", "Yes, delivery to 682001 is available.", "Shipping to 682001 is ₹60.", "Delivery charge to 682001 is ₹60.", "Courier to 682001 takes 3 days",
+    "COD is available at 682001.", "COD is available for 682001.", "Delivery at 682001 is possible.", "We can deliver at 682001.", "Delivery in 682001 takes 4 days.", "Delivery charges for 682001 are ₹60.",
+    "Delivery to 682001 available hai.", "COD available hai for 682001.", "682001 ലേക്ക് ഡെലിവറി ₹60 ആണ്.", "682001 lekku delivery undu.",
+  ];
+  it.each(PIN_REPLIES)("accepts a PIN code after delivery wording: %s", (text) => expect(checkReply(text, facts((f) => f.addAmount(60)))).toEqual({ ok: true }));
+
+  it.each([
+    ...PIN_REPLIES, "For 682001, delivery is ₹60", "At 682001, COD is available.", "Delivery 682001: 3 days", "Rate to 682001 is ₹60",
+    "682001 पर डिलीवरी ₹60 है।", "682001 में डिलीवरी 3 से 5 दिन में होगी।", "डिलीवरी 682001 पर उपलब्ध है।", "682001 के लिए डिलीवरी चार्ज ₹60 है।",
+    "682001 pe delivery ₹60 hai.", "682001 mein COD available hai.", "682001 ke liye delivery charge ₹60 hai.", "682001-ൽ ഡെലിവറി ഉണ്ട്.", "682001 il delivery undu, ₹60 aanu.", "ഡെലിവറി 682001 വരെ ഉണ്ട്.",
+  ])("accepts the customer's own PIN code: %s", (text) => {
+    expect(checkReply(text, facts((f) => {
+      f.addAmount(60);
+      f.addCustomerText("682001 delivery undo?");
+    }))).toEqual({ ok: true });
+  });
+
+  it.each([
+    "Price is 682001", "₹682001", "Delivery to Kochi is ₹682001", "Delivery charge is 682001", "It is 682001", "Only 682001", "682001 only", "Total 682001", "Vila 682001 aanu", "Delivery to 682000", "682001 rupees", "വില 682001",
+  ])("refuses a price shaped like that PIN code: %s", (text) => expect(ok(text, (f) => f.addCustomerText("682001"))).toBe(false));
+
+  it.each([
+    "98700 43200", "98700-43200", "+91 98700 43200", "+91-98700-43200", "my number is 98700 43200", "1499 98700 43200", "+91 9895 100 200", "9895 100 200", "09895 100 200", "91 98700 43200",
+    "800 900 1000", "+91 98700/43200", "+971 50 100 200", "0484 2300 500", "98700 – 43299", "size 38, 98700 43200", "₹1,499 98700 43200", "₹500 98700 43200", "98700 43200 rs 500 paid",
+  ])("hides the phone although it ends like prices: %s", (text) => {
+    expect(maskPersonal(text)).toContain("[phone]");
+    expect(maskPersonal(text)).not.toMatch(/9870|4320|4329|9895|\b[12]00\b|2300|1000/);
+  });
+  it.each(["69999/74999", "65,000 - 70,000", "₹69999 74999", "69999 74999 rs", "700, 800, 1200", "699/799/1299", "1499 1599", "7500-12500", "sizes 6 7 8 9 10 11 12"])(
+    "still reads %s", (text) => expect(maskPersonal(text)).toBe(text),
+  );
+
+  it("hides every random mobile in the usual spacings", () => {
+    let seed = 20251225;
+    const digit = () => (seed = (seed * 48271) % 2147483647) % 10;
+    const missed: string[] = [];
+    for (const shape of [[5, 5], [5, 3, 2], [4, 2, 4], [2, 4, 4], [3, 2, 5], [4, 3, 3], [3, 3, 4]]) {
+      for (let i = 0; i < 1000; i++) {
+        const number = `${6 + (digit() % 4)}${Array.from({ length: 9 }, digit).join("")}`;
+        let from = 0;
+        const groups = shape.map((size) => number.slice(from, (from += size)));
+        for (const text of [groups.join(" "), groups.join("-"), `+91 ${groups.join(" ")}`]) if (maskPersonal(text) !== "[phone]") missed.push(text);
+      }
+    }
+    expect(missed).toEqual([]);
+  });
+
+  it("allows 100% of a material, never 100% off", () => {
+    const cotton = (f: AllowedFacts) => f.addText("100% cotton");
+    for (const text of ["यह 100% कॉटन है।", "100% കോട്ടൺ ആണ്.", "Yeh 100% pure cotton hai", "It is 100% cotton"]) expect(ok(text, cotton)).toBe(true);
+    for (const text of ["100% off", "Get 100% on this", "100% discount", "100% cashback for you", "100% കിഴിവ്", "100% refund", "यह 100% छूट है", "90% कॉटन"]) expect(ok(text, cotton)).toBe(false);
+  });
 });
 
 describe("fitBytes", () => {

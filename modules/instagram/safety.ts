@@ -212,23 +212,35 @@ function numberAllowed(read: Read, facts: AllowedFacts) {
   const { value, kind, discount, before, after } = read;
   if (kind === "measure") return true;
   if (kind === "percent") {
-    return facts.allows(`percent off ${value}`) || (!discount && neighbours(read).some((word) => facts.allows(`percent ${word} ${value}`)));
+    return facts.allows(`percent off ${value}`) || (!discount && (neighbours(read).some((word) => facts.allows(`percent ${word} ${value}`)) || isWholeMaterial(read)));
   }
   if (discount) return facts.allows(`money off ${value}`);
   if (kind === "bare" && value < 100 && !read.pricey) return true;
   if (facts.allows(`money ${value}`)) return true;
+  // Before the price wording: "delivery to 682001" and "COD 60" share their first word.
+  if (kind === "bare" && isPinCode(read, facts)) return true;
   if ((words.BUDGET_BEFORE.test(before) || words.BUDGET_AFTER.test(after)) && facts.allows(`customer ${value}`)) {
     return !words.GIVING.test(lineBefore(before)) && !words.GIVING.test(lineAfter(after));
   }
   return kind === "bare" && !read.pricey && isNotAPrice(read, facts);
 }
 
-/** Unmarked numbers with another clear meaning: a size, PIN code, year, order number, stock count or name. */
+/** 100% of something the shop sells, in any language, with no offer in the same phrase. */
+function isWholeMaterial({ value, before, after }: Read) {
+  return value === 100 && !words.NOT_A_MATERIAL.test(lineBefore(before)) && !words.NOT_A_MATERIAL.test(lineAfter(after));
+}
+
+/** A PIN code named as one, after delivery wording, or sent by the customer. None ends in 000, but large round prices do. */
+function isPinCode({ value, before, after, written }: Read, facts: AllowedFacts) {
+  if (!/^[1-9]\d{5}$/.test(written) || written.endsWith("000") || words.PRICE_HINT_AFTER.test(after)) return false;
+  if (words.PIN_BEFORE.test(before) || words.PIN_AFTER.test(after)) return true;
+  return facts.allows(`customer ${value}`) && !words.SOLD_AT_BEFORE.test(before);
+}
+
+/** Unmarked numbers with another clear meaning: a size, year, order number, stock count or name. */
 function isNotAPrice(read: Read, facts: AllowedFacts) {
   const { value, before, after, written } = read;
   if (value <= 200 && words.SIZE_BEFORE.test(before)) return true;
-  // PIN codes do not end in 000. Large round prices do.
-  if (/^[1-9]\d{5}$/.test(written) && !written.endsWith("000") && (words.PIN_BEFORE.test(before) || (facts.allows(`customer ${value}`) && !words.PRICE_HINT_BEFORE.test(before)))) return true;
   if (/^20[2-3]\d$/.test(written) && (words.YEAR_BEFORE.test(before) || words.YEAR_AFTER.test(after))) return true;
   if (/^(?:19|20)\d\d$/.test(written) && words.SINCE_BEFORE.test(before)) return true;
   if (words.ORDER_BEFORE.test(before) && facts.allows(`customer ${value}`)) return true;
