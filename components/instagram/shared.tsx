@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useMutation, type QueryClient } from "@tanstack/react-query";
 import { ImageOff, Loader2, TriangleAlert, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -123,8 +123,9 @@ export function Confirm({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const stay = useRef<HTMLButtonElement>(null);
   const no = (
-    <Button key="no" variant={safe ? "primary" : "secondary"} onClick={onClose}>
+    <Button key="no" ref={stay} variant={safe ? "primary" : "secondary"} onClick={onClose}>
       {cancel}
     </Button>
   );
@@ -136,7 +137,14 @@ export function Confirm({
   );
   return (
     <Dialog open onOpenChange={(open) => (open ? null : onClose())}>
-      <DialogContent>
+      <DialogContent
+        onOpenAutoFocus={(event) => {
+          // Otherwise the first button has it, and Enter would do what cannot be undone.
+          if (!safe) return;
+          event.preventDefault();
+          stay.current?.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle className="[overflow-wrap:anywhere]">{title}</DialogTitle>
           <DialogDescription>{text}</DialogDescription>

@@ -223,6 +223,14 @@ export async function saveCampaign(
 ): Promise<Campaign> {
   const current = id ? (await readOpenCampaign(admin, organizationId, id)).campaign : null;
   if (current && seen && current.updatedAt !== seen) throw changedMeanwhile();
+  if (newId) {
+    // Before the other checks: a draft that is there already is not one too many.
+    const [sentBefore] = unwrap<Array<{ id: string }>>(
+      "look for a campaign that was sent before",
+      await admin.from("instagram_campaigns").select("id").eq("organization_id", organizationId).eq("id", newId)
+    );
+    if (sentBefore) throw changedMeanwhile();
+  }
   checkStart(input.startsAt, current?.startsAt ?? null);
   checkEnd(input.endsAt);
   await checkOwnProducts(admin, organizationId, input.products);
@@ -254,7 +262,7 @@ export async function saveCampaign(
     .insert({ ...values, ...(newId ? { id: newId } : {}), organization_id: organizationId, connection_id: conn.id, created_by: userId })
     .select(COLUMNS)
     .single();
-  // The draft is there already.
+  // Sent twice at the same moment.
   if (result.error?.code === "23505") throw changedMeanwhile();
   return toCampaign(unwrap<Row>("save a campaign", result));
 }

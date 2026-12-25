@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Megaphone, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { choice, mark } from "@/components/instagram/ai-settings";
-import { check, sameContent, toForm, whyNoAi, withTypedWord, type Errors, type Form } from "@/components/instagram/campaign-form";
+import { asUnsaved, check, sameContent, toForm, whyNoAi, withTypedWord, type Errors, type Form, type Unsaved } from "@/components/instagram/campaign-form";
 import { CampaignFacts } from "@/components/instagram/campaign-facts";
 import { CampaignProblems, TurnOnReplies } from "@/components/instagram/campaign-notices";
 import {
@@ -92,52 +92,86 @@ function Choice({ name, checked, disabled, title, text, onChange }: { name: stri
 
 // ---------------------------------------------------------------- the form
 
-type Problem = { title: string; text: string; action?: "reload" | "check" | "turnOn" };
-/** The campaign was saved, and is still a draft. */
-class NotLaunched extends Error {}
-/** The campaign was saved, and nobody could tell what became of the launch. */
-class LaunchUnknown extends Error {}
+type Action = "reload" | "check" | "turnOn" | "saveNew";
+type Problem = { title: string; text: string; actions?: Action[] };
 
 const CHANGED: Problem = {
   title: "This campaign was changed somewhere else",
   text: "What you typed is still here, but it is not saved. The newer version replaces what you typed.",
-  action: "reload",
+  actions: ["reload"],
+};
+/** A new campaign that was saved without our knowing, and then changed by someone. */
+const TAKEN: Problem = {
+  title: CHANGED.title,
+  text: "It was already saved once, and changed after that. What you typed is still here, but it is not saved. Load the newer version, or save yours as a new campaign.",
+  actions: ["reload", "saveNew"],
+};
+const NOT_CONFIRMED: Problem = {
+  title: "Saved, but the launch is not confirmed",
+  text: "We could not check whether it was launched. Open the campaign again before you press Launch.",
+  actions: ["check"],
 };
 const REPLIES_OFF: Problem = {
   title: "Launched, but campaign replies are off",
   text: "The campaign sends no DM until you turn them on. Comments made before that are never answered.",
-  action: "turnOn",
+  actions: ["turnOn"],
 };
 
 const read = (id: string) => api<CampaignDetail>(`${CAMPAIGNS}/${id}`);
 const send = (path: string, method: string, body: object) => api<CampaignDetail>(`${CAMPAIGNS}${path}`, { method, body: JSON.stringify(body) });
 
-/**
- * Saves over `base`, the version the seller's text began with, or creates the campaign as `newId`.
- * When the answer was lost, or something else changed the campaign, it looks at what the server has before it calls that a failure.
- */
-async function store(input: CampaignInput, base: CampaignDetail | null, newId: string): Promise<{ saved: CampaignDetail } | { newer: CampaignDetail | null; error: unknown }> {
-  const id = base?.id ?? newId;
-  try {
-    return { saved: base ? await send(`/${id}`, "PATCH", { ...input, updatedAt: base.updatedAt }) : await send("", "POST", { id, ...input }) };
-  } catch (error) {
-    const refused = error instanceof ApiError && error.status < 500;
-    if (refused && refusal(error).reason !== "changed") return { newer: null, error };
-    const now = await read(id).catch(() => null);
-    if (now && sameContent(now, input)) return { saved: now };
-    // Its own draft from an earlier try, or only paused or resumed since: no other text is lost.
-    if (now && refused && (!base || sameContent(now, base))) {
-      return send(`/${id}`, "PATCH", { ...input, updatedAt: now.updatedAt }).then(
-        (saved) => ({ saved }),
-        (again: unknown) => ({ newer: null, error: again })
-      );
-    }
-    return { newer: now, error };
+type Stored =
+  | { saved: CampaignDetail }
+  /** `newer`: what is there instead. `unchecked`: it may be saved, and nobody could tell. */
+  | { failed: unknown; newer?: CampaignDetail; unchecked?: boolean };
+class NotStored extends Error {
+  constructor(readonly result: Exclude<Stored, { saved: CampaignDetail }>) {
+    super();
   }
 }
 
-/** In the browser's storage, for when another page opened by itself. */
-type Unsaved = { form: Form; base: CampaignDetail | null; newId: string; posts: PostView[] };
+/** Also "gone", or null when it cannot be read. */
+const find = (id: string) => read(id).catch((error: unknown) => (error instanceof ApiError && error.status === 404 ? ("gone" as const) : null));
+/** Without a clear refusal it may have been done. */
+const isLost = (error: unknown) => !(error instanceof ApiError && error.status < 500);
+const isOver = (campaign: CampaignDetail) => !campaign.current || ["ended", "archived"].includes(statusNow(campaign));
+/** Only paused or resumed since. A launch counts as a change: text meant for a draft must not go live by itself. */
+const sameVersion = (a: CampaignDetail, b: CampaignDetail) => sameContent(a, b) && !a.launchedAt === !b.launchedAt;
+
+/** Saves over `base`, the version the seller's text began with. When that fails, it looks at what the server has first. */
+async function update(input: CampaignInput, base: CampaignDetail, again = true): Promise<Stored> {
+  try {
+    return { saved: await send(`/${base.id}`, "PATCH", { ...input, updatedAt: base.updatedAt }) };
+  } catch (failed) {
+    const lost = isLost(failed);
+    if (!lost && refusal(failed).reason !== "changed") return { failed };
+    const now = await find(base.id);
+    if (!now) return { failed, unchecked: lost };
+    if (now === "gone") return { failed };
+    if (sameContent(now, input)) return { saved: now };
+    return !lost && again && sameVersion(now, base) ? update(input, now, false) : { failed, newer: now };
+  }
+}
+
+/**
+ * Creates the campaign `id`. An earlier try can have made it: then that one is changed, but only while nobody else touched it.
+ * `before`: what this form last sent. `renew` gives another id, for when the campaign with this one is over or gone.
+ */
+async function create(input: CampaignInput, id: string, before: CampaignInput | null, renew: (() => string) | null): Promise<Stored> {
+  try {
+    return { saved: await send("", "POST", { id, ...input }) };
+  } catch (failed) {
+    const lost = isLost(failed);
+    if (!lost && refusal(failed).reason !== "changed") return { failed };
+    const now = await find(id);
+    if (!now) return { failed, unchecked: true };
+    if (now === "gone" && lost) return { failed };
+    if (now === "gone" || isOver(now)) return renew ? create(input, renew(), null, null) : { failed };
+    if (sameContent(now, input)) return { saved: now };
+    const untouched = !now.launchedAt && (now.updatedAt === now.createdAt || (before !== null && sameContent(now, before)));
+    return untouched ? update(input, now) : { failed, newer: now };
+  }
+}
 
 function CampaignForm({
   campaign,
@@ -177,8 +211,12 @@ function CampaignForm({
   const [errors, setErrors] = useState<Errors>({});
   const [failedChecks, setFailedChecks] = useState(0);
   const [problem, setProblem] = useState<Problem | null>(null);
+  /** What was last sent for a new campaign. */
+  const [sentBefore, setSentBefore] = useState<CampaignInput | null>(null);
+  /** The version whose launch had no answer. */
+  const [launching, setLaunching] = useState<string | null>(null);
   const unsaved = JSON.stringify(form) !== JSON.stringify(saved);
-  const behind = campaign !== null && base !== null && campaign !== base && !sameContent(campaign, base);
+  const behind = campaign !== null && base !== null && campaign !== base && !sameVersion(campaign, base);
   // A newer version comes in after a pause, for example. It is taken only when no typed text would then be saved over it.
   if (campaign && campaign !== base && (!behind || !unsaved)) {
     setBase(campaign);
@@ -192,24 +230,25 @@ function CampaignForm({
   const organizationId = useMe().data?.organization?.id;
   const place = organizationId ? unsavedCampaignKey(organizationId, base?.id ?? NEW_CAMPAIGN) : null;
   const [offer, setOffer] = useState(() => {
-    const left = place ? readUnsavedCampaign<Unsaved>(place) : null;
+    const left = place ? asUnsaved(readUnsavedCampaign(place)) : null;
     return left && JSON.stringify(left.form) !== JSON.stringify(saved) ? left : null;
   });
   useEffect(() => {
     if (!place) return;
-    if (unsaved) keepUnsavedCampaign(place, { form, base, newId, posts: form.posts.flatMap((id) => known.get(id) ?? []) } satisfies Unsaved);
+    if (unsaved) keepUnsavedCampaign(place, { form, base, newId, sent: sentBefore, posts: form.posts.flatMap((id) => known.get(id) ?? []) } satisfies Unsaved);
     else if (!offer) dropUnsavedCampaign(place);
-  }, [place, unsaved, offer, form, base, newId, known]);
+  }, [place, unsaved, offer, form, base, newId, sentBefore, known]);
 
   useEffect(() => {
     setUnsaved(unsaved ? () => (place ? dropUnsavedCampaign(place) : undefined) : null);
     return () => setUnsaved(null);
   }, [setUnsaved, unsaved, place]);
 
-  const restore = ({ form, base, newId, posts }: Unsaved) => {
+  const restore = ({ form, base, newId, sent, posts }: Unsaved) => {
     setForm(form);
     setBase(base);
     setNewId(newId);
+    setSentBefore(sent);
     setPicked(posts);
     setErrors({});
     setProblem(null);
@@ -250,52 +289,77 @@ function CampaignForm({
     return queryClient.getQueryData<InstagramView>(INSTAGRAM_QUERY.queryKey)?.connection?.commentsOn === false;
   };
 
+  /** The form goes on with this version. */
+  const goOnWith = async (fresh: CampaignDetail) => {
+    await keepCampaign(queryClient, fresh);
+    if (!base && place) dropUnsavedCampaign(place);
+    setBase(fresh);
+    setLaunching(null);
+    setOffer(null);
+    onSaved(fresh);
+  };
+
+  /** What to say after a launch that had no clear answer, by what the campaign is now. */
+  const afterLaunch = async (fresh: CampaignDetail) => {
+    const status = statusNow(fresh);
+    if (["active", "scheduled"].includes(status)) return (await repliesOff()) ? ("repliesOff" as const) : ("launched" as const);
+    return status === "draft" ? ("draft" as const) : status === "paused" ? ("paused" as const) : ("over" as const);
+  };
+
   const save = useMutation({
-    mutationFn: async ({ input, sent, launch }: { input: CampaignInput; sent: Form; launch: boolean }) => {
-      const result = await store(input, base, newId);
+    mutationFn: async ({ input, sent, launch, id, before }: { input: CampaignInput; sent: Form; launch: boolean; id: string; before: CampaignInput | null }) => {
+      const renew = () => {
+        const other = crypto.randomUUID();
+        setNewId(other);
+        return other;
+      };
+      const result = base ? await update(input, base) : await create(input, id, before, renew);
       if (!("saved" in result)) {
         // The newer text shows that this one is behind.
         if (result.newer) await keepCampaign(queryClient, result.newer);
-        throw result.error;
+        throw new NotStored(result);
       }
       const fresh = result.saved;
-      await keepCampaign(queryClient, fresh);
-      if (!base && place) dropUnsavedCampaign(place);
-      setBase(fresh);
-      setOffer(null);
+      await goOnWith(fresh);
       // What was typed while it was being saved stays.
       setForm((typed) => (typed === sent ? toForm(fresh) : typed));
-      onSaved(fresh);
-      if (!launch) return "saved";
-      if (fresh.launchedAt) return (await repliesOff()) ? "repliesOff" : "launched";
+      if (!launch) return { done: "saved" as const, live: fresh.launchedAt !== null };
+      // An earlier try launched it.
+      if (fresh.launchedAt) return { done: await afterLaunch(fresh) };
       try {
-        await keepCampaign(queryClient, await send(`/${fresh.id}/launch`, "POST", { updatedAt: fresh.updatedAt }));
-        return "launched";
+        const launched = await send(`/${fresh.id}/launch`, "POST", { updatedAt: fresh.updatedAt });
+        await keepCampaign(queryClient, launched);
+        setBase(launched);
+        return { done: "launched" as const };
       } catch (error) {
         // Whatever the error is, it may have been launched.
         const after = await read(fresh.id).catch(() => null);
-        if (!after) throw new LaunchUnknown();
+        if (!after) {
+          setLaunching(fresh.updatedAt);
+          return { done: "unknown" as const };
+        }
         await keepCampaign(queryClient, after);
-        if (!after.launchedAt) throw new NotLaunched(errorText(error));
-        return (await repliesOff()) ? "repliesOff" : "launched";
+        if (sameContent(after, fresh)) setBase(after);
+        return { done: await afterLaunch(after), why: errorText(error) };
       }
     },
-    onSuccess: (result) => {
-      if (result === "repliesOff") return setProblem(REPLIES_OFF);
-      toast.success(result === "launched" ? "Campaign launched." : isDraft ? "Draft saved." : "Changes saved. They count for new comments only.");
+    onSuccess: ({ done, live, why }) => {
+      if (done === "repliesOff") return setProblem(REPLIES_OFF);
+      if (done === "draft") return setProblem({ title: "Saved as a draft, but not launched", text: why ?? "Press Launch to try again." });
+      if (done === "unknown") return;
+      const words = { launched: "Campaign launched.", paused: "Saved. This campaign is paused.", over: "This campaign is over.", saved: live ? "Changes saved. They count for new comments only." : "Draft saved." };
+      toast.success(words[done]);
     },
     onError: (error) => {
-      if (error instanceof NotLaunched) return setProblem({ title: "Saved as a draft, but not launched", text: error.message });
-      if (error instanceof LaunchUnknown) {
-        return setProblem({
-          title: "Saved, but the launch is not confirmed",
-          text: "We could not check whether it was launched. Open the campaign again before you press Launch.",
-          action: "check",
-        });
+      const { failed, newer, unchecked } = error instanceof NotStored ? error.result : { failed: error };
+      if (unchecked) {
+        const live = base && statusNow(base) === "active" ? " This campaign is live, so new comments may already get it." : "";
+        return setProblem({ title: "We could not check whether it was saved", text: `${errorText(failed)}${live} What you typed is still here. Save again to be sure.` });
       }
-      const { reason, field } = refusal(error);
-      if (field) return fail({ [field]: errorText(error) });
-      setProblem(reason === "changed" ? CHANGED : { title: "Not saved", text: `${errorText(error)} What you typed is still here.` });
+      if (newer && !base) return setProblem(TAKEN);
+      const { reason, field } = refusal(failed);
+      if (field) return fail({ [field]: errorText(failed) });
+      setProblem(reason === "changed" ? CHANGED : { title: "Not saved", text: `${errorText(failed)} What you typed is still here.` });
     },
     onSettled: () => {
       busy.current = false;
@@ -306,23 +370,27 @@ function CampaignForm({
 
   /** Reads the campaign again, for the buttons under a problem. */
   const look = useMutation({
-    mutationFn: async (replace: boolean) => {
-      const fresh = await read(base!.id);
-      await keepCampaign(queryClient, fresh);
+    mutationFn: async (replace: boolean): Promise<Problem | null> => {
+      const fresh = await read(base?.id ?? newId);
       if (replace) {
-        setBase(fresh);
         setForm(toForm(fresh));
         setErrors({});
+        await goOnWith(fresh);
         return null;
       }
-      if (!fresh.launchedAt) return { title: "Saved as a draft, but not launched", text: "Press Launch to try again." };
-      return (await repliesOff()) ? REPLIES_OFF : null;
+      await keepCampaign(queryClient, fresh);
+      setLaunching(null);
+      if (base && sameContent(fresh, base)) setBase(fresh);
+      const found = await afterLaunch(fresh);
+      if (found === "draft") return { title: "Saved as a draft, but not launched", text: "Press Launch to try again." };
+      return found === "repliesOff" ? REPLIES_OFF : null;
     },
     onSuccess: setProblem,
     onError: () => toast.error("The campaign could not be loaded. Try again."),
   });
 
-  const submit = (launch: boolean) => {
+  /** `id`: for a new campaign, when it must be another one than before. */
+  const submit = (launch: boolean, id = newId) => {
     // A second press can come before the button is drawn as busy.
     if (busy.current) return;
     const sent = withTypedWord(form);
@@ -332,7 +400,9 @@ function CampaignForm({
     if (wrong) return fail(wrong);
     setErrors({});
     busy.current = true;
-    save.mutate({ input, sent, launch });
+    setNewId(id);
+    if (!base) setSentBefore(input);
+    save.mutate({ input, sent, launch, id, before: id === newId ? sentBefore : null });
   };
 
   const posts = form.allPosts ? ("all" as const) : form.posts;
@@ -343,14 +413,20 @@ function CampaignForm({
   const sending = ["active", "scheduled"].includes(status);
   // Said at the button instead, right after the launch.
   const launchedOff = problem === REPLIES_OFF && !connection.commentsOn;
-  const shown = behind && unsaved ? CHANGED : problem === REPLIES_OFF && !launchedOff ? null : problem;
+  const notConfirmed = isDraft && now !== null && launching === now.updatedAt;
+  const shown = behind && unsaved ? CHANGED : problem === REPLIES_OFF && !launchedOff ? null : (problem ?? (notConfirmed ? NOT_CONFIRMED : null));
+  const press: Record<Exclude<Action, "turnOn">, { label: string; go: () => void }> = {
+    reload: { label: "Load the newer version", go: () => look.mutate(true) },
+    check: { label: "Check again", go: () => look.mutate(false) },
+    saveNew: { label: "Save as a new campaign", go: () => submit(false, crypto.randomUUID()) },
+  };
   const describe = (field: string) => (errors[field] ? `campaign-${field}-error` : undefined);
   const field = (name: string) => ({ "aria-invalid": Boolean(errors[name]) || undefined, "aria-describedby": describe(name) });
 
   return (
     <div ref={root} className="space-y-6">
-      <TopBar campaign={now} onBack={onBack}>
-        {now ? (
+      <TopBar campaign={now} notConfirmed={notConfirmed} onBack={onBack}>
+        {now && !notConfirmed ? (
           <CampaignActions
             campaign={now}
             unsaved={unsaved}
@@ -621,14 +697,16 @@ function CampaignForm({
               <Notice
                 title={shown.title}
                 action={
-                  shown.action === "turnOn" ? (
-                    <TurnOnReplies />
-                  ) : shown.action ? (
-                    <Button type="button" variant="secondary" size="sm" className="max-sm:h-11" disabled={look.isPending} onClick={() => look.mutate(shown.action === "reload")}>
-                      {look.isPending ? <Loader2 aria-hidden className="animate-spin" /> : null}
-                      {shown.action === "reload" ? "Load the newer version" : "Check again"}
-                    </Button>
-                  ) : null
+                  shown.actions?.map((action) =>
+                    action === "turnOn" ? (
+                      <TurnOnReplies key={action} />
+                    ) : (
+                      <Button key={action} type="button" variant="secondary" size="sm" className="max-sm:h-11" disabled={look.isPending || save.isPending} onClick={press[action].go}>
+                        {look.isPending && action !== "saveNew" ? <Loader2 aria-hidden className="animate-spin" /> : null}
+                        {press[action].label}
+                      </Button>
+                    )
+                  ) ?? null
                 }
               >
                 <p>{shown.text}</p>

@@ -90,11 +90,12 @@ const broken = () => new ApiError("Something went wrong. Please try again.", 500
 let versions = 0;
 /** As the server answers after a change. */
 function keep(campaign: Record<string, unknown>) {
+  const version = `v${(versions += 1)}`;
   const made = {
-    launchedAt: null, pausedAt: null, archivedAt: null, createdAt: "2026-12-19T05:00:00Z", status: "draft", current: true,
+    launchedAt: null, pausedAt: null, archivedAt: null, createdAt: version, status: "draft", current: true,
     chosenPosts: Array.isArray(campaign.posts) ? campaign.posts.map((id) => [...POSTS, post("p4"), post("gone", { missingAt: "2026-12-22T05:00:00Z" })].find((item) => item.id === id)) : [],
     chosenProducts: PRODUCTS.filter(({ id }) => ((campaign.products as { ids?: string[] }).ids ?? []).includes(id)),
-    ...campaign, updatedAt: `v${(versions += 1)}`,
+    ...campaign, updatedAt: version,
   };
   state.details.set(String(campaign.id), made);
   return made;
@@ -335,9 +336,12 @@ it("does not guess when it cannot check whether it was launched", async () => {
   await fillIn();
   await press("Launch");
   expect(text()).toContain("We could not check whether it was launched. Open the campaign again before you press Launch.");
-  expect(text()).not.toContain("not launched");
+  expect(text()).not.toMatch(/not launched/i);
+  expect(text()).toContain("Launch not confirmed");
+  expect(button("Delete draft")).toBeUndefined();
   state.answer = null;
   await press("Check again");
+  expect(text()).not.toContain("Launch not confirmed");
   expect(text()).not.toContain("could not check");
   expect(button("Pause")).toBeDefined();
 });
@@ -420,13 +424,156 @@ it("finds its own draft when the answer to creating it was lost", async () => {
   await press("New campaign");
   await fillIn();
   await press("Save as draft");
-  expect(text()).toContain("Not saved");
+  expect(text()).toContain("We could not check whether it was saved");
   reading = true;
   await type("Message in the DM", "Better");
   await press("Save as draft");
   expect(state.details.size).toBe(1);
   expect(state.details.get("c-new")).toMatchObject({ message: "Better" });
-  expect(text()).not.toMatch(/Not saved|changed somewhere else/);
+  expect(text()).not.toMatch(/Not saved|could not check|changed somewhere else/);
+});
+
+/** A draft that the server has, and this form does not know of. */
+async function lostDraft() {
+  state.answer = (call) => {
+    if (call === "GET instagram/campaigns/c-new") throw lost();
+    if (call !== "POST instagram/campaigns") return;
+    keep(state.bodies.at(-1)!);
+    throw lost();
+  };
+  await show("tab=campaigns&campaign=new");
+  await fillIn();
+  await press("Save as draft");
+  state.answer = null;
+}
+const theDraft = () => state.details.get("c-new")!;
+const nextId = (id: string) => vi.mocked(crypto.randomUUID).mockReturnValue(id as never);
+
+it.each([
+  ["edited", { message: "Theirs" }],
+  ["launched", active],
+  ["edited and launched", { ...active, message: "Theirs" }],
+])("never saves over its own lost draft once someone has %s it", async (_, changes) => {
+  await lostDraft();
+  const theirs = keep({ ...theDraft(), ...changes });
+  await goAway();
+  await show("tab=campaigns&campaign=new");
+  await press("Use them");
+  await type("Message in the DM", "Mine");
+  await press("Save as draft");
+  expect(theDraft()).toBe(theirs);
+  expect(text()).toContain("This campaign was changed somewhere else");
+  expect(field("Message in the DM").value).toBe("Mine");
+  nextId("c-second");
+  await press("Save as a new campaign");
+  expect(theDraft()).toBe(theirs);
+  expect(state.details.get("c-second")).toMatchObject({ message: "Mine", launchedAt: null });
+  expect(window.location.search).toContain("campaign=c-second");
+  expect(text()).not.toContain("changed somewhere else");
+});
+
+it("can load the newer version of its own lost draft", async () => {
+  await lostDraft();
+  keep({ ...theDraft(), message: "Theirs" });
+  await type("Message in the DM", "Mine");
+  await press("Save as draft");
+  await press("Load the newer version");
+  expect(field("Message in the DM").value).toBe("Theirs");
+  expect(window.location.search).toContain("campaign=c-new");
+  expect(button("Save as a new campaign")).toBeUndefined();
+  await type("Message in the DM", "Both");
+  await press("Save as draft");
+  expect(theDraft()).toMatchObject({ message: "Both" });
+  await goAway();
+  await show("tab=campaigns&campaign=new");
+  expect(text()).not.toContain("were not saved");
+});
+
+it.each([
+  ["archived", { ...active, status: "archived", archivedAt: "2026-12-22T05:00:00Z" }],
+  ["ended", { ...active, status: "ended", endsAt: "2026-12-21T05:00:00Z" }],
+])("makes a new campaign when its lost draft was %s", async (_, changes) => {
+  await lostDraft();
+  const theirs = keep({ ...theDraft(), ...changes });
+  nextId("c-second");
+  await press("Save as draft");
+  expect(theDraft()).toBe(theirs);
+  expect(state.details.get("c-second")).toMatchObject({ message: "Here it is", launchedAt: null });
+  expect(window.location.search).toContain("campaign=c-second");
+});
+
+it("goes on with its own lost draft while nobody touched it, also after a second lost answer", async () => {
+  await lostDraft();
+  let lose = true;
+  state.answer = (call) => {
+    if (call === "GET instagram/campaigns/c-new" && !lose) throw lost();
+    if (call !== "PATCH instagram/campaigns/c-new" || !lose) return;
+    lose = false;
+    keep({ ...theDraft(), ...state.bodies.at(-1), createdAt: theDraft().createdAt });
+    throw lost();
+  };
+  await type("Message in the DM", "Second");
+  await press("Save as draft");
+  expect(text()).toContain("We could not check whether it was saved");
+  state.answer = null;
+  await type("Message in the DM", "Third");
+  await press("Save as draft");
+  expect(state.details.size).toBe(1);
+  expect(theDraft()).toMatchObject({ message: "Third" });
+  expect(text()).not.toMatch(/changed somewhere else|could not check/);
+});
+
+it("does not put changes live that were meant for a draft", async () => {
+  const draft = keep({ id: "c1", ...input });
+  await show("tab=campaigns&campaign=c1");
+  await type("Message in the DM", "Mine");
+  keep({ ...draft, ...active });
+  await press("Save as draft");
+  expect(state.details.get("c1")).toMatchObject({ message: "Here it is", status: "active" });
+  expect(text()).toContain("This campaign was changed somewhere else");
+});
+
+it("does not say that a campaign was launched when it is paused", async () => {
+  state.answer = (call) => {
+    if (!call.endsWith("/launch")) return;
+    keep({ ...theDraft(), ...active, status: "paused", pausedAt: "2026-12-21T05:00:00Z" });
+    throw lost();
+  };
+  const done = vi.spyOn(toast, "success");
+  await show("tab=campaigns&campaign=new");
+  await fillIn();
+  await press("Launch");
+  expect(done).not.toHaveBeenCalledWith("Campaign launched.");
+  expect(done).toHaveBeenCalledWith("Saved. This campaign is paused.");
+  expect(text()).toContain("This campaign is paused");
+});
+
+it("says that a change to a live campaign may be saved when it cannot check", async () => {
+  keep({ id: "c1", ...input, ...active });
+  await show("tab=campaigns&campaign=c1");
+  state.answer = (call) => {
+    if (call.endsWith("campaigns/c1")) throw lost();
+  };
+  await type("Message in the DM", "Mine");
+  await press("Save changes");
+  expect(text()).toContain("We could not check whether it was saved");
+  expect(text()).toContain("new comments may already get it");
+  expect(text()).not.toContain("Not saved");
+});
+
+it.each([
+  ["an older form", (kept: Record<string, unknown>) => ({ ...kept, form: { name: "Onam", message: "Hi" } })],
+  ["a base without its text", (kept: Record<string, unknown>) => ({ ...kept, base: { id: "c1", updatedAt: "v1" } })],
+  ["something else", () => 7],
+])("does not offer unsaved text that is stored as %s", async (_, change) => {
+  await show("tab=campaigns&campaign=new");
+  await fillIn();
+  await goAway();
+  const [key] = Object.keys(window.sessionStorage);
+  window.sessionStorage.setItem(key, JSON.stringify(change(JSON.parse(window.sessionStorage.getItem(key)!))));
+  await show("tab=campaigns&campaign=new");
+  expect(text()).not.toContain("were not saved");
+  expect(window.sessionStorage.length).toBe(0);
 });
 
 it("does not take the seller's own version for someone else's", async () => {
@@ -441,7 +588,7 @@ it("does not take the seller's own version for someone else's", async () => {
   await show("tab=campaigns&campaign=c1");
   await type("Message in the DM", "Mine");
   await press("Save changes");
-  expect(text()).toContain("Not saved");
+  expect(text()).toContain("We could not check whether it was saved");
   reading = true;
   await press("Save changes");
   expect(text()).not.toMatch(/Not saved|changed somewhere else/);
@@ -629,6 +776,7 @@ it("asks before unsaved changes are lost, by the tab, a link or the back button"
   expect(text()).toContain("Leave without saving?");
   // The safe one comes last, where the main button is.
   expect(all('[role="dialog"] button').map((item) => item.textContent).slice(0, 2)).toEqual(["Leave", "Stay"]);
+  expect(document.activeElement?.textContent).toBe("Stay");
   await press("Stay");
   await act(async () => all("a").find((item) => item.textContent === "Integrations")!.click());
   expect(text()).toContain("Leave without saving?");

@@ -79,7 +79,20 @@ export function productWarning({ products, noProducts, ...campaign }: CampaignRo
 
 // ---------------------------------------------------------------- the top of one campaign
 
-export function TopBar({ campaign, title = "New campaign", onBack, children }: { campaign: CampaignDetail | null; title?: string; onBack: () => void; children?: ReactNode }) {
+export function TopBar({
+  campaign,
+  title = "New campaign",
+  notConfirmed = false,
+  onBack,
+  children,
+}: {
+  campaign: CampaignDetail | null;
+  title?: string;
+  /** It may have been launched since `campaign` was read. */
+  notConfirmed?: boolean;
+  onBack: () => void;
+  children?: ReactNode;
+}) {
   return (
     <div className="space-y-2">
       <button
@@ -94,9 +107,9 @@ export function TopBar({ campaign, title = "New campaign", onBack, children }: {
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 dir="auto" className="text-lg font-semibold text-ink [overflow-wrap:anywhere]">{campaign?.name ?? title}</h2>
-            {campaign ? <CampaignStatusBadge status={statusNow(campaign)} /> : null}
+            {notConfirmed ? <Badge variant="warning">Launch not confirmed</Badge> : campaign ? <CampaignStatusBadge status={statusNow(campaign)} /> : null}
           </div>
-          {campaign ? <p className="text-xs text-muted">{whenText(campaign)}</p> : null}
+          {campaign ? <p className="text-xs text-muted">{notConfirmed ? "It may be running already" : whenText(campaign)}</p> : null}
         </div>
         {children ? <div className="flex shrink-0 flex-wrap gap-2">{children}</div> : null}
       </div>

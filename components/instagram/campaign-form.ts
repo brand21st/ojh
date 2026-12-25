@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { fromIndiaInput, toIndiaInput } from "@/components/instagram/india-time";
 import { addWords } from "@/components/instagram/word-input";
 import type { CampaignDetail, PostView } from "@/modules/instagram/campaign-dashboard";
@@ -48,6 +49,68 @@ const moment = (time: string | null) => (time ? Date.parse(time) : null);
 const contentOf = ({ name, posts, words, products, message, publicReplies, startsAt, endsAt }: CampaignInput) =>
   JSON.stringify([name, posts, words, products.mode === "ai" ? "ai" : products.ids, message, publicReplies, moment(startsAt), moment(endsAt)]);
 export const sameContent = (a: CampaignInput, b: CampaignInput) => contentOf(a) === contentOf(b);
+
+/** What the browser keeps of unsaved text. */
+export type Unsaved = {
+  form: Form;
+  /** The version that the text began with. Null for a new campaign. */
+  base: CampaignDetail | null;
+  /** The id that a new campaign is saved under. */
+  newId: string;
+  /** What was last sent under that id, with or without an answer. */
+  sent: CampaignInput | null;
+  posts: PostView[];
+};
+
+const texts = z.array(z.string());
+const anyTime = z.string().refine((value) => !Number.isNaN(Date.parse(value))).nullable();
+const contentShape = {
+  name: z.string(),
+  posts: z.union([z.literal("all"), texts]),
+  words: texts,
+  products: z.union([z.object({ mode: z.literal("ai") }), z.object({ mode: z.literal("pick"), ids: texts })]),
+  message: z.string(),
+  publicReplies: texts,
+  startsAt: anyTime,
+  endsAt: anyTime,
+};
+const postsShape = z.array(z.looseObject({ id: z.string(), caption: z.string().nullable(), postedAt: anyTime }));
+const unsavedShape = z.object({
+  form: z.object({
+    name: z.string(),
+    allPosts: z.boolean(),
+    posts: texts,
+    anyComment: z.boolean(),
+    words: texts,
+    typedWord: z.string(),
+    ai: z.boolean(),
+    productIds: texts,
+    message: z.string(),
+    publicReplies: texts,
+    startsLater: z.boolean(),
+    startsAt: z.string(),
+    hasEnd: z.boolean(),
+    endsAt: z.string(),
+  }),
+  base: z
+    .looseObject({
+      ...contentShape,
+      id: z.string(),
+      updatedAt: z.string(),
+      launchedAt: anyTime,
+      pausedAt: anyTime,
+      archivedAt: anyTime,
+      chosenPosts: postsShape,
+      chosenProducts: z.array(z.looseObject({ id: z.string() })).nullable(),
+    })
+    .nullable(),
+  newId: z.string().min(1),
+  sent: z.object(contentShape).nullable(),
+  posts: postsShape,
+});
+
+/** Null when it is not what this version of the editor keeps: another one may have stored it before an update. */
+export const asUnsaved = (kept: unknown): Unsaved | null => (unsavedShape.safeParse(kept).success ? (kept as Unsaved) : null);
 
 /** Takes in a word that was typed without Enter. */
 export const withTypedWord = (form: Form): Form =>

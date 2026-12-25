@@ -388,6 +388,18 @@ describe("changing the state", () => {
     expect(await rows("select id from instagram_campaigns")).toEqual([{ id }]);
   });
 
+  it("finds a draft that was sent before, also when no more campaigns fit", async () => {
+    const id = "50000000-0000-4000-8000-000000000001";
+    const made = await saveCampaign(admin, ORG, USER, input(), undefined, undefined, id);
+    // How the editor knows that nobody touched it.
+    expect(made.updatedAt).toBe(made.createdAt);
+    expect((await save({ name: "Other" }, id)).updatedAt).not.toBe(made.createdAt);
+    for (let count = 1; count < 20; count += 1) await save();
+    await expect(saveCampaign(admin, ORG, USER, input(), undefined, undefined, id)).rejects.toMatchObject({ details: { reason: "changed" } });
+    // Another id is still one too many.
+    await expect(saveCampaign(admin, ORG, USER, input(), undefined, undefined, MISSING)).rejects.toThrow("You already have 20 campaigns");
+  });
+
   it("answers without the products when they cannot be read, and never says what the database said", async () => {
     const { id } = await save();
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
