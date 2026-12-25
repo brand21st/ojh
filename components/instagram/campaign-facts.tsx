@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CampaignActions, ProductWarning, TopBar, statusNow } from "@/components/instagram/campaign-parts";
+import { CampaignActions, TopBar, statusNow } from "@/components/instagram/campaign-parts";
 import { DmPreview } from "@/components/instagram/dm-preview";
 import { indiaTime } from "@/components/instagram/india-time";
 import { PostTiles } from "@/components/instagram/post-picker";
@@ -18,25 +18,41 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const PRODUCT_STATE: Record<ChosenProduct["state"], string | null> = { for_sale: null, sold_out: "sold out", hidden: "not shown in your store", deleted: "deleted" };
+const PRODUCT_STATE: Record<ChosenProduct["state"], string | null> = { for_sale: null, sold_out: "sold out", hidden: "not shown in your Mini Store", deleted: "deleted" };
+
+/** Typed text for this campaign is still waiting in the editor. */
+export function UnsavedNotice({ onOpen }: { onOpen: () => void }) {
+  return (
+    <Notice
+      title="You have changes that were not saved"
+      action={
+        <Button type="button" size="sm" variant="secondary" className="max-sm:h-11" onClick={onOpen}>
+          Open the editor
+        </Button>
+      }
+    >
+      <p>You can use or discard them in the editor.</p>
+    </Notice>
+  );
+}
 
 /** One campaign: what it brought and what it does. Changing it is in the editor. */
 export function CampaignFacts({
   campaign,
-  warning,
+  warnings,
   problems,
-  unsaved = false,
+  onUnsaved,
   canManage,
   report,
   onEdit,
   onBack,
 }: {
   campaign: CampaignDetail;
-  warning: string | null;
+  warnings: ReactNode;
   /** What stops it, while it should be sending. */
   problems: ReactNode;
-  /** Text for it was typed in the editor and is still waiting there. */
-  unsaved?: boolean;
+  /** Opens the editor, where typed text for it is still waiting. Left out when there is none. */
+  onUnsaved?: () => void;
   canManage: boolean;
   /** What it brought. */
   report?: ReactNode;
@@ -61,20 +77,11 @@ export function CampaignFacts({
           <p>This campaign belongs to an account that is not connected now, so it answers no comments.{over ? "" : " It can only be ended or archived."}</p>
         </Notice>
       )}
-      {unsaved && onEdit ? (
-        <Notice
-          title="You have changes that were not saved"
-          action={
-            <Button type="button" size="sm" variant="secondary" className="max-sm:h-11" onClick={onEdit}>
-              Open the editor
-            </Button>
-          }
-        >
-          <p>You can use or discard them in the editor.</p>
-        </Notice>
+      {onUnsaved ? (
+        <UnsavedNotice onOpen={onUnsaved} />
       ) : null}
       {problems}
-      {warning ? <ProductWarning>{warning}</ProductWarning> : null}
+      {warnings}
       {report}
       <h3 className="text-base font-semibold text-ink">What this campaign does</h3>
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">

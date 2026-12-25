@@ -159,7 +159,7 @@ export const FEATURE_GROUPS: FeatureGroup[] = [
   { key: "manifests", label: "Manifests", description: "Build and send daily manifests.", view: ["manifests.read"], edit: ["manifests.write"] },
   { key: "tracking", label: "Tracking pages", description: "Customer tracking and the tracking page editor.", view: ["tracking.read"], edit: ["tracking.pages"] },
   { key: "support", label: "Support inbox", description: "Customer conversations.", view: ["support.read"], edit: ["support.reply", "support.assign"] },
-  { key: "instagram", label: "Instagram chats", description: "Read and answer Instagram messages.", view: ["instagram.chat"], edit: [] },
+  { key: "instagram", label: "Instagram", description: "Answer Instagram messages. See campaigns, orders and sales.", view: ["instagram.chat"], edit: [] },
   { key: "accounting", label: "Accounting", description: "Invoices and the AI Accountant.", view: ["accounting.read"], edit: ["accounting.write"] },
   { key: "automation", label: "Automation & printing", description: "Automation rules and printer setup.", view: [], edit: ["automation.manage"] },
   { key: "integrations", label: "Integrations", description: "Shopify, WooCommerce, India Post connections.", view: [], edit: ["integrations.manage"] },

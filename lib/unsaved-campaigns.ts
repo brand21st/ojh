@@ -4,6 +4,10 @@
  */
 const PREFIX = "postbus-unsaved-campaign:";
 
+let signedOut = false;
+/** Until the next page is loaded in full. Nothing is kept, and nothing is asked, any more. */
+export const hasSignedOut = () => signedOut;
+
 export const unsavedCampaignKey = (organizationId: string, campaignId: string) => `${PREFIX}${organizationId}:${campaignId}`;
 
 export function readUnsavedCampaign<T>(key: string): T | null {
@@ -15,6 +19,7 @@ export function readUnsavedCampaign<T>(key: string): T | null {
 }
 
 export function keepUnsavedCampaign(key: string, value: unknown) {
+  if (signedOut) return;
   try {
     window.sessionStorage.setItem(key, JSON.stringify(value));
   } catch {
@@ -31,7 +36,9 @@ export function dropUnsavedCampaign(key: string) {
   }
 }
 
+/** At sign-out. */
 export function dropUnsavedCampaigns() {
+  signedOut = true;
   try {
     for (const key of Object.keys(window.sessionStorage)) if (key.startsWith(PREFIX)) window.sessionStorage.removeItem(key);
   } catch {

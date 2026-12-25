@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Confirm } from "@/components/instagram/shared";
+import { hasSignedOut } from "@/lib/unsaved-campaigns";
 
 export type LeaveGuard = {
   /** What to do when the seller agrees to lose the changes. Null when there are none. */
@@ -29,7 +30,8 @@ export function useLeaveGuard(address: string): LeaveGuard {
     if (!unsaved) return;
     const here = { state: window.history.state, href: window.location.href };
     const onUnload = (event: BeforeUnloadEvent) => {
-      if (!agreed.current) event.preventDefault();
+      // The session is over: staying would leave a page that can save nothing.
+      if (!agreed.current && !hasSignedOut()) event.preventDefault();
     };
     const onClick = (event: MouseEvent) => {
       if (agreed.current || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;

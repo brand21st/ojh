@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { InstagramPage } from "@/components/instagram/instagram-page";
+import { signOutTo } from "@/lib/auth/leave-session";
 import { ApiError } from "@/lib/hooks/use-api";
 import { permissionsFor } from "@/lib/permissions/rbac";
 import { campaignText } from "@/modules/instagram/campaign-text";
@@ -22,6 +23,7 @@ const state = vi.hoisted(() => ({
   /** Answers instead of the pretend server. Undefined leaves it to the server. */
   answer: null as null | ((call: string) => unknown),
 }));
+vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth: { signOut: async () => ({ error: null }) } }) }));
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
@@ -107,7 +109,7 @@ const input = { name: "Onam sarees", posts: ["p1"], words: ["price"], products: 
 const active = { launchedAt: "2026-12-20T05:00:00Z", status: "active" };
 const row = (over: Record<string, unknown> = {}) => ({
   id: "c1", connectionId: "x", name: "Onam sarees", posts: ["p1"], launchedAt: "2026-12-20T05:00:00Z", startsAt: null, endsAt: null, pausedAt: null, archivedAt: null, createdAt: "2026-12-19T05:00:00Z",
-  status: "active", current: true, products: null, noProducts: { count: 0, lastAt: null }, dmed: 214, notConfirmed: 0, answered: 121, tapped: 96, ordered: 18, orders: 18, sales: 26982, ...over,
+  status: "active", current: true, products: null, noProducts: { count: 0, lastAt: null }, failed: { count: 0, lastAt: null }, dmed: 214, notConfirmed: 0, answered: 121, tapped: 96, ordered: 18, orders: 18, sales: 26982, ...over,
 });
 
 let host: HTMLDivElement;
@@ -281,13 +283,13 @@ it("saves once when pressed twice, and keeps what is typed while it is being sav
 it("launches a new campaign in one press, and says so when only the draft was saved", async () => {
   state.view.connection.commentsOn = false;
   state.answer = (call) => {
-    if (call.endsWith("/launch")) throw new ApiError("Publish your store before you launch this campaign.", 409, [{ code: "CONFLICT", details: null }]);
+    if (call.endsWith("/launch")) throw new ApiError("Publish your Mini Store before you launch this campaign.", 409, [{ code: "CONFLICT", details: null }]);
   };
   await show("tab=campaigns&campaign=new");
   await fillIn();
   await press("Launch and turn on campaign replies");
   expect(text()).toContain("Saved as a draft, but not launched");
-  expect(text()).toContain("Publish your store before you launch this campaign.");
+  expect(text()).toContain("Publish your Mini Store before you launch this campaign.");
   expect(window.location.search).toContain("campaign=c-new");
   state.answer = null;
   await press("Launch and turn on campaign replies");
@@ -917,4 +919,279 @@ it("only offers to end or archive a campaign of an earlier account", async () =>
   await show("tab=campaigns&campaign=c1");
   expect(text()).toContain("From an earlier Instagram account");
   expect(["Pause", "Resume", "End", "Archive", "Save changes"].filter(button)).toEqual(["End", "Archive"]);
+});
+
+// ---------------------------------------------------------------- a campaign that is over while its form is open
+
+const ENDS = "2099-01-02T06:30:00Z";
+const saveNew = "Save as a new campaign";
+/** Opens a running campaign, changes its message, and lets its end pass. */
+async function endWhileTyping(over: Record<string, unknown> = {}) {
+  keep({ id: "c1", ...input, ...active, endsAt: ENDS, ...over });
+  await show("tab=campaigns&campaign=c1&edit=1");
+  await type("Message in the DM", "M");
+  passTheEnd();
+  await type("Message in the DM", "Mi");
+}
+function passTheEnd() {
+  const real = Date;
+  vi.stubGlobal("Date", class extends real {
+    constructor(...args: unknown[]) {
+      super(...((args.length ? args : [Date.parse("2099-01-02T06:31:00Z")]) as []));
+    }
+    static now = () => real.parse("2099-01-02T06:31:00Z");
+  });
+}
+
+it("keeps the form when the campaign ends while the seller types, and saves it as a new draft without the dates that passed", async () => {
+  await endWhileTyping({ startsAt: "2026-12-20T06:00:00Z" });
+  const box = field("Message in the DM");
+  await type("Message in the DM", "Mine");
+  await settle();
+  expect(field("Message in the DM")).toBe(box);
+  expect(box.value).toBe("Mine");
+  expect(text()).toContain("This campaign has ended");
+  for (const name of ["Save changes", "Save as draft", "Launch", "Pause", "Resume", "End", "Archive"]) expect(button(name)).toBeUndefined();
+  await press(saveNew);
+  expect(state.calls.filter((call) => call.startsWith("PATCH"))).toEqual([]);
+  expect(state.bodies.at(-1)).toMatchObject({ message: "Mine", startsAt: null, endsAt: null });
+  expect(state.details.get("c1")).toMatchObject({ message: "Here it is" });
+  expect(window.location.search).toBe("?tab=campaigns&campaign=c-new");
+  expect(field("Message in the DM")).toBe(box);
+  expect(text()).toContain("Dates that had passed were left out");
+  expect(text()).not.toContain("This campaign has ended");
+  expect(button("Launch")).toBeDefined();
+  // The copy is a draft like every other one, and nothing is left behind.
+  await type("Message in the DM", "Mine too");
+  await press("Save as draft");
+  expect(state.details.get("c-new")).toMatchObject({ message: "Mine too" });
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+it("keeps a new end date and what is typed while the copy is being saved", async () => {
+  await endWhileTyping();
+  await type("End (India time)", "2099-02-01T10:00");
+  let finish = () => {};
+  state.answer = (call) => (call === "POST instagram/campaigns" ? new Promise((resolve) => (finish = () => resolve(undefined))) : undefined);
+  await act(async () => button(saveNew)!.click());
+  await type("Message in the DM", "Mine, and more");
+  await act(async () => finish());
+  await settle();
+  expect(state.details.get("c-new")).toMatchObject({ message: "Mi", endsAt: "2099-02-01T04:30:00.000Z" });
+  expect(field("Message in the DM").value).toBe("Mine, and more");
+  expect(text()).not.toContain("were left out");
+  state.answer = null;
+  await press("Save as draft");
+  expect(state.details.get("c-new")).toMatchObject({ message: "Mine, and more" });
+});
+
+it("makes one copy when the answer to saving it was lost", async () => {
+  await endWhileTyping();
+  let deaf = true;
+  state.answer = (call) => {
+    if (deaf && call === "GET instagram/campaigns/c-new") throw lost();
+    if (!deaf || call !== "POST instagram/campaigns") return;
+    keep(state.bodies.at(-1)!);
+    throw lost();
+  };
+  await press(saveNew);
+  expect(text()).toContain("We could not check whether it was saved");
+  expect(field("Message in the DM").value).toBe("Mi");
+  deaf = false;
+  await press(saveNew);
+  expect([...state.details.keys()]).toEqual(["c1", "c-new"]);
+  expect(window.location.search).toContain("campaign=c-new");
+});
+
+it("opens the old campaign again when the browser goes back from its copy", async () => {
+  await endWhileTyping();
+  await press(saveNew);
+  await act(async () => window.history.replaceState(null, "", "/dashboard/integrations/instagram?tab=campaigns&campaign=c1"));
+  await settle();
+  expect(text()).toContain("This campaign is over and cannot be changed.");
+  expect(field("Message in the DM")).toBeUndefined();
+});
+
+it.each([
+  ["archived", (call: string) => {
+    if (call !== "PATCH instagram/campaigns/c1") return;
+    keep({ ...state.details.get("c1")!, status: "archived", archivedAt: "2026-12-22T05:00:00Z" });
+    throw new ApiError("This campaign is archived. Create a new one instead.", 409);
+  }, "This campaign is archived"],
+  ["deleted", (call: string) => {
+    if (call !== "PATCH instagram/campaigns/c1") return;
+    state.details.delete("c1");
+  }, "This campaign was not found"],
+])("offers a copy when saving finds the campaign %s", async (_, answer, title) => {
+  keep({ id: "c1", ...input, ...(title.includes("archived") ? active : {}) });
+  await show("tab=campaigns&campaign=c1&edit=1");
+  await type("Message in the DM", "Mine");
+  state.answer = answer;
+  await press(title.includes("archived") ? "Save changes" : "Save as draft");
+  expect(text()).toContain(title);
+  expect(field("Message in the DM").value).toBe("Mine");
+  for (const name of ["Save changes", "Save as draft", "Launch", "Pause", "Delete draft"]) expect(button(name)).toBeUndefined();
+  state.answer = null;
+  await press(saveNew);
+  expect(window.location.search).toMatch(/campaign=c-new/);
+  expect(field("Message in the DM").value).toBe("Mine");
+  expect(button("Launch")).toBeDefined();
+});
+
+it.each(["ended", "deleted"])("offers waiting text on the page of a campaign that was %s", async (how) => {
+  keep({ id: "c1", ...input, ...active });
+  await show("tab=campaigns&campaign=c1&edit=1");
+  await type("Message in the DM", "Mine");
+  await goAway();
+  if (how === "ended") keep({ ...state.details.get("c1")!, status: "ended", endsAt: "2026-12-21T05:00:00Z" });
+  else state.details.delete("c1");
+  await show("tab=campaigns&campaign=c1");
+  expect(text()).toContain("You have changes that were not saved");
+  await press("Open the editor");
+  await press("Use them");
+  expect(field("Message in the DM").value).toBe("Mine");
+  await press(saveNew);
+  expect(state.details.get("c-new")).toMatchObject({ message: "Mine", launchedAt: null });
+  await goAway();
+  await show("tab=campaigns&campaign=c1");
+  expect(text()).not.toContain("were not saved");
+});
+
+it("keeps the typed text when Instagram is disconnected or the account is another one, and offers no copy", async () => {
+  keep({ id: "c1", ...input, ...active });
+  await show("tab=campaigns&campaign=c1&edit=1");
+  await type("Message in the DM", "Mine");
+  state.view = { ...state.view, connection: { ...state.view.connection, status: "DISCONNECTED" } };
+  await act(async () => void client.invalidateQueries({ queryKey: ["instagram"], exact: true }));
+  await settle();
+  expect(field("Message in the DM").value).toBe("Mine");
+  expect(text()).toContain("Instagram is not connected");
+  expect([button("Save changes"), button(saveNew), button("Pause")]).toEqual([undefined, undefined, undefined]);
+  state.view = { ...state.view, connection: { ...state.view.connection, status: "CONNECTED" } };
+  keep({ ...state.details.get("c1")!, current: false });
+  await act(async () => void client.invalidateQueries({ queryKey: ["instagram"] }));
+  await settle();
+  expect(field("Message in the DM").value).toBe("Mine");
+  expect(text()).toContain("From an earlier Instagram account");
+  expect([button("Save changes"), button(saveNew), button("Pause")]).toEqual([undefined, undefined, undefined]);
+});
+
+it("shows the page and not the form after the seller ends the campaign in the editor", async () => {
+  keep({ id: "c1", ...input, ...active });
+  await show("tab=campaigns&campaign=c1&edit=1");
+  await type("Message in the DM", "Mine");
+  await press("End");
+  expect(text()).toContain("No more DMs go out, also not for comments that are still waiting.");
+  expect(text()).toContain("Your unsaved changes are lost.");
+  await press("End campaign");
+  expect(text()).toContain("This campaign is over and cannot be changed.");
+  expect(text()).not.toContain("were not saved");
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+// ---------------------------------------------------------------- words that must be true
+
+it.each<[string, () => void, string]>([
+  ["nothing stops it", () => {}, "Campaign running again."],
+  ["the store is not published", () => Object.assign(state.view, { storeProblem: "unpublished" }), "Campaign resumed."],
+  ["the login is lost", () => Object.assign(state.view.connection, { status: "RECONNECT_NEEDED" }), "Campaign resumed."],
+  ["the plan has ended", () => Object.assign(state.view.connection, { pauseReason: "plan" }), "Campaign resumed."],
+  ["it starts later", () => keep({ ...state.details.get("c1")!, startsAt: "2099-01-01T05:00:00Z" }), "Campaign resumed."],
+  ["its products are hidden", () => keep({ ...state.details.get("c1")!, chosenProducts: [{ ...PRODUCTS[0], state: "hidden" }] }), "Campaign resumed."],
+])("says what is true after Resume when %s", async (_, given, words) => {
+  keep({ id: "c1", ...input, ...active, status: "paused", pausedAt: "2026-12-21T05:00:00Z" });
+  given();
+  await show("tab=campaigns&campaign=c1");
+  const done = vi.spyOn(toast, "success");
+  await press("Resume");
+  expect(done).toHaveBeenLastCalledWith(words);
+});
+
+it.each<[string, () => void]>([
+  ["Instagram is connected again", () => Object.assign(state.view.connection, { status: "RECONNECT_NEEDED" })],
+  ["your PostBus plan is active", () => Object.assign(state.view.connection, { pauseReason: "plan" })],
+  ["customers can buy in your Mini Store", () => Object.assign(state.view, { storeProblem: "no_products" })],
+])("does not say at the switch that comments are answered until %s", async (until, given) => {
+  await show("tab=campaigns");
+  expect(text()).toContain("On. Running campaigns answer comments with a DM.");
+  await goAway();
+  given();
+  await show("tab=campaigns");
+  expect(text()).not.toContain("Running campaigns answer comments with a DM.");
+  expect(text()).toContain(`On, but no DM goes out until ${until}.`);
+});
+
+it.each([
+  ["scheduled", "2099-01-01T04:30:00Z", true],
+  ["a draft", null, false],
+])("says that a change may be live already when a start at once cannot be checked (%s)", async (_, startsAt, live) => {
+  keep({ id: "c1", ...input, ...(live ? active : {}), startsAt });
+  await show("tab=campaigns&campaign=c1&edit=1");
+  state.answer = (call) => {
+    if (call.endsWith("campaigns/c1")) throw lost();
+  };
+  await type("Message in the DM", "Mine");
+  await press(live ? "Save changes" : "Save as draft");
+  expect(text()).toContain("We could not check whether it was saved");
+  expect(text()).not.toContain("new comments may already");
+  if (!live) return;
+  await choose("Start now");
+  await press("Save changes");
+  expect(text()).toContain("new comments may already get its DM");
+});
+
+it("says that DMs did not go out, on the list, the page and in the editor", async () => {
+  state.campaigns = [row({ failed: { count: 3, lastAt: "2026-12-24T20:00:00Z" } }), row({ id: "c2", name: "Old", status: "ended", endsAt: "2026-12-21T05:00:00Z", failed: { count: 1, lastAt: "2026-12-20T20:00:00Z" } })];
+  keep({ id: "c1", ...input, ...active });
+  await show("tab=campaigns");
+  const refused = "3 DMs did not go out in the last 7 days";
+  expect(all("tbody tr")[0].textContent).toContain(refused);
+  expect(all("tbody tr")[0].textContent).toContain("Open the campaign to see what to do.");
+  expect(all("tbody tr")[1].textContent).not.toContain("did not go out");
+  for (const search of ["campaign=c1", "campaign=c1&edit=1"]) {
+    await show(`tab=campaigns&${search}`);
+    expect(text()).toContain(refused);
+    expect(button("Reconnect")).toBeDefined();
+  }
+  signIn("OPERATOR");
+  await goAway();
+  await show("tab=campaigns&campaign=c1");
+  expect(text()).toContain(refused);
+  expect(text()).toContain("Ask an owner or admin");
+  expect(button("Reconnect")).toBeUndefined();
+});
+
+it("lets the seller press Reconnect again after staying on the page", async () => {
+  state.view.connection.status = "RECONNECT_NEEDED";
+  state.answer = (call) => (call === "POST instagram/connect" ? { url: "https://www.instagram.com/oauth/authorize" } : undefined);
+  const leave = vi.spyOn(window.location, "assign").mockImplementation(() => void window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  await show("tab=campaigns&campaign=new");
+  // Nothing is asked: the browser is on its way.
+  await press("Reconnect");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_100)); });
+  expect(button("Reconnect")!.disabled).toBe(true);
+  await goAway();
+  await show("tab=campaigns&campaign=new");
+  await type("Campaign name", "Onam");
+  await press("Reconnect");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_100)); });
+  expect(leave).toHaveBeenCalledTimes(2);
+  expect(button("Reconnect")!.disabled).toBe(false);
+});
+
+// The last one: signing out counts for the whole page, which is loaded anew after it.
+it("does not ask about unsaved text at sign-out, and keeps none of it", async () => {
+  await show("tab=campaigns&campaign=new");
+  await type("Campaign name", "Onam");
+  let asked = false;
+  vi.spyOn(window.location, "assign").mockImplementation(() => {
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    asked = unload.defaultPrevented;
+  });
+  await act(async () => signOutTo("/login"));
+  expect(window.location.assign).toHaveBeenCalledWith("/login");
+  expect(asked).toBe(false);
+  await type("Campaign name", "Onam sarees");
+  expect(window.sessionStorage.length).toBe(0);
 });

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
-import { campaignStatus, plain, sharePost, type Campaign, type CampaignInput } from "@/modules/instagram/campaign-rules";
+import { campaignStatus, plain, type Campaign, type CampaignInput } from "@/modules/instagram/campaign-rules";
 import { loadConnection } from "@/modules/instagram/connection";
 import { unwrap } from "@/modules/instagram/db";
 import { storeReady } from "@/modules/instagram/products";
@@ -135,28 +135,6 @@ async function readOpenCampaign(admin: SupabaseClient, organizationId: string, i
   return { campaign, status };
 }
 
-/** Other running or scheduled campaigns of the same account that share a post, for a warning in the editor. */
-export async function overlappingCampaigns(
-  admin: SupabaseClient,
-  organizationId: string,
-  input: Pick<CampaignInput, "posts">,
-  exceptId?: string
-): Promise<Array<{ id: string; name: string }>> {
-  const { posts } = input;
-  const self = exceptId ? await readCampaign(admin, organizationId, exceptId) : null;
-  const connectionId = self ? self.connectionId : (await loadConnection(admin, organizationId))?.id;
-  const now = new Date();
-  return (await readCampaigns(admin, organizationId))
-    .filter(
-      (other) =>
-        other.id !== self?.id &&
-        other.connectionId === connectionId &&
-        ["active", "scheduled"].includes(campaignStatus(other, now)) &&
-        sharePost(posts, other.posts)
-    )
-    .map(({ id, name }) => ({ id, name }));
-}
-
 // ---------------------------------------------------------------- saving
 
 /** Changes the campaign only as it was read: whoever writes second is told, whatever the other one changed. */
@@ -204,7 +182,7 @@ async function checkOwnProducts(admin: SupabaseClient, organizationId: string, p
     "check the products",
     await admin.from("products").select("id").eq("organization_id", organizationId).in("id", products.ids)
   );
-  if (found.length < products.ids.length) throw invalid("One of these products is no longer in your shop. Choose the products again.", "products");
+  if (found.length < products.ids.length) throw invalid("One of these products is no longer in your Mini Store. Choose the products again.", "products");
 }
 
 /**
@@ -291,9 +269,9 @@ async function readStore(admin: SupabaseClient, organizationId: string, products
 async function checkStore(admin: SupabaseClient, organizationId: string, products: CampaignInput["products"]) {
   const { store, allShown } = await readStore(admin, organizationId, products);
   if (!store.ok) {
-    throw refuse(store.reason === "unpublished" ? "Publish your store before you launch this campaign." : "Add a product to your store before you launch this campaign.");
+    throw refuse(store.reason === "unpublished" ? "Publish your Mini Store before you launch this campaign." : "Add a product to your Mini Store before you launch this campaign.");
   }
-  if (!allShown) throw refuse("One of the products is not shown in your store. Show it there, or choose another product.");
+  if (!allShown) throw refuse("One of the products is not shown in your Mini Store. Show it there, or choose another product.");
 }
 
 const reconnect = () => refuse("Connect Instagram again before you launch this campaign.");

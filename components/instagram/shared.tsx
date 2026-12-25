@@ -90,7 +90,12 @@ export function Notice({
 export function ConnectButton({ label = "Connect Instagram" }: { label?: string }) {
   const connect = useMutation({
     mutationFn: () => api<{ url: string }>("/api/v1/instagram/connect", { method: "POST" }),
-    onSuccess: ({ url }) => window.location.assign(url),
+    onSuccess: ({ url }) => {
+      // The browser may ask about unsaved text first. The timer waits for the answer, and still runs when it was "stay".
+      const onUnload = (event: BeforeUnloadEvent) => void setTimeout(() => (event.defaultPrevented ? connect.reset() : null), 1_000);
+      window.addEventListener("beforeunload", onUnload, { once: true });
+      window.location.assign(url);
+    },
     onError: (error: Error) => toast.error(error.message),
   });
   // Stays busy after the answer: the browser is on its way to Instagram.

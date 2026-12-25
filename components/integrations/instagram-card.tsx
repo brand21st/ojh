@@ -13,7 +13,7 @@ import { useMe } from "@/lib/hooks/use-me";
 export function InstagramCard() {
   const open = useMe().data?.instagram?.open === true;
   const query = useQuery({ ...INSTAGRAM_QUERY, enabled: open });
-  // Refused: this member manages integrations but may not open Instagram chats.
+  // Refused: this member manages integrations but may not open Instagram.
   if (!open || (query.error instanceof ApiError && query.error.status === 403)) return null;
   if (!query.data) {
     return query.isError ? (
@@ -40,7 +40,7 @@ export function InstagramCard() {
         </div>
         <CardDescription>
           {live && connection.username ? `Connected as @${connection.username}. ` : ""}
-          Reply to messages with AI, and send your products in the chat.
+          Reply to messages with AI, and send your products to people who write to you or comment on your posts.
         </CardDescription>
       </CardHeader>
       <CardContent>

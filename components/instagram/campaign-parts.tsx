@@ -5,7 +5,7 @@ import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-q
 import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { indiaTime } from "@/components/instagram/india-time";
-import { Confirm, INSTAGRAM_QUERY, Notice, errorText, putInCache } from "@/components/instagram/shared";
+import { Confirm, ConnectButton, INSTAGRAM_QUERY, Notice, errorText, putInCache } from "@/components/instagram/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { InstagramView } from "@/lib/api/v1/instagram";
@@ -77,6 +77,20 @@ export function productWarning({ products, noProducts, ...campaign }: CampaignRo
   return [past, now, todo].filter(Boolean).join(" ");
 }
 
+/** DMs that surely did not go out. Null when there are none. */
+export function failedText({ failed: { count, lastAt }, ...campaign }: CampaignRow): string | null {
+  if (!count || ["ended", "archived"].includes(statusNow(campaign))) return null;
+  const [dms, them] = count === 1 ? ["1 DM", "it"] : [`${count} DMs`, "them"];
+  return `${dms} did not go out in the last 7 days${lastAt ? `, the last on ${indiaTime(lastAt)}` : ""}. Instagram refused ${them}, or sending ${them} failed.`;
+}
+
+/** What keeps every DM back while campaign replies are on, as the end of "No DM goes out until ...". Null when nothing does. */
+export function whatStopsDms({ connection, storeProblem }: InstagramView): string | null {
+  if (connection?.status !== "CONNECTED") return "Instagram is connected again";
+  if (connection.pauseReason === "plan") return "your PostBus plan is active";
+  return storeProblem ? "customers can buy in your Mini Store" : null;
+}
+
 // ---------------------------------------------------------------- the top of one campaign
 
 export function TopBar({
@@ -120,11 +134,25 @@ export function TopBar({
   );
 }
 
-export function ProductWarning({ children }: { children: string }) {
+/** What went wrong with single comments of this campaign, on its page and in its editor. */
+export function CampaignWarnings({ row, canManage }: { row: CampaignRow; canManage: boolean }) {
+  const products = productWarning(row);
+  const failed = failedText(row);
   return (
-    <Notice title="Check the products">
-      <p className="[overflow-wrap:anywhere]">{children}</p>
-    </Notice>
+    <>
+      {products ? (
+        <Notice title="Check the products">
+          <p className="[overflow-wrap:anywhere]">{products}</p>
+        </Notice>
+      ) : null}
+      {failed ? (
+        <Notice title="Some DMs did not go out" action={canManage ? <ConnectButton label="Reconnect" /> : null}>
+          <p>
+            {failed} {canManage ? "Reconnect" : "Ask an owner or admin to reconnect Instagram"} and leave every permission on. If it happens again, ask PostBus for help.
+          </p>
+        </Notice>
+      ) : null}
+    </>
   );
 }
 
@@ -149,14 +177,14 @@ type Action = "pause" | "resume" | "end" | "archive" | "delete";
 
 const DONE: Record<Action, string> = {
   pause: "Campaign paused. Comments made during a pause are not answered later.",
-  resume: "Campaign running again.",
+  resume: "Campaign resumed.",
   end: "Campaign ended.",
   archive: "Campaign archived.",
   delete: "Draft deleted.",
 };
 
 const QUESTIONS = {
-  end: { title: "End", text: "New comments get no DM from it any more. This cannot be undone. Its numbers stay.", action: "End campaign" },
+  end: { title: "End", text: "No more DMs go out, also not for comments that are still waiting. This cannot be undone. Its numbers stay.", action: "End campaign" },
   archive: { title: "Archive", text: "It stops answering comments and moves to Archived. This cannot be undone. Its DMs and orders stay counted.", action: "Archive campaign" },
   delete: { title: "Delete", text: "The draft is deleted. This cannot be undone.", action: "Delete draft" },
 };
@@ -169,9 +197,28 @@ function actionsFor(status: CampaignStatus, current: boolean): Action[] {
   return [...(current ? [status === "paused" ? ("resume" as const) : ("pause" as const)] : []), "end", "archive"];
 }
 
+/** Said after Resume. "Running again" only when a comment made now would get a DM. */
+function resumed(campaign: CampaignDetail, view: InstagramView | undefined) {
+  if (view?.connection?.commentsOn === false) return "Campaign resumed, but campaign replies are off, so it sends no DM.";
+  const { products, chosenProducts } = campaign;
+  const canBuy = products.mode === "ai" || chosenProducts?.some(({ state }) => state === "for_sale");
+  return view && !whatStopsDms(view) && statusNow(campaign) === "active" && canBuy ? "Campaign running again." : DONE.resume;
+}
+
 const LABELS: Record<Action, string> = { pause: "Pause", resume: "Resume", end: "End", archive: "Archive", delete: "Delete draft" };
 
-export function CampaignActions({ campaign, unsaved = false, onDeleted }: { campaign: CampaignDetail; unsaved?: boolean; onDeleted: () => void }) {
+export function CampaignActions({
+  campaign,
+  unsaved = false,
+  onDeleted,
+  onOver,
+}: {
+  campaign: CampaignDetail;
+  unsaved?: boolean;
+  onDeleted: () => void;
+  /** The seller ended or archived it here. */
+  onOver?: () => void;
+}) {
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState<keyof typeof QUESTIONS | null>(null);
   const run = useMutation({
@@ -181,11 +228,14 @@ export function CampaignActions({ campaign, unsaved = false, onDeleted }: { camp
       await api(path, { method: "DELETE" });
       return null;
     },
-    onSuccess: (fresh, action) => {
+    onSuccess: async (fresh, action) => {
       setAsking(null);
-      const off = queryClient.getQueryData<InstagramView>(INSTAGRAM_QUERY.queryKey)?.connection?.commentsOn === false;
-      toast.success(action === "resume" && off ? "Campaign resumed, but campaign replies are off, so it sends no DM." : DONE[action]);
-      if (fresh) return keepCampaign(queryClient, fresh);
+      toast.success(fresh && action === "resume" ? resumed(fresh, queryClient.getQueryData<InstagramView>(INSTAGRAM_QUERY.queryKey)) : DONE[action]);
+      if (fresh) {
+        await keepCampaign(queryClient, fresh);
+        if (action === "end" || action === "archive") onOver?.();
+        return;
+      }
       void queryClient.invalidateQueries({ queryKey: CAMPAIGNS_KEY });
       onDeleted();
     },

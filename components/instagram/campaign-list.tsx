@@ -4,7 +4,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Megaphone, Plus } from "lucide-react";
 import { CampaignEditor, NEW_CAMPAIGN } from "@/components/instagram/campaign-editor";
-import { CAMPAIGNS, CAMPAIGNS_KEY, CampaignStatusBadge, GoodToKnow, productWarning, statusNow, whenText } from "@/components/instagram/campaign-parts";
+import { CAMPAIGNS, CAMPAIGNS_KEY, CampaignStatusBadge, GoodToKnow, productWarning, failedText, statusNow, whatStopsDms, whenText } from "@/components/instagram/campaign-parts";
 import { CampaignProblems, useRepliesSwitch } from "@/components/instagram/campaign-notices";
 import { Defined } from "@/components/instagram/defined";
 import type { LeaveGuard } from "@/components/instagram/leave-guard";
@@ -36,8 +36,9 @@ const useCampaigns = (archived: boolean, enabled = true) =>
 
 const NEVER_LATER = "Comments made while it is off are never answered.";
 
-function RepliesSwitch({ on, canManage }: { on: boolean; canManage: boolean }) {
+function RepliesSwitch({ on, until, canManage }: { on: boolean; /** What keeps every DM back while it is on. */ until: string | null; canManage: boolean }) {
   const turn = useRepliesSwitch();
+  const doing = until ? `On, but no DM goes out until ${until}.` : "On. Running campaigns answer comments with a DM.";
   return (
     <Card>
       <CardHeader className="flex-row items-center justify-between gap-4">
@@ -48,7 +49,7 @@ function RepliesSwitch({ on, canManage }: { on: boolean; canManage: boolean }) {
             </Label>
           </CardTitle>
           <CardDescription>
-            {!on ? `Off. No campaign answers comments. ${NEVER_LATER}` : `On. Running campaigns answer comments with a DM.${canManage ? ` Turn this off to stop all of them at once. ${NEVER_LATER}` : ""}`}
+            {!on ? `Off. No campaign answers comments. ${NEVER_LATER}` : `${doing}${canManage ? ` Turn this off to stop all campaigns at once. ${NEVER_LATER}` : ""}`}
           </CardDescription>
         </div>
         {canManage ? (
@@ -74,7 +75,7 @@ function RepliesSwitch({ on, canManage }: { on: boolean; canManage: boolean }) {
 const COLUMNS: Array<{ label: string; meaning?: string; value: (row: CampaignRow) => ReactNode }> = [
   { label: "Posts", value: ({ posts }) => (posts === "all" ? "All" : formatNumber(posts.length)) },
   {
-    label: "DMs",
+    label: "DMed",
     meaning: MEANING.dmed,
     value: ({ dmed, notConfirmed }) => (
       <>
@@ -83,7 +84,7 @@ const COLUMNS: Array<{ label: string; meaning?: string; value: (row: CampaignRow
       </>
     ),
   },
-  { label: "Taps", meaning: MEANING.tapped, value: ({ tapped }) => formatNumber(tapped) },
+  { label: "Tapped", meaning: MEANING.tapped, value: ({ tapped }) => formatNumber(tapped) },
   { label: "Orders", meaning: MEANING.peopleOrders, value: ({ orders }) => formatNumber(orders) },
   { label: "Sales", meaning: MEANING.peopleSales, value: ({ sales }) => rupees(sales) },
 ];
@@ -104,7 +105,8 @@ function CampaignTable({ campaigns, onOpen }: { campaigns: CampaignRow[]; onOpen
         </thead>
         <tbody className="divide-y divide-border max-lg:block">
           {campaigns.map((campaign) => {
-            const warning = productWarning(campaign);
+            const failed = failedText(campaign);
+            const warnings = [productWarning(campaign), failed && `${failed} Open the campaign to see what to do.`].filter((text) => text !== null);
             return (
               <tr key={campaign.id} className="relative transition-colors hover:bg-surface-soft max-lg:grid max-lg:grid-cols-3 max-lg:gap-x-3 max-lg:gap-y-2 max-lg:p-4">
                 <td className="align-top max-lg:col-span-3 lg:w-2/5 lg:px-4 lg:py-3">
@@ -118,7 +120,9 @@ function CampaignTable({ campaigns, onOpen }: { campaigns: CampaignRow[]; onOpen
                   </button>
                   <span className="block text-xs text-muted">{whenText(campaign)}</span>
                   {campaign.current ? null : <Badge className="mt-1.5">Earlier Instagram account</Badge>}
-                  {warning ? <span className="mt-1.5 block text-xs text-amber-800 [overflow-wrap:anywhere] dark:text-amber-200">{warning}</span> : null}
+                  {warnings.map((text) => (
+                    <span key={text} className="mt-1.5 block text-xs text-amber-800 [overflow-wrap:anywhere] dark:text-amber-200">{text}</span>
+                  ))}
                 </td>
                 <td className="align-top max-lg:col-span-3 lg:px-4 lg:py-3">
                   <CampaignStatusBadge status={statusNow(campaign)} />
@@ -164,7 +168,7 @@ function CampaignList({
   ) : null;
   return (
     <div className="space-y-6">
-      {live ? <RepliesSwitch on={connection.commentsOn} canManage={canManage} /> : null}
+      {live ? <RepliesSwitch on={connection.commentsOn} until={whatStopsDms(view)} canManage={canManage} /> : null}
       {live ? (
         <CampaignProblems
           view={view}
@@ -218,7 +222,7 @@ function CampaignList({
         <div className="space-y-2">
           {list.isError ? <NotRefreshing what="This list" /> : null}
           <CampaignTable campaigns={campaigns} onOpen={onOpen} />
-          <p className="text-xs text-muted">Since each campaign began. DMs and taps count people. Orders and sales are an estimate: orders placed in the same browser within 7 days of a tap.</p>
+          <p className="text-xs text-muted">Since each campaign began. DMed and Tapped count people. Orders and sales are an estimate: orders placed in the same browser within 7 days of a tap.</p>
         </div>
       )}
       <GoodToKnow />
@@ -249,8 +253,9 @@ export function Campaigns({
 }) {
   // The editor needs the others too, to warn about the same post.
   const list = useCampaigns(false);
-  /** Got its id while it was open. The editor stays the same one, with what is typed in it. */
-  const [created, setCreated] = useState<string | null>(null);
+  /** The editor stays the same one, with what is typed in it, when its campaign gets an id or is saved as a new one (`next`). */
+  const [visit, setVisit] = useState({ id: campaignId, next: null as string | null, key: 0 });
+  if (visit.id !== campaignId) setVisit({ id: campaignId, next: null, key: campaignId === visit.next ? visit.key : visit.key + 1 });
   /** The campaign whose editor was opened with Edit, so that its page is one step back in the browser. */
   const pageBehind = useRef<string | null>(null);
   const edit = (on: boolean) => {
@@ -261,7 +266,7 @@ export function Campaigns({
   if (!campaignId) return <CampaignList view={view} connection={connection} canManage={canManage} onOpen={(id) => onOpen(id, "push")} />;
   return (
     <CampaignEditor
-      key={campaignId === created ? NEW_CAMPAIGN : campaignId}
+      key={visit.key}
       campaignId={campaignId}
       view={view}
       waitUntil={list.data?.repliesWaitUntil ?? null}
@@ -273,7 +278,7 @@ export function Campaigns({
       onEdit={edit}
       onBack={() => onOpen(null, "replace")}
       onCreated={(id) => {
-        setCreated(id);
+        setVisit((now) => ({ ...now, next: id }));
         onOpen(id, "replace");
       }}
     />

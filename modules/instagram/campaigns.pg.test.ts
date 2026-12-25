@@ -14,7 +14,6 @@ import {
   deleteDraft,
   endCampaign,
   launchCampaign,
-  overlappingCampaigns,
   pauseCampaign,
   pickCampaign,
   resumeCampaign,
@@ -251,19 +250,19 @@ describe("launching", () => {
     await rows("update instagram_connections set status = 'CONNECTED' where organization_id = $1", [ORG]);
 
     await rows("update storefront_settings set published = false where organization_id = $1", [ORG]);
-    await refused("Publish your store");
+    await refused("Publish your Mini Store");
     await rows("update storefront_settings set published = true where organization_id = $1", [ORG]);
 
     const theirs = await addProduct(pg, "Theirs", { org: OTHER_ORG });
     await rows("update instagram_campaigns set product_ids = $2 where id = $1", [draft.id, [saree, theirs]]);
-    await refused("not shown in your store");
+    await refused("not shown in your Mini Store");
     const mug = await addProduct(pg, "Mug");
     await rows("update products set store_visible = false where id = $1", [mug]);
     await rows("update instagram_campaigns set product_ids = $2 where id = $1", [draft.id, [saree, mug]]);
-    await refused("not shown in your store");
+    await refused("not shown in your Mini Store");
     await rows("update instagram_campaigns set product_mode = 'ai' where id = $1", [draft.id]);
     await rows("update products set active = false where organization_id = $1", [ORG]);
-    await refused("Add a product to your store");
+    await refused("Add a product to your Mini Store");
   });
 
   it("launches two sizes of one product, also when one is sold out", async () => {
@@ -286,6 +285,7 @@ describe("changing the state", () => {
     expect(status(await resumeCampaign(admin, ORG, id))).toBe("active");
     expect(status(await endCampaign(admin, ORG, id))).toBe("ended");
   });
+
   it("stops also for comments made before the end when it is ended by hand, not when it ended as planned", async () => {
     const answers = (campaign: Campaign) => pickCampaign([{ ...campaign, launchedAt: later(-1) }], { mediaId: "reel", text: "price", at: new Date(Date.now() - 60_000) }) !== null;
     const running = await launched();
@@ -302,7 +302,6 @@ describe("changing the state", () => {
     const over = await endCampaign(admin, ORG, planned.id);
     expect([status(over), over.pausedAt, answers(over)]).toEqual(["ended", null, true]);
   });
-
 
   it("ends a scheduled and a paused campaign", async () => {
     const scheduled = await launched({ startsAt: later(1), endsAt: later(2) });
@@ -440,30 +439,5 @@ describe("changing the state", () => {
       await expect(step(admin, ORG, "not-an-id")).rejects.toMatchObject(missing);
     }
     await expect(saveCampaign(admin, OTHER_ORG, USER, input({ products: { mode: "ai" } }), id)).rejects.toMatchObject(missing);
-    await expect(overlappingCampaigns(admin, OTHER_ORG, input(), id)).rejects.toMatchObject(missing);
-  });
-});
-
-describe("overlapping campaigns", () => {
-  it("names other running campaigns on the same posts of the same account", async () => {
-    const reel = await launched({ name: "Reel", posts: ["reel", "post"] });
-    const all = await launched({ name: "All", posts: "all", startsAt: later(1) });
-    await save({ name: "Draft" });
-    await pauseCampaign(admin, ORG, (await launched({ name: "Paused" })).id);
-    await endCampaign(admin, ORG, (await launched({ name: "Ended" })).id);
-    const old = await launched({ name: "Old account" });
-    const [{ id: oldAccount }] = await rows<{ id: string }>("insert into instagram_connections (organization_id, ig_user_id, status) values ($1, 'old', 'DISCONNECTED') returning id", [ORG]);
-    await rows("update instagram_campaigns set connection_id = $2 where id = $1", [old.id, oldAccount]);
-    const names = async (posts: "all" | string[], exceptId?: string, org = ORG) => (await overlappingCampaigns(admin, org, input({ posts }), exceptId)).map(({ name }) => name).sort();
-
-    expect(await overlappingCampaigns(admin, ORG, input(), all.id)).toEqual([{ id: reel.id, name: "Reel" }]);
-    expect(await names(["post"])).toEqual(["All", "Reel"]);
-    expect(await names(["third"])).toEqual(["All"]);
-    expect(await names("all")).toEqual(["All", "Reel"]);
-    expect(await names("all", old.id)).toEqual([]);
-    expect(await names("all", reel.id.toUpperCase())).toEqual(["All"]);
-    expect(await names("all", undefined, OTHER_ORG)).toEqual([]);
-    await pg.exec("update instagram_connections set status = 'DISCONNECTED'");
-    expect(await names("all", undefined, OTHER_ORG)).toEqual([]);
   });
 });

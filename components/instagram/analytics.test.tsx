@@ -139,7 +139,7 @@ beforeEach(() => {
     report: { funnel: people, days: [{ day: "2026-12-20", dms: 231, taps: 99, orders: 19 }, { day: "2026-12-21", dms: 0, taps: 1, orders: 0 }], posts: [{ ...post("p1"), ...people }], products: [{ id: "s1", name: "Green Saree", taps: 99, orders: 18, sales: 26982 }] },
     account: {
       now: totals(80, 140, 26, 1249999), before: totals(64, 0, 30, 1000), bySource: { campaigns: totals(50, 99, 18, 26982), chats: totals(30, 41, 8, 1223017) },
-      campaigns: [{ id: "c1", connectionId: "x", name: "Onam sarees", posts: ["p1"], status: "active", ...dates, noProducts: { count: 0, lastAt: null }, dms: 231, ...totals(50, 99, 18, 26982) }],
+      campaigns: [{ id: "c1", connectionId: "x", name: "Onam sarees", posts: ["p1"], status: "active", ...dates, noProducts: { count: 0, lastAt: null }, failed: { count: 0, lastAt: null }, dms: 231, ...totals(50, 99, 18, 26982) }],
       posts: [{ ...post("p1"), dms: 231, ...totals(50, 99, 18, 26982) }],
       products: Array.from({ length: 12 }, (_, index) => ({ id: index ? `s${index}` : null, name: index ? `Saree ${index}` : null, taps: 12 - index, orders: 1, sales: 1499 })),
       ai: { replies: 310, handedOver: 7 },
@@ -552,9 +552,9 @@ it("says on the results page that unsaved text is waiting", async () => {
 });
 
 it("explains the numbers in the campaign list on a phone too", async () => {
-  state.campaigns = [{ id: "c1", connectionId: "x", name: "Onam sarees", posts: ["p1"], status: "active", current: true, products: null, ...dates, noProducts: { count: 0, lastAt: null }, ...people }];
+  state.campaigns = [{ id: "c1", connectionId: "x", name: "Onam sarees", posts: ["p1"], status: "active", current: true, products: null, ...dates, noProducts: { count: 0, lastAt: null }, failed: { count: 0, lastAt: null }, ...people }];
   await show("tab=campaigns");
-  expect(all("tbody td button").map((item) => item.textContent)).toEqual(["Onam sarees", "DMs", "Taps", "Orders", "Sales"]);
+  expect(all("tbody td button").map((item) => item.textContent)).toEqual(["Onam sarees", "DMed", "Tapped", "Orders", "Sales"]);
 });
 
 it("says that the analytics list only posts with campaign activity", async () => {

@@ -5,19 +5,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Megaphone, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { choice, mark } from "@/components/instagram/ai-settings";
-import { asUnsaved, check, sameContent, toForm, whyNoAi, withTypedWord, type Errors, type Form, type Unsaved } from "@/components/instagram/campaign-form";
-import { CampaignFacts } from "@/components/instagram/campaign-facts";
+import { asUnsaved, check, sameContent, toForm, whyNoAi, withTypedWord, withoutPassedDates, type Errors, type Form, type Unsaved } from "@/components/instagram/campaign-form";
+import { CampaignFacts, UnsavedNotice } from "@/components/instagram/campaign-facts";
 import { CampaignReport } from "@/components/instagram/campaign-report";
 import { CampaignProblems, TurnOnReplies } from "@/components/instagram/campaign-notices";
 import {
   CampaignActions,
+  CampaignWarnings,
   GoodToKnow,
-  ProductWarning,
   TopBar,
   campaignKey,
   hasStarted,
   keepCampaign,
-  productWarning,
   statusNow,
   whenText,
 } from "@/components/instagram/campaign-parts";
@@ -41,7 +40,7 @@ import { useMe } from "@/lib/hooks/use-me";
 import { dropUnsavedCampaign, keepUnsavedCampaign, readUnsavedCampaign, unsavedCampaignKey } from "@/lib/unsaved-campaigns";
 import { cn } from "@/lib/utils";
 import type { CampaignDetail, CampaignRow, PostView } from "@/modules/instagram/campaign-dashboard";
-import { LIMITS, sharePost, type CampaignInput } from "@/modules/instagram/campaign-rules";
+import { LIMITS, campaignStatus, sharePost, type CampaignInput } from "@/modules/instagram/campaign-rules";
 import type { ChosenProduct } from "@/modules/instagram/products";
 
 export const NEW_CAMPAIGN = "new";
@@ -107,6 +106,8 @@ const TAKEN: Problem = {
   text: "It was already saved once, and changed after that. What you typed is still here, but it is not saved. Load the newer version, or save yours as a new campaign.",
   actions: ["reload", "saveNew"],
 };
+/** `over`: the version to save over. Null makes a new campaign. */
+type Sent = { input: CampaignInput; sent: Form; launch: boolean; id: string; before: CampaignInput | null; over: CampaignDetail | null; leftOut: boolean };
 const NOT_CONFIRMED: Problem = {
   title: "Saved, but the launch is not confirmed",
   text: "We could not check whether it was launched. Open the campaign again before you press Launch.",
@@ -118,16 +119,30 @@ const REPLIES_OFF: Problem = {
   actions: ["turnOn"],
 };
 
+/** Why the campaign in the form can no longer be changed. The form stays, with what was typed. */
+type Closed = "blocked" | "account" | "gone" | "ended" | "archived";
+const CLOSED: Record<Closed, { title: string; text: string }> = {
+  blocked: { title: "You cannot save this now", text: "Ask an owner or admin of this workspace." },
+  account: { title: "From an earlier Instagram account", text: "This campaign belongs to an account that is not connected now, so it cannot be changed. Copy what you need." },
+  gone: { title: "This campaign was not found", text: "The campaign may have been deleted. Save this as a new campaign to go on." },
+  ended: { title: "This campaign has ended", text: "The campaign cannot be changed any more. Save this as a new campaign to go on." },
+  archived: { title: "This campaign is archived", text: "The campaign cannot be changed any more. Save this as a new campaign to go on." },
+};
+const NOT_CONNECTED = { title: "Instagram is not connected", text: "Connect it again to save this campaign." };
+
 function CampaignForm({
   campaign,
   view,
   connection,
   waitUntil,
   others,
-  warning,
+  warnings,
+  canManage,
+  gone,
   onSaved,
   onBack,
   onDeleted,
+  onOver,
   guard,
 }: {
   /** The newest one we know of. */
@@ -137,10 +152,14 @@ function CampaignForm({
   waitUntil: string | null;
   /** Every other campaign that is not archived. */
   others: CampaignRow[];
-  warning: string | null;
+  warnings: ReactNode;
+  canManage: boolean;
+  /** The server does not have it any more. */
+  gone: boolean;
   onSaved: (campaign: CampaignDetail) => void;
   onBack: () => void;
   onDeleted: () => void;
+  onOver: () => void;
   guard: LeaveGuard;
 }) {
   const queryClient = useQueryClient();
@@ -156,7 +175,7 @@ function CampaignForm({
   const [errors, setErrors] = useState<Errors>({});
   const [failedChecks, setFailedChecks] = useState(0);
   const [problem, setProblem] = useState<Problem | null>(null);
-  /** What was last sent for a new campaign. */
+  /** What was last sent under `newId`. */
   const [sentBefore, setSentBefore] = useState<CampaignInput | null>(null);
   /** The version whose launch had no answer. */
   const [launching, setLaunching] = useState<string | null>(null);
@@ -170,6 +189,9 @@ function CampaignForm({
   const now = campaign ?? base;
   const status = now ? statusNow(now) : "draft";
   const isDraft = status === "draft";
+  const closed: Closed | null =
+    !canManage || connection.status === "DISCONNECTED" ? "blocked" : now && !now.current ? "account" : gone ? "gone" : status === "ended" || status === "archived" ? status : null;
+  const canCopy = closed !== null && closed !== "blocked" && closed !== "account";
   const { setUnsaved } = guard;
 
   const organizationId = useMe().data?.organization?.id;
@@ -237,8 +259,10 @@ function CampaignForm({
   /** The form goes on with this version. */
   const goOnWith = async (fresh: CampaignDetail) => {
     await keepCampaign(queryClient, fresh);
-    if (!base && place) dropUnsavedCampaign(place);
+    if (place && base?.id !== fresh.id) dropUnsavedCampaign(place);
     setBase(fresh);
+    setNewId(crypto.randomUUID());
+    setSentBefore(null);
     setLaunching(null);
     setOffer(null);
     onSaved(fresh);
@@ -252,13 +276,13 @@ function CampaignForm({
   };
 
   const save = useMutation({
-    mutationFn: async ({ input, sent, launch, id, before }: { input: CampaignInput; sent: Form; launch: boolean; id: string; before: CampaignInput | null }) => {
+    mutationFn: async ({ input, sent, launch, id, before, over }: Sent) => {
       const renew = () => {
         const other = crypto.randomUUID();
         setNewId(other);
         return other;
       };
-      const result = base ? await update(input, base) : await create(input, id, before, renew);
+      const result = over ? await update(input, over) : await create(input, id, before, renew);
       if (!("saved" in result)) {
         // The newer text shows that this one is behind.
         if (result.newer) await keepCampaign(queryClient, result.newer);
@@ -280,6 +304,8 @@ function CampaignForm({
         // Whatever the error is, it may have been launched.
         const after = await read(fresh.id).catch(() => null);
         if (!after) {
+          // It may have been deleted.
+          void queryClient.invalidateQueries({ queryKey: campaignKey(fresh.id) });
           setLaunching(fresh.updatedAt);
           return { done: "unknown" as const };
         }
@@ -288,20 +314,29 @@ function CampaignForm({
         return { done: await afterLaunch(after), why: errorText(error) };
       }
     },
-    onSuccess: ({ done, live, why }) => {
+    onSuccess: ({ done, live, why }, { leftOut }) => {
+      if (leftOut) setProblem({ title: "Saved as a new draft", text: "Dates that had passed were left out. Check the start and the end before you launch." });
       if (done === "repliesOff") return setProblem(REPLIES_OFF);
       if (done === "draft") return setProblem({ title: "Saved as a draft, but not launched", text: why ?? "Press Launch to try again." });
       if (done === "unknown") return;
       const words = { launched: "Campaign launched.", paused: "Saved. This campaign is paused.", over: "This campaign is over.", saved: live ? "Changes saved. They count for new comments only." : "Draft saved." };
       toast.success(words[done]);
     },
-    onError: (error) => {
+    onError: (error, { input, over }) => {
       const { failed, newer, unchecked } = error instanceof NotStored ? error.result : { failed: error };
+      // It may be over or deleted: then the form offers to save a new one.
+      if (over && failed instanceof ApiError && [404, 409].includes(failed.status)) void queryClient.invalidateQueries({ queryKey: campaignKey(over.id) });
       if (unchecked) {
-        const live = base && statusNow(base) === "active" ? " This campaign is live, so new comments may already get it." : "";
+        const was = over && statusNow(over);
+        const live =
+          was === "active"
+            ? " This campaign is live, so new comments may already get it."
+            : was === "scheduled" && campaignStatus({ ...over!, startsAt: input.startsAt, endsAt: input.endsAt }, new Date()) === "active"
+              ? " If it was, the campaign has started, and new comments may already get its DM."
+              : "";
         return setProblem({ title: "We could not check whether it was saved", text: `${errorText(failed)}${live} What you typed is still here. Save again to be sure.` });
       }
-      if (newer && !base) return setProblem(TAKEN);
+      if (newer && !over) return setProblem(TAKEN);
       const { reason, field } = refusal(failed);
       if (field) return fail({ [field]: errorText(failed) });
       setProblem(reason === "changed" ? CHANGED : { title: "Not saved", text: `${errorText(failed)} What you typed is still here.` });
@@ -316,7 +351,7 @@ function CampaignForm({
   /** Reads the campaign again, for the buttons under a problem. */
   const look = useMutation({
     mutationFn: async (replace: boolean): Promise<Problem | null> => {
-      const fresh = await read(base?.id ?? newId);
+      const fresh = await read(base && !closed ? base.id : newId);
       if (replace) {
         setForm(toForm(fresh));
         setErrors({});
@@ -338,16 +373,20 @@ function CampaignForm({
   const submit = (launch: boolean, id = newId) => {
     // A second press can come before the button is drawn as busy.
     if (busy.current) return;
-    const sent = withTypedWord(form);
-    setForm(sent);
+    const typed = withTypedWord(form);
+    // What cannot be changed any more is only ever copied.
+    const { form: sent, leftOut } = closed ? withoutPassedDates(typed) : { form: typed, leftOut: false };
+    const over = closed ? null : base;
+    setForm(typed);
     setProblem(null);
-    const { input, errors: wrong } = check(sent, base, known);
+    const { input, errors: wrong } = check(sent, over, known);
     if (wrong) return fail(wrong);
+    setForm(sent);
     setErrors({});
     busy.current = true;
     setNewId(id);
-    if (!base) setSentBefore(input);
-    save.mutate({ input, sent, launch, id, before: id === newId ? sentBefore : null });
+    if (!over) setSentBefore(input);
+    save.mutate({ input, sent, launch, id, before: id === newId ? sentBefore : null, over, leftOut });
   };
 
   const posts = form.allPosts ? ("all" as const) : form.posts;
@@ -355,23 +394,32 @@ function CampaignForm({
   const overlapping = posts.length ? running.filter((other) => sharePost(posts, other.posts)) : [];
   const noAi = whyNoAi(form, known);
   const started = now !== null && hasStarted(now);
-  const sending = ["active", "scheduled"].includes(status);
+  const sending = !closed && ["active", "scheduled"].includes(status);
+  /** A copy starts as a draft too. */
+  const willBeDraft = isDraft || closed !== null;
   // Said at the button instead, right after the launch.
   const launchedOff = problem === REPLIES_OFF && !connection.commentsOn;
-  const notConfirmed = isDraft && now !== null && launching === now.updatedAt;
-  const shown = behind && unsaved ? CHANGED : problem === REPLIES_OFF && !launchedOff ? null : (problem ?? (notConfirmed ? NOT_CONFIRMED : null));
+  const notConfirmed = !closed && isDraft && now !== null && launching === now.updatedAt;
+  const shown = closed ? (problem === CHANGED || problem === REPLIES_OFF ? null : problem) : behind && unsaved ? CHANGED : problem === REPLIES_OFF && !launchedOff ? null : (problem ?? (notConfirmed ? NOT_CONFIRMED : null));
   const press: Record<Exclude<Action, "turnOn">, { label: string; go: () => void }> = {
     reload: { label: "Load the newer version", go: () => look.mutate(true) },
     check: { label: "Check again", go: () => look.mutate(false) },
     saveNew: { label: "Save as a new campaign", go: () => submit(false, crypto.randomUUID()) },
   };
+  const over = closed && (closed === "blocked" && canManage ? NOT_CONNECTED : CLOSED[closed]);
+  const copy = canCopy ? (
+    <Button type="button" className="h-auto min-h-11 whitespace-normal py-2" disabled={save.isPending} onClick={() => submit(false)}>
+      {save.isPending ? <Loader2 aria-hidden className="animate-spin" /> : null}
+      Save as a new campaign
+    </Button>
+  ) : null;
   const describe = (field: string) => (errors[field] ? `campaign-${field}-error` : undefined);
   const field = (name: string) => ({ "aria-invalid": Boolean(errors[name]) || undefined, "aria-describedby": describe(name) });
 
   return (
     <div ref={root} className="space-y-6">
-      <TopBar campaign={now} notConfirmed={notConfirmed} back={started ? "Results" : now?.launchedAt ? "Campaign details" : undefined} onBack={onBack}>
-        {now && !notConfirmed ? (
+      <TopBar campaign={closed === "gone" ? null : now} title={now?.name || undefined} notConfirmed={notConfirmed} back={closed === "gone" ? undefined : started ? "Results" : now?.launchedAt ? "Campaign details" : undefined} onBack={onBack}>
+        {now && !notConfirmed && !closed ? (
           <CampaignActions
             campaign={now}
             unsaved={unsaved}
@@ -379,9 +427,22 @@ function CampaignForm({
               if (place) dropUnsavedCampaign(place);
               onDeleted();
             }}
+            onOver={() => {
+              if (place) dropUnsavedCampaign(place);
+              onOver();
+            }}
           />
         ) : null}
       </TopBar>
+      {over ? (
+        <Notice title={over.title} action={copy}>
+          <p>
+            {unsaved ? "What you typed is still here. " : ""}
+            {over.text}
+            {canCopy ? " Dates that have passed are left out." : ""}
+          </p>
+        </Notice>
+      ) : null}
       {offer ? (
         <Notice
           title="You have changes that were not saved"
@@ -400,12 +461,12 @@ function CampaignForm({
         </Notice>
       ) : null}
       {sending ? <CampaignProblems view={view} repliesOff={launchedOff ? null : SENDS_NOTHING} waitUntil={status === "active" ? waitUntil : null} canManage /> : null}
-      {status === "paused" ? (
+      {status === "paused" && !closed ? (
         <Notice title="This campaign is paused">
           <p>Comments made during a pause are not answered, also not later. Press Resume to answer new ones.</p>
         </Notice>
       ) : null}
-      {warning ? <ProductWarning>{warning}</ProductWarning> : null}
+      {closed ? null : warnings}
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="space-y-6">
           <Card>
@@ -579,12 +640,12 @@ function CampaignForm({
           </Section>
 
           <Section title="5. When" help="All times are India time.">
-            {started && now ? (
+            {started && now && !closed ? (
               <p className="text-sm">{whenText({ ...now, endsAt: null, pausedAt: null })}</p>
             ) : (
               <div className="space-y-2">
                 <div role="radiogroup" aria-label="Start" className="grid gap-2 sm:grid-cols-2">
-                  <Choice name="campaign-start" checked={!form.startsLater} title={isDraft ? "Start at launch" : "Start now"} text={isDraft ? undefined : "DMs begin when you save."} onChange={() => change({ startsLater: false }, "startsAt", "endsAt")} />
+                  <Choice name="campaign-start" checked={!form.startsLater} title={willBeDraft ? "Start at launch" : "Start now"} text={willBeDraft ? undefined : "DMs begin when you save."} onChange={() => change({ startsLater: false }, "startsAt", "endsAt")} />
                   <Choice name="campaign-start" checked={form.startsLater} title="Start later" onChange={() => change({ startsLater: true }, "startsAt", "endsAt")} />
                 </div>
                 {form.startsLater ? (
@@ -660,28 +721,32 @@ function CampaignForm({
               <p className="text-sm text-error dark:text-red-400">Not saved yet. Fill in the marked fields first.</p>
             ) : null}
           </div>
-          {isDraft && !connection.commentsOn && running.length ? (
+          {isDraft && !closed && !connection.commentsOn && running.length ? (
             <p className="text-sm text-muted">Campaign replies are off now. Launching turns them on, also for your other running campaigns.</p>
           ) : null}
-          {isDraft ? null : <p className="text-sm text-muted">Changes count for new comments only. DMs that went out stay as they are.</p>}
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Button
-              type="button"
-              variant={isDraft ? "secondary" : "primary"}
-              className="max-sm:order-last"
-              disabled={save.isPending || (!isDraft && !unsaved)}
-              onClick={() => submit(false)}
-            >
-              {save.isPending && !save.variables.launch ? <Loader2 aria-hidden className="animate-spin" /> : null}
-              {isDraft ? "Save as draft" : "Save changes"}
-            </Button>
-            {isDraft ? (
-              <Button type="button" className="h-auto min-h-11 whitespace-normal py-2" disabled={save.isPending} onClick={() => submit(true)}>
-                {save.isPending && save.variables.launch ? <Loader2 aria-hidden className="animate-spin" /> : null}
-                {connection.commentsOn ? "Launch" : "Launch and turn on campaign replies"}
+          {willBeDraft ? null : <p className="text-sm text-muted">Changes count for new comments only. DMs that went out stay as they are.</p>}
+          {closed ? (
+            copy
+          ) : (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button
+                type="button"
+                variant={isDraft ? "secondary" : "primary"}
+                className="max-sm:order-last"
+                disabled={save.isPending || (!isDraft && !unsaved)}
+                onClick={() => submit(false)}
+              >
+                {save.isPending && !save.variables.launch ? <Loader2 aria-hidden className="animate-spin" /> : null}
+                {isDraft ? "Save as draft" : "Save changes"}
               </Button>
-            ) : null}
-          </div>
+              {isDraft ? (
+                <Button type="button" className="h-auto min-h-11 whitespace-normal py-2" disabled={save.isPending} onClick={() => submit(true)}>
+                  {save.isPending && save.variables.launch ? <Loader2 aria-hidden className="animate-spin" /> : null}
+                  {connection.commentsOn ? "Launch" : "Launch and turn on campaign replies"}
+                </Button>
+              ) : null}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -692,7 +757,7 @@ function CampaignForm({
 
 /** A new campaign or a draft opens in the editor. One that was launched, or that cannot be changed, opens as a page to read. */
 export function CampaignEditor({
-  campaignId,
+  campaignId: openedId,
   view,
   waitUntil,
   connection,
@@ -720,12 +785,18 @@ export function CampaignEditor({
   onBack: () => void;
   guard: LeaveGuard;
 }) {
+  /** Saved as a new campaign. The address follows a moment later. */
+  const [savedAs, setSavedAs] = useState<string | null>(null);
+  const campaignId = savedAs ?? openedId;
   const isNew = campaignId === NEW_CAMPAIGN;
-  const [startedNew] = useState(isNew);
   /** Opened as a draft: the editor stays after the launch, with what it says about it, until the seller leaves it. */
   const [asDraft, setAsDraft] = useState(isNew);
   /** After Edit: the editor waits for the newest version. Over once the form is shown: a later answer never closes it. */
   const [opening, setOpening] = useState(false);
+  /** The form is on the screen. It stays when the campaign ends, is deleted or cannot be saved for another reason: text may be typed in it. */
+  const [formOpen, setFormOpen] = useState(false);
+  /** A deleted campaign as it was, to open the text that was typed for it. */
+  const [deleted, setDeleted] = useState<CampaignDetail | null>(null);
   const organizationId = useMe().data?.organization?.id;
   const query = useQuery({
     queryKey: campaignKey(campaignId),
@@ -736,14 +807,16 @@ export function CampaignEditor({
     refetchOnMount: "always",
     retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
   });
-  const campaign = isNew ? null : (query.data ?? null);
+  const campaign = isNew ? null : (query.data ?? deleted);
   /** Deleted, also when an earlier answer is still in the cache. */
   const gone = query.error instanceof ApiError && query.error.status === 404;
   const editable = canManage && connection.status !== "DISCONNECTED";
   // Answered, failed, or waiting for the internet. That request goes on later, when something may be typed already.
   if (opening && query.fetchStatus !== "fetching") setOpening(false);
 
-  if (isNew && !editable) {
+  const left = editable && organizationId && !isNew ? asUnsaved(readUnsavedCampaign(unsavedCampaignKey(organizationId, campaignId))) : null;
+
+  if (isNew && !editable && !formOpen) {
     return (
       <div className="space-y-6">
         <TopBar campaign={null} onBack={onBack} />
@@ -751,12 +824,16 @@ export function CampaignEditor({
       </div>
     );
   }
-  if (query.isError && (gone ? !guard.unsaved : !campaign)) {
+  if (query.isError && (gone ? !guard.unsaved && !deleted : !campaign)) {
+    const was = query.data ?? left?.base;
     return (
       <div className="space-y-6">
         <TopBar campaign={null} title="Campaign" onBack={onBack} />
         {gone ? (
-          <EmptyState icon={Megaphone} title="This campaign was not found" description="It may have been deleted." />
+          <>
+            {left && was ? <UnsavedNotice onOpen={() => setDeleted(was)} /> : null}
+            <EmptyState icon={Megaphone} title="This campaign was not found" description="It may have been deleted." />
+          </>
         ) : (
           <Card>
             <LoadError what="This campaign" onRetry={() => void query.refetch()} />
@@ -766,7 +843,7 @@ export function CampaignEditor({
     );
   }
   // Without internet it opens with what is known. The version check keeps it from saving over a newer one.
-  if (!isNew && (!campaign || !(startedNew || query.isFetchedAfterMount) || opening)) {
+  if (!isNew && (!campaign || !(formOpen || query.isFetchedAfterMount) || opening)) {
     return (
       <div aria-busy="true" className="space-y-6">
         <span className="sr-only" role="status">Loading the campaign</span>
@@ -781,59 +858,63 @@ export function CampaignEditor({
 
   if (campaign && !campaign.launchedAt && !asDraft) setAsDraft(true);
   const row = campaigns.find(({ id }) => id === campaignId);
-  const warning = row ? productWarning(row) : null;
+  const warnings = row ? <CampaignWarnings row={row} canManage={editable && row.current} /> : null;
   const changeable = editable && (!campaign || !isOver(campaign));
-  if (campaign && (!changeable || !(editing || asDraft))) {
+  if (campaign && !deleted && !((editing || asDraft) && (changeable || formOpen))) {
     const status = statusNow(campaign);
     const sending = campaign.current && ["active", "scheduled"].includes(status) && connection.status !== "DISCONNECTED";
-    const left = changeable && organizationId ? asUnsaved(readUnsavedCampaign(unsavedCampaignKey(organizationId, campaign.id))) : null;
+    const waiting = left !== null && campaign.current && JSON.stringify(left.form) !== JSON.stringify(toForm(campaign));
+    const edit = () => {
+      setOpening(true);
+      void query.refetch();
+      onEdit(true);
+    };
+    const openOver = () => {
+      setFormOpen(true);
+      if (!editing) onEdit(true);
+    };
     const problems = sending ? <CampaignProblems view={view} repliesOff={SENDS_NOTHING} waitUntil={status === "active" ? waitUntil : null} canManage={canManage} /> : null;
     return (
       <CampaignFacts
         campaign={campaign}
-        warning={warning}
+        warnings={warnings}
         problems={problems}
-        unsaved={left !== null && JSON.stringify(left.form) !== JSON.stringify(toForm(campaign))}
+        onUnsaved={waiting ? (changeable ? edit : openOver) : undefined}
         canManage={canManage}
         report={<CampaignReport campaign={campaign} connection={connection} canManage={canManage} />}
-        onEdit={
-          changeable
-            ? () => {
-                setOpening(true);
-                void query.refetch();
-                onEdit(true);
-              }
-            : undefined
-        }
+        onEdit={changeable ? edit : undefined}
         onBack={onBack}
       />
     );
   }
+  if (!formOpen) setFormOpen(true);
   return (
-    <div className="space-y-6">
-      {gone ? (
-        <Notice title="This campaign was not found">
-          <p>It may have been deleted. What you typed is still here, but it cannot be saved in this campaign. Copy what you need.</p>
-        </Notice>
-      ) : null}
-      <CampaignForm
-        campaign={campaign}
-        view={view}
-        waitUntil={waitUntil}
-        connection={connection}
-        others={campaigns.filter(({ id }) => id !== campaignId)}
-        warning={warning}
-        guard={guard}
-        onBack={() =>
-          guard.ask(() => {
-            if (!campaign?.launchedAt) return onBack();
-            setAsDraft(false);
-            onEdit(false);
-          })
-        }
-        onDeleted={onBack}
-        onSaved={(fresh) => (isNew ? onCreated(fresh.id) : null)}
-      />
-    </div>
+    <CampaignForm
+      campaign={campaign}
+      view={view}
+      waitUntil={waitUntil}
+      connection={connection}
+      others={campaigns.filter(({ id }) => id !== campaignId)}
+      warnings={warnings}
+      canManage={canManage}
+      gone={gone}
+      guard={guard}
+      onBack={() =>
+        guard.ask(() => {
+          if (gone || !campaign?.launchedAt) return onBack();
+          setAsDraft(false);
+          onEdit(false);
+        })
+      }
+      onDeleted={onBack}
+      onOver={() => setFormOpen(false)}
+      onSaved={(fresh) => {
+        if (fresh.id === campaignId) return;
+        setSavedAs(fresh.id);
+        setDeleted(null);
+        setAsDraft(true);
+        onCreated(fresh.id);
+      }}
+    />
   );
 }

@@ -93,6 +93,7 @@ function ConnectPanel({ canManage }: { canManage: boolean }) {
         </CardTitle>
         <CardDescription>
           Customers who message you get an answer from AI, with your products, prices and a Buy now button that opens your Mini Store.
+          With a campaign, people who comment on your posts get a DM with your products.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5 text-sm">
@@ -116,7 +117,7 @@ function ConnectPanel({ canManage }: { canManage: boolean }) {
         {canManage ? (
           <>
             <ConnectButton />
-            <p className="text-xs text-muted">Nothing is sent to your customers until you turn on AI replies.</p>
+            <p className="text-xs text-muted">Nothing is sent until you turn on AI replies or campaign replies, or launch a campaign.</p>
           </>
         ) : (
           <p className="text-muted">Ask an owner or admin of this workspace to connect Instagram.</p>
@@ -150,7 +151,8 @@ function DisconnectButton({ username }: { username: string | null }) {
             <DialogTitle>Disconnect {username ? `@${username}` : "Instagram"}?</DialogTitle>
             <DialogDescription>
               PostBus stops answering at once, and new messages no longer arrive here. Your existing chats stay. If you
-              connect a different account, they are hidden until you connect this one again.
+              connect a different account, they are hidden until you connect this one again. Campaigns stop too. After you connect
+              again, turn on campaign replies and AI replies again.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -263,7 +265,7 @@ export function InstagramPage() {
         {status === 404 ? (
           <EmptyState icon={Plug} title="Not open for this workspace yet" description="Instagram is not available here right now." />
         ) : status === 403 ? (
-          <EmptyState icon={Plug} title="You cannot open Instagram" description="Ask an owner or admin to give you access to Instagram chats." />
+          <EmptyState icon={Plug} title="You cannot open Instagram" description="Ask an owner or admin to give you access to Instagram." />
         ) : (
           <Card>
             <LoadError what="Instagram" onRetry={() => void query.refetch()} />

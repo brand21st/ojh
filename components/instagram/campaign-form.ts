@@ -125,6 +125,14 @@ export function whyNoAi(form: Pick<Form, "allPosts" | "posts">, known: Map<strin
   return silent === form.posts.length ? "Your chosen posts have no caption that AI can read." : `${silent} of your chosen posts ${silent === 1 ? "has" : "have"} no caption that AI can read.`;
 }
 
+/** For a new draft with this text: dates that have passed would keep it from being saved. `leftOut`: there were some. */
+export function withoutPassedDates(form: Form): { form: Form; leftOut: boolean } {
+  const passed = (value: string) => Date.parse(fromIndiaInput(value) ?? "") <= Date.now();
+  const start = form.startsLater && passed(form.startsAt);
+  const end = form.hasEnd && passed(form.endsAt);
+  return { form: { ...form, startsLater: form.startsLater && !start, hasEnd: form.hasEnd && !end }, leftOut: start || end };
+}
+
 export type Errors = Partial<Record<string, string>>;
 
 /** The input box holds no seconds, so a time that was not touched is sent as it was. */
