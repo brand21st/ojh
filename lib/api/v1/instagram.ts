@@ -5,6 +5,18 @@ import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { ok } from "@/lib/api/response";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { campaignDetail, campaignListView, mediaPage } from "@/modules/instagram/campaign-dashboard";
+import { LIMITS } from "@/modules/instagram/campaign-rules";
+import {
+  archiveCampaign,
+  campaignSchema,
+  deleteDraft,
+  endCampaign,
+  launchCampaign,
+  pauseCampaign,
+  resumeCampaign,
+  saveCampaign,
+} from "@/modules/instagram/campaigns";
 import {
   INSTAGRAM_STATE_COOKIE,
   disconnect,
@@ -15,7 +27,7 @@ import {
 } from "@/modules/instagram/connection";
 import { CHAT_FILTERS, changeAiState, currentPause, listChats, readThread, sendSellerReply, tryReply } from "@/modules/instagram/dashboard";
 import { isInstagramOpenForOrg } from "@/modules/instagram/flags";
-import { storeReady } from "@/modules/instagram/products";
+import { chosenProducts, storeReady } from "@/modules/instagram/products";
 import { instagramStats } from "@/modules/instagram/stats";
 import { freeRepliesLeft, replyBilling } from "@/modules/instagram/usage";
 import { couponWindowState, type CouponStatus } from "@/modules/storefront/coupons/engine";
@@ -34,6 +46,13 @@ const filterSchema = z.enum(CHAT_FILTERS).default("all");
 const messageSchema = z.strictObject({ text: z.string().trim().min(1).max(4000), requestId: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/) });
 const chatSchema = z.strictObject({ aiState: z.enum(["on", "paused"]) });
 const trySchema = z.strictObject({ question: z.string().trim().min(1).max(1000) });
+/** The version that was edited. */
+const seenSchema = z.looseObject({ updatedAt: z.string().min(1).max(40) });
+const productIdsSchema = z.array(z.uuid()).max(LIMITS.products);
+const archivedSchema = z.enum(["0", "1"]).default("0");
+const afterSchema = z.string().max(1000).optional();
+
+const CAMPAIGN_ACTIONS = { launch: launchCampaign, pause: pauseCampaign, resume: resumeCampaign, end: endCampaign, archive: archiveCampaign };
 
 const STORE_PROBLEM = {
   unpublished: "Publish your Mini Store first. The AI sends customers there to buy.",
@@ -137,6 +156,35 @@ async function saveSettings(db: SupabaseClient, organizationId: string, body: un
 const notConnected = () => new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "Connect an Instagram account first.");
 const readBody = (request: NextRequest) => request.json().catch(() => null);
 
+async function handleCampaigns(request: NextRequest, db: SupabaseClient, { organizationId, userId }: TenantContext, [id, action, ...rest]: string[]) {
+  const { method } = request;
+  if (!id) {
+    if (method === "GET") {
+      const archived = archivedSchema.parse(request.nextUrl.searchParams.get("archived") ?? undefined) === "1";
+      return campaignListView(db, organizationId, archived);
+    }
+    if (method === "POST") {
+      return campaignDetail(db, organizationId, await saveCampaign(db, organizationId, userId, campaignSchema.parse(await readBody(request))));
+    }
+    return null;
+  }
+  if (!action) {
+    if (method === "GET") return campaignDetail(db, organizationId, id);
+    if (method === "PATCH") {
+      const { updatedAt, ...fields } = seenSchema.parse(await readBody(request));
+      const input = campaignSchema.parse(fields);
+      return campaignDetail(db, organizationId, await saveCampaign(db, organizationId, userId, input, id, updatedAt));
+    }
+    if (method === "DELETE") {
+      await deleteDraft(db, organizationId, id);
+      return { deleted: true };
+    }
+    return null;
+  }
+  if (method !== "POST" || rest.length || !Object.hasOwn(CAMPAIGN_ACTIONS, action)) return null;
+  return campaignDetail(db, organizationId, await CAMPAIGN_ACTIONS[action as keyof typeof CAMPAIGN_ACTIONS](db, organizationId, id));
+}
+
 /** The tables are closed to signed-in users, so this uses the service role and every query names the workspace. */
 export async function handleInstagramRoutes(request: NextRequest, ctx: TenantContext, key: string, slugs: string[]) {
   if (slugs[0] !== "instagram") return null;
@@ -178,6 +226,12 @@ export async function handleInstagramRoutes(request: NextRequest, ctx: TenantCon
 
   if (key === "GET instagram/chats") {
     return listChats(db, ctx.organizationId, { filter: filterSchema.parse(params.get("filter") ?? undefined), before: params.get("before") });
+  }
+
+  if (slugs[1] === "campaigns") return handleCampaigns(request, db, ctx, slugs.slice(2));
+  if (key === "GET instagram/media") return mediaPage(db, ctx.organizationId, afterSchema.parse(params.get("after") || undefined));
+  if (key === "GET instagram/products") {
+    return chosenProducts(db, ctx.organizationId, productIdsSchema.parse((params.get("ids") ?? "").split(",").filter(Boolean)));
   }
 
   if (slugs[1] === "chats" && slugs[2]) {

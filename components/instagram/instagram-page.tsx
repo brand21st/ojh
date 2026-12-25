@@ -9,9 +9,11 @@ import { toast } from "sonner";
 import { InstagramLogo } from "@/components/brand/instagram-logo";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { AiSettings, type Draft } from "@/components/instagram/ai-settings";
+import { Campaigns } from "@/components/instagram/campaign-list";
 import { Chats } from "@/components/instagram/chats";
+import { useLeaveGuard } from "@/components/instagram/leave-guard";
 import { Overview } from "@/components/instagram/overview";
-import { INSTAGRAM_QUERY, InstagramStatus, LoadError, Notice, putInCache, type InstagramConnection } from "@/components/instagram/shared";
+import { ConnectButton, INSTAGRAM_QUERY, InstagramStatus, LoadError, Notice, putInCache, type InstagramConnection } from "@/components/instagram/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -78,22 +80,6 @@ function Outcome({ code, connection }: { code: string | null; connection: Instag
       {outcome.text ? <p>{outcome.text}</p> : null}
       {outcome.steps ? <SwitchSteps /> : null}
     </Notice>
-  );
-}
-
-function ConnectButton({ label = "Connect Instagram" }: { label?: string }) {
-  const connect = useMutation({
-    mutationFn: () => api<{ url: string }>("/api/v1/instagram/connect", { method: "POST" }),
-    onSuccess: ({ url }) => window.location.assign(url),
-    onError: (error: Error) => toast.error(error.message),
-  });
-  // Stays busy after the answer: the browser is on its way to Instagram.
-  const busy = connect.isPending || connect.isSuccess;
-  return (
-    <Button disabled={busy} onClick={() => connect.mutate()}>
-      {busy ? <Loader2 aria-hidden className="animate-spin" /> : null}
-      {label}
-    </Button>
   );
 }
 
@@ -184,6 +170,7 @@ function DisconnectButton({ username }: { username: string | null }) {
 /** Add a tab here and its content below. `manage`: only for members who may change integrations. */
 const TABS = [
   { value: "overview", label: "Overview", manage: false },
+  { value: "campaigns", label: "Campaigns", manage: false },
   { value: "chats", label: "Chats", manage: false },
   { value: "settings", label: "AI settings", manage: true },
 ] as const;
@@ -201,6 +188,7 @@ export function InstagramPage() {
   const [outcome, setOutcome] = useState(() => params.get("instagram"));
   // Kept here, so that looking at another tab does not lose what was typed.
   const [draft, setDraft] = useState<Draft>({});
+  const guard = useLeaveGuard(params.toString());
 
   function go(changes: Record<string, string | null>, how: "push" | "replace" = "replace") {
     const next = new URLSearchParams(window.location.search);
@@ -226,10 +214,11 @@ export function InstagramPage() {
   const tabs = TABS.filter((item) => !item.manage || (canManage && live));
   const wanted = params.get("tab");
   const tab: Tab = tabs.find(({ value }) => value === wanted)?.value ?? "overview";
-  const openTab = (value: string) => {
-    setOutcome(null);
-    go({ tab: value, chat: null });
-  };
+  const openTab = (value: string) =>
+    guard.ask(() => {
+      setOutcome(null);
+      go({ tab: value, chat: null, campaign: null });
+    });
 
   const header = (
     <>
@@ -307,6 +296,16 @@ export function InstagramPage() {
           <TabsContent value="overview">
             <Overview view={view} connection={connection} canManage={canManage && live} onTry={() => openTab("settings")} />
           </TabsContent>
+          <TabsContent value="campaigns">
+            <Campaigns
+              view={view}
+              connection={connection}
+              canManage={canManage}
+              campaignId={params.get("campaign")}
+              onOpen={(id, how) => go({ campaign: id }, how)}
+              guard={guard}
+            />
+          </TabsContent>
           <TabsContent value="chats">
             <Chats
               view={view}
@@ -321,6 +320,7 @@ export function InstagramPage() {
           </TabsContent>
         </Tabs>
       ) : null}
+      {guard.dialog}
     </div>
   );
 }

@@ -22,7 +22,7 @@ import type { InstagramStats } from "@/modules/instagram/stats";
 type StoreProblem = InstagramView["storeProblem"];
 type Billing = InstagramView["billing"];
 
-const fixLink = (href: string, label: string) => (
+export const fixLink = (href: string, label: string) => (
   <Link href={href} className={buttonVariants({ variant: "secondary", size: "sm", className: "max-sm:h-11" })}>
     {label}
   </Link>
@@ -66,7 +66,7 @@ function PauseNotice({ reason, billing }: { reason: NonNullable<InstagramConnect
   );
 }
 
-const STORE_FIX = {
+export const STORE_FIX = {
   unpublished: { text: "Your Mini Store is not published. The AI sends customers there to buy.", href: "/dashboard/store-builder", label: "Open Store Builder" },
   no_products: { text: "Your Mini Store has no visible products. The AI needs at least one.", href: "/dashboard/inventory", label: "Open Inventory" },
 };

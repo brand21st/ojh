@@ -10,7 +10,7 @@ import { formatStorePrice } from "@/modules/storefront/pricing";
 import { QUESTION_WORDS } from "@/modules/instagram/search-words";
 import { hasPublicProducts, loadPublicProductDetails, organizationFromLink } from "@/modules/storefront/public";
 import { storefrontPublicPath } from "@/modules/storefront/service";
-import { cardInStock, cardName, priceLabel, priceRange, variantLabel } from "@/modules/storefront/variants";
+import { cardIds, cardInStock, cardName, priceLabel, priceRange, variantLabel } from "@/modules/storefront/variants";
 
 export type StoreReady = { ok: true; workspace: string; storeName: string } | { ok: false; reason: "unpublished" | "no_products" };
 
@@ -200,6 +200,40 @@ export async function buyableProducts(
   return (await loadPublicProductDetails(admin, organizationId, productIds))
     .filter(cardInStock)
     .map((card) => ({ id: card.id, name: visibleName(card), price: priceLabel(card) }));
+}
+
+export type ChosenProduct = {
+  id: string;
+  /** The same for two sizes of one product: customers see them as one. Null when the store does not show it. */
+  cardId: string | null;
+  /** As customers see it. For one that the store does not show, the name in the inventory. Null when it was deleted. */
+  name: string | null;
+  price: string | null;
+  state: "for_sale" | "sold_out" | "hidden" | "deleted";
+};
+
+/** A list of cards is cut off at 24. */
+const CHOSEN_AT_ONCE = 24;
+
+/** These products as a DM would name them now, whether or not it would. In the order given. */
+export async function chosenProducts(admin: SupabaseClient, organizationId: string, productIds: string[]): Promise<ChosenProduct[]> {
+  const ids = [...new Set(productIds)];
+  if (!ids.length) return [];
+  const parts = Array.from({ length: Math.ceil(ids.length / CHOSEN_AT_ONCE) }, (_, index) => ids.slice(index * CHOSEN_AT_ONCE, (index + 1) * CHOSEN_AT_ONCE));
+  const [cards, saved] = await Promise.all([
+    Promise.all(parts.map((part) => loadPublicProductDetails(admin, organizationId, part))),
+    admin.from("products").select("id, name").eq("organization_id", organizationId).in("id", ids),
+  ]);
+  const shown = new Map(cards.flat().flatMap((card) => cardIds(card).map((id) => [id, card] as const)));
+  const names = new Map(unwrap<Array<{ id: string; name: string }>>("read the chosen products", saved).map(({ id, name }) => [id, name]));
+  return ids.map((id) => {
+    const card = shown.get(id);
+    if (card) {
+      return { id, cardId: card.group?.id ?? card.id, name: visibleName(card), price: priceLabel(card), state: cardInStock(card) ? "for_sale" : "sold_out" };
+    }
+    const name = names.get(id) ?? null;
+    return { id, cardId: null, name, price: null, state: name === null ? "deleted" : "hidden" };
+  });
 }
 
 /** Cards for products customers can buy now, in the order given. Any other id is left out. */

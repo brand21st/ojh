@@ -11,7 +11,7 @@ vi.mock("@/lib/auth/urls", async (original) => ({ ...(await original<object>()),
 vi.mock("@/modules/openrouter/platform-config", async (original) => ({ ...(await original<object>()), getPlatformOpenRouterConfig: async () => mocks.ai }));
 
 import { runDueReply, sendToCustomer } from "@/modules/instagram/reply";
-import { campaignText } from "@/modules/instagram/comments";
+import { campaignText } from "@/modules/instagram/campaign-text";
 import { loadConnection } from "@/modules/instagram/connection";
 import { productsForPost } from "@/modules/instagram/post-products";
 import { processEvent } from "@/modules/instagram/process";

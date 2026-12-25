@@ -28,9 +28,9 @@ const TONES: Array<{ value: InstagramConnection["tone"]; label: string; text: st
   { value: "short", label: "Short", text: "One sentence when that is enough." },
 ];
 
-const choice =
+export const choice =
   "flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-border p-3 has-checked:border-brand has-focus-visible:ring-2 has-focus-visible:ring-brand has-disabled:cursor-not-allowed has-disabled:opacity-60";
-const mark = "mt-0.5 size-4 shrink-0 accent-[var(--brand)] outline-none";
+export const mark = "mt-0.5 size-4 shrink-0 accent-[var(--brand)] outline-none";
 
 /** Changes that are not saved yet. */
 export type Draft = Partial<Pick<InstagramConnection, "tone" | "shopFacts" | "couponIds">>;

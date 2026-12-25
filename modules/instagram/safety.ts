@@ -1,8 +1,8 @@
-import { Buffer } from "node:buffer";
+import { fitBytes } from "@/modules/instagram/campaign-text";
 import { asciiDigits, maskPersonal, personalNumbers } from "@/modules/instagram/masking";
 import * as words from "@/modules/instagram/safety-words";
 
-export { maskPersonal };
+export { fitBytes, maskPersonal };
 
 /**
  * The last checks around an AI answer: a price or discount the shop never gave stops the reply. When a
@@ -273,30 +273,4 @@ export function checkReply(text: string, facts: AllowedFacts): { ok: true } | { 
     if (!keys.some((key) => facts.allows(`deal ${key}`))) return refuse(found);
   }
   return { ok: true };
-}
-
-// ---------------------------------------------------------------- length
-
-/** Shortens to `max` bytes at the end of a sentence, else a word, else a whole letter. */
-export function fitBytes(text: string, max = 1000): string {
-  if (Buffer.byteLength(text, "utf8") <= max) return text;
-  let kept = "";
-  let size = 0;
-  for (const { segment } of new Intl.Segmenter().segment(text)) {
-    size += Buffer.byteLength(segment, "utf8");
-    if (size > max) break;
-    kept += segment;
-  }
-  const next = text.slice(kept.length);
-  let sentence = 0;
-  // The dot in "Rs. 1499" does not end a sentence.
-  for (const match of `${kept}${next.slice(0, 1)}`.matchAll(/(?<!(?:^|[^\p{L}])(?:rs|no|रु|രൂ))[.!?।](?=\s)|\n/giu)) {
-    sentence = match.index + (match[0] === "\n" ? 0 : 1);
-  }
-  if (sentence >= kept.length / 2) return kept.slice(0, sentence).trimEnd();
-  if (/^\s/.test(next)) return kept.trimEnd();
-  const space = kept.search(/\s\S*$/);
-  // Without any space, half a number at the end would read as another price.
-  if (space > 0) return kept.slice(0, space).replace(/(?:\s(?:rs\.?|inr|रु\.?|₹))?\s*$/i, "");
-  return kept.replace(/(?<![\d,.])[\d,.]+$/, "") || kept;
 }

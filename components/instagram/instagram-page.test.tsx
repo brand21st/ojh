@@ -69,7 +69,7 @@ afterEach(async () => {
 
 it("shows the numbers, the free replies and no tab that does nothing yet", async () => {
   await show(<InstagramPage />);
-  expect(tabs()).toEqual(["Overview", "Chats", "AI settings"]);
+  expect(tabs()).toEqual(["Overview", "Campaigns", "Chats", "AI settings"]);
   expect(host.textContent).toContain("Free replies left: 80 of 100");
   expect(host.textContent).toContain("₹1,499");
 });
@@ -125,7 +125,7 @@ it.each(["constructor", "<b>x</b>"])("ignores an outcome it does not know (%s)",
 it("lets an operator read chats, not connect or change settings", async () => {
   Object.assign(state, { me: member("OPERATOR"), search: "tab=settings" });
   await show(<InstagramPage />);
-  expect(tabs()).toEqual(["Overview", "Chats"]);
+  expect(tabs()).toEqual(["Overview", "Campaigns", "Chats"]);
   expect(host.querySelector('[role="switch"]')).toBeNull();
   expect(host.textContent).not.toContain("Disconnect");
 });

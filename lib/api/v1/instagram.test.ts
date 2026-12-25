@@ -35,6 +35,8 @@ const COUPON = (n: number) => `50000000-0000-4000-8000-00000000000${n}`;
 const ROUTES = [
   ["GET", "instagram"], ["POST", "instagram/connect"], ["POST", "instagram/disconnect"], ["PATCH", "instagram/settings"], ["POST", "instagram/try"],
   ["GET", "instagram/stats"], ["GET", "instagram/chats"], ["GET", `instagram/chats/${ASHA}`], ["PATCH", `instagram/chats/${ASHA}`], ["POST", `instagram/chats/${ASHA}/messages`],
+  ["GET", "instagram/campaigns"], ["POST", "instagram/campaigns"], ["GET", `instagram/campaigns/${ASHA}`], ["PATCH", `instagram/campaigns/${ASHA}`], ["DELETE", `instagram/campaigns/${ASHA}`],
+  ["POST", `instagram/campaigns/${ASHA}/launch`], ["GET", "instagram/media"], ["GET", "instagram/products"],
 ] as const;
 let pg: PGlite;
 let admin: SupabaseClient;
@@ -150,7 +152,7 @@ describe("Instagram API", () => {
     }
     for (const [method, path] of [
       ["POST", "instagram"], ["POST", "instagram/connect"], ["POST", "instagram/disconnect"], ["PATCH", "instagram/settings"], ["POST", "instagram/try"],
-      ["GET", "instagram/media"], ["POST", "instagram/campaigns"], ["PATCH", "instagram/campaigns/1"], ["DELETE", "instagram/campaigns/1"],
+      ["GET", "instagram/media"], ["GET", "instagram/products"], ["POST", "instagram/campaigns"], ["PATCH", "instagram/campaigns/1"], ["DELETE", "instagram/campaigns/1"],
       ...["launch", "pause", "resume", "end", "archive"].map((action) => ["POST", `instagram/campaigns/1/${action}`]),
     ]) {
       expect(needs(method, path)).toBe("integrations.manage");
@@ -490,6 +492,169 @@ describe("numbers, pauses and Try it", () => {
     await expect(ask()).rejects.toMatchObject({ status: 422, details: { reason: "unpublished" } });
     await pg.exec("update storefront_settings set published = true; update instagram_connections set status = 'DISCONNECTED'");
     await expect(ask()).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("campaigns", () => {
+  type Detail = { id: string; status: string; updatedAt: string; current: boolean; chosenPosts: Array<Record<string, unknown>>; chosenProducts: Array<Record<string, unknown>> };
+  type Row = { id: string; name: string; status: string; current: boolean; products: { total: number; notForSale: string[] } | null };
+  type View = { campaigns: Row[]; repliesWaitUntil: string | null };
+  const NOBODY = "40000000-0000-4000-8000-0000000000ff";
+  let kurta: string;
+  const input = (over: Record<string, unknown> = {}) => ({
+    name: "Onam sarees", posts: ["p1"], words: ["price"], products: { mode: "pick", ids: [kurta] }, message: "Here it is", publicReplies: [], startsAt: null, endsAt: null, ...over,
+  });
+  const create = async (over: Record<string, unknown> = {}, ctx = member()) => (await call("POST", "instagram/campaigns", input(over), ctx)) as Detail;
+  const act = async (id: string, action: string, ctx = member()) => (await call("POST", `instagram/campaigns/${id}/${action}`, undefined, ctx)) as Detail;
+  const campaigns = async (query = "", ctx = operator()) => (await call("GET", `instagram/campaigns${query}`, undefined, ctx)) as View;
+  /** Meta's answers to a request for posts, in order. */
+  function pretendPosts(...answers: Array<Record<string, unknown> | "offline">) {
+    const asked: URL[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(new URL(url));
+      const answer = answers.shift();
+      if (!answer || answer === "offline") throw new TypeError("offline");
+      return new Response(JSON.stringify(answer), { status: answer.error ? 400 : 200 });
+    });
+    return asked;
+  }
+  const metaPost = (id: string, over: Record<string, unknown> = {}) => ({
+    id, permalink: `https://www.instagram.com/reel/${id}/`, media_type: "VIDEO", thumbnail_url: `https://cdn.test/${id}.jpg`, caption: `About ${id}`, timestamp: "2026-12-20T10:00:00+0000", ...over,
+  });
+  beforeEach(async () => {
+    [{ id: kurta }] = await rows<{ id: string }>("select id from products where name = 'Cotton Kurta'");
+  });
+
+  it("lets a chat member read campaigns but not change them", async () => {
+    const { id } = await create();
+    expect((await campaigns()).campaigns).toMatchObject([{ id, name: "Onam sarees", status: "draft", current: true, dmed: 0, sales: 0, products: { total: 1, notForSale: [] } }]);
+    expect(await call("GET", `instagram/campaigns/${id}`, undefined, operator())).toMatchObject({ id, words: ["price"], chosenProducts: [{ name: "Cotton Kurta" }] });
+    for (const [method, path, body] of [
+      ["POST", "instagram/campaigns", input()], ["PATCH", `instagram/campaigns/${id}`, input()], ["DELETE", `instagram/campaigns/${id}`, undefined], ["GET", "instagram/media", undefined], ["GET", "instagram/products", undefined],
+      ...["launch", "pause", "resume", "end", "archive"].map((action) => ["POST", `instagram/campaigns/${id}/${action}`, undefined] as const),
+    ] as const) {
+      await expect(call(method, path, body, operator())).rejects.toMatchObject({ status: 403 });
+    }
+    await expect(campaigns("", member(["orders.read"]))).rejects.toMatchObject({ status: 403 });
+    expect(await rows("select name, launched_at from instagram_campaigns")).toEqual([{ name: "Onam sarees", launched_at: null }]);
+  });
+
+  it("returns 404 for another workspace's campaign", async () => {
+    const { id, updatedAt } = await create();
+    const rival = member(undefined, OTHER_ORG);
+    const [{ id: theirs }] = await rows<{ id: string }>("select id from products where name = 'Rival Kurta'");
+    const change = input({ products: { mode: "pick", ids: [theirs] }, updatedAt });
+    for (const [ctx, target] of [[rival, id], [member(), NOBODY], [member(), "not-an-id"]] as const) {
+      await expect(call("GET", `instagram/campaigns/${target}`, undefined, ctx)).rejects.toMatchObject({ status: 404 });
+      await expect(call("PATCH", `instagram/campaigns/${target}`, change, ctx)).rejects.toMatchObject({ status: 404 });
+      await expect(call("DELETE", `instagram/campaigns/${target}`, undefined, ctx)).rejects.toMatchObject({ status: 404 });
+      for (const action of ["launch", "pause", "resume", "end", "archive"]) await expect(act(target, action, ctx)).rejects.toMatchObject({ status: 404 });
+    }
+    expect((await campaigns("", rival)).campaigns).toEqual([]);
+    expect((await campaigns()).campaigns).toMatchObject([{ id, status: "draft" }]);
+    // Their products stay theirs too.
+    expect(await call("GET", `instagram/products?ids=${theirs}`)).toMatchObject([{ id: theirs, state: "deleted", name: null }]);
+  });
+
+  it("returns 404 when Instagram is off for the workspace", async () => {
+    const { id } = await create();
+    vi.stubEnv("INSTAGRAM_ORG_ALLOWLIST", OTHER_ORG);
+    await expect(campaigns()).rejects.toMatchObject({ status: 404 });
+    await expect(act(id, "launch")).rejects.toMatchObject({ status: 404 });
+    await expect(call("GET", "instagram/media")).rejects.toMatchObject({ status: 404 });
+    expect(await rows("select launched_at from instagram_campaigns")).toEqual([{ launched_at: null }]);
+  });
+
+  it("answers every change with the campaign as it is now", async () => {
+    const draft = await create();
+    expect(draft).toMatchObject({ status: "draft", current: true, posts: ["p1"], chosenPosts: [{ id: "p1", caption: null, missingAt: null }], chosenProducts: [{ id: kurta, name: "Cotton Kurta", price: "₹650", state: "for_sale" }] });
+    expect(await act(draft.id, "launch")).toMatchObject({ status: "active" });
+    expect(await row()).toMatchObject({ comments_on: true });
+    expect(await act(draft.id, "pause")).toMatchObject({ status: "paused" });
+    const resumed = await act(draft.id, "resume");
+    expect(resumed).toMatchObject({ status: "active" });
+    expect(await call("PATCH", `instagram/campaigns/${draft.id}`, input({ message: "New words", posts: "all", updatedAt: resumed.updatedAt }))).toMatchObject({ message: "New words", chosenPosts: [] });
+    expect(await act(draft.id, "end")).toMatchObject({ status: "ended" });
+    expect(await act(draft.id, "archive")).toMatchObject({ status: "archived" });
+    const other = await create();
+    expect(await call("DELETE", `instagram/campaigns/${other.id}`)).toEqual({ deleted: true });
+    await expect(act(draft.id, "delete")).rejects.toMatchObject({ status: 404 });
+    await expect(create({ message: "x".repeat(301) })).rejects.toMatchObject({ name: "ZodError" });
+  });
+
+  it("does not write over a change that someone else made since the editor was opened", async () => {
+    const opened = await create();
+    const theirs = (await call("PATCH", `instagram/campaigns/${opened.id}`, input({ message: "Theirs", updatedAt: opened.updatedAt }))) as Detail;
+    const mine = (updatedAt?: string) => call("PATCH", `instagram/campaigns/${opened.id}`, input({ message: "Mine", updatedAt }));
+    await expect(mine(opened.updatedAt)).rejects.toMatchObject({ status: 409, details: { reason: "changed" } });
+    await expect(mine()).rejects.toMatchObject({ name: "ZodError" });
+    expect(await call("GET", `instagram/campaigns/${opened.id}`)).toMatchObject({ message: "Theirs" });
+    expect(await mine(theirs.updatedAt)).toMatchObject({ message: "Mine" });
+  });
+
+  it("names the products of a campaign that customers cannot buy, and archived campaigns only when asked", async () => {
+    const sold = await addProduct(pg, "Silk Saree", { stock: 0 });
+    const hidden = await addProduct(pg, "Old Dupatta");
+    await pg.query("update products set store_visible = false where id = $1", [hidden]);
+    const { id } = await create({ products: { mode: "pick", ids: [kurta, sold, hidden] } });
+    const ai = await create({ name: "By AI", products: { mode: "ai" } });
+    expect((await campaigns()).campaigns.map(({ products }) => products)).toEqual([null, { total: 3, notForSale: ["Silk Saree", "Old Dupatta"] }]);
+    expect(await call("GET", `instagram/products?ids=${sold},${kurta},${NOBODY}`)).toMatchObject([
+      { id: sold, name: "Silk Saree", price: "₹1,499", state: "sold_out" }, { id: kurta, state: "for_sale" }, { id: NOBODY, state: "deleted" },
+    ]);
+    await expect(call("GET", "instagram/products?ids=x")).rejects.toMatchObject({ name: "ZodError" });
+    await pg.query("insert into instagram_campaign_sends (organization_id, connection_id, campaign_id, media_id, comment_id, person_id, state) select $1, connection_id, id, 'p1', 'c' || id, 'person', 'sent' from instagram_campaigns where id = $2", [ORG, id]);
+    await act(id, "archive");
+    expect((await campaigns()).campaigns.map((item) => item.id)).toEqual([ai.id]);
+    expect((await campaigns("?archived=1")).campaigns).toMatchObject([{ id, status: "archived", dmed: 1, orders: 0, current: true }]);
+    expect((await campaigns("?archived=1", member(undefined, OTHER_ORG))).campaigns).toEqual([]);
+  });
+
+  it("marks campaigns of an earlier account, and says until when replies wait", async () => {
+    const { id } = await create();
+    expect(await campaigns()).toMatchObject({ repliesWaitUntil: null });
+    const until = new Date(Date.now() + HOUR).toISOString();
+    await pg.query("update instagram_connections set comments_after = $2 where organization_id = $1", [ORG, until]);
+    expect(await campaigns()).toMatchObject({ repliesWaitUntil: until });
+    await pg.query("update instagram_connections set status = 'DISCONNECTED' where organization_id = $1", [ORG]);
+    await pg.query("insert into instagram_connections (organization_id, ig_user_id, username, status) values ($1, '1799', 'newshop', 'CONNECTED')", [ORG]);
+    expect(await campaigns()).toMatchObject({ repliesWaitUntil: null, campaigns: [{ id, current: false, products: null }] });
+    expect(await call("GET", `instagram/campaigns/${id}`)).toMatchObject({ current: false });
+  });
+
+  it("lists posts page by page, and saves them for the campaign", async () => {
+    const asked = pretendPosts(
+      { data: [metaPost("p2"), metaPost("p1", { permalink: "https://www.instagram.com/p/p1/", caption: undefined })], paging: { cursors: { after: "next-24" }, next: "https://more" } },
+      { data: [metaPost("p0")], paging: { cursors: { after: "end" } } }
+    );
+    expect(await call("GET", "instagram/media")).toEqual({
+      posts: [
+        { id: "p2", permalink: "https://www.instagram.com/reel/p2/", thumbnailUrl: "https://cdn.test/p2.jpg", caption: "About p2", isReel: true, postedAt: expect.stringMatching(/^2026-12-20/), missingAt: null },
+        expect.objectContaining({ id: "p1", caption: null, isReel: false }),
+      ],
+      next: "next-24",
+    });
+    expect(await call("GET", "instagram/media?after=next-24")).toMatchObject({ posts: [{ id: "p0" }], next: null });
+    expect(asked.map((url) => url.searchParams.get("after"))).toEqual([null, "next-24"]);
+    await pg.exec("update instagram_posts set missing_at = now() where media_id = 'p2'");
+    expect((await create({ posts: ["p0", "p2"] })).chosenPosts).toMatchObject([{ id: "p0", caption: "About p0", missingAt: null }, { id: "p2", caption: "About p2", missingAt: expect.any(String) }]);
+  });
+
+  it("says in plain words why the posts are not shown", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    pretendPosts({ error: { code: 4 } }, "offline", { error: { code: 10 } }, { error: { code: 190 } });
+    const media = () => call("GET", "instagram/media");
+    await expect(media()).rejects.toMatchObject({ status: 429, message: "Instagram is busy with your account. Wait a few minutes, then try again." });
+    // Looking at posts must not hold up answers to customers.
+    expect(await row()).toMatchObject({ status: "CONNECTED", send_after: null, comments_after: null });
+    await expect(media()).rejects.toMatchObject({ status: 422, message: "Instagram did not show your posts just now. Try again in a minute." });
+    await expect(media()).rejects.toMatchObject({ status: 409, details: { reason: "reconnect" } });
+    expect(await row()).toMatchObject({ status: "CONNECTED" });
+    await expect(media()).rejects.toMatchObject({ status: 409, details: { reason: "reconnect" } });
+    expect(await row()).toMatchObject({ status: "RECONNECT_NEEDED" });
+    // Known now, so Instagram is not asked again.
+    await expect(media()).rejects.toMatchObject({ status: 409, details: { reason: "reconnect" } });
+    expect(JSON.stringify(log.mock.calls)).not.toContain("token-1784");
   });
 });
 

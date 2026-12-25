@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import type { QueryClient } from "@tanstack/react-query";
-import { ImageOff, TriangleAlert, type LucideIcon } from "lucide-react";
+import { useMutation, type QueryClient } from "@tanstack/react-query";
+import { ImageOff, Loader2, TriangleAlert, type LucideIcon } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/hooks/use-api";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ApiError, api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 import type { InstagramView } from "@/lib/api/v1/instagram";
 import type { ChatMessageView } from "@/modules/instagram/dashboard";
@@ -23,8 +25,18 @@ export async function putInCache<T>(queryClient: QueryClient, queryKey: string[]
   queryClient.setQueryData<T>(queryKey, change as never);
 }
 
-export const saveSettings = (body: Partial<Pick<InstagramConnection, "aiOn" | "tone" | "shopFacts" | "couponIds">>) =>
+export const saveSettings = (body: Partial<Pick<InstagramConnection, "aiOn" | "commentsOn" | "tone" | "shopFacts" | "couponIds">>) =>
   api<InstagramView>("/api/v1/instagram/settings", { method: "PATCH", body: JSON.stringify(body) });
+
+/** What the server added to its refusal, for the screen and not for the seller. */
+export function refusal(error: unknown): { reason?: string; field?: string } {
+  const first = error instanceof ApiError ? (error.errors[0] as { details?: unknown } | undefined) : undefined;
+  return (first?.details ?? {}) as { reason?: string; field?: string };
+}
+
+/** Without an answer from PostBus, the browser's own words are of no use to a seller. */
+export const errorText = (error: unknown) =>
+  error instanceof ApiError ? error.message : "PostBus did not answer. Check your internet connection and try again.";
 
 export const CHATS_REFRESH_MS = 10_000;
 export const CHATS_POLL = ["instagram", "chats-newest"];
@@ -72,6 +84,60 @@ export function Notice({
       </div>
       {action ? <div className="flex shrink-0 flex-wrap gap-2 pl-7 sm:pl-0">{action}</div> : null}
     </div>
+  );
+}
+
+export function ConnectButton({ label = "Connect Instagram" }: { label?: string }) {
+  const connect = useMutation({
+    mutationFn: () => api<{ url: string }>("/api/v1/instagram/connect", { method: "POST" }),
+    onSuccess: ({ url }) => window.location.assign(url),
+    onError: (error: Error) => toast.error(error.message),
+  });
+  // Stays busy after the answer: the browser is on its way to Instagram.
+  const busy = connect.isPending || connect.isSuccess;
+  return (
+    <Button type="button" disabled={busy} onClick={() => connect.mutate()}>
+      {busy ? <Loader2 aria-hidden className="animate-spin" /> : null}
+      {label}
+    </Button>
+  );
+}
+
+export function Confirm({
+  title,
+  text,
+  action,
+  cancel = "Cancel",
+  busy = false,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  text: string;
+  action: string;
+  cancel?: string;
+  busy?: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open onOpenChange={(open) => (open ? null : onClose())}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle className="[overflow-wrap:anywhere]">{title}</DialogTitle>
+          <DialogDescription>{text}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="secondary" onClick={onClose}>
+            {cancel}
+          </Button>
+          <Button disabled={busy} onClick={onConfirm}>
+            {busy ? <Loader2 aria-hidden className="animate-spin" /> : null}
+            {action}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

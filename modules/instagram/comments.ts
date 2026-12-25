@@ -4,6 +4,7 @@ import { publicAppOrigin } from "@/lib/auth/urls";
 import { logError, logInfo } from "@/lib/logger";
 import { insertOnce } from "@/lib/supabase/insert-once";
 import { getOrganizationEntitlements } from "@/modules/billing/entitlements";
+import { campaignText } from "@/modules/instagram/campaign-text";
 import { pickCampaign, readCampaigns, type Campaign } from "@/modules/instagram/campaigns";
 import { findChat, finishCampaignSend } from "@/modules/instagram/chats";
 import { InstagramError, replyToComment, sendText } from "@/modules/instagram/client";
@@ -12,7 +13,6 @@ import { unwrap } from "@/modules/instagram/db";
 import { productsForPost } from "@/modules/instagram/post-products";
 import { buyableProducts, createClick } from "@/modules/instagram/products";
 import { endSlowDown, isSwitchedOn, reactTo } from "@/modules/instagram/reply";
-import { fitBytes } from "@/modules/instagram/safety";
 import type { IgEvent } from "@/modules/instagram/webhook";
 
 type CommentEvent = Extract<IgEvent, { kind: "comment" }>;
@@ -27,32 +27,9 @@ const PERSON_HOURS = 24;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : "unknown");
 /** The later end of the waits that Instagram asked for, for comments and for the whole account. Null when there is none. */
-function waitEnd(conn: Connection | null): Date | null {
+export function waitEnd(conn: Connection | null): Date | null {
   const end = Math.max(...[conn?.commentsAfter, conn?.sendAfter].map((time) => (time ? Date.parse(time) : 0)));
   return end > Date.now() ? new Date(end) : null;
-}
-
-// ---------------------------------------------------------------- the message
-
-const MAX_BYTES = 1000;
-/** A name keeps this much, about 10 Malayalam letters, before the seller's message is shortened. */
-const MIN_NAME_BYTES = 40;
-const bytes = (text: string) => Buffer.byteLength(text, "utf8");
-const cut = (text: string, max: number) => (bytes(text) <= max ? text : `${fitBytes(text, max - bytes("…")).trimEnd()}…`);
-
-/** At most 1000 bytes. Names are shortened first, then the message. Prices and links are always whole. */
-export function campaignText(input: { message: string; products: Array<{ name: string; price: string; url: string }> }): string {
-  const products = input.products.map((product) => ({ ...product, name: product.name.replace(/\s+/g, " ").trim() }));
-  const write = (message: string, names: string[]) =>
-    [message, ...products.map(({ price, url }, index) => `${names[index]} - ${price}\n${url}`)].join("\n\n");
-  const room = MAX_BYTES - bytes(write("", products.map(() => "")));
-  let left = Math.max(room - bytes(input.message), MIN_NAME_BYTES * products.length);
-  const names = products.map(({ name }, index) => {
-    const short = cut(name, Math.floor(left / (products.length - index)));
-    left -= bytes(short);
-    return short;
-  });
-  return write(cut(input.message, room - bytes(names.join(""))), names);
 }
 
 // ---------------------------------------------------------------- one comment

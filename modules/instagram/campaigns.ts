@@ -1,33 +1,19 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { z } from "zod";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
+import { campaignStatus, plain, sharePost, type Campaign, type CampaignInput } from "@/modules/instagram/campaign-rules";
 import { loadConnection } from "@/modules/instagram/connection";
 import { unwrap } from "@/modules/instagram/db";
 import { storeReady } from "@/modules/instagram/products";
 import { loadPublicProductDetails } from "@/modules/storefront/public";
+
+export { campaignSchema, campaignStatus, type Campaign, type CampaignInput, type CampaignStatus } from "@/modules/instagram/campaign-rules";
 
 /** Campaigns: a DM with products for people who comment on chosen posts. */
 const MAX_OPEN = 20;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 // ---------------------------------------------------------------- words
-
-/** Malayalam letters that are stored as one sign, or as this letter + U+0D4D + a joiner. Unicode does not treat the two as equal. */
-const CHILLU: Record<string, string> = { ണ: "\u0d7a", ന: "\u0d7b", ര: "\u0d7c", ല: "\u0d7d", ള: "\u0d7e", ക: "\u0d7f" };
-
-/** Comments and words are compared in this form. Other joiners and emoji style marks cannot be seen, so they do not count. */
-const plain = (text: string) =>
-  text
-    .normalize("NFKC")
-    .toLowerCase()
-    // Not in "ksha": there the joiner changes only the look.
-    .replace(/([ണനരലള]|ക(?!\u0d4d\u200d\u0d37))\u0d4d\u200d/g, (_, letter: string) => CHILLU[letter])
-    .replace(/[\u200c\u200d\ufe0f]/g, "")
-    // "nta" is typed with either form of the first letter.
-    .replace(/\u0d7b\u0d4d?\u0d31/g, "\u0d28\u0d4d\u0d31")
-    .replace(/\s+/g, " ")
-    .trim();
 
 /** After `plain`. A username in a comment says nothing about what the person asks for. */
 const USERNAME = /@[a-z0-9._]+/g;
@@ -42,69 +28,7 @@ function hasWord(comment: string, word: string) {
   return new RegExp(`${before}${text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}${after}`, "u").test(comment);
 }
 
-function cleanWords(words: string[]) {
-  const byForm = new Map<string, string>();
-  for (const word of words) {
-    const form = plain(word);
-    if (form && !byForm.has(form)) byForm.set(form, word.trim().replace(/\s+/g, " "));
-  }
-  return [...byForm.values()];
-}
-
-// ---------------------------------------------------------------- what a seller enters
-
-const unique = (values: string[]) => [...new Set(values)];
-const time = z.iso.datetime({ offset: true }).transform((value) => new Date(value).toISOString()).nullable();
-
-export const campaignSchema = z
-  .strictObject({
-    name: z.string().trim().min(1).max(80),
-    posts: z.union([z.literal("all"), z.array(z.string().trim().min(1).max(100)).min(1).max(50).transform(unique)]),
-    /** Empty means any comment. */
-    words: z.array(z.string().max(100)).transform(cleanWords).pipe(z.array(z.string().refine((word) => !/^@|@[a-z0-9._]/.test(plain(word)), "Words cannot include a username such as @name.")).max(20)),
-    products: z.discriminatedUnion("mode", [
-      z.strictObject({ mode: z.literal("pick"), ids: z.array(z.string().toLowerCase().pipe(z.uuid())).min(1).max(3).transform(unique) }),
-      z.strictObject({ mode: z.literal("ai") }),
-    ]),
-    message: z.string().trim().min(1).max(300),
-    publicReplies: z.array(z.string().trim().min(1).max(150)).max(5),
-    startsAt: time,
-    endsAt: time,
-  })
-  .refine(({ startsAt, endsAt }) => !startsAt || !endsAt || Date.parse(endsAt) > Date.parse(startsAt), {
-    path: ["endsAt"],
-    message: "The end must be after the start.",
-  });
-
-export type CampaignInput = z.output<typeof campaignSchema>;
-
-export type Campaign = CampaignInput & {
-  id: string;
-  /** The Instagram account it belongs to. */
-  connectionId: string;
-  launchedAt: string | null;
-  pausedAt: string | null;
-  archivedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type CampaignStatus = "draft" | "scheduled" | "active" | "paused" | "ended" | "archived";
-
-// ---------------------------------------------------------------- status and matching
-
-/** Worked out, never stored, so no job has to start or end a campaign. */
-export function campaignStatus(
-  row: Pick<Campaign, "launchedAt" | "startsAt" | "endsAt" | "pausedAt" | "archivedAt">,
-  now: Date
-): CampaignStatus {
-  if (row.archivedAt) return "archived";
-  if (!row.launchedAt) return "draft";
-  if (row.endsAt && Date.parse(row.endsAt) <= now.getTime()) return "ended";
-  if (row.pausedAt) return "paused";
-  if (row.startsAt && Date.parse(row.startsAt) > now.getTime()) return "scheduled";
-  return "active";
-}
+// ---------------------------------------------------------------- matching
 
 /**
  * The campaign that answers a comment: a named post beats "all posts", then matching words beat "any comment",
@@ -172,9 +96,10 @@ const toCampaign = (row: Row): Campaign => ({
   updatedAt: row.updated_at,
 });
 
-const refuse = (message: string) => new AppError(ERROR_CODES.CONFLICT, message);
-const invalid = (message: string) => new AppError(ERROR_CODES.VALIDATION_ERROR, message);
-const changedMeanwhile = () => refuse("This campaign was changed a moment ago. Load it again.");
+const refuse = (message: string, details?: { reason: "changed" }) => new AppError(ERROR_CODES.CONFLICT, message, details);
+/** `field`: where the editor shows it. */
+const invalid = (message: string, field: "endsAt" | "products") => new AppError(ERROR_CODES.VALIDATION_ERROR, message, { field });
+const changedMeanwhile = () => refuse("This campaign was changed a moment ago. Load it again.", { reason: "changed" });
 
 /** Every campaign that is not archived, the newest first. */
 export async function readCampaigns(admin: SupabaseClient, organizationId: string): Promise<Campaign[]> {
@@ -190,7 +115,7 @@ export async function readCampaigns(admin: SupabaseClient, organizationId: strin
   return rows.map(toCampaign);
 }
 
-async function readCampaign(admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> {
+export async function readCampaign(admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> {
   const row = UUID.test(id)
     ? unwrap<Row | null>(
         "read a campaign",
@@ -227,7 +152,7 @@ export async function overlappingCampaigns(
         other.id !== self?.id &&
         other.connectionId === connectionId &&
         ["active", "scheduled"].includes(campaignStatus(other, now)) &&
-        (posts === "all" || other.posts === "all" || other.posts.some((post) => posts.includes(post)))
+        sharePost(posts, other.posts)
     )
     .map(({ id, name }) => ({ id, name }));
 }
@@ -252,7 +177,7 @@ async function change(admin: SupabaseClient, organizationId: string, campaign: C
 }
 
 function checkEnd(endsAt: string | null) {
-  if (endsAt && Date.parse(endsAt) <= Date.now()) throw invalid("The end is in the past. Choose a later time.");
+  if (endsAt && Date.parse(endsAt) <= Date.now()) throw invalid("The end is in the past. Choose a later time.", "endsAt");
 }
 
 async function checkOwnProducts(admin: SupabaseClient, organizationId: string, products: CampaignInput["products"]) {
@@ -261,18 +186,23 @@ async function checkOwnProducts(admin: SupabaseClient, organizationId: string, p
     "check the products",
     await admin.from("products").select("id").eq("organization_id", organizationId).in("id", products.ids)
   );
-  if (found.length < products.ids.length) throw invalid("One of these products is no longer in your shop. Choose the products again.");
+  if (found.length < products.ids.length) throw invalid("One of these products is no longer in your shop. Choose the products again.", "products");
 }
 
-/** Creates a draft, or changes the campaign `id`. Changes count for new comments only: old sends are never touched. */
+/**
+ * Creates a draft, or changes the campaign `id`. Changes count for new comments only: old sends are never touched.
+ * `seen` is the updatedAt of the version that was edited: someone else's later change is not written over.
+ */
 export async function saveCampaign(
   admin: SupabaseClient,
   organizationId: string,
   userId: string,
   input: CampaignInput,
-  id?: string
+  id?: string,
+  seen?: string
 ): Promise<Campaign> {
   const current = id ? (await readOpenCampaign(admin, organizationId, id)).campaign : null;
+  if (current && seen && current.updatedAt !== seen) throw changedMeanwhile();
   checkEnd(input.endsAt);
   await checkOwnProducts(admin, organizationId, input.products);
   const values = {
