@@ -164,7 +164,7 @@ describe("saveItemsSchema", () => {
 
   it("accepts every key a sold item can have and no other", () => {
     for (const { key } of ITEM_KEY_CASES) expect(accepts({}, key)).toBe(true);
-    for (const key of ["", "v:", "s:", "t:tee", "x:1", "4401", `v:${"1".repeat(1000)}`]) expect(accepts({}, key)).toBe(false);
+    for (const key of ["", "v:", "s:", "t:tee", "x:1", "4401", "t:Tee|", "s:TEE", "v: 1", "s: ", "t:tee| ", `v:${"1".repeat(1000)}`]) expect(accepts({}, key)).toBe(false);
   });
 
   it("checks HSN, rate, the number of items and repeated items", () => {

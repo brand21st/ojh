@@ -88,17 +88,3 @@ export async function saveAccountingSettings(
   await queueUpdateAfterSave(supabase, organizationId);
   return loadAccountingWorkspace(supabase, organizationId);
 }
-
-export async function saveProductCost(
-  supabase: SupabaseClient,
-  organizationId: string,
-  input: { productId: string; unitCost: number }
-) {
-  const { error } = await supabase.from("product_costs").insert({
-    organization_id: organizationId,
-    product_id: input.productId,
-    unit_cost: input.unitCost,
-  });
-  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not save the product cost.");
-  return { saved: true };
-}

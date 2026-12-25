@@ -39,10 +39,14 @@ function toolStatus(key: FeatureKey, status?: AccountantStatus, overview?: Overv
       return overview ? { text: overview.pnl.completeness === "INCOMPLETE" ? "Profit not verified yet: add costs" : "Profit verified for this month", warn: overview.pnl.completeness === "INCOMPLETE" } : null;
     case "ledger":
       return { text: status.lastSyncedAt ? `Last synced ${formatDate(status.lastSyncedAt, true)}` : "Not synced yet", warn: !status.lastSyncedAt };
+    case "products":
+      if (!status.counts.activeProducts) return { text: "Nothing shipped in the last 90 days", neutral: true };
+      if (status.counts.productsMissingCost) return { text: `Costs missing for ${status.counts.productsMissingCost} of ${status.counts.activeProducts} products`, warn: true };
+      if (status.counts.productsMissingRate) return { text: `${status.counts.productsMissingRate} products without a GST rate`, warn: true };
+      return { text: "Every product has a cost" };
     case "gst":
       if (!status.gst.registered) return { text: "GST registration not confirmed", warn: true };
       if (status.counts.productsMissingRate) return { text: `${status.counts.productsMissingRate} products without a GST rate`, warn: true };
-      if (status.counts.productsMissingCost) return { text: `${status.counts.productsMissingCost} products without a unit cost`, warn: true };
       return { text: `GSTIN ${status.gst.gstin ?? ""}` };
     case "cod":
       return status.counts.codToReview ? { text: `${status.counts.codToReview} rows need review`, warn: true } : { text: "Nothing to review" };

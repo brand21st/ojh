@@ -184,9 +184,18 @@ export function itemsMissingRate(settings: { gst_registered?: boolean | null; de
   return settings?.gst_registered === false || settings?.default_rate_bps != null ? 0 : todo.missingRate;
 }
 
+/** Whether itemKey() could have made this key. */
+function isItemKey(key: string) {
+  const rest = key.slice(2);
+  if (rest !== sqlTrim(rest)) return false;
+  if (key.startsWith("v:")) return rest !== "";
+  // SKUs and names are in lower case. Only plain letters are checked: SQL and JavaScript may differ on others.
+  return !/[A-Z]/.test(rest) && (key.startsWith("s:") ? rest !== "" : key.startsWith("t:") && rest.includes("|"));
+}
+
 const saveItemSchema = z.object({
-  // As made by itemKey(). The length keeps the longest key inside Postgres's index row limit.
-  itemKey: z.string().max(800).regex(/^(?:[vs]:[^]+|t:[^]*\|[^]*)$/, "Unknown product."),
+  // The length keeps the longest key inside Postgres's index row limit.
+  itemKey: z.string().max(800).refine(isItemKey, "Unknown product."),
   title: z.string().max(1000),
   variant: z.string().max(1000).nullable().optional(),
   sku: z.string().max(1000).nullable().optional(),

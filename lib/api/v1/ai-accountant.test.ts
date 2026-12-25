@@ -35,7 +35,16 @@ vi.mock("@/modules/ai-accountant/assistant/run", () => ({
   remainingAssistantQuota: vi.fn(),
 }));
 
+const listSoldItems = vi.fn(async () => ({ items: [], missingCost: 0, missingRate: 0 }));
+const saveItems = vi.fn(async () => ({ saved: 1 }));
+vi.mock("@/modules/ai-accountant/items", async (original) => ({
+  ...(await original<typeof import("@/modules/ai-accountant/items")>()),
+  listSoldItems,
+  saveItems,
+}));
+
 const { handleAiAccountantRoutes } = await import("@/lib/api/v1/ai-accountant");
+const { dispatchTenantRoutes } = await import("@/lib/api/v1/dispatch");
 
 const ctx: TenantContext = {
   userId: "user-1",
@@ -47,12 +56,16 @@ const ctx: TenantContext = {
   permissions: permissionsFor("OWNER"),
 };
 
-function call(method: string, path: string, body?: unknown) {
-  const request = new NextRequest(`http://localhost/api/v1/${path}`, {
+function requestFor(method: string, path: string, body?: unknown) {
+  return new NextRequest(`http://localhost/api/v1/${path}`, {
     method,
     body: body === undefined ? undefined : JSON.stringify(body),
     headers: body === undefined ? undefined : { "content-type": "application/json" },
   });
+}
+
+function call(method: string, path: string, body?: unknown) {
+  const request = requestFor(method, path, body);
   const slugs = path.split("/");
   return handleAiAccountantRoutes(request, {} as SupabaseClient, ctx, `${method} ${path}`, method, slugs);
 }
@@ -64,6 +77,7 @@ describe("AI Accountant routes", () => {
   beforeEach(() => {
     entitlement = null;
     createExpense.mockClear();
+    saveItems.mockClear();
   });
 
   it("ignores other roots", async () => {
@@ -99,5 +113,46 @@ describe("AI Accountant routes", () => {
     entitlement = { status: "ACTIVE", current_period_end: future };
     await expect(call("POST", "ai-accountant/journal/not-a-uuid/reverse")).rejects.toMatchObject({ code: ERROR_CODES.VALIDATION_ERROR });
     await expect(call("GET", "ai-accountant/nope")).rejects.toMatchObject({ code: ERROR_CODES.RESOURCE_NOT_FOUND });
+  });
+
+  describe("sold items", () => {
+    const body = { organizationId: "org-2", items: [], appliesFrom: "today" };
+    /** Through the dispatcher, which checks the member's role. */
+    const as = (role: "OWNER" | "VIEWER", method: string) => {
+      const path = "ai-accountant/items";
+      const route = { key: `${method} ${path}`, path, method, slugs: path.split("/") };
+      return dispatchTenantRoutes(requestFor(method, path, method === "POST" ? body : undefined), {} as SupabaseClient, { ...ctx, role, permissions: permissionsFor(role) }, route);
+    };
+
+    it("are read and saved for the signed-in workspace only", async () => {
+      entitlement = { status: "ACTIVE", current_period_end: future };
+      await expect(as("OWNER", "GET")).resolves.toEqual({ items: [], missingCost: 0, missingRate: 0 });
+      expect(listSoldItems).toHaveBeenCalledWith(expect.anything(), "org-1", expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
+      await expect(as("OWNER", "POST")).resolves.toEqual({ saved: 1 });
+      expect(saveItems).toHaveBeenCalledWith(expect.anything(), "org-1", body, "user-1");
+    });
+
+    it("a viewer can read but not save", async () => {
+      entitlement = { status: "ACTIVE", current_period_end: future };
+      await expect(as("VIEWER", "GET")).resolves.toMatchObject({ items: [] });
+      await expect(as("VIEWER", "POST")).rejects.toMatchObject({ code: ERROR_CODES.FORBIDDEN });
+      expect(saveItems).not.toHaveBeenCalled();
+    });
+
+    it("a lapsed add-on can read but not save, and none sees nothing", async () => {
+      entitlement = { status: "EXPIRED", current_period_end: past };
+      await expect(as("OWNER", "GET")).resolves.toMatchObject({ items: [] });
+      await expect(as("OWNER", "POST")).rejects.toMatchObject({ code: ERROR_CODES.FORBIDDEN });
+      entitlement = null;
+      await expect(as("OWNER", "GET")).rejects.toMatchObject({ code: ERROR_CODES.RESOURCE_NOT_FOUND });
+      expect(saveItems).not.toHaveBeenCalled();
+    });
+
+    it("the old product routes are gone", async () => {
+      entitlement = { status: "ACTIVE", current_period_end: future };
+      for (const [method, path] of [["GET", "tax-profiles"], ["POST", "tax-profiles"], ["POST", "tax-profiles/import"], ["POST", "product-costs"]] as const) {
+        await expect(call(method, `ai-accountant/${path}`, method === "POST" ? {} : undefined), path).rejects.toMatchObject({ code: ERROR_CODES.RESOURCE_NOT_FOUND });
+      }
+    });
   });
 });

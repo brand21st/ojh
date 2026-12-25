@@ -59,9 +59,7 @@ function badgeFor(key: string, status?: AccountantStatus): string | null {
   if (!status) return null;
   if (key === "overview" && status.setup.done < status.setup.total) return `${status.setup.done}/${status.setup.total}`;
   if (key === "cod" && status.counts.codToReview) return String(status.counts.codToReview);
-  if (key === "gst" && status.counts.productsMissingRate && !status.setup.steps.find((s) => s.key === "tax_rates")?.done) {
-    return String(status.counts.productsMissingRate);
-  }
+  if (key === "products") return String(status.counts.productsMissingCost || status.counts.productsMissingRate || "") || null;
   if (key === "assistant" && status.quota.included) return `${status.quota.remaining}`;
   return null;
 }

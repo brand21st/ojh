@@ -196,7 +196,7 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
               <Input id="hsn" value={form.defaultHsn} maxLength={8} inputMode="numeric" onChange={(e) => set({ defaultHsn: e.target.value.replace(/\D/g, "") })} />
             </Field>
           </div>
-          <LinkRow href="/dashboard/ai-accountant/gst#products">
+          <LinkRow href="/dashboard/ai-accountant/products">
             Per-product HSN and rates
             {status?.counts.productsMissingRate ? <span className="ml-2 text-xs text-amber-700 dark:text-amber-300">{status.counts.productsMissingRate} missing</span> : null}
           </LinkRow>
@@ -220,11 +220,11 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
           <LinkRow href="/dashboard/ai-accountant/ledger">Enter opening balances (manual journal entry)</LinkRow>
         </Section>
 
-        <Section id="products" title="Product costs" description="Unit costs give you cost of goods sold and verified profit.">
+        <Section id="products" title="Product costs" description="What each product costs you. Profit is verified only with these.">
           <p className="text-sm text-ink">
             {status ? `${status.counts.activeProducts - status.counts.productsMissingCost} of ${status.counts.activeProducts} products sold in the last 90 days have a cost.` : "—"}
           </p>
-          <LinkRow href="/dashboard/ai-accountant/gst#products">Add unit costs</LinkRow>
+          <LinkRow href="/dashboard/ai-accountant/products">Add product costs</LinkRow>
           <Toggle
             checked={form.costsAcknowledged}
             onChange={(v) => set({ costsAcknowledged: v })}

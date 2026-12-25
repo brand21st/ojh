@@ -7,9 +7,8 @@ import { loadAccountantStatus } from "@/modules/ai-accountant/status";
 import { isIsoDate, istDate } from "@/modules/ai-accountant/period";
 import { orderContribution } from "@/modules/ai-accountant/profit";
 import { balanceSheet, cashflow, profitAndLoss, trialBalance } from "@/modules/ai-accountant/reports/service";
-import { loadAccountingWorkspace, saveAccountingSettings, saveProductCost } from "@/modules/ai-accountant/settings";
+import { loadAccountingWorkspace, saveAccountingSettings } from "@/modules/ai-accountant/settings";
 import { writeAccountingAudit } from "@/modules/ai-accountant/audit";
-import { z } from "zod";
 
 /** Overview, settings, ledger, statements and per-order profit. */
 export async function handleBooksRoutes({ request, admin, ctx, key, slugs, accessMode }: AccountantRoute) {
@@ -21,10 +20,6 @@ export async function handleBooksRoutes({ request, admin, ctx, key, slugs, acces
     const result = await saveAccountingSettings(admin, org, await jsonBody(request));
     await writeAccountingAudit(admin, { organizationId: org, actorId: ctx.userId, action: "settings.updated" });
     return result;
-  }
-  if (key === "POST ai-accountant/product-costs") {
-    const body = z.object({ productId: z.string().uuid(), unitCostPaise: z.number().int().positive().max(1_000_000_000) }).parse(await jsonBody(request));
-    return saveProductCost(admin, org, { productId: body.productId, unitCost: body.unitCostPaise / 100 });
   }
   if (key === "GET ai-accountant/accounts") return { accounts: await listAccounts(admin, org) };
   if (key === "GET ai-accountant/journal") {

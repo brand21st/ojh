@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   type LucideIcon,
   Landmark,
+  PackageSearch,
   PieChart,
   Receipt,
   Settings2,
@@ -12,7 +13,7 @@ import {
 } from "lucide-react";
 
 /** Single source for nav, the feature guide and the overview hub. */
-export type FeatureKey = "overview" | "assistant" | "reports" | "ledger" | "expenses" | "gst" | "cod" | "exports" | "settings";
+export type FeatureKey = "overview" | "assistant" | "products" | "reports" | "ledger" | "expenses" | "gst" | "cod" | "exports" | "settings";
 
 export type Feature = {
   key: FeatureKey;
@@ -50,6 +51,16 @@ export const FEATURES: Feature[] = [
     configuredIn: "Settings → AI assistant (quota and reset date)",
   },
   {
+    key: "products",
+    href: `${BASE}/products`,
+    label: "Products & costs",
+    icon: PackageSearch,
+    group: "Books",
+    summary: "What each product costs you, with its GST rate and HSN. Profit depends on it.",
+    actions: ["Type costs for products you shipped, with or without SKUs", "Paste costs from Excel", "Set a GST rate and HSN per product"],
+    configuredIn: "Settings → Tax defaults (GST rate and HSN for products without their own)",
+  },
+  {
     key: "reports",
     href: `${BASE}/reports`,
     label: "Reports",
@@ -84,8 +95,8 @@ export const FEATURES: Feature[] = [
     label: "GST",
     icon: Landmark,
     group: "Tax & COD",
-    summary: "Set HSN, GST rate and cost per product, and prepare GSTR-1 and GSTR-3B drafts.",
-    actions: ["Fill product HSN, rate and unit cost", "Prepare monthly return drafts for your CA"],
+    summary: "Prepare GSTR-1 and GSTR-3B drafts from your sales, purchases and expenses.",
+    actions: ["Prepare monthly return drafts for your CA", "See which orders a draft leaves out"],
     configuredIn: "Settings → Business & GST and Tax defaults",
   },
   {
@@ -134,13 +145,13 @@ export const SETUP_STEP_COPY: Record<string, { title: string; why: string; href:
   tax_rates: {
     title: "Give products a GST rate",
     why: "Needed for GST drafts. Set a default rate or a rate per product.",
-    href: `${BASE}/gst#products`,
+    href: `${BASE}/products`,
     cta: "Set rates",
   },
   costs: {
-    title: "Add product costs or purchases",
+    title: "Add product costs",
     why: "Without costs, profit is shown as not verified.",
-    href: `${BASE}/gst#products`,
+    href: `${BASE}/products`,
     cta: "Add costs",
   },
   sync: {
