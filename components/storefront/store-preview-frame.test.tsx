@@ -8,6 +8,7 @@ import { StorefrontPreviewPane } from "@/components/store-builder/parts";
 import { StoreApp } from "@/components/storefront/store-app";
 import { StorePreviewFrame } from "@/components/storefront/store-preview-frame";
 import type { StorePayload } from "@/components/storefront/store-types";
+import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { STORE_PREVIEW_MESSAGE, STORE_PREVIEW_MODE, STORE_PREVIEW_PLAY, STORE_PREVIEW_READY, STORE_PREVIEW_SELECT, type PreviewTarget } from "@/modules/storefront/preview";
@@ -130,8 +131,21 @@ describe("the framed store", () => {
     expect(named(/^Open cart/)!.getAttribute("aria-label")).toBe("Open cart, 1 items");
     await click(named(/^View /, mark("best"))!);
     expect(document.querySelector("h1")!.textContent).not.toBe("Light up");
+    expect(opened).not.toHaveBeenCalled();
     expect(sent()).toEqual([]);
     expect(document.querySelector("[data-editing], [data-selected]")).toBeNull();
+  });
+
+  it("in Browse, products in the premium sections open here, and a link to another page in a new tab", async () => {
+    const items = store.products.items.filter((item) => !item.group && item.inStock).map((item) => ({ ...item, imageUrls: ["/p.jpg"] }));
+    const list = [makeSection("product_spotlight", "spot"), makeSection("catalog", "catalog")];
+    await mode(false);
+    await send({ ...store, layout: layoutOf(list), products: { ...store.products, items, featured: [] }, sectionProducts: { [AUTO_PRODUCTS]: items } });
+    await click(named("Free delivery")!);
+    expect(opened).toHaveBeenCalledTimes(1);
+    await click(named(`View ${items[0].name}`, mark("spot"))!);
+    expect(document.querySelector("h1")!.textContent).toBe(items[0].name);
+    expect(opened).toHaveBeenCalledTimes(1);
   });
 
   it("a profile store's stories, photos and tabs work in Browse, and nothing leaves the page or records a visit", async () => {

@@ -36,7 +36,8 @@ function fingerprint(layout: StoreLayout) {
       </QueryClientProvider>
     )
   );
-  const html = pages.join("\n");
+  // Only the builder's preview reads this mark.
+  const html = pages.join("\n").replaceAll(' data-opens-here=""', "");
   expect(html).toContain("all-products");
   return createHash("sha256").update(html).digest("hex").slice(0, 16);
 }
@@ -49,7 +50,7 @@ it("every other layout is unchanged", () => {
       "brand-story": "1059e7c07e57d583",
       "catalog-first": "cac6fe443d8a7449",
       "category-explorer": "9a4aff0dca1a0f22",
-      "cinema": "45f5a12db16a3348",
+      "cinema": "ba96ad16f713eb1b",
       "gallery": "96d9dd9606ce8de7",
       "hero-product": "765603548865e7c8",
       "living": "9f987bf2ba0e0dd5",
@@ -58,8 +59,8 @@ it("every other layout is unchanged", () => {
       "minimal": "4d72d0bd5ce85a6c",
       "offer-led": "9a5fd791be225c34",
       "quick-reorder": "c382259de3f0c5b1",
-      "runway": "7d03d598405b724d",
-      "spotlight": "6c6f2ec8ba7656bc",
+      "runway": "79bb64fa7a21789e",
+      "spotlight": "ecc807149cb9667c",
       "utsav": "0ee69eaa4aa97020",
       "video-first": "53d3cccbf28db1dd",
     }

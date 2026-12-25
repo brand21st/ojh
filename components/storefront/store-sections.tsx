@@ -21,7 +21,7 @@ export type ActionTarget = { onClick: () => void; href?: undefined } | { href: s
 export function Action({ to, ...props }: { to: ActionTarget } & Pick<ComponentProps<"button">, "className" | "children" | "aria-label" | "tabIndex"> & { [data: `data-${string}`]: string | undefined }) {
   if (to.href === undefined) return <button type="button" onClick={to.onClick} {...props} />;
   const external = /^https?:\/\//i.test(to.href) ? { target: "_blank", rel: "noopener noreferrer" } : {};
-  return <a href={to.href} onClick={to.open && openHere(to.open)} {...external} {...props} />;
+  return <a href={to.href} data-opens-here={to.open && ""} onClick={to.open && openHere(to.open)} {...external} {...props} />;
 }
 
 /** Reports an image that can't be shown. One that failed before React took over sends no event, so it is checked too. */
@@ -275,6 +275,8 @@ export function ProfileTabs({ onHome, onShop, onCategories, onContact }: { onHom
   const [current, setCurrent] = useState("Home");
   useEffect(() => {
     const update = () => setCurrent(partInView());
+    // After a reload the page can start partway down.
+    update();
     window.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update);
     return () => {

@@ -225,6 +225,21 @@ describe("story steps", () => {
     expect(shown()).toEqual(["/one.jpg"]);
   });
 
+  it("turning back between two steps shows the one that is still read", async () => {
+    await open(home([story(["one", "two", "three"])]));
+    await look(true, texts()[0]);
+    await look(true, texts()[1]);
+    expect(shown()).toEqual(["/two.jpg"]);
+    await look(false, texts()[1]);
+    expect(shown()).toEqual(["/one.jpg"]);
+  });
+
+  it.each([["above the text", 390, "-76% 0px -23% 0px"], ["beside the text", 1200, "-55% 0px -44% 0px"]])("with the photo %s, a step counts where its text is read", async (_, width, margin) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(width);
+    await open(home([story(["one", "two"])]));
+    expect(readingWatch().map(({ options }) => options?.rootMargin)).toEqual([margin]);
+  });
+
   it("the styles know how high the store header is", async () => {
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(131);
     await open(home([story(["one", "two"])]));

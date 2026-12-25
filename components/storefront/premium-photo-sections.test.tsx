@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -7,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PreviewModeProvider } from "@/components/storefront/preview-mark";
 import { StoreApp } from "@/components/storefront/store-app";
 import type { StorePayload, StoreProduct } from "@/components/storefront/store-types";
+import { contrastRatio } from "@/modules/storefront/layout/contrast";
 import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { makeSection, normalizeStoreLayout, type LayoutSection, type StoreMotion } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
@@ -148,6 +150,17 @@ describe("as the server sends it", () => {
     expect(labels(home([mosaic()], { categories: categories.slice(0, 2) }))).toEqual(auto.slice(0, 6).map((item) => [item.name, `/store/demo/products/${item.slug}`]));
     expect(labels(home([mosaic({ tiles: tiles.slice(0, 1) })], { categories }))).toEqual([]);
     expect(labels(home([mosaic()], { auto: auto.slice(0, 1) }))).toEqual([]);
+  });
+
+  it("a tile's label can be read over any photo", () => {
+    const css = readFileSync("components/storefront/premium.module.css", "utf8");
+    const [, space, bottom, top, end] = /\.tile:has\(\.tilePhoto\) \.tileLabel \{ padding-top: (\d+)px; background: linear-gradient\(0deg, rgb\(0 0 0 \/ ([.\d]+)\), rgb\(0 0 0 \/ ([.\d]+)\) calc\(100% - (\d+)px\), transparent\)/.exec(css)!.map(Number);
+    // Tall letters and vowel signs of Indian scripts can reach a little above their line.
+    expect(end).toBeLessThanOrEqual(space - 10);
+    for (const shade of [bottom, top]) {
+      const grey = Math.round(255 * (1 - shade)).toString(16).padStart(2, "0");
+      expect(contrastRatio("#ffffff", `#${grey.repeat(3)}`)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("links are right on a store's own address, and a page that is not live gets none", () => {

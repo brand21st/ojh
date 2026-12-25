@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -78,6 +79,10 @@ async function click(target: HTMLElement | undefined, init: MouseEventInit = {})
   await act(async () => { target.dispatchEvent(event); });
   return event;
 }
+const fill = (input: HTMLInputElement, text: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+});
 const key = (name: string, target: Element = document.activeElement!) => act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
 const circle = (name: string) => find(new RegExp(`^${name}`), document.querySelector("[data-category-grid]")!)!;
 const dialog = () => document.querySelector<HTMLElement>("[role=dialog][aria-modal=true]");
@@ -211,6 +216,32 @@ describe("category stories", () => {
     await wait(50);
     expect(dialog()).toBeNull();
     expect([tab(), circle("Home").getAttribute("aria-busy")]).toEqual(["Contact", null]);
+  });
+
+  it.each([
+    ["Back", true, async () => { await back(); }],
+    ["a search without the tab row", false, () => fill(document.querySelector("input[type=search]")!, "lamp")],
+  ])("does not open after %s", async (_, withTabs, leave) => {
+    let answer = () => {};
+    hold = new Promise((resolve) => { answer = resolve; });
+    await open(storeWith({}, sections().filter((section) => withTabs || section.type !== "profile_tabs")));
+    if (withTabs) await click(tabNamed("Shop"));
+    await click(circle("Home"));
+    expect(circle("Home").getAttribute("aria-busy")).toBe("true");
+    await leave();
+    answer();
+    await wait(50);
+    expect(dialog()).toBeNull();
+    expect(window.location.search).not.toContain("category");
+  });
+
+  it("opens the next story when it is tapped while the last one is still closing", async () => {
+    await open();
+    await openStory();
+    await click(find("Close", dialog()!));
+    await click(circle("Home"));
+    await wait(40);
+    expect(title()).toBe("Item h1");
   });
 
   it("turns the ring grey once viewed, for this visit", async () => {
@@ -652,6 +683,12 @@ it("the viewer puts white behind the photo itself, once its shape is known, and 
 });
 
 describe("the photo grid", () => {
+  it("has three columns, and long names do not widen it or the viewer", () => {
+    const rule = (file: string, name: string) => new RegExp(`^\\.${name} \\{([^}]*)\\}`, "m").exec(readFileSync(`components/storefront/${file}.module.css`, "utf8"))![1];
+    expect(rule("profile", "photos")).toContain("grid-template-columns: repeat(3, minmax(0, 1fr));");
+    for (const name of ["screen", "details"]) expect(rule("product-viewer", name)).toContain("grid-template-columns: minmax(0, 1fr);");
+  });
+
   it.each([1, 2, 7])("puts %i products in a grid of three with their prices", async (count) => {
     const items = Array.from({ length: count }, (_, index) => item(`p${index}`, { price: 100 + index }));
     await open(storeWith({ products: { ...storeWith().products, featured: items, bestSellers: [] } }));
@@ -705,6 +742,22 @@ describe("buying", () => {
     expect(dialog()!.textContent).toContain("1 in cart");
   });
 
+  it("no longer says so once the product is taken out, or another one shows", async () => {
+    await open(storeWith({}, undefined, "lively"));
+    await openStory();
+    const said = () => dialog()!.querySelector("[role=status]")!.textContent;
+    await click(find("Add to cart", dialog()!));
+    expect(said()).toBe("Added to cart: Item h1");
+    await click(find(/^(Decrease|Remove)/, dialog()!));
+    expect(said()).toBe("");
+    await click(find("Add to cart", dialog()!));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await loadPhoto();
+    await click(find("Play story", dialog()!));
+    await act(async () => { vi.advanceTimersByTime(5100); });
+    expect([title(), said()]).toEqual(["Block print tee", ""]);
+  });
+
   it("keeps the keyboard's place when Add to cart turns into a counter, and back", async () => {
     await open();
     await openStory();
@@ -755,6 +808,31 @@ describe("in the builder's preview", () => {
     expect(api).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
     expect(Object.keys(sessionStorage)).toEqual([]);
+  });
+
+  it("an order can be tried and nothing is sent", async () => {
+    await open(storeWith(), { initialStore: undefined, preview: storeWith(), basePath: undefined });
+    await openStory();
+    await click(find("Add to cart", dialog()!));
+    await key("Escape");
+    await click(find("Open cart, 1 items"));
+    await vi.waitFor(async () => { await wait(5); await click(find(/^Proceed to checkout/)); });
+    await vi.waitFor(async () => { await wait(5); if (!document.querySelector("input[type=tel]")) throw new Error("No checkout"); });
+    await fill(document.querySelector("input[type=tel]")!, "9876543210");
+    await click(find("Continue"));
+    const place = await vi.waitFor(async () => {
+      await wait(5);
+      const button = find(/^Place order/) as HTMLButtonElement | undefined;
+      if (!button) throw new Error("No checkout");
+      return button;
+    }, { timeout: 5000 });
+    expect(place.disabled).toBe(true);
+    await click(place);
+    await act(async () => { place.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    await wait(50);
+    expect(api).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(cartCount()).toBe("Open cart, 1 items");
   });
 
   it("a section picked in the editor opens its tab", async () => {
@@ -810,6 +888,12 @@ describe("a store without the tab row, or without the header", () => {
     expect(await show(3000, { categories: -3000, shop: 100, contact: 3000 })).toBe("Shop");
     expect(await show(6000, { categories: -6000, shop: -3000, contact: 200 })).toBe("Contact");
     expect(await show(1200, { categories: -900, shop: 1500, contact: 4000 })).toBe("Home");
+    // Reloaded partway down.
+    await show(3000, { categories: -3000, shop: 100, contact: 3000 });
+    await act(async () => root.unmount());
+    host.remove();
+    await open(storeWith({}, list));
+    expect(document.querySelector("nav[aria-label='Store sections'] [aria-current]")!.textContent).toBe("Shop");
   });
 });
 

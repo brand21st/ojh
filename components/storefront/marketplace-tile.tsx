@@ -103,13 +103,13 @@ export function ProductTile({
   const open = openHere(onOpen);
   return (
     <article className={s.product} data-soldout={!cardInStock(product) || undefined} data-wide={wide || undefined} data-tall={tall || undefined}>
-      <a className={s.productImage} href={href ?? "#"} onClick={open} aria-label={`View ${name}`}>
+      <a className={s.productImage} href={href ?? "#"} data-opens-here="" onClick={open} aria-label={`View ${name}`}>
         <StoreImage src={product.imageUrls[0]} alt={name} sizes={sizes} preload={preload} />
         {off ? <span className={s.offTag}>{off}% off</span> : null}
         {product.bestSeller ? <span className={s.label}>Best seller</span> : null}
       </a>
       <div className={s.productBody}>
-        <a className={s.productName} href={href ?? "#"} onClick={open}>{name}</a>
+        <a className={s.productName} href={href ?? "#"} data-opens-here="" onClick={open}>{name}</a>
         <ProductPrice product={product} />
         <ProductBuy product={product} quantity={quantity} onAdd={onAdd} onDecrease={onDecrease} />
       </div>

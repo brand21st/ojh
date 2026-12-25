@@ -120,6 +120,10 @@ nav + .moving { margin-top: 8px; }
   .moving[data-many] > .heroCopy { padding-bottom: calc(var(--gut) + 36px); }
   .heroControls { bottom: 8px; }
   .dots i { width: 20px; }
+  /* What can be tapped stays out of the column that the floating WhatsApp button passes over: 16px from its side, 54px wide. */
+  body:has(a[data-position]) .heroCopy > div { max-width: calc(100% - 62px); }
+  body:has(a[data-position="right"]) .heroControls { right: auto; left: var(--gut); }
+  body:has(a[data-position="left"]) .heroCopy > div { justify-self: end; }
 }
 
 /* --column is the width of the page (.inner in marketplace.module.css) between its margins: 12px each on phones, else at most 28px. */
@@ -167,20 +171,22 @@ nav + .moving { margin-top: 8px; }
 .wordRow .track > span { flex: none; margin-right: .35em; }
 .wordRow .track > span:nth-child(even) { font-style: italic; color: var(--accent-ink, var(--accent)); }
 .wordRow .tickerPause { bottom: 4px; font-size: 14px; }
-.wordRow[data-still] { padding-inline: var(--gut); font-size: clamp(40px, 8cqi, 120px); white-space: normal; }
+/* As small as its widest word needs. Below 24px a word breaks instead. */
+.wordRow[data-still] { padding-inline: var(--gut); font-size: max(24px, min(clamp(40px, 8cqi, 120px), calc((100cqi - 2 * var(--gut)) / (var(--widest) + .35)))); white-space: normal; }
 .wordRow[data-still] .track { flex-wrap: wrap; justify-content: center; width: auto; }
 .wordRow[data-still] .track > span { flex: 0 1 auto; max-width: 100%; margin-inline: .175em; overflow-wrap: anywhere; }
 
 .mosaic { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: clamp(150px, 44cqi, 240px); gap: clamp(10px, 1.2cqi, 18px); }
-.tile { position: relative; display: flex; align-items: flex-end; min-width: 0; overflow: hidden; border-radius: var(--corner); background: var(--accent); color: var(--tile-text, var(--accent-text)); text-align: left; }
+.tile { container-type: inline-size; font-size: clamp(19px, 2.3cqi, 32px); position: relative; display: flex; align-items: flex-end; min-width: 0; overflow: hidden; border-radius: var(--corner); background: var(--accent); color: var(--tile-text, var(--accent-text)); text-align: left; }
 .tile:has(.tilePhoto) { background: var(--photo); color: #fff; }
 .tile[data-tile="big"] { grid-area: span 2 / span 2; }
 .tile[data-tile="wide"] { grid-column: span 2; }
 .tilePhoto { position: absolute; inset: 0; }
 .tilePhoto img { transition: transform 1s cubic-bezier(.2, .7, .2, 1); }
 @media (hover: hover) { .motion .tile:hover .tilePhoto img { transform: scale(1.07); } }
-.tileLabel { position: relative; width: 100%; padding: 18px; font-size: clamp(19px, 2.3cqi, 32px); line-height: 1.1; overflow-wrap: anywhere; text-wrap: balance; }
-.tile:has(.tilePhoto) .tileLabel { padding-top: 74px; background: linear-gradient(0deg, rgb(0 0 0 / .74), rgb(0 0 0 / .56) calc(100% - 74px), transparent); }
+/* As small as its widest word needs in this tile. Below 14px a word breaks instead. */
+.tileLabel { position: relative; width: 100%; padding: 18px; font-size: max(14px, min(1em, calc((100cqi - 36px) / var(--widest)))); line-height: 1.1; overflow-wrap: anywhere; text-wrap: balance; }
+.tile:has(.tilePhoto) .tileLabel { padding-top: 74px; background: linear-gradient(0deg, rgb(0 0 0 / .74), rgb(0 0 0 / .6) calc(100% - 64px), transparent); }
 @container storefront (min-width: 760px) { .mosaic { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: clamp(170px, 19cqi, 290px); } }
 
 /* ---------- Story sections (premium-story-sections.tsx) ---------- */

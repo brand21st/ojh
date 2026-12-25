@@ -131,9 +131,11 @@ function useCurrentStep(count: number) {
     if (!moves || !story || !header || typeof IntersectionObserver === "undefined") return;
     let watch: IntersectionObserver | null = null;
     let line = 0;
+    const inView = new Set<number>();
     const onReach: IntersectionObserverCallback = (entries) => {
-      const reached = entries.filter((entry) => entry.isIntersecting).pop();
-      if (reached) setCurrent(Number((reached.target as HTMLElement).dataset.step));
+      for (const { target, isIntersecting } of entries) inView[isIntersecting ? "add" : "delete"](Number((target as HTMLElement).dataset.step));
+      // Between two steps both can be in view: the later one shows until it has left.
+      if (inView.size) setCurrent(Math.max(...inView));
     };
     function measure() {
       story!.style.setProperty("--bar", `${header!.offsetHeight}px`);
@@ -142,6 +144,7 @@ function useCurrentStep(count: number) {
       if (at === line) return;
       line = at;
       watch?.disconnect();
+      inView.clear();
       const rootMargin = `-${line}% 0px -${99 - line}% 0px`;
       try {
         // Inside a frame, the margin only counts when the root is the document.

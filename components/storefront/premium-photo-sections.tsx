@@ -75,8 +75,10 @@ export function useWorking<T extends Photo>(photos: T[]) {
 type HeroProps = { id: string; title: string; subtitle: string; ctaLabel: string; photos: Photo[]; cta: ActionTarget; heading: HeroHeading };
 
 const LONG_TITLE = 32;
+/** So that large text takes the size its widest word needs. */
+const widest = (text: string) => ({ "--widest": widestWord(text) }) as CSSProperties;
 /** For a large heading (.heroTitle), so that it takes the size its words need. */
-export const titleFit = (title: string) => ({ "data-long": title.length > LONG_TITLE ? "" : undefined, style: { "--widest": widestWord(title) } as CSSProperties });
+export const titleFit = (title: string) => ({ "data-long": title.length > LONG_TITLE ? "" : undefined, style: widest(title) });
 
 /** Every word rises from behind an edge. */
 export function LiftedWords({ text }: { text: string }) {
@@ -228,7 +230,7 @@ export function ScrollingWords({ id, words }: { id: string; words: string[] }) {
   if (!words.length) return <EmptySection label={SECTION_LABELS.scrolling_words.label} hint="Add a few words about your store, or at least 2 categories." />;
   const letters = words.reduce((total, word) => total + word.length + 1, 0);
   return (
-    <section id={`section-${id}`} className={`${s.photos} ${s.wide} ${s.words}`}>
+    <section id={`section-${id}`} className={`${s.photos} ${s.wide} ${s.words}`} style={widest(words.join(" "))}>
       <p className="sr-only">{words.join(", ")}</p>
       {/* About 28 letters fill the widest screen. */}
       <Ticker items={words.length} width={letters / 28} seconds={letters / 4} label="words" className={s.wordRow}>
@@ -262,7 +264,7 @@ export function TileMosaic({ id, title, tiles, first = false }: { id: string; ti
           const content = (
             <>
               {working.includes(tile) ? <span className={s.tilePhoto}><StoreImage src={tile.url} alt={tile.alt} sizes={shape ? "(max-width: 759px) 94vw, 50vw" : "(max-width: 759px) 46vw, 25vw"} preload={first && index < 3} objectPosition="50% 25%" onFail={() => fail(tile.url)} /></span> : null}
-              <span className={s.tileLabel}>{tile.label}</span>
+              <span className={s.tileLabel} style={widest(tile.label)}>{tile.label}</span>
             </>
           );
           return tile.to ? <Action key={index} to={tile.to} {...props}>{content}</Action> : <div key={index} {...props}>{content}</div>;

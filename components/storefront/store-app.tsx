@@ -86,6 +86,23 @@ function saveCart(key: string, lines: CartLine[]) {
   }
 }
 
+/** An id kept in this browser tab, made on first use. Where storage is blocked the caller has to remember it. */
+function tabId(key: string) {
+  try {
+    const saved = window.sessionStorage.getItem(key);
+    if (saved) return saved;
+  } catch {
+    // storage unavailable
+  }
+  const id = crypto.randomUUID();
+  try {
+    window.sessionStorage.setItem(key, id);
+  } catch {
+    // storage unavailable
+  }
+  return id;
+}
+
 /** A new product list. A profile keeps its other rows and its product count, because they stay on the page beside it. */
 function withProducts(store: StorePayload, products: StorePayload["products"]): StorePayload {
   if (!profileOf(store)) return { ...store, products };
@@ -241,6 +258,11 @@ function StoreAppInner({
   const [viewed, setViewed] = useState<ReadonlySet<string>>(() => new Set());
   const [storyLoading, setStoryLoading] = useState<string | null>(null);
   const storyRequest = useRef<AbortController | null>(null);
+  const cancelStory = useCallback(() => {
+    storyRequest.current?.abort();
+    storyRequest.current = null;
+    setStoryLoading(null);
+  }, []);
   const [arriving, setArriving] = useState(true);
   // What the address handling below compares with. It runs outside of React's rendering.
   const shownNow = useRef({ tabs, layout, tab, view });
@@ -248,6 +270,8 @@ function StoreAppInner({
     shownNow.current = { tabs, layout, tab, view };
   }, [layout, tab, tabs, view]);
   const leavingView = useRef(false);
+  /** The page itself goes back, which can end after the shopper has tapped the next story. */
+  const goingBack = useRef(false);
   const showTabNow = useCallback((next: ProfileTab) => {
     shownNow.current.tab = next;
     setTab(next);
@@ -307,11 +331,11 @@ function StoreAppInner({
         const parsed = saved ? (JSON.parse(saved) as StoreOrderReceipt) : null;
         if (parsed?.onlinePayment?.orderId && parsed.onlinePayment.token) setOrderReceipt(parsed);
       } catch {
-        sessionStorage.removeItem(receiptKey);
+        dismissReceipt();
       }
     }, 0);
     return () => window.clearTimeout(task);
-  }, [isPreview, receiptKey]);
+  }, [dismissReceipt, isPreview, receiptKey]);
   // Coupon chosen by the shopper (typed or from a ?discount= magic link), remembered per store.
   const storeCoupon = useStoreCoupon(workspaceKey);
   const [promoDismissed, setPromoDismissed] = useState(false);
@@ -352,10 +376,15 @@ function StoreAppInner({
       }
       setUrlReady(true);
     };
+    const onPopState = () => {
+      if (!goingBack.current) cancelStory();
+      goingBack.current = false;
+      read();
+    };
     read();
-    window.addEventListener("popstate", read);
-    return () => window.removeEventListener("popstate", read);
-  }, [initialCategoryId, isPreview, showTabNow, showView]);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [cancelStory, initialCategoryId, isPreview, showTabNow, showView]);
   const tabbed = Boolean(tabs);
   useEffect(() => {
     if (!urlReady || isPreview || onPage || product) return;
@@ -540,6 +569,7 @@ function StoreAppInner({
   }, [apiRef, categoryId, filters, isPreview, onPage, query, urlReady]);
 
   const seenCovers = useRef(new Set<string>());
+  const visitId = useRef<string | null>(null);
 
   function trackEvent(
     eventType: "PRODUCT_VIEW" | "PRODUCT_CLICK" | "ADD_TO_CART" | "CART_OPENED" | "CHECKOUT_STARTED" | "PURCHASE" | "COVER_IMPRESSION" | "COVER_CLICK",
@@ -551,24 +581,27 @@ function StoreAppInner({
       emitStoreEvent(workspaceKey, commerceEvent(names[eventType], { value: details?.value, items: item ? [{ item_id: item.id, item_name: item.name, price: item.price, quantity: details?.quantity ?? 1 }] : cart.map((line) => ({ item_id: line.product.id, item_name: line.product.name, price: line.product.price, quantity: line.quantity })) }));
     }
     if (isPreview) return;
-    const sessionKey = `postbus-store-session:${workspaceKey}`;
-    const sessionId = sessionStorage.getItem(sessionKey) || crypto.randomUUID();
-    sessionStorage.setItem(sessionKey, sessionId);
-    void fetch("/api/v1/public/store/events", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      keepalive: true,
-      body: JSON.stringify({
-        workspace: apiRef.workspace,
-        code: apiRef.publicId,
-        token: apiRef.token,
-        sessionId,
-        eventType,
-        device: window.matchMedia("(max-width: 767px)").matches ? "mobile" : "desktop",
-        productId: item?.id,
-        ...details,
-      }),
-    }).catch(() => undefined);
+    // Counting a visit must never stop a sale.
+    try {
+      visitId.current ??= tabId(`postbus-store-session:${workspaceKey}`);
+      void fetch("/api/v1/public/store/events", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        keepalive: true,
+        body: JSON.stringify({
+          workspace: apiRef.workspace,
+          code: apiRef.publicId,
+          token: apiRef.token,
+          sessionId: visitId.current,
+          eventType,
+          device: window.matchMedia("(max-width: 767px)").matches ? "mobile" : "desktop",
+          productId: item?.id,
+          ...details,
+        }),
+      }).catch(() => undefined);
+    } catch {
+      // not counted
+    }
   }
 
   function closeProduct() {
@@ -579,6 +612,7 @@ function StoreAppInner({
     if (pushedProduct.current) {
       pushedProduct.current = false;
       onProductPath.current = false;
+      goingBack.current = true;
       window.history.back();
     } else if (window.location.pathname.includes("/products/")) {
       onProductPath.current = false;
@@ -628,12 +662,6 @@ function StoreAppInner({
       }
       onProductPath.current = true;
     }
-  }
-
-  function cancelStory() {
-    storyRequest.current?.abort();
-    storyRequest.current = null;
-    setStoryLoading(null);
   }
 
   /**
@@ -698,7 +726,9 @@ function StoreAppInner({
 
   function closeView() {
     showView(null);
-    if (!isPreview && window.history.state?.storefrontView) window.history.back();
+    if (isPreview || !window.history.state?.storefrontView) return;
+    goingBack.current = true;
+    window.history.back();
   }
 
   async function openStory(category: StoreCategory, from: HTMLElement) {
@@ -829,12 +859,8 @@ function StoreAppInner({
 
   function submissionId() {
     if (submissionIdRef.current) return submissionIdRef.current;
-    const key = `postbus-store-submit:${workspaceKey}`;
-    const saved = sessionStorage.getItem(key);
-    const next = saved || crypto.randomUUID();
-    sessionStorage.setItem(key, next);
-    submissionIdRef.current = next;
-    return next;
+    submissionIdRef.current = tabId(`postbus-store-submit:${workspaceKey}`);
+    return submissionIdRef.current;
   }
 
   /** The next order is a new one: it gets its own id, so the server does not answer with the earlier order. */
@@ -983,7 +1009,7 @@ function StoreAppInner({
         },
         onStory: (category, from) => void openStory(category, from),
         onQuickView: (items, index, from) => void openQuickView(items, index, from),
-      }} onQueryChange={(value) => { setQuery(value); if (tabs && value.trim()) { showTab("shop", { at: TAB_ROW_TOP, fresh: true }); return; } if (product && !onPage) { pushedProduct.current = false; onProductPath.current = false; setProduct(null); } }} onCategoryChange={setCategoryId} onOpenCart={openCart} onOpenProduct={openProduct} onAdd={addToCart} onDecrease={decrease} onLoadMore={() => void loadMore()} onBundle={addBundle} onHome={closeProduct} onCoverEvent={(type, slideId) => {
+      }} onQueryChange={(value) => { cancelStory(); setQuery(value); if (tabs && value.trim()) { showTab("shop", { at: TAB_ROW_TOP, fresh: true }); return; } if (product && !onPage) { pushedProduct.current = false; onProductPath.current = false; setProduct(null); } }} onCategoryChange={setCategoryId} onOpenCart={openCart} onOpenProduct={openProduct} onAdd={addToCart} onDecrease={decrease} onLoadMore={() => void loadMore()} onBundle={addBundle} onHome={closeProduct} onCoverEvent={(type, slideId) => {
           if (type === "COVER_IMPRESSION") {
             if (seenCovers.current.has(slideId)) return;
             seenCovers.current.add(slideId);

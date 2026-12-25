@@ -105,7 +105,8 @@ function home(published: StoreLayout | null) {
     </QueryClientProvider>
   );
   expect(html).toContain("Kala Ghar. All rights reserved.");
-  return html.replaceAll("><", ">\n<");
+  // Only the builder's preview reads this mark.
+  return html.replaceAll(' data-opens-here=""', "").replaceAll("><", ">\n<");
 }
 
 beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: NOW }));

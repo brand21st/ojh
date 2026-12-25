@@ -55,7 +55,10 @@ export default function ProductViewer({ view, quantity, onAdd, onDecrease, produ
     if (!running) return;
     if (left.current.index !== index) left.current = { index, ms: SLIDE_MS };
     const started = Date.now();
-    const timer = window.setTimeout(() => setIndex(index + 1), left.current.ms);
+    const timer = window.setTimeout(() => {
+      setIndex(index + 1);
+      setSaid("");
+    }, left.current.ms);
     return () => {
       window.clearTimeout(timer);
       left.current.ms = Math.max(0, left.current.ms - (Date.now() - started));
@@ -171,7 +174,7 @@ export default function ProductViewer({ view, quantity, onAdd, onDecrease, produ
             <h2>{cardName(product)}</h2>
             <ProductPrice product={product} size="lg" />
             <div className={s.buy} data-soldout={!cardInStock(product) || undefined}>
-              <ProductBuy product={product} quantity={inCart} onAdd={() => add(product)} onDecrease={() => onDecrease(product.id)} size="lg" />
+              <ProductBuy product={product} quantity={inCart} onAdd={() => add(product)} onDecrease={() => { onDecrease(product.id); setSaid(""); }} size="lg" />
               <a className={s.more} href={href ?? "#"} data-opens-here="" onClick={openHere(() => onDetails(product))}>View details<span className="sr-only"> of {cardName(product)}</span></a>
             </div>
           </> : story ? <a className={s.all} href={categoryHref} data-opens-here="" onClick={openHere(onSeeAll)}>See all in {story.name}</a> : null}

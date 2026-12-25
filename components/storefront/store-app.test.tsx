@@ -126,6 +126,23 @@ describe("StoreApp cart", () => {
     expect(premiumStyles.light).toBeTruthy();
     expect(dialog.closest(`.${premiumStyles.light}`)?.parentElement?.dataset.surface).toBe("dark");
   });
+
+  it("sells when the browser blocks storage", async () => {
+    await open();
+    vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => { throw new Error("blocked"); });
+    vi.spyOn(window, "localStorage", "get").mockImplementation(() => { throw new Error("blocked"); });
+    try {
+      await press(/^Add to cart$/);
+      expect(cartCount()).toBe("Open cart, 1 items");
+      const events = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/events")).map(([, init]) => JSON.parse(String(init!.body)));
+      await press(/^Open cart/);
+      expect(events().map((event) => event.eventType)).toEqual(["ADD_TO_CART", "CART_OPENED"]);
+      expect(new Set(events().map((event) => event.sessionId)).size).toBe(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("restores the cart and refreshes price and stock once", async () => {
     writeCart(localStorage, KEY, [{ product: first, quantity: 5 }], Date.now());
     answers[first.id] = { ...first, price: 450, onHand: 2 };
@@ -173,6 +190,24 @@ describe("StoreApp cart", () => {
       await wait();
       expect(submitted[0].items).toEqual([expect.objectContaining({ productId: second.id, quantity: 1 })]);
       expect(saved()).toEqual([]);
+    });
+
+    it("the order is sent when the browser blocks this tab's storage", async () => {
+      localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
+      await open(store);
+      const blocked = vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => { throw new Error("blocked"); });
+      try {
+        await press(/^Add to cart$/);
+        await press(/^Open cart/);
+        await press(/^Proceed to checkout/);
+        await press(/^Place order/);
+        await vi.waitFor(() => expect(submitted).toHaveLength(1));
+        await wait();
+        expect(submitted[0].clientRequestId).toMatch(/^[\w-]{36}$/);
+        expect(document.body.textContent).toContain("WA-PB-1");
+      } finally {
+        blocked.mockRestore();
+      }
     });
 
     it("opens a product, and Back returns to the page", async () => {
