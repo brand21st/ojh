@@ -68,7 +68,7 @@ export function AutopayOffer() {
           <div className="rounded-3xl border border-border bg-white p-7 shadow-[0_1px_2px_rgb(9_9_11/0.05),0_12px_40px_rgb(9_9_11/0.08)] sm:p-8 dark:bg-card">
             <h1 className="text-2xl font-semibold tracking-tight text-ink">Your free trial has started</h1>
             <p className="mt-1.5 text-sm text-muted">
-              Every feature is free until {trialEnd}. Turn on autopay now and PostBus keeps working after that.
+              Every feature is free until {trialEnd}. Choose your plan now and PostBus keeps working after that.
             </p>
 
             <fieldset className="mt-6 space-y-2">
@@ -93,11 +93,11 @@ export function AutopayOffer() {
 
             <p className="mt-4 text-sm text-muted">
               First payment of {formatPaise(plan.monthlyPricePaise)} on {trialEnd}, then every month. Your bank may take a small
-              amount now to check your account and refund it. Turn autopay off in Billing before {trialEnd} and you pay nothing.
+              amount now to check your account and refund it. Stop monthly payments in Billing before {trialEnd} and you pay nothing.
             </p>
 
             <div className="mt-6 space-y-2">
-              <AutopayButton planId={plan.id} label="Turn on autopay" onApproved={() => router.replace("/dashboard")} />
+              <AutopayButton planId={plan.id} label="Continue to Razorpay" onApproved={() => router.replace("/dashboard")} />
               <Link href="/dashboard" className={cn(buttonVariants({ variant: "ghost" }), "w-full")}>
                 Skip for now
               </Link>

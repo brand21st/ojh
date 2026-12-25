@@ -401,7 +401,7 @@ type AdminClient = ReturnType<typeof createAdminClient>;
 /** Razorpay fixed the first charge date when the customer approved autopay, so moving the end date would bill them early. */
 function assertAutopayOff(row: AutopayFields) {
   if (!autopayIsOn(row)) return;
-  throw new AppError(ERROR_CODES.VALIDATION_ERROR, "This workspace has autopay on, so the date cannot be moved. Ask the customer to turn off autopay in Billing first.");
+  throw new AppError(ERROR_CODES.VALIDATION_ERROR, "This workspace has autopay on, so the date cannot be moved. Ask the customer to stop monthly payments in Billing first.");
 }
 
 function applyOrgSearch<T extends { ilike: (column: string, pattern: string) => T }>(query: T, q: string) {

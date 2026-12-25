@@ -50,10 +50,10 @@ export function AutopayButton({
       });
       toast.success(
         checkout.startAt
-          ? `Autopay is on. First payment of ${formatPaise(checkout.amountPaise)} on ${formatDate(checkout.startAt)}.`
+          ? `You're all set. First payment of ${formatPaise(checkout.amountPaise)} on ${formatDate(checkout.startAt)}, then every month.`
           : result.charged
-            ? "Autopay is on and your plan is active."
-            : "Autopay is on. Your plan starts as soon as Razorpay confirms the payment."
+            ? "Your plan is active and renews every month."
+            : "Approved. Your plan starts as soon as Razorpay confirms the payment."
       );
       await Promise.all([
         client.invalidateQueries({ queryKey: ["billing"] }),
@@ -61,7 +61,7 @@ export function AutopayButton({
       ]);
       onApproved?.();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not confirm autopay. Reload the page to check.");
+      toast.error(error instanceof Error ? error.message : "Could not confirm the payment setup. Reload the page to check.");
     } finally {
       setConfirming(false);
     }
@@ -84,7 +84,7 @@ export function AutopayButton({
         handler: (response: Parameters<typeof confirm>[1]) => void confirm(checkout, response),
       });
       popup.on("payment.failed", (response) => {
-        toast.error(response.error?.description || "Autopay was not approved.");
+        toast.error(response.error?.description || "The payment was not approved.");
       });
       popup.open();
     },

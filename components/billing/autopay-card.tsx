@@ -18,12 +18,12 @@ export type AutopayInfo = {
 
 function autopayMessage(autopay: AutopayInfo) {
   const amount = `${formatPaise(autopay.amountPaise)} a month${autopay.planName ? ` for ${autopay.planName}` : ""}`;
-  if (autopay.status === "halted") return "We could not collect your payment. Pay for a plan below, or turn on autopay again.";
-  if (autopay.status === "paused") return "Autopay is paused. Contact support if you did not ask for this.";
+  if (autopay.status === "halted") return "We could not collect your payment. Pay for a plan below, or start monthly payments again.";
+  if (autopay.status === "paused") return "Monthly payments are paused. Contact support if you did not ask for this.";
   if (autopay.status === "pending") return `The last payment did not go through. We will try again soon. ${amount}.`;
   if (autopay.status === "authenticated" && autopay.startAt) return `${amount}. First payment on ${formatDate(autopay.startAt)}.`;
   if (autopay.on) return `${amount}, taken automatically.`;
-  return "Turn it on with any monthly plan below. Your free days or paid month finish first, and you can turn it off anytime.";
+  return "Start them with any monthly plan below. Your free days or paid month finish first, and you can stop anytime.";
 }
 
 export function AutopayCard({ autopay }: { autopay: AutopayInfo }) {
@@ -31,7 +31,7 @@ export function AutopayCard({ autopay }: { autopay: AutopayInfo }) {
   const stop = useMutation({
     mutationFn: () => api("/api/v1/billing/autopay/stop", { method: "POST", body: JSON.stringify({}) }),
     onSuccess: () => {
-      toast.success("Autopay is off. Your plan stays active until the current period ends.");
+      toast.success("Monthly payments stopped. Your plan stays active until the current period ends.");
       client.invalidateQueries({ queryKey: ["billing"] });
     },
     onError: (error: Error) => toast.error(error.message),
@@ -42,7 +42,7 @@ export function AutopayCard({ autopay }: { autopay: AutopayInfo }) {
   return (
     <Card>
       <CardHeader>
-        <CardDescription>Autopay</CardDescription>
+        <CardDescription>Monthly payments</CardDescription>
         <CardTitle className="text-base">{autopay.on ? "On" : failed ? "Needs attention" : "Off"}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-wrap items-center justify-between gap-3 text-sm">
@@ -53,10 +53,10 @@ export function AutopayCard({ autopay }: { autopay: AutopayInfo }) {
             size="sm"
             disabled={stop.isPending}
             onClick={() => {
-              if (window.confirm("Turn off autopay? Your plan stays active until the current period ends.")) stop.mutate();
+              if (window.confirm("Stop monthly payments? Your plan stays active until the current period ends.")) stop.mutate();
             }}
           >
-            {stop.isPending ? "Turning off…" : "Turn off autopay"}
+            {stop.isPending ? "Stopping…" : "Stop monthly payments"}
           </Button>
         ) : null}
       </CardContent>

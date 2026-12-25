@@ -204,7 +204,7 @@ export async function startCheckout(
   // the plan to anyone who opens checkout and closes it.
   const live = await getLiveSubscription(supabase, input.organizationId);
   if (autopayIsOn(live)) {
-    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Autopay is on, so this plan renews by itself. Turn off autopay first to pay another way.");
+    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "This plan renews every month. Stop monthly payments in Billing first to pay another way.");
   }
   let subscriptionId = live?.id;
   if (live) {
@@ -783,7 +783,7 @@ export async function changePlan(
   const live = await getLiveSubscription(supabase, input.organizationId);
   if (!live) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "No active subscription.");
   if (autopayIsOn(live)) {
-    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Turn off autopay first, then turn it on again for the other plan.");
+    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Stop monthly payments first, then choose the other plan.");
   }
   const plan = await loadPlan(supabase, input.planId);
   const cycle = input.billingCycle ?? live.billing_cycle;

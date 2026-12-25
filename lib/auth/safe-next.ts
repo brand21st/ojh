@@ -14,4 +14,4 @@ export function safeAuthNext(value?: string | null) {
 }
 
 /** First stop after a new signup: the autopay offer, which forwards to the dashboard when there is nothing to offer. */
-export const AFTER_SIGNUP = "/onboarding/autopay";
+export const AFTER_SIGNUP = "/onboarding/plan";

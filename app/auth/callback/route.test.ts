@@ -60,7 +60,7 @@ describe("GET /auth/callback", () => {
     expect(memberCount).not.toHaveBeenCalled();
 
     vi.stubEnv("POSTBUS_AUTOPAY_ENABLED", "true");
-    expect(await go("/dashboard")).toBe("https://www.postbus.in/onboarding/autopay");
+    expect(await go("/dashboard")).toBe("https://www.postbus.in/onboarding/plan");
     expect(await go("/dashboard/orders")).toBe("https://www.postbus.in/dashboard/orders");
     memberCount.mockResolvedValue({ count: 1, error: null });
     expect(await go("/dashboard")).toBe("https://www.postbus.in/dashboard");

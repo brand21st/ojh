@@ -115,14 +115,15 @@ export function PlanPicker({
             </ul>
             <div className="mt-8">
               {cta === "checkout" && autopay === "on" ? (
-                <p className="text-center text-sm text-muted">{isCurrent && !trial ? "Current plan" : "Turn off autopay to change plan"}</p>
+                <p className="text-center text-sm text-muted">{isCurrent && !trial ? "Current plan" : "Stop monthly payments to change plan"}</p>
               ) : cta === "checkout" && autopay === "offer" && cycle === "monthly" ? (
                 <div className="space-y-2">
                   <AutopayButton
                     planId={plan.id}
-                    label={`${plan.name} with autopay`}
+                    label={`Choose ${plan.name}`}
                     variant={isCurrent || featured ? "primary" : "secondary"}
                   />
+                  <p className="text-center text-xs text-muted">Renews every month. Stop anytime.</p>
                   {paidCurrent ? null : (
                     <CheckoutButton planId={plan.id} billingCycle="monthly" label="Pay for one month only" variant="ghost" />
                   )}

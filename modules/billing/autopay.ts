@@ -87,7 +87,7 @@ export async function startAutopay(
     ip?: string | null;
   }
 ) {
-  if (!autopayEnabled()) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Autopay is not available yet.");
+  if (!autopayEnabled()) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Monthly payments are not available yet.");
   const razorpay = await getRazorpayConfig();
   if (!razorpay.keyId || !razorpay.keySecret) {
     throw new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "Billing is not configured yet.");
@@ -95,12 +95,12 @@ export async function startAutopay(
   const plan = await loadPlan(supabase, input.planId);
   const amount = Number(plan.monthly_price_paise);
   if (!Number.isFinite(amount) || amount < 100 || amount > AUTOPAY_MAX_PAISE) {
-    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Autopay is not available for this plan.");
+    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Monthly payments are not available for this plan.");
   }
 
   let row = await latestSubscription(supabase, input.organizationId);
   if (autopayIsOn(row)) {
-    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Autopay is already on. Turn it off first to choose another plan.");
+    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Monthly payments are already on. Stop them first to choose another plan.");
   }
   if (row?.status === "PAUSED") {
     throw new AppError(ERROR_CODES.FORBIDDEN, "This subscription was paused by PostBus support. Contact support to resume it.");
@@ -129,7 +129,7 @@ export async function startAutopay(
     const status = String(remote.status ?? "");
     if (status === "authenticated" || status === "active") {
       await markAutopayApproved(supabase, row, status);
-      throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Autopay is already on. Reload the page to see it.");
+      throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Monthly payments are already on. Reload the page to see it.");
     }
     const sameStart = startAt
       ? unixToDateOrNull(remote.start_at)?.getTime() === Math.floor(startAt.getTime() / 1000) * 1000
@@ -158,7 +158,7 @@ export async function startAutopay(
       })
       .select("*")
       .single();
-    if (error || !data) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error?.message || "Could not start autopay.");
+    if (error || !data) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error?.message || "Could not start monthly payments.");
     row = data as SubscriptionRow;
   }
 
@@ -184,7 +184,7 @@ export async function startAutopay(
   if (claimError || !claimed?.length) {
     // Another tab got there first, or the save failed: this one must never be approved.
     await cancelRazorpaySubscription(id, false).catch(() => null);
-    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not start autopay. Reload the page and try again.");
+    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not start monthly payments. Reload the page and try again.");
   }
   await writeBillingAudit(supabase, {
     actorId: input.userId,
@@ -246,7 +246,7 @@ async function applyAutopayCharge(
     .maybeSingle();
   if (seen && seen.status !== "FAILED" && seen.status !== "PENDING") return;
   if (charge.amountPaise !== Number(row.autopay_amount_paise)) {
-    throw new AppError(ERROR_CODES.FORBIDDEN, "Paid amount does not match the autopay plan.");
+    throw new AppError(ERROR_CODES.FORBIDDEN, "Paid amount does not match the plan.");
   }
   const renewal = Boolean(row.razorpay_subscription_id);
   const { data: plan } = await supabase
@@ -296,7 +296,7 @@ export async function confirmAutopay(
   if (!razorpay.keySecret) throw new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "Billing is not configured yet.");
   const row = await loadByAutopayId(supabase, input.razorpaySubscriptionId);
   if (!row || row.organization_id !== input.organizationId) {
-    throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Autopay request not found.");
+    throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Payment request not found.");
   }
   // Razorpay signs some subscription approvals in a way its documented formula does not match, even with
   // the right key (seen 2026-12-25 for UPI and card). Then only what Razorpay itself reports counts.
@@ -313,10 +313,10 @@ export async function confirmAutopay(
   }
   const status = String(remote.status ?? "");
   if (FINISHED.includes(status) || status === "halted") {
-    throw new AppError(ERROR_CODES.PROVIDER_ERROR, "Autopay was not approved. Please try again.");
+    throw new AppError(ERROR_CODES.PROVIDER_ERROR, "The payment was not approved. Please try again.");
   }
   if (!signed && status !== "authenticated" && status !== "active") {
-    throw new AppError(ERROR_CODES.FORBIDDEN, "Razorpay has not confirmed autopay yet. Reload the page in a minute to check.");
+    throw new AppError(ERROR_CODES.FORBIDDEN, "Razorpay has not confirmed the payment setup yet. Reload the page in a minute to check.");
   }
   await markAutopayApproved(supabase, row, status === "active" ? "active" : "authenticated");
 
@@ -414,7 +414,7 @@ export async function stopOrganizationAutopay(
     .select(SUBSCRIPTION_WITH_PLAN)
     .eq("organization_id", input.organizationId)
     .not("autopay_subscription_id", "is", null);
-  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not check autopay. Try again.");
+  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not check monthly payments. Try again.");
   let stopped = 0;
   for (const row of (data ?? []) as SubscriptionRow[]) {
     if (await stopAutopay(supabase, row, input.actor, input.reason)) stopped += 1;

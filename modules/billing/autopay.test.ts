@@ -159,8 +159,8 @@ describe("turning autopay on", () => {
     tables.subscriptions = [approved()];
     const db = fakeDb(tables);
     await expect(startAutopay(db, start)).rejects.toThrow(/already on/i);
-    await expect(startCheckout(db, { ...start, billingCycle: "monthly" })).rejects.toThrow(/autopay is on/i);
-    await expect(changePlan(db, { organizationId: ORG, userId: "u1", planId: "starter" })).rejects.toThrow(/turn off autopay/i);
+    await expect(startCheckout(db, { ...start, billingCycle: "monthly" })).rejects.toThrow(/renews every month/i);
+    await expect(changePlan(db, { organizationId: ORG, userId: "u1", planId: "starter" })).rejects.toThrow(/stop monthly payments/i);
   });
 });
 
