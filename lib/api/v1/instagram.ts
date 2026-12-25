@@ -18,6 +18,7 @@ import { isInstagramOpenForOrg } from "@/modules/instagram/flags";
 import { storeReady } from "@/modules/instagram/products";
 import { instagramStats } from "@/modules/instagram/stats";
 import { freeRepliesLeft } from "@/modules/instagram/usage";
+import { WalletLookupError, walletBillsAi } from "@/modules/wallet/ai-billing";
 import { couponWindowState, type CouponStatus } from "@/modules/storefront/coupons/engine";
 
 const settingsSchema = z.strictObject({
@@ -51,23 +52,37 @@ export type InstagramView = {
   freeReplies: { left: number; total: number } | null;
   /** Why customers cannot buy from the Mini Store, which AI replies need. */
   storeProblem: keyof typeof STORE_PROBLEM | null;
+  /** What pays for AI replies in this workspace. Null when that could not be read, or no account is connected. */
+  billing: "wallet" | "credits" | null;
 };
+
+/** The same question the charge asks. The wallet being switched on for PostBus does not mean this workspace pays with it. */
+async function readBilling(organizationId: string): Promise<InstagramView["billing"]> {
+  try {
+    return (await walletBillsAi(organizationId, { strict: true })) ? "wallet" : "credits";
+  } catch (error) {
+    if (error instanceof WalletLookupError) return null;
+    throw error;
+  }
+}
 
 /** What the dashboard may see. Fields are named one by one, so a new column never leaks by itself. */
 async function publicView(db: SupabaseClient, organizationId: string): Promise<InstagramView> {
   const connection = await loadConnection(db, organizationId);
-  if (!connection) return { connection: null, freeReplies: null, storeProblem: null };
+  if (!connection) return { connection: null, freeReplies: null, storeProblem: null, billing: null };
   const { status, username, aiOn, commentsOn, storiesOn, tone, shopFacts, couponIds } = connection;
   const live = LIVE.includes(status);
-  const [pauseReason, freeReplies, store] = await Promise.all([
+  const [pauseReason, freeReplies, store, billing] = await Promise.all([
     live ? currentPause(db, connection) : null,
     live ? freeRepliesLeft(db, organizationId) : null,
     live ? storeReady(db, organizationId) : null,
+    live ? readBilling(organizationId) : null,
   ]);
   return {
     connection: { status, username, aiOn, commentsOn, storiesOn, tone, shopFacts, couponIds, pauseReason },
     freeReplies,
     storeProblem: store && !store.ok ? store.reason : null,
+    billing,
   };
 }
 

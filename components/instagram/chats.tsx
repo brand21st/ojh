@@ -1,14 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { MessageCircle } from "lucide-react";
 import { ChatThread } from "@/components/instagram/chat-thread";
-import { CHATS_REFRESH_MS, LoadError, customerName, type InstagramConnection } from "@/components/instagram/shared";
+import { CHATS_POLL, CHATS_REFRESH_MS, LoadError, NotRefreshing, customerName, type InstagramConnection } from "@/components/instagram/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { InstagramView } from "@/lib/api/v1/instagram";
 import { formatRelative } from "@/lib/format";
 import { api, toSearchParams } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
@@ -41,10 +42,10 @@ function ChatRow({ chat, open, onOpen }: { chat: ChatListItem; open: boolean; on
         )}
       >
         <span className="flex w-full items-baseline justify-between gap-3">
-          <span className="truncate text-sm font-medium text-ink">{customerName(chat)}</span>
+          <span dir="auto" className="truncate text-sm font-medium text-ink">{customerName(chat)}</span>
           <span className="shrink-0 text-xs text-muted">{formatRelative(chat.lastMessageAt)}</span>
         </span>
-        <span className="w-full truncate text-sm text-muted">{previewText(chat)}</span>
+        <span dir="auto" className="w-full truncate text-sm text-muted">{previewText(chat)}</span>
         {chat.aiState !== "on" || chat.waiting ? (
           <span className="flex flex-wrap gap-1.5 pt-0.5">
             {chat.aiState === "needs_you" ? <Badge variant="error">Needs you</Badge> : null}
@@ -57,24 +58,63 @@ function ChatRow({ chat, open, onOpen }: { chat: ChatListItem; open: boolean; on
   );
 }
 
+type Pages = InfiniteData<ChatList, string | null>;
+const sentAt = (chat: ChatListItem) => Date.parse(chat.lastMessageAt ?? "");
+
+/** The newest page as it is now, above the older rows already loaded. */
+function withNewest(old: Pages, fresh: ChatList): Pages {
+  const rows = old.pages.flatMap((page) => page.items);
+  const startAgain = { pages: [fresh], pageParams: [null] };
+  // A row that has not moved shows that the two parts meet. Without one, chats may be missing between them.
+  const meet = fresh.items.some((chat) => rows.some(({ id, lastMessageAt }) => id === chat.id && lastMessageAt === chat.lastMessageAt));
+  if (old.pages.length === 1 || !fresh.next || !meet) return startAgain;
+  const shown = new Set(fresh.items.map(({ id }) => id));
+  const end = sentAt(fresh.items.at(-1)!);
+  // A row from the newest part that is not in it any more was deleted or no longer fits the filter.
+  const older = rows.filter((chat) => !shown.has(chat.id) && sentAt(chat) <= end);
+  return { pages: [fresh, { items: older, next: old.pages.at(-1)!.next }], pageParams: [null, fresh.next] };
+}
+
 export function Chats({
+  view,
   connection,
+  canManage,
   chatId,
   onOpen,
 }: {
+  view: InstagramView;
   connection: InstagramConnection;
+  canManage: boolean;
   chatId: string | null;
   onOpen: (id: string | null) => void;
 }) {
   const [filter, setFilter] = useState<ChatFilter>("all");
+  const queryClient = useQueryClient();
+  const listKey = ["instagram", "chats", filter];
+  const load = (before: string | null) => api<ChatList>(`/api/v1/instagram/chats?${toSearchParams({ filter, before })}`);
   const list = useInfiniteQuery({
-    queryKey: ["instagram", "chats", filter],
-    queryFn: ({ pageParam }) => api<ChatList>(`/api/v1/instagram/chats?${toSearchParams({ filter, before: pageParam })}`),
+    queryKey: listKey,
+    queryFn: ({ pageParam }) => load(pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next,
+    // Only the newest page is read again, below. Loading them all would cost more with every page opened.
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  const newest = useQuery({
+    queryKey: [...CHATS_POLL, filter],
+    queryFn: async () => {
+      const fresh = await load(null);
+      queryClient.setQueryData<Pages>(listKey, (old) => old && withNewest(old, fresh));
+      return true;
+    },
+    enabled: list.isSuccess,
+    retry: 1,
+    initialData: true,
+    staleTime: Infinity,
+    gcTime: 0,
     // React Query stops this while the page is hidden.
     refetchInterval: CHATS_REFRESH_MS,
-    placeholderData: keepPreviousData,
   });
   // A chat that moved up while the pages loaded can be in two of them.
   const chats = [...new Map((list.data?.pages ?? []).flatMap((page) => page.items).map((chat) => [chat.id, chat])).values()];
@@ -99,6 +139,7 @@ export function Chats({
             </button>
           ))}
         </div>
+        {newest.isError && list.isSuccess ? <NotRefreshing what="This list" /> : null}
         <div className="relative min-h-0 flex-1 overflow-y-auto">
           {list.isPending ? (
             <div aria-busy="true" className="space-y-3 p-4">
@@ -131,7 +172,7 @@ export function Chats({
       </div>
       <div className={cn("min-h-0 min-w-0", !chatId && "hidden lg:block")}>
         {chatId ? (
-          <ChatThread key={chatId} chatId={chatId} connection={connection} onBack={() => onOpen(null)} />
+          <ChatThread key={chatId} chatId={chatId} view={view} connection={connection} canManage={canManage} onBack={() => onOpen(null)} />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm text-muted">
             <MessageCircle aria-hidden className="size-6" />

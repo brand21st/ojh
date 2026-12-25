@@ -11,7 +11,7 @@ import { PageHeader } from "@/components/dashboard/page-header";
 import { AiSettings, type Draft } from "@/components/instagram/ai-settings";
 import { Chats } from "@/components/instagram/chats";
 import { Overview } from "@/components/instagram/overview";
-import { INSTAGRAM_QUERY, InstagramStatus, LoadError, Notice, type InstagramConnection } from "@/components/instagram/shared";
+import { INSTAGRAM_QUERY, InstagramStatus, LoadError, Notice, putInCache, type InstagramConnection } from "@/components/instagram/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -67,7 +67,7 @@ function Outcome({ code, connection }: { code: string | null; connection: Instag
   if (code === "connected" && connection?.status === "CONNECTED") {
     return (
       <Notice tone="success" icon={CheckCircle2} title={`Connected to @${connection.username}`}>
-        <p>Try the AI first, then turn on AI replies.</p>
+        <p>{connection.aiOn ? "AI replies are on." : "Try the AI first, then turn on AI replies."}</p>
       </Notice>
     );
   }
@@ -144,8 +144,8 @@ function DisconnectButton({ username }: { username: string | null }) {
   const [open, setOpen] = useState(false);
   const disconnect = useMutation({
     mutationFn: () => api<InstagramView>("/api/v1/instagram/disconnect", { method: "POST" }),
-    onSuccess: (view) => {
-      queryClient.setQueryData(INSTAGRAM_QUERY.queryKey, view);
+    onSuccess: async (view) => {
+      await putInCache(queryClient, INSTAGRAM_QUERY.queryKey, view);
       void queryClient.invalidateQueries({ queryKey: ["me"] });
       setOpen(false);
       toast.success("Instagram disconnected.");
@@ -191,7 +191,12 @@ type Tab = (typeof TABS)[number]["value"];
 export function InstagramPage() {
   const me = useMe();
   const params = useSearchParams();
-  const query = useQuery({ ...INSTAGRAM_QUERY, retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2 });
+  const query = useQuery({
+    ...INSTAGRAM_QUERY,
+    retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
+    // A plan can end or a balance run out while someone answers chats.
+    refetchInterval: 60_000,
+  });
   const [outcome, setOutcome] = useState(() => params.get("instagram"));
   // Kept here, so that looking at another tab does not lose what was typed.
   const [draft, setDraft] = useState<Draft>({});
@@ -303,7 +308,9 @@ export function InstagramPage() {
           </TabsContent>
           <TabsContent value="chats">
             <Chats
+              view={view}
               connection={connection}
+              canManage={canManage}
               chatId={params.get("chat")}
               onOpen={(id) => go({ chat: id }, id ? "push" : "replace")}
             />

@@ -5,18 +5,25 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatThread } from "@/components/instagram/chat-thread";
 import type { InstagramConnection } from "@/components/instagram/shared";
+import type { InstagramView } from "@/lib/api/v1/instagram";
 import { ApiError } from "@/lib/hooks/use-api";
 import type { ChatDetail } from "@/modules/instagram/dashboard";
 
 const state = vi.hoisted(() => ({
   chat: null as unknown,
+  error: null as Error | null,
+  reads: 0,
   posts: [] as Array<{ text: string; requestId: string }>,
   answer: async (): Promise<unknown> => ({ status: "sent" }),
 }));
 vi.mock("@/lib/hooks/use-api", async (original) => ({
   ...(await original<object>()),
   api: async (path: string, init?: RequestInit) => {
-    if (init?.method !== "POST") return state.chat;
+    if (init?.method !== "POST") {
+      state.reads += 1;
+      if (state.error) throw state.error;
+      return state.chat;
+    }
     state.posts.push(JSON.parse(String(init.body)));
     return state.answer();
   },
@@ -46,10 +53,10 @@ async function settle() {
     if (client.isFetching() || client.isMutating()) quiet = -1;
   }
 }
-async function show(over: Partial<ChatDetail> = {}, conn = connection) {
+async function show(over: Partial<ChatDetail> = {}, conn = connection, view: Partial<InstagramView> = {}, canManage = true) {
   state.chat = { ...chat, ...over };
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  await act(async () => root.render(<QueryClientProvider client={client}><ChatThread chatId="chat-1" connection={conn} onBack={() => {}} /></QueryClientProvider>));
+  await act(async () => root.render(<QueryClientProvider client={client}><ChatThread chatId="chat-1" view={{ connection: conn, freeReplies: null, storeProblem: null, billing: null, ...view }} connection={conn} canManage={canManage} onBack={() => {}} /></QueryClientProvider>));
   await settle();
 }
 const box = () => host.querySelector("textarea");
@@ -69,6 +76,8 @@ async function submit(times = 1) {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   state.posts = [];
+  state.error = null;
+  state.reads = 0;
   state.answer = async () => ({ status: "sent" });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -138,7 +147,6 @@ it("keeps the text after a lost answer and tries again with the same request", a
   await submit();
   expect(box()!.value).toBe("Yes, in stock");
   expect(host.querySelector('[role="alert"]')!.textContent).toContain("will not send it twice");
-  // The first try did arrive, so the chat now ends with it.
   await submit();
   expect(state.posts).toHaveLength(2);
   expect(state.posts[1].requestId).toBe(state.posts[0].requestId);
@@ -154,4 +162,100 @@ it("keeps the text and says why when the message was refused", async () => {
   await submit();
   expect(host.querySelector('[role="alert"]')!.textContent).toContain("was not sent");
   expect(box()!.value).toBe("Yes");
+});
+
+/** What the 10-second refresh does. */
+async function refresh(over: Partial<ChatDetail>) {
+  state.chat = { ...chat, ...over };
+  await act(async () => { await client.invalidateQueries({ queryKey: ["instagram", "chat", "chat-1"] }); });
+  await settle();
+}
+const lost = async () => { throw new TypeError("Failed to fetch"); };
+const YES = message("m9", "seller", "Yes");
+
+it("sends the same words again as a new message once the first one is in the chat", async () => {
+  await show();
+  state.answer = lost;
+  await type("Yes");
+  await submit();
+  expect(box()!.value).toBe("Yes");
+  // It did arrive. Nothing is left to press, so it cannot go out twice.
+  await refresh({ messages: [...chat.messages, YES] as ChatDetail["messages"] });
+  expect(box()!.value).toBe("");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  state.answer = async () => ({ status: "sent" });
+  await type("Yes");
+  await submit();
+  expect(state.posts).toHaveLength(2);
+  expect(state.posts[1].requestId).not.toBe(state.posts[0].requestId);
+});
+
+it("forgets a lost request when the box is emptied", async () => {
+  await show();
+  state.answer = lost;
+  await type("Yes");
+  await submit();
+  await type("");
+  await refresh({ messages: [...chat.messages, YES] as ChatDetail["messages"] });
+  await type("Yes");
+  await submit();
+  expect(state.posts[1].requestId).not.toBe(state.posts[0].requestId);
+});
+
+it("does not take an older message with the same words for the lost one", async () => {
+  await show({ messages: [...chat.messages, YES] as ChatDetail["messages"] });
+  state.answer = lost;
+  await type("Yes");
+  await submit();
+  await refresh({ messages: [...chat.messages, YES, message("m10", "customer", "?")] as ChatDetail["messages"] });
+  expect(box()!.value).toBe("Yes");
+  await submit();
+  expect(state.posts[1].requestId).toBe(state.posts[0].requestId);
+});
+
+it.each([
+  [{ pauseReason: "plan" }, {}, "plan has ended"],
+  [{ pauseReason: "credits" }, { billing: "wallet" }, "wallet balance is used up"],
+  [{ pauseReason: "credits" }, { billing: "credits" }, "AI credits are used up"],
+  [{ pauseReason: "daily_cap" }, {}, "limit of 1,000 AI replies"],
+  [{}, { storeProblem: "unpublished" }, "Mini Store is not published"],
+])("says that the AI is paused for the whole shop (%o %o)", async (conn, view, reason) => {
+  await show({}, { ...connection, ...conn } as InstagramConnection, view as Partial<InstagramView>);
+  expect(host.textContent).toContain("AI paused for your shop");
+  expect(host.textContent).toContain(reason);
+  expect(host.textContent).not.toContain("AI is answering");
+});
+
+it("keeps a reply that was being typed when the window closes", async () => {
+  await show();
+  await type("I can send it tomorrow");
+  await refresh({ windowOpen: false });
+  expect(host.querySelector("form")).toBeNull();
+  expect(box()!.readOnly).toBe(true);
+  expect(box()!.value).toBe("I can send it tomorrow");
+  expect(host.textContent).toContain("Copy");
+  await refresh({ windowOpen: true });
+  expect(box()!.readOnly).toBe(false);
+  expect(box()!.value).toBe("I can send it tomorrow");
+});
+
+it("tells an operator whom to ask when Instagram must be reconnected", async () => {
+  await show({}, { ...connection, status: "RECONNECT_NEEDED" }, {}, false);
+  expect(host.textContent).toContain("Ask an owner or admin");
+  expect(host.textContent).not.toContain("Reconnect it");
+});
+
+it("stops asking for a chat that is gone", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+  try {
+    state.error = new ApiError("This chat was not found.", 404);
+    client = new QueryClient();
+    const view = { connection, freeReplies: null, storeProblem: null, billing: null };
+    await act(async () => root.render(<QueryClientProvider client={client}><ChatThread chatId="chat-1" view={view} connection={connection} canManage onBack={() => {}} /></QueryClientProvider>));
+    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+    expect(host.textContent).toContain("no longer here");
+    expect(state.reads).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

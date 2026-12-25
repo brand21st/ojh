@@ -216,10 +216,23 @@ export async function sendSellerReply(
 
 /** Pausing does not weaken "Needs you": a pause ends by itself, that state does not. */
 export async function changeAiState(admin: SupabaseClient, organizationId: string, chatId: string, state: "on" | "paused"): Promise<{ aiState: AiState }> {
-  const chat = await readChat(admin, organizationId, chatId);
-  if (state === "paused" && chat.ai_state === "needs_you") return { aiState: "needs_you" };
-  await setAiState(admin, organizationId, chatId, state);
-  return { aiState: state };
+  await readChat(admin, organizationId, chatId);
+  if (state === "on") {
+    await setAiState(admin, organizationId, chatId, state);
+    return { aiState: state };
+  }
+  // One conditional change: the AI may hand the chat over at this very moment.
+  const paused = unwrap<Array<{ id: string }>>(
+    "pause the AI",
+    await admin
+      .from("instagram_chats")
+      .update({ ai_state: "paused", ai_state_at: new Date().toISOString() })
+      .eq("organization_id", organizationId)
+      .eq("id", chatId)
+      .in("ai_state", ["on", "paused"])
+      .select("id")
+  );
+  return { aiState: paused.length ? "paused" : "needs_you" };
 }
 
 // ---------------------------------------------------------------- pause
@@ -271,6 +284,9 @@ export type TryResult = { text: string; cards: Card[]; handover: string | null }
 /** The answer a new customer would get. Nothing is sent, saved or charged. */
 export async function tryReply(admin: SupabaseClient, conn: Connection, question: string): Promise<TryResult> {
   const { organizationId } = conn;
+  if ((await getOrganizationEntitlements(admin, organizationId, { strict: true })).coverageEnded) {
+    throw refuse("Your PostBus plan has ended. Choose a plan to try the AI.");
+  }
   await takeTry(admin, organizationId);
   const written = await writeReply(admin, { conn, history: [{ sender: "customer", text: question }], context: {}, disclose: true });
   const cards = written.cardIds.length ? await buildCards(admin, { organizationId, chatId: null, productIds: written.cardIds }) : [];

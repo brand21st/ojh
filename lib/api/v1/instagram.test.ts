@@ -100,9 +100,28 @@ describe("Instagram API", () => {
       },
       freeReplies: { left: 100, total: 100 },
       storeProblem: null,
+      billing: "credits",
     });
     await pg.exec("delete from instagram_connections");
-    expect(await call("GET", "instagram")).toEqual({ connection: null, freeReplies: null, storeProblem: null });
+    expect(await call("GET", "instagram")).toEqual({ connection: null, freeReplies: null, storeProblem: null, billing: null });
+  });
+
+  it("says what really pays for a reply, and nothing when that cannot be read", async () => {
+    const billing = async () => ((await call("GET", "instagram")) as { billing: string | null }).billing;
+    const mode = (body: string) => pg.exec(`create or replace function wallet_ai_mode(p_org uuid) returns text language plpgsql as $$ begin ${body} end $$`);
+    vi.stubEnv("WALLET_ENABLED", "true");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      // The wallet is on for PostBus, but this workspace still pays with credits.
+      await mode("return 'legacy';");
+      expect(await billing()).toBe("credits");
+      await mode("return 'wallet';");
+      expect(await billing()).toBe("wallet");
+      await mode("raise exception 'down';");
+      expect(await billing()).toBeNull();
+    } finally {
+      await pg.exec("drop function if exists wallet_ai_mode(uuid)");
+    }
   });
 
   it("starts the login with a 10-minute cookie", async () => {
@@ -278,6 +297,30 @@ describe("answering a chat", () => {
     await expect(change("needs_you")).rejects.toMatchObject({ name: "ZodError" });
   });
 
+  it("keeps Needs you when the AI hands over while Pause is on its way", async () => {
+    const id = await newChat();
+    await says(id, "customer", "Hi");
+    // The handover lands after the row was read and before it is changed.
+    const from = admin.from.bind(admin);
+    let raced = false;
+    vi.spyOn(admin, "from").mockImplementation(((table: string) => {
+      const query = from(table);
+      if (table !== "instagram_chats") return query;
+      const update = query.update.bind(query);
+      query.update = ((values: Record<string, unknown>) => {
+        const change = update(values as never);
+        const then = change.then.bind(change);
+        change.then = ((...args: Parameters<typeof then>) =>
+          pg.query("update instagram_chats set ai_state = 'needs_you' where id = $1", [id]).then(() => ((raced = true), then(...args)))) as typeof change.then;
+        return change;
+      }) as typeof query.update;
+      return query;
+    }) as typeof admin.from);
+    expect(await call("PATCH", `instagram/chats/${id}`, { aiState: "paused" }, operator())).toEqual({ aiState: "needs_you" });
+    expect(raced).toBe(true);
+    expect(await chatRow(id)).toMatchObject({ ai_state: "needs_you" });
+  });
+
   it("lets an operator read chats but not change settings", async () => {
     const id = await newChat();
     await says(id, "customer", "Hi");
@@ -402,6 +445,21 @@ describe("numbers, pauses and Try it", () => {
       expect(await rows(`select 1 from ${table}`), table).toEqual([]);
     }
     expect(meta.sent).toEqual([]);
+  });
+
+  it("refuses Try it only for an ended plan, before a try is used or the AI is asked", async () => {
+    const ask = () => call("POST", "instagram/try", { question: "Hi" });
+    const ai = scriptedChat("Hello.");
+    holder.ai = ai.chat;
+    await pg.query("update instagram_connections set pause_reason = 'credits' where organization_id = $1", [ORG]);
+    await pg.query("insert into instagram_free_replies (organization_id, monthly_replies) values ($1, 0)", [ORG]);
+    await expect(ask()).resolves.toMatchObject({ text: expect.stringContaining("Hello.") });
+    await pg.exec("delete from rate_limit_buckets");
+    const asked = ai.bodies.length;
+    await pg.query("update subscriptions set current_period_end = now() - interval '9 days' where organization_id = $1", [ORG]);
+    await expect(ask()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Choose a plan") });
+    expect(ai.bodies).toHaveLength(asked);
+    expect(await rows("select 1 from rate_limit_buckets")).toEqual([]);
   });
 
   it("asks the AI nothing when the limit cannot be checked, the store is closed or no account is connected", async () => {

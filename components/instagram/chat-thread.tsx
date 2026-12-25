@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ExternalLink, Loader2, Lock, Send } from "lucide-react";
+import { ArrowLeft, Copy, ExternalLink, Loader2, Lock, Send } from "lucide-react";
 import { toast } from "sonner";
-import { CHATS_REFRESH_MS, LoadError, ProductCards, customerName, type InstagramConnection } from "@/components/instagram/shared";
+import { CHATS_POLL, CHATS_REFRESH_MS, LoadError, NotRefreshing, ProductCards, customerName, putInCache, type InstagramConnection } from "@/components/instagram/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import type { InstagramView } from "@/lib/api/v1/instagram";
 import { formatDate } from "@/lib/format";
 import { ApiError, api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
@@ -40,6 +41,7 @@ function Message({ message }: { message: ChatMessageView }) {
       {cards?.length ? <ProductCards cards={cards} /> : null}
       {text || media || empty ? (
         <p
+          dir="auto"
           className={cn(
             "max-w-full whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-sm [overflow-wrap:anywhere]",
             status === "failed" ? "border border-dashed border-error text-foreground" : sender === "seller" ? "bg-brand text-white" : mine ? "bg-rose-50 text-foreground dark:bg-brand/15" : "bg-surface-soft text-foreground",
@@ -60,26 +62,46 @@ function Message({ message }: { message: ChatMessageView }) {
 
 const AI_TEXT: Record<AiState, { label: string; text: string }> = {
   on: { label: "AI is answering", text: "When you reply, the AI pauses in this chat." },
-  paused: { label: "AI paused", text: "It starts again when you turn it on, or 24 hours after your last message." },
+  paused: { label: "AI paused", text: "It starts again when you turn it on, or 24 hours after you paused it or last wrote here, whichever is later." },
   needs_you: { label: "Needs you", text: "The AI stays quiet here until you turn it on again." },
 };
 
-function AiBar({ chat, aiOn }: { chat: ChatDetail; aiOn: boolean }) {
+/** Why the AI answers nobody in this shop now, or null. */
+function shopPause({ pauseReason }: InstagramConnection, { storeProblem, billing }: InstagramView) {
+  if (pauseReason === "plan") return "Your PostBus plan has ended.";
+  if (pauseReason === "credits") {
+    return billing === "wallet" ? "Your wallet balance is used up." : billing === "credits" ? "Your AI credits are used up." : "Your AI balance is used up.";
+  }
+  if (pauseReason === "daily_cap") return "Today's limit of 1,000 AI replies is reached.";
+  if (storeProblem === "unpublished") return "Your Mini Store is not published.";
+  if (storeProblem === "no_products") return "Your Mini Store has no visible products.";
+  return null;
+}
+
+function AiBar({ chat, view, connection }: { chat: ChatDetail; view: InstagramView; connection: InstagramConnection }) {
+  const { aiOn } = connection;
   const queryClient = useQueryClient();
   const change = useMutation({
     mutationFn: (aiState: "on" | "paused") =>
       api<{ aiState: AiState }>(`/api/v1/instagram/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ aiState }) }),
-    onSuccess: ({ aiState }) => {
-      queryClient.setQueryData<ChatDetail>(["instagram", "chat", chat.id], (now) => now && { ...now, aiState });
-      void queryClient.invalidateQueries({ queryKey: ["instagram", "chats"] });
+    onSuccess: async ({ aiState }) => {
+      await putInCache<ChatDetail>(queryClient, ["instagram", "chat", chat.id], (now) => now && { ...now, aiState });
+      void queryClient.invalidateQueries({ queryKey: CHATS_POLL });
     },
     onError: (error: Error) => toast.error(error.message),
   });
   const needsYou = chat.aiState === "needs_you";
-  const { label, text } = !aiOn && !needsYou ? { label: "AI is off", text: "AI replies are off for your whole shop." } : AI_TEXT[chat.aiState];
+  const paused = shopPause(connection, view);
+  const { label, text } = needsYou
+    ? AI_TEXT.needs_you
+    : !aiOn
+      ? { label: "AI is off", text: "AI replies are off for your whole shop." }
+      : paused
+        ? { label: "AI paused for your shop", text: `${paused} Answer your customers yourself until this is fixed.` }
+        : AI_TEXT[chat.aiState];
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5">
-      <Badge variant={needsYou ? "error" : chat.aiState === "on" && aiOn ? "success" : "default"}>{label}</Badge>
+      <Badge variant={needsYou ? "error" : !aiOn ? "default" : paused ? "warning" : chat.aiState === "on" ? "success" : "default"}>{label}</Badge>
       <p className="min-w-40 flex-1 text-xs text-muted">{text}</p>
       {aiOn || needsYou ? (
         <Button
@@ -103,17 +125,31 @@ async function requestIdFor(chat: ChatDetail, text: string) {
   return Array.from(new Uint8Array(digest).slice(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function Composer({ chat }: { chat: ChatDetail }) {
+/** Stays mounted while replying is locked, so that nothing typed is lost. */
+function Composer({ chat, locked }: { chat: ChatDetail; locked: string | null }) {
   const queryClient = useQueryClient();
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
-  /** Kept until the answer is known: a second try of the same words is then the same request. */
-  const request = useRef<{ text: string; id: Promise<string> } | null>(null);
+  /** Kept while the same words wait in the box: a second try is then the same request. `after` is the last message before it. */
+  const request = useRef<{ text: string; id: Promise<string>; after: string | undefined } | null>(null);
   /** A second press can come before the button shows as busy. */
   const busy = useRef(false);
+  /** The answer got lost but the message is in the chat: done, so there is nothing left to press Send for. */
+  const checkArrived = useCallback((messages: ChatMessageView[]) => {
+    const waiting = request.current;
+    if (!waiting) return;
+    const newer = messages.slice(messages.findIndex(({ id }) => id === waiting.after) + 1);
+    if (!newer.some(({ sender, text, status }) => sender === "seller" && text === waiting.text && status !== "failed")) return;
+    request.current = null;
+    setText((now) => (now.trim() === waiting.text ? "" : now));
+    setProblem(null);
+  }, []);
+  useEffect(() => {
+    if (!busy.current) checkArrived(chat.messages);
+  }, [chat.messages, checkArrived]);
   const send = useMutation({
     mutationFn: async (words: string) => {
-      if (request.current?.text !== words) request.current = { text: words, id: requestIdFor(chat, words) };
+      if (request.current?.text !== words) request.current = { text: words, id: requestIdFor(chat, words), after: chat.messages.at(-1)?.id };
       const requestId = await request.current.id;
       return api<{ status: SendStatus }>(`/api/v1/instagram/chats/${chat.id}/messages`, {
         method: "POST",
@@ -135,9 +171,10 @@ function Composer({ chat }: { chat: ChatDetail }) {
       ),
     // Busy until the chat shows the message, so the next one gets its own request, also with the same words.
     onSettled: async () => {
-      void queryClient.invalidateQueries({ queryKey: ["instagram", "chats"] });
+      void queryClient.invalidateQueries({ queryKey: CHATS_POLL });
       await queryClient.invalidateQueries({ queryKey: ["instagram", "chat", chat.id] });
       busy.current = false;
+      checkArrived(queryClient.getQueryData<ChatDetail>(["instagram", "chat", chat.id])?.messages ?? []);
     },
   });
   const words = text.trim();
@@ -150,18 +187,24 @@ function Composer({ chat }: { chat: ChatDetail }) {
     setProblem(null);
     send.mutate(words);
   };
+  if (locked) return <Locked reason={locked} draft={text} />;
   return (
     <form onSubmit={submit} className="space-y-2 border-t border-border p-3">
-      {problem ? <p role="alert" className="text-sm text-error">{problem}</p> : null}
+      {problem ? <p role="alert" className="text-sm text-error dark:text-red-400">{problem}</p> : null}
       <div className="flex items-end gap-2">
         <Textarea
+          dir="auto"
           aria-label={`Reply to ${customerName(chat)}`}
           aria-describedby="instagram-reply-help"
           rows={2}
           value={text}
           placeholder="Write a reply"
           className="max-h-40 min-h-11 py-2.5"
-          onChange={(event) => setText(event.target.value)}
+          onChange={({ target }) => {
+            setText(target.value);
+            // Other words are another message, also when the first ones come back later.
+            if (target.value.trim() !== request.current?.text) request.current = null;
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) submit();
           }}
@@ -171,7 +214,7 @@ function Composer({ chat }: { chat: ChatDetail }) {
           Send
         </Button>
       </div>
-      <p id="instagram-reply-help" className={cn("text-xs", tooLong ? "text-error" : "text-muted")}>
+      <p id="instagram-reply-help" className={cn("text-xs", tooLong ? "text-error dark:text-red-400" : "text-muted")}>
         {tooLong
           ? "This is too long for one Instagram message. Make it shorter, or send it in two parts."
           : bytes > MAX_BYTES * 0.8
@@ -182,31 +225,64 @@ function Composer({ chat }: { chat: ChatDetail }) {
   );
 }
 
-function Locked({ reason }: { reason: string }) {
+function Locked({ reason, draft }: { reason: string; draft: string }) {
   return (
-    <div className="flex flex-col items-start gap-3 border-t border-border bg-surface-soft p-4 text-sm sm:flex-row sm:items-center">
-      <Lock aria-hidden className="size-4 shrink-0 text-muted max-sm:hidden" />
-      <p className="min-w-0 flex-1">{reason}</p>
-      <a
-        href="https://www.instagram.com/direct/inbox/"
-        target="_blank"
-        rel="noopener noreferrer"
-        className={buttonVariants({ variant: "secondary", size: "sm", className: "max-sm:h-11" })}
-      >
-        Open Instagram
-        <ExternalLink aria-hidden />
-        <span className="sr-only">(opens a new tab)</span>
-      </a>
+    <div className="space-y-3 border-t border-border bg-surface-soft p-4 text-sm">
+      {draft.trim() ? (
+        <div className="flex items-end gap-2">
+          <Textarea dir="auto" aria-label="Your reply so far" rows={2} readOnly value={draft} className="max-h-40 min-h-11 py-2.5" />
+          <Button
+            variant="secondary"
+            onClick={() =>
+              void navigator.clipboard.writeText(draft).then(
+                () => toast.success("Reply copied."),
+                () => toast.error("Could not copy. Select the text and copy it.")
+              )
+            }
+          >
+            <Copy aria-hidden />
+            Copy
+          </Button>
+        </div>
+      ) : null}
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+        <Lock aria-hidden className="size-4 shrink-0 text-muted max-sm:hidden" />
+        <p className="min-w-0 flex-1">{reason}</p>
+        <a
+          href="https://www.instagram.com/direct/inbox/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={buttonVariants({ variant: "secondary", size: "sm", className: "max-sm:h-11" })}
+        >
+          Open Instagram
+          <ExternalLink aria-hidden />
+          <span className="sr-only">(opens a new tab)</span>
+        </a>
+      </div>
     </div>
   );
 }
 
-export function ChatThread({ chatId, connection, onBack }: { chatId: string; connection: InstagramConnection; onBack: () => void }) {
+const isGone = (error: unknown) => error instanceof ApiError && error.status === 404;
+
+export function ChatThread({
+  chatId,
+  view,
+  connection,
+  canManage,
+  onBack,
+}: {
+  chatId: string;
+  view: InstagramView;
+  connection: InstagramConnection;
+  canManage: boolean;
+  onBack: () => void;
+}) {
   const query = useQuery({
     queryKey: ["instagram", "chat", chatId],
     queryFn: () => api<ChatDetail>(`/api/v1/instagram/chats/${encodeURIComponent(chatId)}`),
-    refetchInterval: CHATS_REFRESH_MS,
-    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
+    refetchInterval: ({ state }) => (isGone(state.error) ? false : CHATS_REFRESH_MS),
+    retry: (count, error) => !isGone(error) && count < 2,
   });
   const chat = query.data;
   const box = useRef<HTMLDivElement>(null);
@@ -230,8 +306,8 @@ export function ChatThread({ chatId, connection, onBack }: { chatId: string; con
       <ArrowLeft aria-hidden />
     </Button>
   );
-  if (!chat) {
-    const missing = query.error instanceof ApiError && query.error.status === 404;
+  const missing = isGone(query.error);
+  if (!chat || missing) {
     return (
       <div className="p-3">
         {back}
@@ -254,7 +330,7 @@ export function ChatThread({ chatId, connection, onBack }: { chatId: string; con
   const locked = !chat.current
     ? "This chat belongs to an Instagram account that is no longer connected here. Reply in the Instagram app."
     : connection.status !== "CONNECTED"
-      ? "Instagram is not connected, so you cannot reply here. Reconnect it, or reply in the Instagram app."
+      ? `Instagram is not connected, so you cannot reply here. ${canManage ? "Reconnect it" : "Ask an owner or admin to reconnect it"}, or reply in the Instagram app.`
       : !chat.windowOpen
         ? "Instagram lets PostBus reply for 24 hours after the customer's last message. That time is over, so reply in the Instagram app."
         : null;
@@ -273,7 +349,8 @@ export function ChatThread({ chatId, connection, onBack }: { chatId: string; con
           {chat.name && chat.username ? <p className="truncate text-xs text-muted">@{chat.username}</p> : null}
         </div>
       </header>
-      {connection.status === "CONNECTED" && chat.current ? <AiBar chat={chat} aiOn={connection.aiOn} /> : null}
+      {connection.status === "CONNECTED" && chat.current ? <AiBar chat={chat} view={view} connection={connection} /> : null}
+      {query.isError ? <NotRefreshing what="This chat" /> : null}
       <div
         ref={box}
         role="log"
@@ -291,7 +368,7 @@ export function ChatThread({ chatId, connection, onBack }: { chatId: string; con
           ))}
         </ol>
       </div>
-      {locked ? <Locked reason={locked} /> : <Composer chat={chat} />}
+      <Composer chat={chat} locked={locked} />
     </section>
   );
 }

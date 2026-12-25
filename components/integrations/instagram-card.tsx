@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { InstagramLogo } from "@/components/brand/instagram-logo";
-import { INSTAGRAM_QUERY, InstagramStatus } from "@/components/instagram/shared";
+import { INSTAGRAM_QUERY, InstagramStatus, LoadError } from "@/components/instagram/shared";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useMe } from "@/lib/hooks/use-me";
@@ -12,7 +12,19 @@ import { useMe } from "@/lib/hooks/use-me";
 export function InstagramCard() {
   const open = useMe().data?.instagram?.open === true;
   const query = useQuery({ ...INSTAGRAM_QUERY, enabled: open });
-  if (!open || !query.data) return null;
+  if (!open) return null;
+  if (!query.data) {
+    return query.isError ? (
+      <Card>
+        <CardHeader className="pb-0">
+          <CardTitle>
+            <InstagramLogo />
+          </CardTitle>
+        </CardHeader>
+        <LoadError what="Your Instagram connection" onRetry={() => void query.refetch()} />
+      </Card>
+    ) : null;
+  }
   const { connection } = query.data;
   const live = connection && connection.status !== "DISCONNECTED";
   return (

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { INSTAGRAM_QUERY, ProductCards, saveSettings, type InstagramConnection } from "@/components/instagram/shared";
+import { INSTAGRAM_QUERY, ProductCards, putInCache, saveSettings, type InstagramConnection } from "@/components/instagram/shared";
 import { StoreNotice } from "@/components/instagram/overview";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -97,7 +97,7 @@ const HANDOVER: Record<string, string> = {
   unsure: "The AI's answer did not match your prices or offers, so it was held back",
 };
 
-function TryIt({ unsaved, blocked }: { unsaved: boolean; blocked: boolean }) {
+function TryIt({ unsaved, blocked, planEnded }: { unsaved: boolean; blocked: boolean; planEnded: boolean }) {
   const [question, setQuestion] = useState("");
   const ask = useMutation({
     mutationFn: (text: string) => api<TryResult>("/api/v1/instagram/try", { method: "POST", body: JSON.stringify({ question: text }) }),
@@ -125,22 +125,30 @@ function TryIt({ unsaved, blocked }: { unsaved: boolean; blocked: boolean }) {
               onChange={(event) => setQuestion(event.target.value)}
               className="h-11"
             />
-            <Button type="submit" disabled={!question.trim() || ask.isPending || blocked}>
+            <Button type="submit" disabled={!question.trim() || ask.isPending || blocked || planEnded}>
               {ask.isPending ? <Loader2 aria-hidden className="animate-spin" /> : null}
               {ask.isPending ? "Writing" : "Show reply"}
             </Button>
           </div>
+          {planEnded ? (
+            <p className="text-sm">
+              Your PostBus plan has ended.{" "}
+              <Link href="/dashboard/billing#plans" className="font-medium text-brand underline underline-offset-4 dark:text-red-400">
+                Choose a plan to try the AI
+              </Link>
+            </p>
+          ) : null}
           {unsaved ? <p className="text-xs text-muted">This uses your saved settings. Save your changes first to try them.</p> : null}
         </form>
         <div aria-live="polite" className="space-y-3">
-          {ask.isError ? <p className="text-sm text-error">{ask.error.message}</p> : null}
+          {ask.isError ? <p className="text-sm text-error dark:text-red-400">{ask.error.message}</p> : null}
           {ask.data ? (
             <>
-              <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-surface-soft px-3.5 py-2.5 text-sm">
+              <p dir="auto" className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-surface-soft px-3.5 py-2.5 text-sm">
                 {ask.variables}
               </p>
               <div className="max-w-[85%] space-y-2">
-                <p className="w-fit max-w-full whitespace-pre-wrap break-words rounded-2xl border border-border px-3.5 py-2.5 text-sm">{ask.data.text}</p>
+                <p dir="auto" className="w-fit max-w-full whitespace-pre-wrap break-words rounded-2xl border border-border px-3.5 py-2.5 text-sm">{ask.data.text}</p>
                 {ask.data.cards.length ? <ProductCards cards={ask.data.cards} /> : null}
               </div>
               {ask.data.handover ? (
@@ -172,8 +180,8 @@ export function AiSettings({
   const unsaved = Object.keys(draft).length > 0;
   const save = useMutation({
     mutationFn: (changes: Draft) => saveSettings(changes),
-    onSuccess: (view, sent) => {
-      queryClient.setQueryData(INSTAGRAM_QUERY.queryKey, view);
+    onSuccess: async (view, sent) => {
+      await putInCache(queryClient, INSTAGRAM_QUERY.queryKey, view);
       // Something typed while saving stays.
       setDraft((now) => Object.fromEntries(Object.entries(now).filter(([name, value]) => sent[name as keyof Draft] !== value)));
       toast.success("Settings saved.");
@@ -246,7 +254,7 @@ export function AiSettings({
             </form>
           </CardContent>
         </Card>
-        <TryIt unsaved={unsaved} blocked={storeProblem !== null} />
+        <TryIt unsaved={unsaved} blocked={storeProblem !== null} planEnded={connection.pauseReason === "plan"} />
       </div>
     </div>
   );

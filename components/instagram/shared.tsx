@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import type { QueryClient } from "@tanstack/react-query";
 import { ImageOff, TriangleAlert, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,10 +17,17 @@ export const INSTAGRAM_QUERY = {
   queryFn: () => api<InstagramView>("/api/v1/instagram"),
 };
 
+/** Puts in the cache what a change answered. A refresh that started before the change must not undo it. */
+export async function putInCache<T>(queryClient: QueryClient, queryKey: string[], change: T | ((now: T | undefined) => T | undefined)) {
+  await queryClient.cancelQueries({ queryKey, exact: true });
+  queryClient.setQueryData<T>(queryKey, change as never);
+}
+
 export const saveSettings = (body: Partial<Pick<InstagramConnection, "aiOn" | "tone" | "shopFacts" | "couponIds">>) =>
   api<InstagramView>("/api/v1/instagram/settings", { method: "PATCH", body: JSON.stringify(body) });
 
 export const CHATS_REFRESH_MS = 10_000;
+export const CHATS_POLL = ["instagram", "chats-newest"];
 
 export const customerName = (chat: { name: string | null; username: string | null }) =>
   chat.name?.trim() || (chat.username ? `@${chat.username}` : "Instagram customer");
@@ -75,6 +83,14 @@ export function LoadError({ what, onRetry }: { what: string; onRetry: () => void
         Try again
       </Button>
     </div>
+  );
+}
+
+export function NotRefreshing({ what }: { what: string }) {
+  return (
+    <p role="status" className="border-b border-border bg-surface-soft px-4 py-2 text-xs text-foreground">
+      {what} is not refreshing right now. PostBus keeps trying.
+    </p>
   );
 }
 

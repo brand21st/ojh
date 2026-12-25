@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { INSTAGRAM_QUERY, LoadError, Notice, saveSettings, type InstagramConnection } from "@/components/instagram/shared";
+import { INSTAGRAM_QUERY, LoadError, Notice, putInCache, saveSettings, type InstagramConnection } from "@/components/instagram/shared";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -19,6 +19,7 @@ import { meCan } from "@/lib/permissions/me";
 import type { InstagramStats } from "@/modules/instagram/stats";
 
 type StoreProblem = InstagramView["storeProblem"];
+type Billing = InstagramView["billing"];
 
 const fixLink = (href: string, label: string) => (
   <Link href={href} className={buttonVariants({ variant: "secondary", size: "sm", className: "max-sm:h-11" })}>
@@ -26,8 +27,14 @@ const fixLink = (href: string, label: string) => (
   </Link>
 );
 
+const TOP_UP = {
+  wallet: { text: "Recharge your wallet, and new messages are answered again.", href: "/dashboard/wallet", label: "Recharge wallet" },
+  credits: { text: "Add AI credits, and new messages are answered again.", href: "/dashboard/billing#ai-credits", label: "Add AI credits" },
+  unknown: { text: "Top up your balance, and new messages are answered again.", href: "/dashboard/billing", label: "Open billing" },
+};
+
 /** Why the AI is not answering, and what ends it. */
-function PauseNotice({ reason }: { reason: NonNullable<InstagramConnection["pauseReason"]> }) {
+function PauseNotice({ reason, billing }: { reason: NonNullable<InstagramConnection["pauseReason"]>; billing: Billing }) {
   const me = useMe().data;
   const canPay = meCan(me, "org.billing");
   const askOwner = canPay ? null : <p>Ask the owner of this workspace.</p>;
@@ -40,13 +47,13 @@ function PauseNotice({ reason }: { reason: NonNullable<InstagramConnection["paus
     );
   }
   if (reason === "credits") {
-    const wallet = me?.wallet?.enabled;
+    const topUp = TOP_UP[billing ?? "unknown"];
     return (
       <Notice
         title="AI replies are paused: your AI balance is used up"
-        action={canPay ? fixLink(wallet ? "/dashboard/wallet" : "/dashboard/billing#ai-credits", wallet ? "Recharge wallet" : "Add AI credits") : null}
+        action={canPay ? fixLink(topUp.href, topUp.label) : null}
       >
-        <p>{wallet ? "Recharge your wallet" : "Add AI credits"}, and new messages are answered again. Messages that came in while paused are not answered by AI.</p>
+        <p>{topUp.text} Messages that came in while paused are not answered by AI.</p>
         {askOwner}
       </Notice>
     );
@@ -131,11 +138,11 @@ function Numbers() {
   );
 }
 
-function freeRepliesText(free: NonNullable<InstagramView["freeReplies"]>, wallet: boolean) {
-  const price = wallet ? "₹0.20 from your wallet" : "1 AI credit";
-  if (free.total === 0) return `Each AI reply uses ${price}.`;
-  if (free.left === 0) return `This month's ${formatNumber(free.total)} free replies are used up. Each AI reply now uses ${price}.`;
-  return `Free replies left: ${formatNumber(free.left)} of ${formatNumber(free.total)}. After that, each AI reply uses ${price}. Free replies start again on the 1st.`;
+function freeRepliesText(free: NonNullable<InstagramView["freeReplies"]>, billing: Billing) {
+  const price = billing === "wallet" ? "uses ₹0.20 from your wallet" : billing === "credits" ? "uses 1 AI credit" : "is charged";
+  if (free.total === 0) return `Each AI reply ${price}.`;
+  if (free.left === 0) return `This month's ${formatNumber(free.total)} free replies are used up. From now on, each AI reply ${price}.`;
+  return `Free replies left: ${formatNumber(free.left)} of ${formatNumber(free.total)}. After that, each AI reply ${price}. Free replies start again on the 1st.`;
 }
 
 export function Overview({
@@ -150,14 +157,13 @@ export function Overview({
   onTry: () => void;
 }) {
   const queryClient = useQueryClient();
-  const wallet = Boolean(useMe().data?.wallet?.enabled);
   const { aiOn, pauseReason } = connection;
-  const { storeProblem, freeReplies } = view;
+  const { storeProblem, freeReplies, billing } = view;
   const live = connection.status !== "DISCONNECTED";
   const turn = useMutation({
     mutationFn: (on: boolean) => saveSettings({ aiOn: on }),
-    onSuccess: (next) => {
-      queryClient.setQueryData(INSTAGRAM_QUERY.queryKey, next);
+    onSuccess: async (next) => {
+      await putInCache(queryClient, INSTAGRAM_QUERY.queryKey, next);
       toast.success(next.connection?.aiOn ? "AI replies are on." : "AI replies are off.");
     },
     onError: (error: Error) => {
@@ -169,7 +175,7 @@ export function Overview({
 
   return (
     <div className="space-y-6">
-      {live && pauseReason ? <PauseNotice reason={pauseReason} /> : null}
+      {live && pauseReason ? <PauseNotice reason={pauseReason} billing={billing} /> : null}
       {live && storeProblem && (canManage || aiOn) ? <StoreNotice problem={storeProblem} aiOn={aiOn} /> : null}
       {live ? (
         <Card>
@@ -200,7 +206,7 @@ export function Overview({
             )}
           </CardHeader>
           <CardContent className="space-y-4 text-sm">
-            {freeReplies ? <p>{freeRepliesText(freeReplies, wallet)}</p> : null}
+            {freeReplies ? <p>{freeRepliesText(freeReplies, billing)}</p> : null}
             {canManage && !aiOn && !storeProblem ? (
               <div className="flex flex-col gap-3 rounded-xl bg-surface-soft p-4 sm:flex-row sm:items-center sm:justify-between">
                 <p>First see how the AI answers. Then turn it on here.</p>

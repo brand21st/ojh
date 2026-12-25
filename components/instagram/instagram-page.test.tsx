@@ -33,7 +33,7 @@ vi.mock("@/lib/hooks/use-api", async (original) => ({
 }));
 
 const connection = { status: "CONNECTED", username: "aurimo", aiOn: true, pauseReason: null, tone: "friendly", shopFacts: "", couponIds: [] };
-const view = { connection, freeReplies: { left: 80, total: 100 }, storeProblem: null };
+const view = { connection, freeReplies: { left: 80, total: 100 }, storeProblem: null, billing: "credits" };
 const member = (role: MemberRole, instagram = { open: true, connected: true }) =>
   ({ user: { id: "u", email: "a@b.c", fullName: "Asha" }, role, permissions: permissionsFor(role), organization: { id: "o", name: "Shop", slug: "shop" }, instagram }) as unknown as MeResponse;
 
@@ -52,6 +52,7 @@ async function show(node: ReactNode) {
   await act(async () => root.render(<QueryClientProvider client={client}>{node}</QueryClientProvider>));
   await settle();
 }
+const links = () => [...host.querySelectorAll("a")].map((item) => item.textContent);
 const tabs = () => [...host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
 
 beforeEach(() => {
@@ -139,4 +140,52 @@ it("shows the card, the team row, and one marked menu item once it is open", asy
   expect(host.textContent).toContain("Connected as @aurimo");
   expect([...host.querySelectorAll("td")].some((cell) => cell.textContent?.includes("Instagram"))).toBe(true);
   expect([...host.querySelectorAll('aside [aria-current="page"]')].map((item) => item.textContent)).toEqual(["Instagram"]);
+});
+
+it.each([
+  ["credits", "uses 1 AI credit", "Add AI credits"],
+  ["wallet", "₹0.20 from your wallet", "Recharge wallet"],
+  [null, "each AI reply is charged", "Open billing"],
+])("names what pays for this workspace (%s), not what PostBus has switched on", async (billing, text, link) => {
+  state.me = { ...member("OWNER"), wallet: { enabled: true } };
+  state.view = { ...view, billing, connection: { ...connection, pauseReason: "credits" } };
+  await show(<InstagramPage />);
+  expect(host.textContent).toContain(text);
+  expect(links()).toContain(link);
+  if (billing !== "wallet") expect(host.textContent).not.toMatch(/₹0\.20|Recharge/);
+  if (billing === null) expect(host.textContent).not.toMatch(/AI credit/);
+});
+
+it("notices a pause while the page stays open", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+  try {
+    client = new QueryClient();
+    await act(async () => root.render(<QueryClientProvider client={client}><InstagramPage /></QueryClientProvider>));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(host.textContent).not.toContain("plan has ended");
+    state.view = { ...view, connection: { ...connection, pauseReason: "plan" } };
+    await act(async () => { await vi.advanceTimersByTimeAsync(62_000); });
+    expect(host.textContent).toContain("plan has ended");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not offer Try it when the plan has ended", async () => {
+  Object.assign(state, { search: "tab=settings", view: { ...view, connection: { ...connection, pauseReason: "plan" } } });
+  await show(<InstagramPage />);
+  expect(host.textContent).toContain("Choose a plan to try the AI");
+});
+
+it("does not tell a seller to turn on AI replies that are on", async () => {
+  state.search = "instagram=connected";
+  await show(<InstagramPage />);
+  expect(host.textContent).toContain("Connected to @aurimo");
+  expect(host.textContent).not.toContain("then turn on AI replies");
+});
+
+it("says so when the card could not be loaded", async () => {
+  state.error = new ApiError("Down", 500);
+  await show(<InstagramCard />);
+  expect(host.textContent).toContain("could not be loaded");
 });
