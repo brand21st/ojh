@@ -136,7 +136,7 @@ alter table public.instagram_clicks drop constraint if exists instagram_clicks_c
 alter table public.instagram_clicks add constraint instagram_clicks_campaign_send_fkey
   foreign key (organization_id, campaign_send_id) references public.instagram_campaign_sends(organization_id, id)
   on delete set null (campaign_send_id);
-create index if not exists instagram_clicks_campaign_send_idx on public.instagram_clicks (campaign_send_id);
+-- Its index is instagram_clicks_org_send_idx in 20261227110000. Without it, deleting a send scans every link.
 
 -- Nothing has written to this table before, so it is empty.
 alter table public.instagram_rule_sends add column if not exists connection_id uuid not null;

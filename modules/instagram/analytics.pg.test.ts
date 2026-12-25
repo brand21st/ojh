@@ -564,6 +564,24 @@ describe("other workspaces", () => {
   });
 });
 
+it("finds the links of a send by one index, also when the send is deleted", async () => {
+  // As the foreign key asks when a send goes, and as instagram_release_campaign_send does.
+  await pg.exec(`
+    prepare links_of_send(uuid, uuid) as
+      update only instagram_clicks set campaign_send_id = null where $1 = organization_id and $2 = campaign_send_id;
+    set plan_cache_mode = force_generic_plan;
+    set enable_seqscan = off;
+  `);
+  try {
+    const plan = (await rows<{ "QUERY PLAN": string }>(`explain execute links_of_send('${ORG}', '${ORG}')`)).map((row) => row["QUERY PLAN"]).join("\n");
+    expect(plan).toMatch(/instagram_clicks_org_send_idx[\s\S]*Index Cond: .*organization_id = \$1.*campaign_send_id = \$2/);
+  } finally {
+    await pg.exec("reset plan_cache_mode; reset enable_seqscan; deallocate links_of_send;");
+  }
+  const indexes = await rows<{ indexdef: string }>("select indexdef from pg_indexes where tablename = 'instagram_clicks' and indexdef like '%campaign_send_id%'");
+  expect(indexes).toHaveLength(1);
+});
+
 it("keeps the figures in order on made-up shops", async () => {
   // mulberry32, so that a failure can be repeated.
   let state = 20261225;
