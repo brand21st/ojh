@@ -52,7 +52,10 @@ describe("loadOverview", () => {
         revenuePaise: 1000, productCostPaise: 300, postagePaise: 100, codFeesPaise: 20, otherCostPaise: 80, netProfitPaise: 500,
         coverage: { orders: 3, costed: 1 },
         completeness: "INCOMPLETE",
-        notes: ["Product costs are missing for 2 of 3 orders, so your real profit is lower."],
+        notes: [
+          "Product costs are missing for 2 of 3 orders, so your real profit is lower.",
+          "COD fees are not all counted yet, so your real profit may be a little lower.",
+        ],
       },
       cod: {
         totalPaise: 900, parcels: 2, over30Paise: 900,
@@ -68,6 +71,15 @@ describe("loadOverview", () => {
 
   it("says when the books were never updated", async () => {
     expect((await loadOverview(books({ last_synced_at: null }).supabase, ORG)).lastSyncedAt).toBeNull();
+  });
+
+  it("warns about COD fees only while COD waits for a payment report", async () => {
+    const db = books();
+    db.tables.accounting_cod_outstanding = [];
+    expect((await loadOverview(db.supabase, ORG)).pnl.notes).toEqual([expect.stringContaining("Product costs")]);
+    const loss = books();
+    loss.tables.accounting_account_totals = loss.tables.accounting_account_totals!.filter((row) => row.system_key !== "sales");
+    expect((await loadOverview(loss.supabase, ORG)).pnl.notes).toContain("COD fees are not all counted yet, so your real loss may be a little bigger.");
   });
 
   it("does not show a GST estimate from last month", async () => {
@@ -126,7 +138,7 @@ describe("assistant tools", () => {
   };
 
   it("get_books_status returns the overview with its warnings", async () => {
-    expect(await ask(books(), "get_books_status")).toMatchObject({ pnl: { completeness: "INCOMPLETE", notes: [expect.any(String)] }, cod: { over30Paise: 900 } });
+    expect(await ask(books(), "get_books_status")).toMatchObject({ pnl: { completeness: "INCOMPLETE", notes: [expect.any(String), expect.stringContaining("COD fees")] }, cod: { over30Paise: 900 } });
   });
 
   it("list_top_expenses adds up every expense and finds the largest of all", async () => {

@@ -54,6 +54,11 @@ export function useBooksUpdate(figures: Figures) {
   const { data: status, refetch } = query;
   if (waiting && status && signatureOf(status) !== waiting.signature) setWaiting(null);
 
+  // An update that does not say since when it waits counts from when this page first saw it.
+  const [seenAt, setSeenAt] = useState<number | null>(null);
+  const undated = Boolean(status && isUpdating(status) && !(status.update.startedAt ?? status.update.queuedAt));
+  if (undated !== (seenAt !== null)) setSeenAt(undated ? query.dataUpdatedAt : null);
+
   const queue = useQueueUpdate(async () => {
     const { data } = await refetch();
     if (data) setWaiting(isUpdating(data) ? null : { signature: signatureOf(data), gaveUp: false });
@@ -92,8 +97,9 @@ export function useBooksUpdate(figures: Figures) {
     if (queue.isPending || asksFirst) return "updating";
     if (!status) return query.isError && figures.from !== undefined ? (figures.from ? "done" : "never") : "loading";
     if (isUpdating(status)) {
-      const { startedAt } = status.update;
-      return startedAt && query.dataUpdatedAt - Date.parse(startedAt) > SLOW_MS ? "slow" : "updating";
+      const { startedAt, queuedAt } = status.update;
+      const since = startedAt ?? queuedAt;
+      return query.dataUpdatedAt - (since ? Date.parse(since) : (seenAt ?? query.dataUpdatedAt)) >= SLOW_MS ? "slow" : "updating";
     }
     if (waiting) return waiting.gaveUp ? "waiting" : "updating";
     if (status.update.state === "failed") return "failed";

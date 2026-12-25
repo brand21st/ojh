@@ -3,6 +3,7 @@ import { gstHint } from "@/components/ai-accountant/gst-hint";
 import { Amount, TextLink, countOf } from "@/components/ai-accountant/shared";
 import { Card } from "@/components/ui/card";
 import { formatNumber, formatPaise } from "@/lib/format";
+import { codFeeNote } from "@/modules/ai-accountant/cod/fee-note";
 import type { Overview } from "@/modules/ai-accountant/overview";
 
 const PRODUCTS = "/dashboard/ai-accountant/products";
@@ -46,7 +47,7 @@ function ProfitCard({ pnl, codWaiting, canEdit }: { pnl: Overview["pnl"]; codWai
         </>
       ) : codWaiting ? (
         <>
-          <p>COD fees are not all counted yet, so your real {loss ? "loss may be a little bigger" : "profit may be a little lower"}.</p>
+          <p>{codFeeNote(pnl.netProfitPaise)}</p>
           <TextLink href={COD}>{codLinkText(canEdit)}</TextLink>
         </>
       ) : (

@@ -205,6 +205,12 @@ describe("accounting_item_key", () => {
 });
 
 describe("accounting_post_entries", () => {
+  it("checks the balance of an entry through an index on its lines", async () => {
+    // Without one, every entry posted reads the lines of all workspaces.
+    const { rows } = await db.query<{ indexdef: string }>("select indexdef from pg_indexes where schemaname = 'public' and tablename = 'journal_lines'");
+    expect(rows.map((row) => row.indexdef)).toContainEqual(expect.stringMatching(/USING btree \(entry_id\)$/));
+  });
+
   it("posts the good entries when one is unbalanced", async () => {
     const org = await newOrg();
     const rows = await postBatch(org, [entry(randomUUID(), "sale"), entry(randomUUID(), "sale", "2026-12-05", 100, 90), entry(randomUUID(), "sale")]);

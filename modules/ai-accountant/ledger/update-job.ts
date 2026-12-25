@@ -19,7 +19,10 @@ type GstEstimate = { month: string; payablePaise: number; ordersMissingRate: num
 /** Shown to the seller only. Owners can write this column, so nothing is ever decided from it. */
 export type UpdateState = {
   state: "idle" | "queued" | "running" | "failed";
+  /** Since when it waits to start. Only on a queued update. */
+  queuedAt?: string;
   startedAt?: string;
+  failedAt?: string;
   /** Last month finished, `YYYY-MM`. */
   through?: string;
   posted?: number;
@@ -49,10 +52,12 @@ function asRecord(raw: unknown): Record<string, unknown> {
 }
 
 export function parseUpdateState(raw: unknown): UpdateState {
-  const { state, startedAt, through, posted, failed, gst } = asRecord(raw);
+  const { state, queuedAt, startedAt, failedAt, through, posted, failed, gst } = asRecord(raw);
   if (state !== "idle" && state !== "queued" && state !== "running" && state !== "failed") return { state: "idle" };
   const parsed: UpdateState = { state };
+  if (isTimestamp(queuedAt)) parsed.queuedAt = queuedAt;
   if (isTimestamp(startedAt)) parsed.startedAt = startedAt;
+  if (isTimestamp(failedAt)) parsed.failedAt = failedAt;
   if (isMonth(through)) parsed.through = through;
   if (isCount(posted)) parsed.posted = posted;
   if (isCount(failed)) parsed.failed = failed;
@@ -110,6 +115,17 @@ async function trySaveUpdateState(supabase: SupabaseClient, organizationId: stri
     await saveUpdateState(supabase, organizationId, state);
   } catch (error) {
     logError("ai_accountant.update_state_failed", { organizationId, state: state.state, message: error instanceof Error ? error.message : "unknown" });
+  }
+}
+
+/** Shows a job that stepped aside as waiting. While the other update is shown as running, that says more. */
+async function showSteppedAside(supabase: SupabaseClient, organizationId: string, nowMs: number) {
+  try {
+    const shown = parseUpdateState((await loadSettings(supabase, organizationId))?.update_state);
+    if (shown.state === "running" || (shown.state === "queued" && shown.queuedAt)) return;
+    await saveUpdateState(supabase, organizationId, { state: "queued", queuedAt: new Date(nowMs).toISOString() });
+  } catch (error) {
+    logError("ai_accountant.update_state_failed", { organizationId, state: "queued", message: error instanceof Error ? error.message : "unknown" });
   }
 }
 
@@ -222,7 +238,9 @@ export async function runLedgerUpdate(
       // In this order: see anotherUpdateGoesFirst.
       if (!(await claim.renew())) return lost();
       if (await anotherUpdateGoesFirst(supabase, job, now())) {
-        return (await claim.stepAside()) ? { next: null, outcome: "stepped_aside" } : lost();
+        if (!(await claim.stepAside())) return lost();
+        await showSteppedAside(supabase, organizationId, now());
+        return { next: null, outcome: "stepped_aside" };
       }
       if (progress.from > to) break;
       await saveUpdateState(supabase, organizationId, shown("running"));
@@ -247,17 +265,19 @@ export async function runLedgerUpdate(
 
     const finished = new Date(now());
     const gst = await estimateGst(supabase, organizationId, istDate(finished));
-    // The page keeps checking while another update is still to come.
-    const state = (await hasOtherUnfinishedUpdate(supabase, job)) ? "queued" : "idle";
+    // The page keeps checking while another update is still to come. That one waits from now on.
+    const ended: UpdateState = (await hasOtherUnfinishedUpdate(supabase, job))
+      ? { state: "queued", queuedAt: finished.toISOString(), through: progress.through, posted: progress.posted, failed: progress.failed }
+      : shown("idle");
     if (!(await claim.renew())) return lost();
-    await saveUpdateState(supabase, organizationId, { ...shown(state), gst }, { last_synced_at: finished.toISOString() });
+    await saveUpdateState(supabase, organizationId, { ...ended, gst }, { last_synced_at: finished.toISOString() });
     return { next: null, outcome: "finished" };
   } catch (error) {
     // The caller marks the job as failed when this throws, so only throw while the job is still
     // this run's. Renewing keeps it that way for 15 minutes. When even that cannot be asked, the
     // row stays as it is and the job is claimed again later.
     if (!(await claim.renew().catch(() => false))) return lost(error);
-    await trySaveUpdateState(supabase, organizationId, shown("failed"));
+    await trySaveUpdateState(supabase, organizationId, { ...shown("failed"), failedAt: new Date(now()).toISOString() });
     // Repeating an update posts nothing twice, so whatever went wrong the job is tried again.
     throw Object.assign(new Error(error instanceof Error ? error.message : "Could not update the books.", { cause: error }), {
       code: "TEMPORARY_PROVIDER_FAILURE",
@@ -297,14 +317,15 @@ export async function runLedgerUpdateJob(
   return outcome;
 }
 
-export async function createUpdateJob(supabase: SupabaseClient, input: { organizationId: string; from: string; to: string; userId?: string }) {
+/** `queuedAt`: since when the seller waits, when that is longer than this job exists. */
+export async function createUpdateJob(supabase: SupabaseClient, input: { organizationId: string; from: string; to: string; userId?: string; queuedAt?: string }) {
   await createBackgroundJob(supabase, {
     organizationId: input.organizationId,
     jobType: UPDATE_JOB_TYPE,
     userId: input.userId,
     progress: { from: input.from, to: input.to },
   });
-  await trySaveUpdateState(supabase, input.organizationId, { state: "queued" });
+  await trySaveUpdateState(supabase, input.organizationId, { state: "queued", queuedAt: input.queuedAt ?? new Date().toISOString() });
 }
 
 /** Lets a waiting job run on the next drain. One that started in the meantime is left alone. */
@@ -318,6 +339,15 @@ async function releaseWaitingJob(supabase: SupabaseClient, organizationId: strin
   assertDone(error);
 }
 
+type WaitingJob = { id: string; progress: unknown; next_attempt_at: string | null; created_at: string };
+
+/** Since when the seller waits. Asking again does not start it anew while a job still waits, unless the last one failed. */
+function waitingSince(shown: UpdateState, waiting: WaitingJob[]) {
+  if (!waiting.length || shown.state === "failed") return new Date().toISOString();
+  if (shown.state === "queued" && shown.queuedAt) return shown.queuedAt;
+  return waiting.map((job) => job.created_at).reduce((oldest, at) => (Date.parse(at) < Date.parse(oldest) ? at : oldest));
+}
+
 /**
  * Queues an update from `from`, or from the start of the books. Not queued when a waiting job
  * already covers it; one held back until later is let go now. A running job does not count: it
@@ -329,27 +359,34 @@ export async function queueLedgerUpdate(
   input: { from?: string; userId?: string } = {}
 ): Promise<{ queued: boolean }> {
   const today = istDate();
-  const from = input.from ?? booksStart((await loadSettings(supabase, organizationId))?.books_start_date, today);
-  const waiting = await fetchAll<{ id: string; progress: unknown; next_attempt_at: string | null }>((start, end) =>
+  const settings = await loadSettings(supabase, organizationId);
+  const from = input.from ?? booksStart(settings?.books_start_date, today);
+  const waiting = await fetchAll<WaitingJob>((start, end) =>
     supabase
       .from("background_jobs")
-      .select("id, progress, next_attempt_at")
+      .select("id, progress, next_attempt_at, created_at")
       .eq("organization_id", organizationId)
       .eq("job_type", UPDATE_JOB_TYPE)
       .in("status", WAITING)
       .order("id")
       .range(start, end)
   );
+  const shown = parseUpdateState(settings?.update_state);
+  const queuedAt = waitingSince(shown, waiting);
   const covering = waiting.filter((job) => {
     const range = readUpdateProgress(job.progress, today);
     return range.from <= from && range.to >= today;
   });
   if (covering.length) {
+    // Before the job is let go, so that this cannot hide what the job then says itself.
+    if (shown.state !== "running" && !(shown.state === "queued" && shown.queuedAt)) {
+      await trySaveUpdateState(supabase, organizationId, { state: "queued", queuedAt });
+    }
     const isHeldBack = (job: { next_attempt_at: string | null }) => Boolean(job.next_attempt_at && Date.parse(job.next_attempt_at) > Date.now());
     if (covering.every(isHeldBack)) await releaseWaitingJob(supabase, organizationId, covering[0]!.id);
     return { queued: false };
   }
-  await createUpdateJob(supabase, { organizationId, from, to: today, userId: input.userId });
+  await createUpdateJob(supabase, { organizationId, from, to: today, userId: input.userId, queuedAt });
   return { queued: true };
 }
 

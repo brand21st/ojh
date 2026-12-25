@@ -103,7 +103,7 @@ describe("runLedgerUpdate", () => {
     const w = workspace([jobRow("a", { progress: { from: "2026-11-01", to: TODAY } })], { settings: { update_state: { state: "idle", gst } } });
     syncLedger.mockRejectedValueOnce(new Error("relation orders: Asha 98470 failed"));
     await expect(w.run("a")).rejects.toMatchObject({ message: "relation orders: Asha 98470 failed", code: "TEMPORARY_PROVIDER_FAILURE" });
-    expect(w.settings()).toMatchObject({ last_synced_at: OLD, update_state: { state: "failed", gst } });
+    expect(w.settings()).toMatchObject({ last_synced_at: OLD, update_state: { state: "failed", failedAt: ago(0), gst } });
     expect(JSON.stringify(w.settings())).not.toContain("Asha");
   });
 
@@ -149,6 +149,79 @@ describe("runLedgerUpdate", () => {
     const w = workspace([jobRow("a", { progress: { from: "2026-12-01", to: TODAY } })]);
     await w.run("a");
     expect(w.settings().update_state).toMatchObject({ state: "idle", gst: null });
+  });
+});
+
+describe("since when an update waits", () => {
+  const covering = { from: "2026-04-01", to: TODAY };
+  const later = { from: "2026-11-01", to: TODAY };
+  const waiting = (extra: Row = {}) => jobRow("a", { status: "QUEUED", created_at: ago(40 * MINUTE), progress: covering, ...extra });
+  const stateAfterPress = async (jobs: Row[], update_state: Row) => {
+    const w = workspace(jobs, { settings: { update_state } });
+    await queueLedgerUpdate(w.supabase, ORG);
+    return w.settings().update_state;
+  };
+
+  it("is saved when a job is queued", async () => {
+    expect(await stateAfterPress([], {})).toEqual({ state: "queued", queuedAt: ago(0) });
+  });
+
+  it("does not start again while the same job waits", async () => {
+    const queued = { state: "queued", queuedAt: ago(35 * MINUTE) };
+    expect(await stateAfterPress([waiting()], queued)).toEqual(queued);
+  });
+
+  it("does not start again when the waiting job no longer covers everything and a second one is added", async () => {
+    const queued = { state: "queued", queuedAt: ago(35 * MINUTE) };
+    expect(await stateAfterPress([waiting({ progress: later })], queued)).toEqual(queued);
+  });
+
+  it("comes from the job itself in a state saved without it", async () => {
+    expect(await stateAfterPress([waiting()], { state: "queued" })).toEqual({ state: "queued", queuedAt: ago(40 * MINUTE) });
+    expect(await stateAfterPress([waiting({ progress: later })], { state: "queued" })).toEqual({ state: "queued", queuedAt: ago(40 * MINUTE) });
+  });
+
+  it("starts now when a failed job that was held back is let go", async () => {
+    const held = waiting({ status: "RETRYING", next_attempt_at: new Date(NOW + HOUR).toISOString() });
+    expect(await stateAfterPress([held], { state: "failed", startedAt: ago(HOUR), failedAt: ago(HOUR) })).toEqual({ state: "queued", queuedAt: ago(0) });
+  });
+
+  it("starts now for a new job after one that stopped for good", async () => {
+    expect(await stateAfterPress([waiting({ status: "FAILED" })], { state: "queued", queuedAt: ago(35 * MINUTE) })).toEqual({ state: "queued", queuedAt: ago(0) });
+  });
+
+  it("leaves a running update as it is while another waits", async () => {
+    const running = { state: "running", startedAt: ago(35 * MINUTE), through: "2026-10" };
+    expect(await stateAfterPress([jobRow("r"), waiting()], running)).toEqual(running);
+  });
+
+  it("is kept when a job steps aside, and a running update stays shown", async () => {
+    for (const [before, after] of [
+      [{ state: "queued", queuedAt: ago(35 * MINUTE) }, { state: "queued", queuedAt: ago(35 * MINUTE) }],
+      [{ state: "running", startedAt: ago(5 * MINUTE) }, { state: "running", startedAt: ago(5 * MINUTE) }],
+      [{ state: "failed", failedAt: ago(5 * MINUTE) }, { state: "queued", queuedAt: ago(0) }],
+    ]) {
+      const w = workspace([jobRow("a", { locked_at: ago(1000) }), jobRow("b")], { settings: { update_state: before } });
+      expect(await w.run("b")).toMatchObject({ outcome: "stepped_aside" });
+      expect(w.settings().update_state).toEqual(after);
+    }
+  });
+
+  it("starts now when an update ends while another waits, not when the ended one began", async () => {
+    const w = workspace([jobRow("a", { progress: { from: "2026-12-01", to: TODAY, startedAt: ago(50 * MINUTE) } }), jobRow("b", { status: "QUEUED", progress: covering })]);
+    await w.run("a");
+    expect(w.settings().update_state).toMatchObject({ state: "queued", queuedAt: ago(0) });
+    expect(w.settings().update_state).not.toHaveProperty("startedAt");
+  });
+
+  it("a second failure differs from the first", async () => {
+    const w = workspace([jobRow("a", { progress: { from: "2026-12-01", to: TODAY, startedAt: ago(HOUR), posted: 0, failed: 0 } })]);
+    syncLedger.mockRejectedValue(new Error("down"));
+    await expect(w.run("a")).rejects.toThrow("down");
+    const first = w.settings().update_state;
+    clock += 2000;
+    await expect(w.run("a")).rejects.toThrow("down");
+    expect(w.settings().update_state).toEqual({ ...(first as Row), failedAt: new Date(NOW + 2000).toISOString() });
   });
 });
 
@@ -203,7 +276,8 @@ describe("one update per workspace at a time", () => {
     expect(await w.run("b")).toEqual({ next: null, outcome: "stepped_aside" });
     expect(computeGstReturn).not.toHaveBeenCalled();
     expect(w.job("b")).toMatchObject({ status: "RETRYING", progress: done });
-    expect(w.settings()).toEqual(settingsRow());
+    // Not marked as updated; only that one is waiting.
+    expect(w.settings()).toEqual(settingsRow({ update_state: { state: "queued", queuedAt: ago(0) } }));
   });
 
   it("a job claimed while another works waits, whoever renewed last", async () => {
@@ -497,6 +571,12 @@ describe("parseUpdateState", () => {
     const gst = { month: "2026-12", payablePaise: 1, ordersMissingRate: 0, ordersLeftOut: 5 };
     expect(parseUpdateState({ state: "idle", gst })).toEqual({ state: "idle", gst });
     expect(parseUpdateState({ state: "idle", gst: null })).toEqual({ state: "idle", gst: null });
+  });
+
+  it("keeps the times it can read", () => {
+    const state = { state: "failed", queuedAt: ago(5), failedAt: ago(1) };
+    expect(parseUpdateState(state)).toEqual(state);
+    expect(parseUpdateState({ state: "queued", queuedAt: "soon", failedAt: 5 })).toEqual({ state: "queued" });
   });
 
   it("reads an estimate saved before left-out orders were counted", () => {

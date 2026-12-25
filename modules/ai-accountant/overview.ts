@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { codFeeNote } from "@/modules/ai-accountant/cod/fee-note";
 import { COD_NEEDS_REVIEW, codOutstanding, countReconciliations } from "@/modules/ai-accountant/cod/outstanding";
 import { itemsMissingRate, loadItemsTodo } from "@/modules/ai-accountant/items";
 import { parseUpdateState } from "@/modules/ai-accountant/ledger/update-job";
@@ -41,7 +42,7 @@ export async function loadOverview(supabase: SupabaseClient, organizationId: str
       netProfitPaise: pnl.netProfitPaise,
       coverage: pnl.coverage,
       completeness: pnl.completeness,
-      notes: pnl.notes,
+      notes: outstanding.parcels ? [...pnl.notes, codFeeNote(pnl.netProfitPaise)] : pnl.notes,
     },
     cod: { ...outstanding, needsReview },
     gst: {

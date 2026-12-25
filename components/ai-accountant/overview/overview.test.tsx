@@ -404,6 +404,48 @@ describe("the update line", () => {
     expect(calls(POST)).toBe(1);
   });
 
+  it("says when an update has waited over 30 minutes to start", async () => {
+    status.update = { state: "queued", queuedAt: "2026-12-25T04:31:00Z" };
+    queued = false;
+    await open();
+    expect(line()).toBe("Updating your books…");
+    await settle(60_000);
+    expect(line()).toMatch(/^This is taking longer than usual\. Figures are from 25 Dec 2026/);
+    // The same job still waits, so the warning stays.
+    await click("Try again");
+    expect(calls(POST)).toBe(1);
+    await settle(5_000);
+    expect(line()).toContain("This is taking longer than usual.");
+    expect(button("Try again")!.disabled).toBe(false);
+  });
+
+  it("counts a waiting update without a time from when the page first saw it", async () => {
+    status.update = { state: "queued" };
+    await open();
+    await settle(29 * 60_000);
+    expect(line()).toBe("Updating your books…");
+    await settle(60_000);
+    expect(line()).toContain("This is taking longer than usual.");
+    // Another update that starts later gets its own 30 minutes.
+    status = { ...status, update: { state: "running", startedAt: new Date().toISOString() } };
+    await settle(5_000);
+    expect(line()).toBe("Updating your books…");
+    status = { ...status, update: { state: "queued" } };
+    await settle(5_000);
+    expect(line()).toBe("Updating your books…");
+  });
+
+  it("notices a second failure that came before the next check", async () => {
+    status.update = { state: "failed", startedAt: UPDATED, failedAt: UPDATED };
+    queued = false;
+    await open();
+    await click("Try again");
+    expect(line()).toBe("Updating your books…");
+    status = { ...status, update: { state: "failed", startedAt: UPDATED, failedAt: NOW } };
+    await settle(5_000);
+    expect(line()).toContain("Last update failed.");
+  });
+
   it("says when entries were refused", async () => {
     status.update = { state: "idle", failed: 3 };
     await open();
@@ -467,6 +509,17 @@ describe("the first visit", () => {
     await click("Try again");
     expect(calls(POST)).toBe(1);
     expect(text()).toContain("Bringing in your orders");
+  });
+
+  it("offers Try again when the first update does not start", async () => {
+    neverUpdated();
+    status.update = { state: "queued", queuedAt: "2026-12-25T04:29:00Z" };
+    queued = false;
+    await open();
+    expect(line()).toBe("This is taking longer than usual.");
+    expect(text()).not.toContain("₹0");
+    await click("Try again");
+    expect(calls(POST)).toBe(1);
   });
 
   it("does not queue beside an update that is already on its way", async () => {

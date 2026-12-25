@@ -30,6 +30,10 @@ create table if not exists public.accounting_item_costs (
 alter table public.accounting_settings
   add column if not exists update_state jsonb not null default '{}'::jsonb;
 
+-- Every posted entry and line is checked by entry_id alone (accounting_assert_entry_balanced).
+-- Without this index each check reads the lines of all workspaces.
+create index if not exists journal_lines_entry_idx on public.journal_lines (entry_id);
+
 alter table public.accounting_items enable row level security;
 alter table public.accounting_item_costs enable row level security;
 
