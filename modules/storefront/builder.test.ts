@@ -119,7 +119,7 @@ describe("store builder draft helpers", () => {
       expect(sections.map((section) => section.settings)).toMatchObject([
         { productIds: [mine] },
         { videos: [{ url: "https://youtu.be/x", productIds: [mine] }] },
-        { productId: null, title: "New in" },
+        { productId: null, productRemoved: true, title: "New in" },
         { points: [{ id: "a", x: 10, y: 20, productId: null }, { id: "b", x: 30, y: 40, productId: mine }] },
         { categoryId: null },
         { categoryIds: [myCategory] },
@@ -138,6 +138,9 @@ describe("store builder draft helpers", () => {
       const saved = (calls.find((call) => call.op === "upsert")?.payload as { draft_layout: StoreDraft }).draft_layout;
       expectClean(saved.layout);
       expect(saved.featuredProductIds).toEqual([mine]);
+      const again = fakeSupabase({ draft_layout: saved }, owned);
+      await saveStoreDraft(again.client, ctx, parseDraft(saved)!);
+      expect((again.calls.find((call) => call.op === "upsert")?.payload as { draft_layout: StoreDraft }).draft_layout.layout).toEqual(saved.layout);
 
       await publishStoreDraft(client, ctx, {});
       const sent = rpc.mock.calls[0][1];

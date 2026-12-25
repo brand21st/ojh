@@ -70,7 +70,8 @@ export function withoutMissing(sections: LayoutSection[], own: OwnReferences): L
     }
     if (section.type === "product_spotlight") {
       const { settings } = section as LayoutSection<"product_spotlight">;
-      return { ...section, settings: { ...settings, productId: ownOrNull(settings.productId, own.products) } };
+      const productId = ownOrNull(settings.productId, own.products);
+      return { ...section, settings: { ...settings, productId, productRemoved: !productId && (Boolean(settings.productId) || settings.productRemoved) } };
     }
     if (section.type === "shop_look") {
       const { settings } = section as LayoutSection<"shop_look">;

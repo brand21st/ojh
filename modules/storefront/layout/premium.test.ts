@@ -42,6 +42,10 @@ describe("saved settings for motion and looks", () => {
     expect(parse(null, null)).toEqual(["off", "standard"]);
   });
 
+  it("only true means that a spotlight's product was removed", () => {
+    for (const [value, kept] of [[true, true], [false, false], ["yes", false], [undefined, false]]) expect(saved("product_spotlight", { productRemoved: value }).productRemoved).toBe(kept);
+  });
+
   it("keeps the new styles of older sections", () => {
     expect(saved("hero", { style: "moving", photos: [{ url: photo, alt: "Saree" }] })).toMatchObject({ style: "moving", photos: [{ url: photo, alt: "Saree" }] });
     expect(saved("hero", { style: "duo" }).style).toBe("duo");
@@ -55,7 +59,7 @@ describe("the new sections", () => {
   const defaults = {
     photo_strip: ["Scrolling photo strip", { title: "", photos: [] }],
     scrolling_words: ["Big scrolling words", { words: [] }],
-    product_spotlight: ["Product spotlight", { productId: null, title: "", body: "", imageUrl: "", imageAlt: "" }],
+    product_spotlight: ["Product spotlight", { productId: null, productRemoved: false, title: "", body: "", imageUrl: "", imageAlt: "" }],
     before_after: ["Before and after", { title: "See the difference", beforeUrl: "", beforeAlt: "", beforeLabel: "Before", afterUrl: "", afterAlt: "", afterLabel: "After" }],
     shop_look: ["Shop the look", { title: "Shop the look", imageUrl: "", imageAlt: "", points: [] }],
     tile_mosaic: ["Tile mosaic", { title: "", tiles: [] }],

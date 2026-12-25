@@ -713,7 +713,7 @@ a.textButton { display: inline-flex; align-items: center; min-height: 44px; marg
 .product[data-tall] .label { inset: 8px 8px auto auto; }
 /* White text can be read on a white photo. A click on the shade opens the product like the rest of the photo. */
 .product[data-tall] .productBody { position: relative; flex: none; padding: 74px 18px 18px; background: linear-gradient(0deg, rgb(0 0 0 / .78), rgb(0 0 0 / .58) calc(100% - 74px), transparent); pointer-events: none; }
-.product[data-tall] .productBody :is(a, button) { pointer-events: auto; }
+.product[data-tall] .productBody :is(a, button, .stepper) { pointer-events: auto; }
 .product[data-tall] .productName { min-height: 0; font-size: 17px; line-height: 1.3; font-weight: 700; }
 .product[data-tall] :is(.price del, .saving) { color: #fff; }
 .product[data-tall] .saving:empty { display: none; }

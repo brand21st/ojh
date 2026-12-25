@@ -382,11 +382,13 @@ describe("products and categories that are gone", () => {
 
   it("leave a spotlight and a look point without a product, on save and on publish", async () => {
     const list = (product: string | null) => [
-      makeSection("product_spotlight", "spotlight", { productId: product, title: "New in" }),
+      makeSection("product_spotlight", "spotlight", { productId: product, productRemoved: !product, title: "New in" }),
       makeSection("shop_look", "look", { points: [{ id: "a", x: 10, y: 20, productId: product }, { id: "b", x: 30, y: 40, productId: MINE }] }),
     ];
     for (const id of [GONE, THEIRS]) {
-      const saved = await save(await custom(), { sections: list(id) });
+      const once = await save(await custom(), { sections: list(id) });
+      expect(once.content.sections).toEqual(list(null));
+      const saved = await save(once, { sections: once.content.sections });
       expect(saved.content.sections).toEqual(list(null));
       await store(saved, list(id));
       expect((await publish(saved)).content.sections).toEqual(list(null));

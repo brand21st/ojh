@@ -243,6 +243,8 @@ export const SECTION_SETTINGS = {
   scrolling_words: z.object({ words }),
   product_spotlight: z.object({
     productId,
+    /** The chosen product was deleted. The words and photo are about that one, so the store leaves them out until a product is chosen. */
+    productRemoved: z.boolean().catch(false).default(false),
     title: title(""),
     body: text(LIMIT.spotlightText).default(""),
     imageUrl: href.default(""),

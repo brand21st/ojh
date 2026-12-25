@@ -30,8 +30,19 @@ describe("the products and categories sections point at", () => {
     expect(withoutMissing(sections, own)).toEqual(sections);
     const cleaned = withoutMissing(sections, { products: new Set(), categories: new Set() });
     expect(sectionReferences(cleaned)).toEqual({ productIds: new Set(), categoryIds: new Set() });
+    expect(cleaned.find((section) => section.id === "spotlight")?.settings).toMatchObject({ productId: null, productRemoved: true });
     expect(cleaned.find((section) => section.id === "look")?.settings).toMatchObject({ points: [point("a", null), point("b", null)] });
   });
+});
+
+it("a spotlight remembers that its product was removed until another one is chosen", () => {
+  const none = { products: new Set<string>(), categories: new Set<string>() };
+  const clean = (over: object, own = none) => withoutMissing([makeSection("product_spotlight", "a", over)], own)[0].settings;
+  const removed = clean({ productId: uuid(1), title: "One bottle", body: "Six ingredients" });
+  expect(removed).toMatchObject({ productId: null, productRemoved: true, title: "One bottle", body: "Six ingredients" });
+  expect(clean(removed)).toEqual(removed);
+  expect(clean({ title: "New in" })).toMatchObject({ productId: null, productRemoved: false });
+  expect(clean({ ...removed, productId: uuid(2) }, { ...none, products: new Set([uuid(2)]) })).toMatchObject({ productId: uuid(2), productRemoved: false });
 });
 
 describe("photos in the new sections", () => {

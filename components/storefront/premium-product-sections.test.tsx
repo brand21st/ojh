@@ -9,6 +9,7 @@ import { StoreApp } from "@/components/storefront/store-app";
 import type { StorePayload, StoreProduct } from "@/components/storefront/store-types";
 import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
+import { withoutMissing } from "@/modules/storefront/references";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { hasVariants } from "@/modules/storefront/variants";
 
@@ -89,6 +90,21 @@ describe("product spotlight", () => {
     expect(section.textContent).toContain("Name auto-1");
     expect(section.textContent).not.toMatch(/One bottle|Six ingredients/);
     expect(photosIn(section)).toEqual(["/auto-1.jpg"]);
+  });
+
+  it("stays so once the design is saved, however often, until there is a product again", () => {
+    const words = { title: "One bottle", body: "Six ingredients", imageUrl: "/bottle.jpg" };
+    const uuid = "70000000-0000-4000-8000-000000000001";
+    /** What a save or publish does with the sections, twice. */
+    const saved = (section: LayoutSection) => [1, 2].reduce((sections) => normalizeStoreLayout(JSON.parse(JSON.stringify({ sections: withoutMissing(sections, { products: new Set(), categories: new Set() }) })))!.sections, [section]).filter((one) => one.type === "product_spotlight");
+    for (const [, make] of PLACES) {
+      const removed = shown(make(saved(makeSection("product_spotlight", "spot", { ...words, productId: uuid }))));
+      expect(removed.textContent).toContain("Name auto-1");
+      expect(removed.textContent).not.toMatch(/One bottle|Six ingredients/);
+      expect(photosIn(removed)).toEqual(["/auto-1.jpg"]);
+      expect(shown(make(saved(makeSection("product_spotlight", "spot", words)))).textContent).toContain("One bottle");
+    }
+    expect(shown(home([spot({ ...words, productId: "oil", productRemoved: true })], { own: { spot: [product("oil")] } })).textContent).toContain("One bottle");
   });
 
   it("the seller's heading, text and photo go with the product's name and live price", () => {
@@ -221,6 +237,7 @@ describe("in the browser", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
   };
   const click = (element: HTMLElement) => act(async () => element.click());
+  const client = new QueryClient();
   const cart = () => host.querySelector("button[aria-label^='Open cart']")!.getAttribute("aria-label");
 
   it.each(PLACES)("spotlight, look and tall cards add to the same cart, on %s", async (_, make) => {
@@ -253,6 +270,45 @@ describe("in the browser", () => {
     expect(at(host, "look").textContent).not.toContain("₹899");
   });
 
+  /** An editor's preview, where the design changes while it is open. */
+  const preview = async (...sections: LayoutSection[]) => {
+    await act(async () => root.render(<QueryClientProvider client={client}><StoreApp workspace="demo" preview={home(sections, { own: { look: [product("a"), product("b", { price: 2499 })] } })} /></QueryClientProvider>));
+  };
+
+  it("choosing a point tells a screen reader which product is shown now", async () => {
+    await preview(look([point("a"), point("b")]));
+    const status = at(host, "look").querySelector("[role=status]")!;
+    expect(status.textContent).toBe("");
+    await click(at(host, "look").querySelectorAll<HTMLElement>("button[aria-pressed]")[1]);
+    expect(status.textContent).toBe("Name b, ₹2,499");
+  });
+
+  it("when the open point goes, the first one is open and its product is the one added", async () => {
+    await preview(look([point("a"), point("b")]));
+    await click(at(host, "look").querySelectorAll<HTMLElement>("button[aria-pressed]")[1]);
+    await preview(look([point("a")]));
+    expect([...at(host, "look").querySelectorAll("button[aria-pressed]")].map((one) => one.getAttribute("aria-pressed"))).toEqual(["true"]);
+    await click(button(at(host, "look"), "Add to cart"));
+    expect(cart()).toBe("Open cart, 1 items");
+    expect(at(host, "look").textContent).toContain("Name a");
+    expect(at(host, "look").textContent).toContain("1 in cart");
+  });
+
+  it("points pulse in a section that had nothing to show at first", async () => {
+    const reports = new Map<Element, () => void>();
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private report: (entries: object[]) => void) {}
+      observe(target: Element) { reports.set(target, () => this.report([{ target, isIntersecting: true, boundingClientRect: target.getBoundingClientRect() }])); }
+      unobserve() {}
+      disconnect() {}
+    });
+    await preview(look([]));
+    expect(at(host, "look")).toBeNull();
+    await preview(look([point("a")]));
+    await act(async () => reports.get(at(host, "look"))?.());
+    expect(at(host, "look").querySelector("[data-pulse]")).not.toBeNull();
+  });
+
   it("the name opens the product here", async () => {
     await open(home([look([point("a")])], { own: { look: [product("a")] } }));
     const link = [...at(host, "look").querySelectorAll("a")].find((one) => one.textContent === "Name a")!;
@@ -274,7 +330,6 @@ describe("in the browser", () => {
 
   it("tall cards show an arrow only where there is more to see", async () => {
     let left = 0;
-    const client = new QueryClient();
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return this.querySelectorAll("article").length * 400; });
     vi.spyOn(HTMLElement.prototype, "scrollLeft", "get").mockImplementation(() => left);

@@ -2,7 +2,7 @@
 
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { SECTION_LABELS, type LayoutSection } from "@/modules/storefront/layout/schema";
-import { cardName } from "@/modules/storefront/variants";
+import { cardName, priceLabel } from "@/modules/storefront/variants";
 import market from "./marketplace.module.css";
 import { ProductBuy, ProductPrice, ProductRow, Rail } from "./marketplace-tile";
 import { EmptySection, titleFit, useWorking, withPhoto, type Photo } from "./premium-photo-sections";
@@ -25,7 +25,7 @@ export function spotlightOf({ settings }: LayoutSection<"product_spotlight">, li
   const product = chosen ?? featured[0] ?? newest[0];
   if (!product) return null;
   // What the seller wrote and showed was about the product that is gone.
-  const words = settings.productId && !chosen ? { title: "", body: "", imageUrl: "", imageAlt: "" } : settings;
+  const words = !chosen && (settings.productId || settings.productRemoved) ? { title: "", body: "", imageUrl: "", imageAlt: "" } : settings;
   return {
     product,
     title: words.title,
@@ -96,14 +96,22 @@ export function LookPhoto({ photo, sizes, preload, onFail, pulse = false, reveal
 }
 export const lookPointClass = s.lookPoint;
 
-export function ShopLook({ id, title, photo, points, actions, first = false }: { id: string; title: string; photo: Photo; points: LookPoint[]; actions: ProductActions; /** Nothing above it has photos, so this one loads first. */ first?: boolean }) {
+type LookProps = { id: string; title: string; photo: Photo; points: LookPoint[]; actions: ProductActions; /** Nothing above it has photos, so this one loads first. */ first?: boolean };
+
+export function ShopLook(props: LookProps) {
+  const { working, fail } = useWorking([props.photo]);
+  if (!props.points.length || !working.length) return <EmptySection label={SECTION_LABELS.shop_look.label} hint="Add a photo, and a point with a product on it." />;
+  return <Look {...props} onPhotoFail={() => fail(props.photo.url)} />;
+}
+
+/** On its own, because useLoop needs the section to be there from the start. */
+function Look({ id, title, photo, points, actions, first = false, onPhotoFail }: LookProps & { onPhotoFail: () => void }) {
   const section = useRef<HTMLElement>(null);
   // Two short pulses each time it comes on screen, so there is nothing to pause.
   const { moving } = useLoop(section);
   const [opened, setOpened] = useState<number | null>(null);
-  const { working, fail } = useWorking([photo]);
-  if (!points.length || !working.length) return <EmptySection label={SECTION_LABELS.shop_look.label} hint="Add a photo, and a point with a product on it." />;
-  const open = opened !== null && opened < points.length ? opened : 0;
+  const chosen = opened !== null && opened < points.length;
+  const open = chosen ? opened : 0;
   const { product } = points[open];
   const name = cardName(product);
   const link = actions.link(product);
@@ -111,11 +119,12 @@ export function ShopLook({ id, title, photo, points, actions, first = false }: {
     <section ref={section} id={`section-${id}`} className={`${market.section} ${s.photos}`} aria-label={title ? undefined : "Shop the look"} aria-labelledby={title ? `look-${id}` : undefined}>
       <SectionHead id={`look-${id}`} title={title} />
       <div className={s.lookRow}>
-        <LookPhoto photo={photo} sizes="(max-width: 759px) 94vw, 60vw" preload={first} onFail={() => fail(photo.url)} pulse={moving} reveal>
+        <LookPhoto photo={photo} sizes="(max-width: 759px) 94vw, 60vw" preload={first} onFail={onPhotoFail} pulse={moving} reveal>
           {points.map((point, index) => (
             <button key={index} type="button" className={lookPointClass} style={lookPointStyle(point)} aria-label={cardName(point.product)} aria-pressed={index === open} onClick={() => setOpened(index)} />
           ))}
         </LookPhoto>
+        <p className="sr-only" role="status">{chosen ? `${name}, ${priceLabel(product)}` : ""}</p>
         <div className={s.lookCard}>
           <Action key={open} to={link} className={s.lookThumb} data-opened={opened === null ? undefined : ""} aria-label={`View ${name}`}><StoreImage src={product.imageUrls[0]} alt="" sizes="104px" /></Action>
           <div className={s.sale}>
