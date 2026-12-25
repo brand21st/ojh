@@ -27,9 +27,22 @@ If Gradle says "Unable to establish loopback connection", set
 A release build is signed with the key in `android/key.properties` (`storeFile`, `storePassword`, `keyAlias`,
 `keyPassword`). Without that file it uses the debug key, which the Play Store refuses.
 
+## New orders
+
+"New order" on the Orders page (needs `orders.write`):
+
+- Paste the customer's message and "Fill with AI" fills the address. Each use costs one AI credit.
+- Items come from the inventory or are typed in. The server uses its own price for inventory items.
+- The box comes from the workspace's saved sizes (shared with the website), a standard size or typed numbers.
+- "Create and book" books at once. "Save, book later" keeps the order without contacting India Post.
+
+If the answer is lost, pressing again looks for the saved order first (`metadata.appRequestId`), so one form
+never becomes two orders.
+
 ## Alerts
 
 - App running, on screen or in the background: alerts come over the live connection.
+- Alerts are for store orders (Shopify, WooCommerce, API, online store, WhatsApp), not orders typed in by hand.
 - App closed, or put to sleep by the phone: alerts need Firebase push.
 
 To turn push on:
