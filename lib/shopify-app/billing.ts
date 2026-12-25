@@ -16,6 +16,7 @@ import {
   trialDaysLeft,
 } from "@/modules/billing/shopify-plan";
 import type { PlanRow, SubscriptionRow } from "@/modules/billing/subscriptions";
+import { autopayIsOn } from "@/modules/billing/autopay-state";
 import { getQuotaSnapshot, LIVE_STATUSES, subscriptionCoverageEnded } from "@/modules/billing/usage";
 import { shopifyAdminGraphql } from "@/modules/shopify/graphql/client";
 import { loadAppInstallationConnection } from "@/modules/shopify/token-source";
@@ -51,7 +52,7 @@ const isLive = (row: Pick<SubscriptionRow, "status"> | null) =>
 /** Paid to PostBus directly (Razorpay or assigned by support), so Shopify must not charge as well. */
 function paidDirectly(row: SubscriptionRow | null) {
   return Boolean(
-    row && isLive(row) && row.status !== "TRIAL" && !row.shopify_subscription_id && !subscriptionCoverageEnded(row)
+    row && isLive(row) && (row.status !== "TRIAL" || autopayIsOn(row)) && !row.shopify_subscription_id && !subscriptionCoverageEnded(row)
   );
 }
 

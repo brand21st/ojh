@@ -74,7 +74,8 @@ function CreateWorkspace() {
         method: "POST",
         body: JSON.stringify({ name: values.name }),
       });
-      router.replace("/dashboard");
+      // Sends itself on to the dashboard when autopay is not on offer.
+      router.replace("/onboarding/autopay");
       router.refresh();
     } catch (error) {
       setFormError(error instanceof Error ? error.message : "Could not create the workspace.");
@@ -112,7 +113,7 @@ function CreateWorkspace() {
               {formError ? <p className="text-sm text-error">{formError}</p> : null}
 
               <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
-                {form.formState.isSubmitting ? "Creating workspace…" : "Continue to dashboard"}
+                {form.formState.isSubmitting ? "Creating workspace…" : "Continue"}
               </Button>
             </form>
           </div>

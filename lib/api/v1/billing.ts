@@ -16,6 +16,8 @@ import {
   startCheckout,
   verifyCheckout,
 } from "@/modules/billing/subscriptions";
+import { autopayEnabled, confirmAutopay, startAutopay, stopOrganizationAutopay } from "@/modules/billing/autopay";
+import { autopayIsOn } from "@/modules/billing/autopay-state";
 import { getQuotaSnapshot, subscriptionCoverageEnded } from "@/modules/billing/usage";
 import { NEW_TRIAL_DAYS } from "@/modules/billing/trial-policy";
 import { gstInclusiveLabelEnabled } from "@/modules/billing/inclusive-tax";
@@ -38,9 +40,16 @@ const verifySchema = z.object({
   razorpaySubscriptionId: z.string().min(1).optional(),
 });
 
+const autopayVerifySchema = z.object({
+  razorpayPaymentId: z.string().min(1),
+  razorpaySubscriptionId: z.string().min(1),
+  razorpaySignature: z.string().min(1),
+});
+
 /** A plan charged by Shopify must never be paid a second time, or half-cancelled, from the website. */
 const SELF_SERVE_PLAN_KEYS = new Set([
   "POST billing/subscribe",
+  "POST billing/autopay",
   "POST billing/change-plan",
   "POST billing/cancel",
   "POST billing/resume",
@@ -111,6 +120,14 @@ export async function handleBillingRoutes(
             coverageEnded,
           }
         : null,
+      autopay: {
+        available: autopayEnabled() && Boolean(razorpay.keyId && razorpay.keySecret) && !subscription?.shopify_subscription_id,
+        on: autopayIsOn(subscription),
+        status: subscription?.autopay_status ?? null,
+        planName: catalog.find((item) => item.id === subscription?.autopay_plan_id)?.name ?? null,
+        amountPaise: subscription?.autopay_amount_paise == null ? null : Number(subscription.autopay_amount_paise),
+        startAt: subscription?.autopay_start_at ?? null,
+      },
       usage: {
         metric: "orders",
         quantity: usage.ordersUsed,
@@ -202,6 +219,35 @@ export async function handleBillingRoutes(
       billingCycle: body.billingCycle,
       ip: clientIp(request),
     });
+  }
+
+  if (key === "POST billing/autopay") {
+    const body = z.object({ planId: z.string().uuid() }).parse(await request.json());
+    return startAutopay(writeClient(), {
+      organizationId: ctx.organizationId,
+      organizationName: ctx.organizationName,
+      email: ctx.email,
+      userId: ctx.userId,
+      planId: body.planId,
+      ip: clientIp(request),
+    });
+  }
+
+  if (key === "POST billing/autopay/verify") {
+    const body = autopayVerifySchema.parse(await request.json());
+    return confirmAutopay(writeClient(), {
+      organizationId: ctx.organizationId,
+      userId: ctx.userId,
+      paymentId: body.razorpayPaymentId,
+      razorpaySubscriptionId: body.razorpaySubscriptionId,
+      signature: body.razorpaySignature,
+      ip: clientIp(request),
+    });
+  }
+
+  // Works even with the switch off, so a customer can always stop being charged.
+  if (key === "POST billing/autopay/stop") {
+    return stopOrganizationAutopay(writeClient(), { organizationId: ctx.organizationId, actor: ctx.userId });
   }
 
   if (key === "POST billing/verify") {

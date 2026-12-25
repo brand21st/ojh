@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { BILLING_NOTICE, insertBillingNotification } from "@/lib/notifications/billing";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
+import { autopayCoversGap, type AutopayFields } from "@/modules/billing/autopay-state";
 import { rollShopifyPeriod } from "@/modules/billing/shopify-plan";
 import { PLAN_ENDED_MESSAGE, TRIAL_ENDED_MESSAGE, trialIsLive } from "@/modules/billing/trial-policy";
 
@@ -18,7 +19,7 @@ export function subscriptionCoverageEnded(
     cancel_at_period_end?: boolean | null;
     razorpay_subscription_id?: string | null;
     shopify_subscription_id?: string | null;
-  },
+  } & AutopayFields,
   now = Date.now()
 ) {
   const end = row.current_period_end || row.expires_at || row.trial_end;
@@ -27,6 +28,7 @@ export function subscriptionCoverageEnded(
   if (row.cancel_at_period_end) return true;
   // Shopify keeps charging until it is cancelled, also when the free trial turns into the paid plan.
   if (row.shopify_subscription_id) return false;
+  if (autopayCoversGap(row, now)) return false;
   if (status === "TRIAL") return true;
   if (!row.razorpay_subscription_id) return true;
   return false;
@@ -70,7 +72,7 @@ async function loadLiveSubscription(supabase: SupabaseClient, organizationId: st
   const { data } = await supabase
     .from("subscriptions")
     .select(
-      "id, status, order_limit, current_period_start, current_period_end, expires_at, trial_end, cancel_at_period_end, razorpay_subscription_id, shopify_subscription_id, plans!plan_id(name, monthly_order_limit)"
+      "id, status, order_limit, current_period_start, current_period_end, expires_at, trial_end, cancel_at_period_end, razorpay_subscription_id, shopify_subscription_id, autopay_status, autopay_start_at, plans!plan_id(name, monthly_order_limit)"
     )
     .eq("organization_id", organizationId)
     .in("status", [...LIVE_STATUSES])

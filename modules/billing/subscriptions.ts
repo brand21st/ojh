@@ -1,17 +1,18 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
+import { logError } from "@/lib/logger";
 import { getRazorpayConfig } from "@/modules/razorpay/config";
 import { BILLING_NOTICE, insertBillingNotification } from "@/lib/notifications/billing";
 import { writeBillingAudit, writeSubscriptionHistory } from "@/modules/billing/audit";
 import { mergeFullPlanFeatures } from "@/modules/billing/plan-features";
 import { amountForCycle } from "@/modules/billing/prices";
+import { autopayIsOn } from "@/modules/billing/autopay-state";
 import { LIVE_STATUSES } from "@/modules/billing/usage";
 import { NEW_TRIAL_DAYS } from "@/modules/billing/trial-policy";
 import {
   cancelRazorpaySubscription,
   createRazorpayCustomer,
   createRazorpayOrder,
-  createRazorpayPlan,
   fetchRazorpayPayment,
   pauseRazorpaySubscription,
 } from "@/modules/razorpay/client";
@@ -57,11 +58,16 @@ export type SubscriptionRow = {
   razorpay_customer_id: string | null;
   razorpay_order_id: string | null;
   shopify_subscription_id?: string | null;
+  autopay_subscription_id?: string | null;
+  autopay_status?: string | null;
+  autopay_plan_id?: string | null;
+  autopay_amount_paise?: number | null;
+  autopay_start_at?: string | null;
   plans?: PlanRow | PlanRow[] | null;
 };
 
 /** Two FKs to plans (plan_id, pending_plan_id) — hint the current plan or PostgREST returns no row. */
-const SUBSCRIPTION_WITH_PLAN = "*, plans!plan_id(*)";
+export const SUBSCRIPTION_WITH_PLAN = "*, plans!plan_id(*)";
 
 function asPlan(value: PlanRow | PlanRow[] | null | undefined): PlanRow | null {
   if (!value) return null;
@@ -128,38 +134,11 @@ export async function getLiveSubscription(supabase: SupabaseClient, organization
   return data as SubscriptionRow | null;
 }
 
-async function loadPlan(supabase: SupabaseClient, planId: string) {
+export async function loadPlan(supabase: SupabaseClient, planId: string) {
   const { data, error } = await supabase.from("plans").select("*").eq("id", planId).maybeSingle();
   if (error || !data) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Plan not found.");
   if (!data.is_active) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "This plan is not available.");
   return data as PlanRow;
-}
-
-export async function ensureRazorpayPlanIds(supabase: SupabaseClient, plan: PlanRow) {
-  const patch: Record<string, string> = {};
-  if (!plan.razorpay_monthly_plan_id) {
-    const created = await createRazorpayPlan({
-      period: "monthly",
-      name: `${plan.name} monthly`,
-      amountPaise: Number(plan.monthly_price_paise),
-      description: plan.description,
-    });
-    patch.razorpay_monthly_plan_id = String(created.id);
-  }
-  if (!plan.razorpay_yearly_plan_id) {
-    const created = await createRazorpayPlan({
-      period: "yearly",
-      name: `${plan.name} yearly`,
-      amountPaise: Number(plan.yearly_price_paise),
-      description: plan.description,
-    });
-    patch.razorpay_yearly_plan_id = String(created.id);
-  }
-  if (Object.keys(patch).length) {
-    await supabase.from("plans").update(patch).eq("id", plan.id);
-    return { ...plan, ...patch };
-  }
-  return plan;
 }
 
 async function ensureRazorpayCustomer(
@@ -224,6 +203,9 @@ export async function startCheckout(
   // (applyCheckoutIntent). Writing it to the live subscription here would grant
   // the plan to anyone who opens checkout and closes it.
   const live = await getLiveSubscription(supabase, input.organizationId);
+  if (autopayIsOn(live)) {
+    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Autopay is on, so this plan renews by itself. Turn off autopay first to pay another way.");
+  }
   let subscriptionId = live?.id;
   if (live) {
     if (customerId && customerId !== live.razorpay_customer_id) {
@@ -443,6 +425,7 @@ export async function verifyCheckout(
     razorpayOrderId: orderId,
     actor: input.userId,
     reason: "checkout_verified",
+    oneTime: true,
   });
   await writeBillingAudit(supabase, {
     actorId: input.userId,
@@ -520,6 +503,8 @@ export async function activateSubscription(
     periodEnd?: Date;
     actor?: string | null;
     reason?: string;
+    /** Paid through one-time checkout, so an autopay request must not charge for the same time. */
+    oneTime?: boolean;
   }
 ) {
   if (
@@ -644,6 +629,15 @@ export async function activateSubscription(
     reason: input.reason ?? "activated",
     actor: input.actor ?? "WEBHOOK",
   });
+  if (input.oneTime && input.subscription.autopay_subscription_id) {
+    const { stopAutopay } = await import("@/modules/billing/autopay");
+    await stopAutopay(supabase, input.subscription, "SYSTEM", "autopay_replaced_by_payment").catch((error) =>
+      logError("billing.autopay_stop_failed", {
+        subscriptionId: input.subscription.id,
+        message: error instanceof Error ? error.message : "unknown",
+      })
+    );
+  }
   if (previous !== "ACTIVE") {
     await insertBillingNotification(supabase, {
       organizationId: input.subscription.organization_id,
@@ -788,6 +782,9 @@ export async function changePlan(
 ) {
   const live = await getLiveSubscription(supabase, input.organizationId);
   if (!live) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "No active subscription.");
+  if (autopayIsOn(live)) {
+    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Turn off autopay first, then turn it on again for the other plan.");
+  }
   const plan = await loadPlan(supabase, input.planId);
   const cycle = input.billingCycle ?? live.billing_cycle;
   const currentAmount = Number(live.amount_paise);
@@ -833,7 +830,10 @@ export async function cancelSubscription(
 ) {
   const live = await getLiveSubscription(supabase, input.organizationId);
   if (!live) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "No active subscription.");
-  if (live.razorpay_subscription_id) {
+  if (live.autopay_subscription_id) {
+    const { stopAutopay } = await import("@/modules/billing/autopay");
+    await stopAutopay(supabase, live, input.userId);
+  } else if (live.razorpay_subscription_id) {
     await cancelRazorpaySubscription(live.razorpay_subscription_id, !input.immediate);
   }
   const nextStatus = input.immediate ? "CANCELLED" : live.status;

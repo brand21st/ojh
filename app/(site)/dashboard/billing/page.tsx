@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard } from "lucide-react";
 import { toast } from "sonner";
 import { AiCreditsSection, type AiCreditsPayload } from "@/components/billing/ai-credits-section";
+import { AutopayCard, type AutopayInfo } from "@/components/billing/autopay-card";
 import { PlanPicker, type PublicPlan } from "@/components/billing/plan-picker";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { StatusBadge } from "@/components/dashboard/status-badge";
@@ -38,6 +39,7 @@ type BillingPayload = {
     razorpaySubscriptionId?: string | null;
     coverageEnded?: boolean;
   } | null;
+  autopay?: AutopayInfo;
   usage?: {
     quantity?: number;
     limit?: number | null;
@@ -166,12 +168,14 @@ export default function BillingPage() {
           trial_end: data.subscription.trialEnd,
           cancel_at_period_end: data.subscription.cancelAtPeriodEnd,
           razorpay_subscription_id: data.subscription.razorpaySubscriptionId,
+          autopay_status: data.autopay?.status,
+          autopay_start_at: data.autopay?.startAt,
         }))
   );
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Billing" description="Choose a plan and pay with Razorpay. One-time checkout covers the selected period." />
+      <PageHeader title="Billing" description={data?.autopay?.available ? "Choose a plan and pay with Razorpay. Monthly plans can renew by themselves with autopay." : "Choose a plan and pay with Razorpay. One-time checkout covers the selected period."} />
 
       {billing.isLoading ? (
         <Skeleton className="h-40" />
@@ -225,13 +229,15 @@ export default function BillingPage() {
                 <CardTitle className="text-base">{formatDate(onTrial ? data?.subscription?.trialEnd ?? data?.subscription?.currentPeriodEnd : coverageEnded ? data?.subscription?.currentPeriodEnd : data?.subscription?.renewsAt ?? data?.subscription?.currentPeriodEnd)}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                {onTrial ? <p>No payment is taken during the trial.</p> : coverageEnded ? <p>Pay again to continue this plan.</p> : <p>Renewal {formatPaise(data?.subscription?.amountPaise)}</p>}
+                {onTrial ? <p>{data?.autopay?.on ? `Autopay starts then: ${formatPaise(data.autopay.amountPaise)} a month.` : "No payment is taken during the trial."}</p> : coverageEnded ? <p>Pay again to continue this plan.</p> : <p>Renewal {formatPaise(data?.subscription?.amountPaise)}</p>}
                 <p className="text-muted">
                   Period {formatDate(data?.subscription?.currentPeriodStart)} – {formatDate(data?.subscription?.currentPeriodEnd)}
                 </p>
               </CardContent>
             </Card>
           </div>
+
+          {data?.autopay ? <AutopayCard autopay={data.autopay} /> : null}
 
           {showAiCredits ? <AiCreditsSection credits={aiCredits.data} /> : null}
 
@@ -263,7 +269,7 @@ export default function BillingPage() {
               <Button
                 variant="secondary"
                 onClick={() => {
-                  if (window.confirm("Cancel your subscription? It stays active until the current period ends.")) cancel.mutate();
+                  if (window.confirm("Cancel your subscription? It stays active until the current period ends, and autopay is turned off.")) cancel.mutate();
                 }}
                 disabled={cancel.isPending}
               >
@@ -302,6 +308,7 @@ export default function BillingPage() {
               subscriptionStatus={data?.subscription?.status}
               coverageEnded={coverageEnded}
               inclusiveLabel={plans.data?.gstInclusiveLabel === true}
+              autopay={data?.autopay?.on ? "on" : data?.autopay?.available ? "offer" : "off"}
             />
           </div>
 

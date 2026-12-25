@@ -27,7 +27,7 @@ declare global {
   }
 }
 
-function loadCheckoutScript() {
+export function loadCheckoutScript() {
   return new Promise<void>((resolve, reject) => {
     if (window.Razorpay) {
       resolve();
@@ -58,7 +58,7 @@ export function CheckoutButton({
   planId: string;
   billingCycle: "monthly" | "yearly";
   label: string;
-  variant?: "primary" | "secondary";
+  variant?: "primary" | "secondary" | "ghost";
   disabled?: boolean;
 }) {
   const start = useMutation({

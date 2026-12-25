@@ -16,6 +16,11 @@ All tenant billing routes go through `/api/v1/...` and return `{ success, messag
 | POST | `/api/v1/billing/change-plan` | OWNER |
 | POST | `/api/v1/billing/cancel` | OWNER |
 | POST | `/api/v1/billing/resume` | OWNER |
+| POST | `/api/v1/billing/autopay` | OWNER |
+| POST | `/api/v1/billing/autopay/verify` | OWNER |
+| POST | `/api/v1/billing/autopay/stop` | OWNER |
+
+Autopay (`POSTBUS_AUTOPAY_ENABLED=true`) uses Razorpay Subscriptions for monthly plans; see `docs/superpowers/specs/2026-12-25-trial-autopay-design.md`.
 
 `subscribe` body: `{ planId, billingCycle: "monthly" \| "yearly" }`.  
 Creates a Razorpay **order** for the selected plan price (one-time payment for that period).  
