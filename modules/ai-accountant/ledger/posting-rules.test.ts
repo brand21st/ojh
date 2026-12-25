@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   assertBalanced,
   codRemittanceEntry,
+  cogsEntry,
+  cogsFixEntry,
   entryTotals,
   expenseEntry,
   inclusiveGst,
@@ -167,13 +169,31 @@ describe("validation", () => {
 });
 
 describe("COGS", () => {
-  it("costs every line by SKU or returns null", async () => {
-    const { orderCogsPaise, cogsEntry } = await import("@/modules/ai-accountant/ledger/posting-rules");
-    const costs = new Map([["tee-1", 25000], ["mug", 9000]]);
-    expect(orderCogsPaise([{ sku: " TEE-1 ", quantity: 2 }, { sku: "mug", quantity: 1 }], costs)).toBe(59000);
-    expect(orderCogsPaise([{ sku: "tee-1", quantity: 1 }, { sku: null, quantity: 1 }], costs)).toBeNull();
+  it("a return puts the stock back", () => {
     const back = cogsEntry({ orderId: "o", orderNumber: "#1", entryDate: "2026-10-01", cogsPaise: 100, returned: true });
     expect(back.sourceEvent).toBe("rto_cogs");
     expect(back.lines.find((line) => line.accountKey === "inventory")?.debitPaise).toBe(100);
+  });
+
+  const fix = { orderId: "o", orderNumber: "#1", entryDate: "2026-10-01", fixNumber: 1 };
+
+  it("fix entry for 50000 posted and 5000 expected credits COGS 45000", () => {
+    const entry = cogsFixEntry({ ...fix, postedPaise: 50000, expectedPaise: 5000 })!;
+    balanced(entry);
+    expect(entry).toMatchObject({ sourceType: "order", sourceId: "o", sourceEvent: "cogs_fix_1", entryDate: "2026-10-01" });
+    expect(amount(entry, "cogs", "C")).toBe(45000);
+    expect(amount(entry, "inventory", "D")).toBe(45000);
+  });
+
+  it("fix entry for a higher cost debits COGS", () => {
+    const entry = cogsFixEntry({ ...fix, postedPaise: 5000, expectedPaise: 7000, fixNumber: 2 })!;
+    balanced(entry);
+    expect(entry.sourceEvent).toBe("cogs_fix_2");
+    expect(amount(entry, "cogs", "D")).toBe(2000);
+    expect(amount(entry, "inventory", "C")).toBe(2000);
+  });
+
+  it("fix entry is null when amounts match", () => {
+    expect(cogsFixEntry({ ...fix, postedPaise: 5000, expectedPaise: 5000 })).toBeNull();
   });
 });

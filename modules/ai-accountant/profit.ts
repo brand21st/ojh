@@ -1,10 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { orderCogsPaise } from "@/modules/ai-accountant/ledger/posting-rules";
+import { loadCostBook, loadOrderLines, orderCogsPaise } from "@/modules/ai-accountant/items";
+import { NOT_DISPATCHED } from "@/modules/ai-accountant/ledger/post";
 import { paiseFromNumeric } from "@/modules/ai-accountant/money";
+import { istDate } from "@/modules/ai-accountant/period";
 
 /**
- * Contribution for one order: revenue ex-tax − COGS (product costs by SKU) −
- * India Post postage − COD commission. INCOMPLETE when any SKU lacks a cost.
+ * Contribution for one order: revenue ex-tax − COGS (item costs on the booking day) −
+ * India Post postage − COD commission. INCOMPLETE when any item lacks a cost.
  */
 export async function orderContribution(
   supabase: SupabaseClient,
@@ -19,42 +21,33 @@ export async function orderContribution(
   if (lookup.orderId) query = query.eq("id", lookup.orderId);
   else if (lookup.orderNumber) query = query.in("order_number", [lookup.orderNumber, `#${lookup.orderNumber.replace(/^#/, "")}`]);
   else return { completeness: "INCOMPLETE" as const, reason: "order_not_found" };
-  const { data: order } = await query.maybeSingle();
+  const { data: order, error: orderError } = await query.maybeSingle();
+  if (orderError) throw new Error(orderError.message, { cause: orderError });
   if (!order) return { completeness: "INCOMPLETE" as const, reason: "order_not_found" };
 
-  const [{ data: lines }, { data: shipments }, { data: products }] = await Promise.all([
-    supabase.from("order_line_items").select("sku, quantity").eq("organization_id", organizationId).eq("order_id", order.id),
-    supabase.from("shipments").select("id, tariff_amount").eq("organization_id", organizationId).eq("order_id", order.id),
-    supabase.from("products").select("id, sku").eq("organization_id", organizationId).limit(10000),
+  const [lines, book, { data: shipments, error: shipmentsError }] = await Promise.all([
+    loadOrderLines(supabase, organizationId, [order.id]),
+    loadCostBook(supabase, organizationId),
+    supabase.from("shipments").select("id, tariff_amount, status, booked_at").eq("organization_id", organizationId).eq("order_id", order.id),
   ]);
-  const skuByProduct = new Map((products ?? []).map((p) => [p.id as string, String(p.sku).trim().toLowerCase()]));
-  const { data: costs } = skuByProduct.size
-    ? await supabase
-        .from("product_costs")
-        .select("product_id, unit_cost, effective_from")
-        .eq("organization_id", organizationId)
-        .in("product_id", [...skuByProduct.keys()].slice(0, 1000))
-        .order("effective_from", { ascending: true })
-    : { data: [] };
-  const unitCostBySku = new Map<string, number>();
-  for (const row of costs ?? []) {
-    const sku = skuByProduct.get(row.product_id);
-    if (sku) unitCostBySku.set(sku, paiseFromNumeric(row.unit_cost));
-  }
-  const cogsPaise = orderCogsPaise(
-    (lines ?? []).map((line) => ({ sku: line.sku, quantity: Number(line.quantity ?? 1) })),
-    unitCostBySku
-  );
+  if (shipmentsError) throw new Error(shipmentsError.message, { cause: shipmentsError });
+  // Same day as the books: the first parcel that was sent, or today while nothing is booked.
+  const bookedAt = (shipments ?? [])
+    .filter((s) => s.booked_at && !NOT_DISPATCHED.has(String(s.status)))
+    .map((s) => new Date(s.booked_at as string).getTime());
+  const costDate = istDate(bookedAt.length ? new Date(Math.min(...bookedAt)) : new Date());
+  const cogsPaise = orderCogsPaise(lines.get(order.id) ?? [], book, costDate);
 
   const shipmentIds = (shipments ?? []).map((s) => s.id as string);
   let commissionPaise = 0;
   if (shipmentIds.length) {
-    const { data: recon } = await supabase
+    const { data: recon, error: reconError } = await supabase
       .from("cod_reconciliations")
       .select("cod_report_rows(commission_amount)")
       .eq("organization_id", organizationId)
       .eq("status", "RECONCILED")
       .in("shipment_id", shipmentIds);
+    if (reconError) throw new Error(reconError.message, { cause: reconError });
     for (const row of recon ?? []) {
       const reportRow = (Array.isArray(row.cod_report_rows) ? row.cod_report_rows[0] : row.cod_report_rows) as { commission_amount?: string } | null;
       commissionPaise += paiseFromNumeric(reportRow?.commission_amount);

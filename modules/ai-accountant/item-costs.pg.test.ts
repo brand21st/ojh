@@ -8,6 +8,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import { DEFAULT_CHART } from "@/modules/ai-accountant/chart";
+import { ITEM_KEY_CASES } from "@/modules/ai-accountant/items.testkit";
 
 const migration = (name: string) => readFileSync(path.join(process.cwd(), "supabase/migrations", name), "utf8");
 
@@ -191,6 +192,11 @@ describe("accounting_item_key", () => {
     expect(await itemKey(null, " Tee-M ", "Blue Tee", "M")).toBe("s:tee-m");
     expect(await itemKey("4401", "Tee-M", "Blue Tee", "M")).toBe("v:4401");
     expect(await itemKey("  ", "  ", "Blue Tee", "M")).toBe(medium);
+  });
+
+  // items.test.ts runs the same table through itemKey().
+  it.each(ITEM_KEY_CASES)("gives the same key as itemKey(): $name", async ({ line, key }) => {
+    expect(await itemKey(line.variantId, line.sku, line.title, line.variant)).toBe(key);
   });
 });
 

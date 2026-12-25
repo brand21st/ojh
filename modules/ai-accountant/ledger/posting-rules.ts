@@ -341,18 +341,29 @@ export function cogsEntry(input: CogsInput): PostingEntry {
   });
 }
 
-/** Sum of unit cost x quantity; null when any line lacks a cost. */
-export function orderCogsPaise(
-  lines: Array<{ sku: string | null; quantity: number }>,
-  unitCostBySku: Map<string, number>
-): number | null {
-  if (!lines.length) return null;
-  let total = 0;
-  for (const line of lines) {
-    const sku = line.sku?.trim().toLowerCase();
-    const cost = sku ? unitCostBySku.get(sku) : undefined;
-    if (cost === undefined) return null;
-    total += cost * line.quantity;
-  }
-  return total;
+export type CogsFixInput = {
+  orderId: string;
+  orderNumber: string;
+  /** The order's booking day, so the correction lands in the month of the sale. */
+  entryDate: string;
+  postedPaise: number;
+  expectedPaise: number;
+  fixNumber: number;
+};
+
+/** Moves an order's posted cost to the expected cost; null when they already match. */
+export function cogsFixEntry(input: CogsFixInput): PostingEntry | null {
+  assertPaise("posted COGS", input.postedPaise);
+  assertPaise("expected COGS", input.expectedPaise);
+  const morePaise = input.expectedPaise - input.postedPaise;
+  if (morePaise === 0) return null;
+  const lines = [dr("cogs", Math.abs(morePaise)), cr("inventory", Math.abs(morePaise))];
+  return assertBalanced({
+    sourceType: "order",
+    sourceId: input.orderId,
+    sourceEvent: `cogs_fix_${input.fixNumber}`,
+    entryDate: input.entryDate,
+    memo: `Cost corrected ${input.orderNumber}`,
+    lines: morePaise < 0 ? reversalLines(lines) : lines,
+  });
 }

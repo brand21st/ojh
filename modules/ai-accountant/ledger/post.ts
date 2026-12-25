@@ -6,11 +6,11 @@ import { logError } from "@/lib/logger";
 import { ensureChartOfAccounts } from "@/modules/ai-accountant/chart";
 import { loadBooksContext, type BooksContext } from "@/modules/ai-accountant/books-context";
 import { stateCodeFromName } from "@/modules/ai-accountant/gst";
+import { loadCostBook, loadOrderLines, orderCogsPaise } from "@/modules/ai-accountant/items";
 import {
   assertBalanced,
   codRemittanceEntry,
   cogsEntry,
-  orderCogsPaise,
   inclusiveGst,
   orderReturnEntry,
   orderSaleEntry,
@@ -26,7 +26,7 @@ import { paiseFromNumeric } from "@/modules/ai-accountant/money";
 import { istDate, istDayEndExclusiveUtc, istDayStartUtc } from "@/modules/ai-accountant/period";
 
 const SYNC_BATCH = 2000;
-const NOT_DISPATCHED = new Set(["DRAFT", "VALIDATING", "QUEUED", "BOOKING", "FAILED", "CANCELLED", "RECOVERY_REQUIRED"]);
+export const NOT_DISPATCHED = new Set(["DRAFT", "VALIDATING", "QUEUED", "BOOKING", "FAILED", "CANCELLED", "RECOVERY_REQUIRED"]);
 
 function toRpcLines(lines: PostingLine[]) {
   return lines.map((line) => ({
@@ -100,52 +100,6 @@ async function existingSourceKeys(supabase: SupabaseClient, organizationId: stri
   return keys;
 }
 
-/** Order line items plus latest unit cost per SKU (product_costs via products.sku). */
-async function loadUnitCostsBySku(supabase: SupabaseClient, organizationId: string, orderIds: string[]) {
-  const lines = new Map<string, Array<{ sku: string | null; quantity: number }>>();
-  const skus = new Set<string>();
-  for (let i = 0; i < orderIds.length; i += 500) {
-    const { data } = await supabase
-      .from("order_line_items")
-      .select("order_id, sku, quantity")
-      .eq("organization_id", organizationId)
-      .in("order_id", orderIds.slice(i, i + 500));
-    for (const row of data ?? []) {
-      const list = lines.get(row.order_id) ?? [];
-      list.push({ sku: row.sku, quantity: Number(row.quantity ?? 1) });
-      lines.set(row.order_id, list);
-      if (row.sku) skus.add(String(row.sku).trim().toLowerCase());
-    }
-  }
-  const costs = new Map<string, number>();
-  if (!skus.size) return { lines, costs };
-  const { data: products } = await supabase
-    .from("products")
-    .select("id, sku")
-    .eq("organization_id", organizationId)
-    .limit(10000);
-  const skuByProduct = new Map<string, string>();
-  for (const product of products ?? []) {
-    const sku = String(product.sku ?? "").trim().toLowerCase();
-    if (skus.has(sku)) skuByProduct.set(product.id, sku);
-  }
-  const productIds = [...skuByProduct.keys()];
-  for (let i = 0; i < productIds.length; i += 500) {
-    const { data } = await supabase
-      .from("product_costs")
-      .select("product_id, unit_cost, effective_from")
-      .eq("organization_id", organizationId)
-      .in("product_id", productIds.slice(i, i + 500))
-      .order("effective_from", { ascending: true });
-    // Ascending order: later rows overwrite earlier ones, leaving the latest cost.
-    for (const row of data ?? []) {
-      const sku = skuByProduct.get(row.product_id);
-      if (sku) costs.set(sku, paiseFromNumeric(row.unit_cost));
-    }
-  }
-  return { lines, costs };
-}
-
 export type SyncResult = { posted: number; skipped: number; failed: number; bySource: Record<string, number> };
 
 /**
@@ -205,8 +159,10 @@ export async function syncLedger(
     for (const row of data ?? []) states.set(row.id, stateCodeFromName(row.state));
   }
 
-  const unitCostBySku = await loadUnitCostsBySku(supabase, organizationId, orderIds);
-  const lineItemsByOrder = unitCostBySku.lines;
+  const [lineItemsByOrder, costBook] = await Promise.all([
+    loadOrderLines(supabase, organizationId, orderIds),
+    loadCostBook(supabase, organizationId),
+  ]);
 
   const seenOrders = new Set<string>();
   for (const shipment of dispatched) {
@@ -243,7 +199,7 @@ export async function syncLedger(
       entries.push(orderSaleEntry(sale));
       const returned = String(shipment.status) === "RTO";
       if (returned) entries.push(orderReturnEntry(sale));
-      const cogsPaise = orderCogsPaise(lineItemsByOrder.get(shipment.order_id) ?? [], unitCostBySku.costs);
+      const cogsPaise = orderCogsPaise(lineItemsByOrder.get(shipment.order_id) ?? [], costBook, date);
       if (cogsPaise && cogsPaise > 0) {
         const cogs = { orderId: sale.orderId, orderNumber: sale.orderNumber, entryDate: date, cogsPaise };
         entries.push(cogsEntry(cogs));
