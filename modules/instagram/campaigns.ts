@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
+import { logError } from "@/lib/logger";
 import { loadConnection } from "@/modules/instagram/connection";
 import { unwrap } from "@/modules/instagram/db";
 import { storeReady } from "@/modules/instagram/products";
@@ -20,8 +21,11 @@ const plain = (text: string) =>
   text
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/([ണനരലളക])\u0d4d\u200d/g, (_, letter: string) => CHILLU[letter])
+    // Not in "ksha": there the joiner changes only the look.
+    .replace(/([ണനരലള]|ക(?!\u0d4d\u200d\u0d37))\u0d4d\u200d/g, (_, letter: string) => CHILLU[letter])
     .replace(/[\u200c\u200d\ufe0f]/g, "")
+    // "nta" is typed with either form of the first letter.
+    .replace(/\u0d7b\u0d4d?\u0d31/g, "\u0d28\u0d4d\u0d31")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -311,14 +315,18 @@ export async function saveCampaign(
 const NOT_LAUNCHED = "This campaign has not been launched yet.";
 
 async function readStore(admin: SupabaseClient, organizationId: string, products: CampaignInput["products"]) {
+  let step = "store";
   try {
     const store = await storeReady(admin, organizationId);
     if (!store.ok || products.mode === "ai") return { store, allShown: true };
+    step = "products";
     // One by one, because two sizes of one product come back as a single card. Sold out is fine: it can come back.
     const shown = await Promise.all(products.ids.map((id) => loadPublicProductDetails(admin, organizationId, [id])));
     return { store, allShown: shown.every((cards) => cards.length > 0) };
-  } catch {
-    // The store's own errors carry the database's message, and an AppError would show it to the seller.
+  } catch (error) {
+    // The store's own errors carry the database's message: it is not logged, and an AppError would show it to the seller.
+    const code = error instanceof AppError ? error.code : error instanceof Error ? error.name : "unknown";
+    logError("instagram.store_check_failed", { organizationId, step, code });
     throw new Error("Instagram: could not check the store and its products.");
   }
 }

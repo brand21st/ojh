@@ -1,6 +1,6 @@
 import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 /** Real campaign, send, product and store tables. */
 vi.hoisted(() => {
@@ -57,7 +57,7 @@ function failing(fails: (table: string, method: string) => boolean) {
       const query = admin.from(table);
       const broken = { then: (ok: (value: unknown) => unknown) => Promise.resolve({ data: null, error: { code: "57014", message: SECRET } }).then(ok) };
       const chain: unknown = new Proxy(broken, { get: (target, key) => (key === "then" ? target.then : () => chain) });
-      for (const method of ["limit", "in", "update"] as const) if (fails(table, method)) Object.assign(query, { [method]: () => chain });
+      for (const method of ["limit", "in", "update", "eq"] as const) if (fails(table, method)) Object.assign(query, { [method]: () => chain });
       return query;
     },
   } as unknown as SupabaseClient;
@@ -217,10 +217,17 @@ describe("launching", () => {
     const small = await addProduct(pg, "Tee S");
     await addSizes(pg, "Tee", [["S", small]]);
     const draft = await save({ products: { mode: "pick", ids: [small] } });
-    for (const [table, method] of [["products", "in"], ["products", "limit"], ["product_groups", "in"]]) {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => log.mockRestore());
+    for (const [table, method, step] of [["products", "in", "products"], ["products", "limit", "store"], ["product_groups", "in", "products"], ["storefront_settings", "eq", "store"]]) {
+      log.mockClear();
       const error = await launchCampaign(failing((t, m) => t === table && m === method), ORG, draft.id).then(() => null, (cause: Error) => cause);
       // Only an AppError's message is shown.
       expect([error?.name, error?.message], `${table} ${method}`).toEqual(["Error", "Instagram: could not check the store and its products."]);
+      const logged = log.mock.calls.flat().map(String).join("\n");
+      expect(logged).toContain("instagram.store_check_failed");
+      expect(logged).toMatch(new RegExp(`"step":"${step}","code":"(VALIDATION_ERROR|Error)"`));
+      expect(logged).not.toContain("secret");
     }
     expect(await row(draft.id)).toMatchObject({ launched_at: null });
   });

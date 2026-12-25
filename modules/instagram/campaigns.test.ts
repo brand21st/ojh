@@ -107,6 +107,18 @@ describe("words", () => {
     expect(campaignSchema.parse(input({ words: [single, joined] })).words).toEqual([single]);
   });
 
+  it.each([
+    ["payment, with a joiner", "\u0d2a\u0d47\u0d2f\u0d4d\u0d2e\u0d46\u0d28\u0d4d\u0d31\u0d4d", "\u0d2a\u0d47\u0d2f\u0d4d\u0d2e\u0d46\u0d28\u0d4d\u200d\u0d31\u0d4d"],
+    ["my, with a joiner", "\u0d0e\u0d28\u0d4d\u0d31\u0d46", "\u0d0e\u0d28\u0d4d\u200d\u0d31\u0d46"],
+    ["my, with the single sign", "\u0d0e\u0d28\u0d4d\u0d31\u0d46", "\u0d0e\u0d7b\u0d31\u0d46"],
+    ["my, with the single sign and a virama", "\u0d0e\u0d28\u0d4d\u0d31\u0d46", "\u0d0e\u0d7b\u0d4d\u0d31\u0d46"],
+    ["my, joiner against single sign", "\u0d0e\u0d28\u0d4d\u200d\u0d31\u0d46", "\u0d0e\u0d7b\u0d31\u0d46"],
+    ["patience, with a joiner", "\u0d15\u0d4d\u0d37\u0d2e", "\u0d15\u0d4d\u200d\u0d37\u0d2e"],
+  ])("matches older Malayalam spellings: %s", (_, one, other) => {
+    expect(matches(one, `${other}?`)).toBe(true);
+    expect(matches(other, `${one}?`)).toBe(true);
+  });
+
   it("does not look for words in usernames", () => {
     for (const text of ["@price.kerala nice", "@kerala_price", "@Kerala.Price nice", "\uff20price"]) expect(matches("price", text), text).toBe(false);
     expect(matches("price", "@price.kerala price?")).toBe(true);
