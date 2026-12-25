@@ -207,7 +207,7 @@ exports[`is unchanged with a published design 1`] = `
 <div class="_categoryRowBody_945f53">
 <button type="button" class="_categoryBanner_945f53" aria-label="Shop Lamps">
 <span class="_categoryBannerArt_945f53">
-<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 45vw, 240px" srcSet="/_next/image?url=%2Flamps.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Flamps.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Flamps.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Flamps.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Flamps.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Flamps.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Flamps.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Flamps.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75"/>
+<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 45vw, 280px" srcSet="/_next/image?url=%2Flamps.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Flamps.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Flamps.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Flamps.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Flamps.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Flamps.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Flamps.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Flamps.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75"/>
 </span>
 <span class="_categoryBannerLabel_945f53">
 <strong>Lamps</strong>
@@ -278,7 +278,7 @@ exports[`is unchanged with a published design 1`] = `
 <div class="_categoryRowBody_945f53">
 <button type="button" class="_categoryBanner_945f53" aria-label="Shop Sweets">
 <span class="_categoryBannerArt_945f53">
-<span aria-hidden="true">S</span>
+<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 45vw, 280px" srcSet="/_next/image?url=%2Fp5.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp5.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp5.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp5.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp5.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp5.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp5.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp5.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75"/>
 </span>
 <span class="_categoryBannerLabel_945f53">
 <strong>Sweets</strong>
@@ -287,7 +287,7 @@ exports[`is unchanged with a published design 1`] = `
 </button>
 <article class="_product_945f53">
 <a class="_productImage_945f53" href="/store/kala/products/product-4" aria-label="View Milk sweets">
-<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<span class="flex size-full items-center justify-center bg-[var(--photo,#f4f4f5)] text-zinc-300" aria-hidden="true">
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
 <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
 </path>
@@ -335,10 +335,10 @@ exports[`is unchanged with a published design 1`] = `
 <button type="button" class="_textButton_945f53">View all</button>
 </span>
 </div>
-<div class="_grid_945f53">
+<div class="_productRow_945f53" data-count="2">
 <article class="_product_945f53">
 <a class="_productImage_945f53" href="/store/kala/products/product-2" aria-label="View Clay lamp">
-<img alt="Clay lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp2.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp2.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp2.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp2.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp2.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp2.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp2.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp2.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp2.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75"/>
+<img alt="Clay lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 48vw, 300px" srcSet="/_next/image?url=%2Fp2.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp2.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp2.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp2.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp2.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp2.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp2.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp2.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75"/>
 <span class="_offTag_945f53">20% off</span>
 </a>
 <div class="_productBody_945f53">
@@ -357,7 +357,7 @@ exports[`is unchanged with a published design 1`] = `
 </article>
 <article class="_product_945f53">
 <a class="_productImage_945f53" href="/store/kala/products/product-1" aria-label="View Brass lamp">
-<img alt="Brass lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp1.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp1.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp1.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp1.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp1.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp1.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp1.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp1.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp1.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75"/>
+<img alt="Brass lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 48vw, 300px" srcSet="/_next/image?url=%2Fp1.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp1.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp1.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp1.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp1.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp1.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp1.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp1.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75"/>
 </a>
 <div class="_productBody_945f53">
 <a class="_productName_945f53" href="/store/kala/products/product-1">Brass lamp</a>
@@ -381,11 +381,10 @@ exports[`is unchanged with a published design 1`] = `
 <button type="button" class="_textButton_945f53">View all</button>
 </span>
 </div>
-<div class="_railWrap_945f53">
-<div class="_rail_945f53" role="region" aria-label="Sweets" tabindex="0">
+<div class="_productRow_945f53" data-count="2">
 <article class="_product_945f53">
 <a class="_productImage_945f53" href="/store/kala/products/product-4" aria-label="View Milk sweets">
-<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<span class="flex size-full items-center justify-center bg-[var(--photo,#f4f4f5)] text-zinc-300" aria-hidden="true">
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
 <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
 </path>
@@ -414,7 +413,7 @@ exports[`is unchanged with a published design 1`] = `
 </article>
 <article class="_product_945f53" data-soldout="true">
 <a class="_productImage_945f53" href="/store/kala/products/product-5" aria-label="View Coconut sweets">
-<img alt="Coconut sweets" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp5.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp5.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp5.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp5.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp5.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp5.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp5.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp5.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp5.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75"/>
+<img alt="Coconut sweets" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 48vw, 300px" srcSet="/_next/image?url=%2Fp5.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp5.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp5.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp5.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp5.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp5.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp5.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp5.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75"/>
 </a>
 <div class="_productBody_945f53">
 <a class="_productName_945f53" href="/store/kala/products/product-5">Coconut sweets</a>
@@ -423,7 +422,6 @@ exports[`is unchanged with a published design 1`] = `
 <button type="button" class="_add_945f53" disabled="">Sold out</button>
 </div>
 </article>
-</div>
 </div>
 </section>
 <section id="section-promo" class="_section_945f53 _promo_945f53" data-tone="accent" aria-labelledby="promo-promo">
@@ -498,7 +496,7 @@ exports[`is unchanged with a published design 1`] = `
 </path>
 </svg>
 <span class="_bundleImage_945f53">
-<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<span class="flex size-full items-center justify-center bg-[var(--photo,#f4f4f5)] text-zinc-300" aria-hidden="true">
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
 <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
 </path>
@@ -533,11 +531,10 @@ exports[`is unchanged with a published design 1`] = `
 <div class="_sectionHead_945f53">
 <h2 id="best-head">Best sellers</h2>
 </div>
-<div class="_railWrap_945f53">
-<div class="_rail_945f53" role="region" aria-label="Best sellers" tabindex="0">
+<div class="_productRow_945f53" data-count="2">
 <article class="_product_945f53">
 <a class="_productImage_945f53" href="/store/kala/products/product-3" aria-label="View Wall lamp">
-<img alt="Wall lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp3.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp3.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp3.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp3.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp3.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp3.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp3.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp3.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp3.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75"/>
+<img alt="Wall lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 48vw, 300px" srcSet="/_next/image?url=%2Fp3.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp3.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp3.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp3.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp3.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp3.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp3.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp3.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75"/>
 <span class="_label_945f53">Best seller</span>
 </a>
 <div class="_productBody_945f53">
@@ -555,7 +552,7 @@ exports[`is unchanged with a published design 1`] = `
 </article>
 <article class="_product_945f53">
 <a class="_productImage_945f53" href="/store/kala/products/product-4" aria-label="View Milk sweets">
-<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<span class="flex size-full items-center justify-center bg-[var(--photo,#f4f4f5)] text-zinc-300" aria-hidden="true">
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
 <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
 </path>
@@ -582,7 +579,6 @@ exports[`is unchanged with a published design 1`] = `
 </svg>Add to cart</button>
 </div>
 </article>
-</div>
 </div>
 </section>
 <section id="section-testimonials" class="_section_945f53" aria-labelledby="reviews-testimonials">
@@ -772,7 +768,7 @@ exports[`is unchanged with a published design 1`] = `
 </article>
 <article class="_product_945f53">
 <a class="_productImage_945f53" href="/store/kala/products/product-4" aria-label="View Milk sweets">
-<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<span class="flex size-full items-center justify-center bg-[var(--photo,#f4f4f5)] text-zinc-300" aria-hidden="true">
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
 <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
 </path>
@@ -1237,13 +1233,13 @@ exports[`is unchanged without a published design 1`] = `
 <div class="_categoryGrid_945f53">
 <button type="button" class="_categoryTile_945f53">
 <span class="_categoryArt_945f53">
-<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 45vw, 280px" srcSet="/_next/image?url=%2Flamps.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Flamps.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Flamps.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Flamps.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Flamps.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Flamps.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Flamps.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Flamps.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75"/>
+<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 30vw, 160px" srcSet="/_next/image?url=%2Flamps.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Flamps.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Flamps.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Flamps.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Flamps.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Flamps.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Flamps.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Flamps.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Flamps.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75"/>
 </span>
 <span class="_categoryName_945f53">Lamps</span>
 </button>
 <button type="button" class="_categoryTile_945f53">
 <span class="_categoryArt_945f53">
-<span aria-hidden="true">S</span>
+<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 30vw, 160px" srcSet="/_next/image?url=%2Fp5.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp5.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp5.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp5.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp5.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp5.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp5.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp5.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp5.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75"/>
 </span>
 <span class="_categoryName_945f53">Sweets</span>
 </button>
@@ -1253,11 +1249,10 @@ exports[`is unchanged without a published design 1`] = `
 <div class="_sectionHead_945f53">
 <h2 id="featured-head">Featured picks</h2>
 </div>
-<div class="_railWrap_945f53">
-<div class="_rail_945f53" role="region" aria-label="Featured picks" tabindex="0">
+<div class="_productRow_945f53" data-count="2">
 <article class="_product_945f53">
 <a class="_productImage_945f53" href="/store/kala/products/product-2" aria-label="View Clay lamp">
-<img alt="Clay lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp2.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp2.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp2.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp2.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp2.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp2.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp2.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp2.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp2.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75"/>
+<img alt="Clay lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 48vw, 300px" srcSet="/_next/image?url=%2Fp2.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp2.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp2.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp2.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp2.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp2.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp2.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp2.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75"/>
 <span class="_offTag_945f53">20% off</span>
 </a>
 <div class="_productBody_945f53">
@@ -1276,7 +1271,7 @@ exports[`is unchanged without a published design 1`] = `
 </article>
 <article class="_product_945f53">
 <a class="_productImage_945f53" href="/store/kala/products/product-1" aria-label="View Brass lamp">
-<img alt="Brass lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp1.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp1.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp1.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp1.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp1.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp1.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp1.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp1.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp1.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75"/>
+<img alt="Brass lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 48vw, 300px" srcSet="/_next/image?url=%2Fp1.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp1.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp1.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp1.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp1.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp1.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp1.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp1.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75"/>
 </a>
 <div class="_productBody_945f53">
 <a class="_productName_945f53" href="/store/kala/products/product-1">Brass lamp</a>
@@ -1291,7 +1286,6 @@ exports[`is unchanged without a published design 1`] = `
 </svg>Add to cart</button>
 </div>
 </article>
-</div>
 </div>
 </section>
 <section class="_section_945f53" aria-labelledby="bundle-head">
@@ -1316,7 +1310,7 @@ exports[`is unchanged without a published design 1`] = `
 </path>
 </svg>
 <span class="_bundleImage_945f53">
-<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<span class="flex size-full items-center justify-center bg-[var(--photo,#f4f4f5)] text-zinc-300" aria-hidden="true">
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
 <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
 </path>
@@ -1351,11 +1345,10 @@ exports[`is unchanged without a published design 1`] = `
 <div class="_sectionHead_945f53">
 <h2 id="best-head">Best sellers</h2>
 </div>
-<div class="_railWrap_945f53">
-<div class="_rail_945f53" role="region" aria-label="Best sellers" tabindex="0">
+<div class="_productRow_945f53" data-count="2">
 <article class="_product_945f53">
 <a class="_productImage_945f53" href="/store/kala/products/product-3" aria-label="View Wall lamp">
-<img alt="Wall lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp3.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp3.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp3.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp3.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp3.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp3.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp3.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp3.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp3.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75"/>
+<img alt="Wall lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 48vw, 300px" srcSet="/_next/image?url=%2Fp3.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp3.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp3.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp3.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp3.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp3.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp3.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp3.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75"/>
 <span class="_label_945f53">Best seller</span>
 </a>
 <div class="_productBody_945f53">
@@ -1373,7 +1366,7 @@ exports[`is unchanged without a published design 1`] = `
 </article>
 <article class="_product_945f53">
 <a class="_productImage_945f53" href="/store/kala/products/product-4" aria-label="View Milk sweets">
-<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<span class="flex size-full items-center justify-center bg-[var(--photo,#f4f4f5)] text-zinc-300" aria-hidden="true">
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
 <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
 </path>
@@ -1400,7 +1393,6 @@ exports[`is unchanged without a published design 1`] = `
 </svg>Add to cart</button>
 </div>
 </article>
-</div>
 </div>
 </section>
 <section class="_section_945f53 _catalogSection_945f53" id="all-products" aria-labelledby="catalog-head">
@@ -1517,7 +1509,7 @@ exports[`is unchanged without a published design 1`] = `
 </article>
 <article class="_product_945f53">
 <a class="_productImage_945f53" href="/store/kala/products/product-4" aria-label="View Milk sweets">
-<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<span class="flex size-full items-center justify-center bg-[var(--photo,#f4f4f5)] text-zinc-300" aria-hidden="true">
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
 <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
 </path>

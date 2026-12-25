@@ -21,7 +21,7 @@ export function StoreImage({
 }) {
   if (!src) {
     return (
-      <span className="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden>
+      <span className="flex size-full items-center justify-center bg-[var(--photo,#f4f4f5)] text-zinc-300" aria-hidden>
         <Package className="size-8" strokeWidth={1.5} />
       </span>
     );

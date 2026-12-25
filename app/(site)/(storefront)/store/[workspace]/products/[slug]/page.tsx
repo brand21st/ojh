@@ -46,9 +46,10 @@ export async function generateMetadata({
 }: {
   params: Promise<{ workspace: string; slug: string }>;
 }): Promise<Metadata> {
-  const { workspace, slug } = await params;
+  const { workspace, slug: typed } = await params;
+  const slug = typed.toLowerCase();
   try {
-    const { store, product } = await loadProductPage(workspace.toLowerCase(), slug.toLowerCase());
+    const { store, product } = await loadProductPage(workspace.toLowerCase(), slug);
     const url = storeCanonicalUrl(workspace, `/products/${canonicalProductSlug(product, slug)}`);
     const description = product.description || `Buy ${product.name} from ${store.storeName}.`;
     return {
@@ -73,10 +74,11 @@ export default async function StoreProductPage({
 }: {
   params: Promise<{ workspace: string; slug: string }>;
 }) {
-  const { workspace, slug } = await params;
+  const { workspace, slug: typed } = await params;
+  const slug = typed.toLowerCase();
   let data: Awaited<ReturnType<typeof loadProductPage>>;
   try {
-    data = await loadProductPage(workspace.toLowerCase(), slug.toLowerCase());
+    data = await loadProductPage(workspace.toLowerCase(), slug);
   } catch {
     notFound();
   }

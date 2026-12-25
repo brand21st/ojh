@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { StoreApp } from "@/components/storefront/store-app";
 import type { StorePayload } from "@/components/storefront/store-types";
 import {
@@ -14,7 +15,8 @@ import { storeCanonicalUrl, storeRequestBasePath } from "@/modules/storefront/ho
 
 export const dynamic = "force-dynamic";
 
-async function loadCategoryPage(workspace: string, slug: string) {
+/** Shared by the metadata and the page. Pass both arguments in lower case, or it loads twice. */
+const loadCategoryPage = cache(async (workspace: string, slug: string) => {
   const supabase = publicStoreClient();
   const ref = { kind: "path" as const, workspace };
   const organizationId = await organizationFromLink(supabase, ref);
@@ -28,15 +30,16 @@ async function loadCategoryPage(workspace: string, slug: string) {
     categoryId: category.id,
   });
   return { store, category };
-}
+});
 
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ workspace: string; slug: string }>;
 }): Promise<Metadata> {
-  const { workspace, slug } = await params;
-  const data = await loadCategoryPage(workspace, slug).catch(() => null);
+  const { workspace, slug: typed } = await params;
+  const slug = typed.toLowerCase();
+  const data = await loadCategoryPage(workspace.toLowerCase(), slug).catch(() => null);
   if (!data) return { title: "Category not found" };
   const description = data.category.description || `Shop ${data.category.name} from ${data.store.storeName}.`;
   return {
@@ -56,8 +59,9 @@ export default async function StoreCategoryPage({
 }: {
   params: Promise<{ workspace: string; slug: string }>;
 }) {
-  const { workspace, slug } = await params;
-  const data = await loadCategoryPage(workspace.toLowerCase(), slug.toLowerCase()).catch(() => null);
+  const { workspace, slug: typed } = await params;
+  const slug = typed.toLowerCase();
+  const data = await loadCategoryPage(workspace.toLowerCase(), slug).catch(() => null);
   if (!data) notFound();
   const breadcrumbs = {
     "@context": "https://schema.org",

@@ -356,10 +356,18 @@ describe("Testimonials", () => {
     expect(makeSection("testimonials", "saved", settings<"testimonials">()).settings.items).toEqual([{ name: "", quote: "", rating: 5, location: "" }]);
   });
 
-  it("on home, a new review is as before", async () => {
+  it("on home, a new review is blank too", async () => {
     await edit("testimonials");
     await click("Add review");
-    expect(settings<"testimonials">().items).toEqual([{ name: "Customer", quote: "Lovely quality and quick delivery!", rating: 5, location: "" }]);
+    expect(settings<"testimonials">().items).toEqual([{ name: "", quote: "", rating: 5, location: "" }]);
+  });
+
+  it("says why shoppers can't see the sample review, until it is replaced", async () => {
+    const hidden = "This is sample text, so shoppers can't see it. Replace it with a real review.";
+    await edit("testimonials", { items: [{ name: "Asha", quote: "Good lamps", rating: 4, location: "" }, { name: "Customer", quote: "Lovely quality and quick delivery!", rating: 5, location: "" }] });
+    expect(host.textContent!.split(hidden)).toHaveLength(2);
+    await act(async () => change({ items: [{ name: "Customer", quote: "Lovely lamps", rating: 5, location: "" }] }));
+    expect(host.textContent).not.toContain(hidden);
   });
 });
 

@@ -14,7 +14,7 @@ import s from "./marketplace.module.css";
 export type ActionTarget = { onClick: () => void; href?: undefined } | { href: string; onClick?: undefined };
 
 /** A button for an action on this page, a link for one that opens another. */
-export function Action({ to, ...props }: { to: ActionTarget } & Pick<ComponentProps<"button">, "className" | "children" | "aria-label">) {
+export function Action({ to, ...props }: { to: ActionTarget } & Pick<ComponentProps<"button">, "className" | "children" | "aria-label"> & { "data-text-tile"?: string }) {
   return to.href === undefined ? <button type="button" onClick={to.onClick} {...props} /> : <a href={to.href} {...props} />;
 }
 

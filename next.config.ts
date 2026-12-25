@@ -52,7 +52,11 @@ const nextConfig: NextConfig = {
     return config;
   },
   images: {
-    formats: ["image/avif", "image/webp"],
+    // One format, so a copy kept in front of the app suits every browser.
+    formats: ["image/webp"],
+    // Each width is resized the first time it is asked for, so a short list is ready sooner.
+    imageSizes: [64, 128, 256, 384],
+    deviceSizes: [640, 828, 1200, 1920],
     qualities: [75],
     minimumCacheTTL: 86_400,
     maximumResponseBody: 6_291_456,

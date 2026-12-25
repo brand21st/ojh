@@ -4,7 +4,7 @@ import { useMemo, useState, type CSSProperties, type FormEvent, type ReactNode }
 import { Banknote, ChevronRight, Grid2X2, Plus, RotateCcw, Search, ShoppingBag, SlidersHorizontal, Truck, Wallet, X } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { CoverHero } from "./cover-hero";
-import { ProductTile, Rail } from "./marketplace-tile";
+import { ProductRow, ProductTile, Rail } from "./marketplace-tile";
 import { StoreImage } from "./store-image";
 import { StorefrontFooter } from "./storefront-footer";
 import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory } from "./store-types";
@@ -31,6 +31,16 @@ function scrollToFooter() {
 function scrollToCatalog() {
   document.getElementById("all-products")?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
+
+const CATEGORY_SIZES = {
+  tiles: "(max-width: 599px) 30vw, 160px",
+  round: "112px",
+  photo: "(max-width: 759px) 46vw, 340px",
+  mosaic: "(max-width: 759px) 94vw, 560px",
+};
+
+/** How many photos of the first product list or category grid load at once, when nothing pictured comes before it. */
+const FIRST_PHOTOS = 4;
 
 /** Promises the shopper can rely on, derived only from what the catalog actually offers. */
 function storePromises(products: StoreProduct[]) {
@@ -63,7 +73,7 @@ function StoreIntro({ store, pictures, ownImage, onImageFail, copy, shop, browse
         </div>
       ) : pictures.length ? (
         <div className={s.introShowcase} data-count={pictures.length} aria-hidden>
-          {pictures.map((src, i) => <span key={i}><StoreImage src={src} alt="" sizes="(max-width: 899px) 30vw, 260px" preload={i === 0} /></span>)}
+          {pictures.map((src, i) => <span key={i}><StoreImage src={src} alt="" sizes="(max-width: 899px) 30vw, 260px" preload /></span>)}
         </div>
       ) : null}
     </section>
@@ -100,9 +110,15 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const promises = useMemo(() => storePromises([...store.products.items, ...featured, ...best]), [store.products.items, featured, best]);
   const storeHref = useStoreHref();
   const productHref = (product: StoreProduct) => (product.slug ? storeHref(`/store/${store.workspace}/products/${product.slug}`) : undefined);
-  const card = (product: StoreProduct) => (
-    <ProductTile key={product.id} product={product} href={productHref(product)} quantity={quantities.get(product.id) ?? 0} onOpen={() => onOpenProduct(product)} onAdd={() => onAdd(product)} onDecrease={() => onDecrease(product.id)} />
+  const card = (product: StoreProduct, options: { wide?: boolean; sizes?: string; preload?: boolean } = {}) => (
+    <ProductTile {...options} key={product.id} product={product} href={productHref(product)} quantity={quantities.get(product.id) ?? 0} onOpen={() => onOpenProduct(product)} onAdd={() => onAdd(product)} onDecrease={() => onDecrease(product.id)} />
   );
+  const cards = (items: StoreProduct[], first = false) => items.map((product, index) => card(product, { preload: first && index < FIRST_PHOTOS }));
+  const row = (label: string, items: StoreProduct[], first: boolean) => (
+    <ProductRow label={label} items={items} card={(product, options) => card(product, { ...options, preload: first && items.indexOf(product) < FIRST_PHOTOS })} />
+  );
+  /** One or two products would leave a grid half empty. */
+  const productGrid = (label: string, items: StoreProduct[], first: boolean) => (items.length < 3 ? row(label, items, first) : <div className={s.grid}>{cards(items, first)}</div>);
   const resetAll = () => { onFilters(EMPTY_FILTERS); onQueryChange(""); onCategoryChange("all"); };
   const pickCategory = (id: string) => { onCategoryChange(id); requestAnimationFrame(scrollToCatalog); };
   const filterFields = (
@@ -123,6 +139,19 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const layout = store.layout ?? null;
   const homeSections = layout?.sections ?? DEFAULT_SECTIONS;
   const sections = page?.sections ?? homeSections;
+  /** The first section with photos. They are on the first screen, so they load before the rest. */
+  const firstPictured = sections.find((section) => {
+    if (!section.visible || (!page && !home && section.type !== "catalog")) return false;
+    switch (section.type) {
+      case "hero": return (section as LayoutSection<"hero">).settings.style !== "profile";
+      case "category_grid": return categoryTiles;
+      case "featured_products": return featured.length > 0;
+      case "best_sellers": return best.length > 0;
+      case "collection": return Boolean(store.sectionProducts?.[section.id]?.length);
+      case "catalog": return !page;
+      default: return false;
+    }
+  });
   const heroIsHeading = !page || pageHeadingFromHero(page);
   const sectionProducts = (ids: string[]) => {
     const known = new Map([...(store.sectionProducts ? Object.values(store.sectionProducts).flat() : []), ...store.products.items, ...featured, ...best].map((p) => [p.id, p]));
@@ -162,7 +191,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
                   </select>
                 </label>
               </div>
-              {store.products.items.length ? <div className={s.grid} aria-busy={searching}>{store.products.items.map(card)}</div> : (
+              {store.products.items.length ? <div className={s.grid} aria-busy={searching}>{cards(store.products.items, section === firstPictured)}</div> : (
                 <div className={s.empty}>
                   <p><strong>{query ? `Nothing matches “${query}”.` : "No products here yet."}</strong></p>
                   <p>{query || filtered || categoryId !== "all" ? "Try a different word or clear your filters." : "Check back soon for new arrivals."}</p>
@@ -178,6 +207,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         </section>
   );
   function renderSection(section: LayoutSection): ReactNode {
+    const first = section === firstPictured;
     switch (section.type) {
       case "hero": {
         const hero = section as LayoutSection<"hero">;
@@ -239,21 +269,22 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
             {style !== "tiles" && style !== "round" ? <ViewAllPill label="All products" to={toCatalog} /> : null}
           </div>
         );
-        const art = (c: StoreCategory, sizes: string) => c.imageUrl ? <StoreImage src={c.imageUrl} alt="" sizes={sizes} /> : <span aria-hidden>{c.name.trim().charAt(0).toUpperCase()}</span>;
+        const photo = (c: StoreCategory) => c.imageUrl || c.photoUrl;
         if (style === "rows") {
           return <section className={s.section} id={`section-${section.id}`} data-category-grid="" aria-labelledby={title ? `cat-head-${section.id}` : undefined} aria-label={title ? undefined : "Shop by category"}>
             {head}
             {picked.slice(0, 4).map((c) => {
               const items = store.sectionProducts?.[`${section.id}:${c.id}`] ?? [];
               if (!items.length) return null;
+              const src = photo(c);
               return <div key={c.id} className={s.categoryRow}>
                 <div className={s.categoryRowHead}><h3>{c.name}</h3><Action to={toCategory(c)} className={s.textButton}>View all</Action></div>
                 <div className={s.categoryRowBody}>
-                  <Action to={toCategory(c)} className={s.categoryBanner} aria-label={`Shop ${c.name}`}>
-                    <span className={s.categoryBannerArt}>{art(c, "(max-width: 599px) 45vw, 240px")}</span>
+                  <Action to={toCategory(c)} className={src ? s.categoryBanner : `${s.categoryBanner} ${s.textTile}`} aria-label={`Shop ${c.name}`} data-text-tile={src ? undefined : ""}>
+                    {src ? <span className={s.categoryBannerArt}><StoreImage src={src} alt="" sizes="(max-width: 599px) 45vw, 280px" /></span> : null}
                     <span className={s.categoryBannerLabel}><strong>{c.name}</strong><span>Shop now →</span></span>
                   </Action>
-                  {items.slice(0, 7).map(card)}
+                  {cards(items.slice(0, 7))}
                 </div>
               </div>;
             })}
@@ -261,21 +292,26 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         }
         return <section className={s.section} id={`section-${section.id}`} data-category-grid="" aria-labelledby={title ? `cat-head-${section.id}` : undefined} aria-label={title ? undefined : "Shop by category"}>
           {head}
-          <div className={style === "mosaic" ? s.categoryMosaic : style === "photo" ? s.categoryPhotos : style === "round" ? s.categoryRound : s.categoryGrid}>{picked.slice(0, style === "mosaic" ? 5 : 12).map((c) => (
-            <Action key={c.id} to={toCategory(c)} className={style === "tiles" ? s.categoryTile : s.categoryCard}>
-              <span className={style === "tiles" ? s.categoryArt : s.categoryCardArt}>{art(c, style === "mosaic" ? "(max-width: 599px) 90vw, 560px" : "(max-width: 599px) 45vw, 280px")}</span>
-              <span className={style === "tiles" ? s.categoryName : s.categoryCardName}>{c.name}</span>
+          <div className={style === "mosaic" ? s.categoryMosaic : style === "photo" ? s.categoryPhotos : style === "round" ? s.categoryRound : s.categoryGrid}>{picked.slice(0, style === "mosaic" ? 5 : 12).map((c, index) => {
+            const src = photo(c);
+            const art = style === "tiles" ? s.categoryArt : s.categoryCardArt;
+            return <Action key={c.id} to={toCategory(c)} className={style === "tiles" ? s.categoryTile : s.categoryCard}>
+              {src
+                ? <span className={art}><StoreImage src={src} alt="" sizes={CATEGORY_SIZES[style]} preload={first && index < FIRST_PHOTOS} /></span>
+                // A name doesn't fit in the small circle, so there it stays underneath.
+                : <span className={`${art} ${s.textTile}`} data-text-tile="">{style === "round" ? <ShoppingBag aria-hidden /> : <span>{c.name}</span>}</span>}
+              {src || style === "round" ? <span className={style === "tiles" ? s.categoryName : s.categoryCardName}>{c.name}</span> : null}
               {style === "mosaic" ? <span className={s.categoryCardArrow} aria-hidden>↗</span> : null}
-            </Action>
-          ))}</div>
+            </Action>;
+          })}</div>
         </section>;
       }
       case "featured_products": {
         const { title, display } = (section as LayoutSection<"featured_products">).settings;
         if (!featured.length) return null;
         return display === "grid"
-          ? <section id={`section-${section.id}`} className={`${s.section} ${s.productGridSection}`} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} /><div className={s.grid}>{(page ? featured : featured.slice(0, 6)).map(card)}</div></section>
-          : <section className={s.section} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} /><Rail label={title || "Featured picks"}>{featured.map(card)}</Rail></section>;
+          ? <section id={`section-${section.id}`} className={`${s.section} ${s.productGridSection}`} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} />{productGrid(title || "Featured picks", page ? featured : featured.slice(0, 6), first)}</section>
+          : <section className={s.section} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} />{row(title || "Featured picks", featured, first)}</section>;
       }
       case "collection": {
         const collection = section as LayoutSection<"collection">;
@@ -285,13 +321,13 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const label = collection.settings.title || category?.name || "Collection";
         return <section id={`section-${section.id}`} className={s.section} aria-labelledby={`col-${section.id}`}>
           <SectionHead id={`col-${section.id}`} title={label} aside={category ? <Action to={toCategory(category)} className={s.textButton}>View all</Action> : undefined} />
-          <Rail label={label}>{items.map(card)}</Rail>
+          {row(label, items, first)}
         </section>;
       }
       case "promo_banner":
         return <PromoBannerSection section={section as LayoutSection<"promo_banner">} storeHref={sectionLinkFor} />;
       case "video_shopping":
-        return <VideoShoppingSection section={section as LayoutSection<"video_shopping">} renderProducts={(ids) => sectionProducts(ids).map(card)} renderChip={(id) => {
+        return <VideoShoppingSection section={section as LayoutSection<"video_shopping">} renderProducts={(ids) => cards(sectionProducts(ids))} renderChip={(id) => {
           const product = sectionProducts([id])[0];
           if (!product) return null;
           const qty = quantities.get(product.id) ?? 0;
@@ -320,14 +356,14 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const title = (section as LayoutSection<"upsell">).settings.title;
         const shown = new Set([...featuredIds, ...best.flatMap(cardIds)]);
         const related = (store.products.related ?? []).filter((p) => !shown.has(p.id)).slice(0, 10);
-        return related.length ? <section className={s.section} aria-labelledby="upsell-head"><SectionHead id="upsell-head" title={title} /><Rail label={title || "You may also like"}>{related.map(card)}</Rail></section> : null;
+        return related.length ? <section className={s.section} aria-labelledby="upsell-head"><SectionHead id="upsell-head" title={title} />{row(title || "You may also like", related, first)}</section> : null;
       }
       case "best_sellers": {
         const { title, display } = (section as LayoutSection<"best_sellers">).settings;
         if (!best.length) return null;
         return display === "grid"
-          ? <section className={`${s.section} ${s.productGridSection}`} id="best-sellers" aria-labelledby="best-head"><SectionHead id="best-head" title={title} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} /><div className={s.grid}>{best.slice(0, 6).map(card)}</div></section>
-          : <section className={s.section} id="best-sellers" aria-labelledby="best-head"><SectionHead id="best-head" title={title} /><Rail label={title || "Best sellers"}>{best.map(card)}</Rail></section>;
+          ? <section className={`${s.section} ${s.productGridSection}`} id="best-sellers" aria-labelledby="best-head"><SectionHead id="best-head" title={title} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} />{productGrid(title || "Best sellers", best.slice(0, 6), first)}</section>
+          : <section className={s.section} id="best-sellers" aria-labelledby="best-head"><SectionHead id="best-head" title={title} />{row(title || "Best sellers", best, first)}</section>;
       }
       case "testimonials":
         return <TestimonialsSection section={section as LayoutSection<"testimonials">} />;

@@ -33,8 +33,13 @@ vi.mock("@/components/storefront/store-app", () => ({ StoreApp: () => null }));
 
 it("loads the store and product once for the metadata and the page, however the address is typed", async () => {
   const params = { params: Promise.resolve({ workspace: "Kala", slug: "Brass-Lamp" }) };
-  expect(await generateMetadata(params)).toMatchObject({ title: expect.stringContaining(marketplaceFixture.products.items[0].name) });
-  await StoreProductPage(params);
+  expect(await generateMetadata(params)).toMatchObject({
+    title: expect.stringContaining(marketplaceFixture.products.items[0].name),
+    alternates: { canonical: expect.stringMatching(/\/products\/brass-lamp$/) },
+  });
+  const page = await StoreProductPage(params);
+  expect(JSON.stringify(page)).toContain("/products/brass-lamp");
+  expect(JSON.stringify(page)).not.toContain("Brass-Lamp");
   expect(loadPublicStorefront).toHaveBeenCalledTimes(1);
   expect(getPublicProductBySlug).toHaveBeenCalledExactlyOnceWith({}, "org", "brass-lamp");
 });

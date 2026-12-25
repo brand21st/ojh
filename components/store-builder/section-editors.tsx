@@ -20,6 +20,7 @@ import {
   type MenuLink,
   type StoreLayout,
 } from "@/modules/storefront/layout/schema";
+import { isSampleReview } from "@/modules/storefront/layout/premium";
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import { STORE_POLICY_SLUGS, STORE_POLICY_TITLES } from "@/modules/storefront/footer";
 import { pagePath, pageSlugFromHref, type StorePageLink } from "@/modules/storefront/pages/content";
@@ -253,6 +254,7 @@ export function SectionSettingsForm({
               <div key={index} className="grid gap-2 rounded-lg border border-border p-2">
                 <div className="flex items-center justify-between"><span className="text-xs font-medium">Review {index + 1}</span>
                   <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove review ${index + 1}`} onClick={() => set({ items: s.items.filter((_, i) => i !== index) })}><Trash2 /></Button></div>
+                {isSampleReview(item) ? <p className="text-xs text-amber-700 dark:text-amber-300">This is sample text, so shoppers can&apos;t see it. Replace it with a real review.</p> : null}
                 <TextField id={`${key}-tn${index}`} label="Customer name" value={item.name} max={60} onChange={(name) => update({ name })} />
                 <TextField id={`${key}-tl${index}`} label="City (optional)" value={item.location} max={60} onChange={(location) => update({ location })} />
                 <AreaField id={`${key}-tq${index}`} label="Review" value={item.quote} max={400} onChange={(quote) => update({ quote })} />
@@ -266,7 +268,7 @@ export function SectionSettingsForm({
               </div>
             );
           })}
-          {s.items.length < 12 ? <Button type="button" size="xs" variant="secondary" onClick={() => set({ items: [...s.items, { ...(onPage ? { name: "", quote: "" } : { name: "Customer", quote: "Lovely quality and quick delivery!" }), rating: 5, location: "" }] })}><Plus />Add review</Button> : null}
+          {s.items.length < 12 ? <Button type="button" size="xs" variant="secondary" onClick={() => set({ items: [...s.items, { name: "", quote: "", rating: 5, location: "" }] })}><Plus />Add review</Button> : null}
           <p className="text-xs text-muted">Only publish genuine reviews from your customers.</p>
         </>
       );

@@ -28,6 +28,9 @@ export function ProductTile({
   onAdd,
   onDecrease,
   href,
+  wide = false,
+  sizes = wide ? "(max-width: 899px) 42vw, 580px" : "(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px",
+  preload,
 }: {
   product: StoreProduct;
   quantity: number;
@@ -35,6 +38,11 @@ export function ProductTile({
   onAdd: () => void;
   onDecrease: () => void;
   href?: string;
+  /** The photo beside the details, for a product that has the row to itself. */
+  wide?: boolean;
+  /** How wide the photo is drawn, when the tile is not in the usual grid or row. */
+  sizes?: string;
+  preload?: boolean;
 }) {
   const name = cardName(product);
   const { min, max } = priceRange(product);
@@ -48,9 +56,9 @@ export function ProductTile({
     onOpen();
   };
   return (
-    <article className={s.product} data-soldout={!inStock || undefined}>
+    <article className={s.product} data-soldout={!inStock || undefined} data-wide={wide || undefined}>
       <a className={s.productImage} href={href ?? "#"} onClick={open} aria-label={`View ${name}`}>
-        <StoreImage src={product.imageUrls[0]} alt={name} sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" />
+        <StoreImage src={product.imageUrls[0]} alt={name} sizes={sizes} preload={preload} />
         {off ? <span className={s.offTag}>{off}% off</span> : null}
         {product.bestSeller ? <span className={s.label}>Best seller</span> : null}
       </a>
@@ -78,6 +86,21 @@ export function ProductTile({
         )}
       </div>
     </article>
+  );
+}
+
+const SHORT_ROW_SIZES = {
+  2: "(max-width: 599px) 46vw, (max-width: 899px) 48vw, 300px",
+  3: "(max-width: 599px) 45vw, (max-width: 899px) 32vw, 460px",
+};
+
+/** A row of products that always fills its width: up to 3 share it, more become a rail. */
+export function ProductRow({ label, items, card }: { label: string; items: StoreProduct[]; card: (product: StoreProduct, options?: { wide?: boolean; sizes?: string }) => ReactNode }) {
+  if (items.length > 3) return <Rail label={label}>{items.map((item) => card(item))}</Rail>;
+  return (
+    <div className={s.productRow} data-count={items.length}>
+      {items.map((item) => card(item, items.length === 1 ? { wide: true } : { sizes: SHORT_ROW_SIZES[items.length as 2 | 3] }))}
+    </div>
   );
 }
 
