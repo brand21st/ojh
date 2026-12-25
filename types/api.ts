@@ -10,6 +10,7 @@ import type {
   ProviderEnvironment,
   ShipmentStatus,
 } from "@/types/domain";
+import type { PlanEnding } from "@/modules/billing/plan-ending";
 import type { ProductOption } from "@/modules/products/variant-options";
 
 export type MeUser = {
@@ -48,6 +49,8 @@ export type MeSubscription = {
   trialEnd?: string | null;
   trialCohort?: string | null;
   coverageEnded?: boolean;
+  /** Set while a paid plan has an end date and nothing renews it. */
+  planEnding?: PlanEnding | null;
 };
 
 export type MeResponse = {

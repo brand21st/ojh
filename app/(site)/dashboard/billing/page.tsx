@@ -113,6 +113,7 @@ export default function BillingPage() {
     onSuccess: () => {
       toast.success("Subscription will remain active until the paid period ends.");
       client.invalidateQueries({ queryKey: ["billing"] });
+      client.invalidateQueries({ queryKey: ["me"] });
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -121,6 +122,7 @@ export default function BillingPage() {
     onSuccess: () => {
       toast.success("Subscription resumed.");
       client.invalidateQueries({ queryKey: ["billing"] });
+      client.invalidateQueries({ queryKey: ["me"] });
     },
     onError: (error: Error) => toast.error(error.message),
   });

@@ -3,6 +3,7 @@ import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { BILLING_NOTICE, insertBillingNotification } from "@/lib/notifications/billing";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { autopayCoversGap, type AutopayFields } from "@/modules/billing/autopay-state";
+import type { PlanEnding } from "@/modules/billing/plan-ending";
 import { rollShopifyPeriod } from "@/modules/billing/shopify-plan";
 import { PLAN_ENDED_MESSAGE, TRIAL_ENDED_MESSAGE, trialIsLive } from "@/modules/billing/trial-policy";
 
@@ -32,6 +33,22 @@ export function subscriptionCoverageEnded(
   if (status === "TRIAL") return true;
   if (!row.razorpay_subscription_id) return true;
   return false;
+}
+
+/** A paid plan that stops at its end date because nothing renews it. Null when it renews by itself. */
+export function planEndingFor(
+  row: (Parameters<typeof subscriptionCoverageEnded>[0] & { billing_cycle?: string | null }) | null | undefined,
+  options: { monthlyOffered: boolean; now?: number }
+): PlanEnding | null {
+  const end = row?.current_period_end || row?.expires_at;
+  // Shopify plans are renewed or ended in Shopify, not here.
+  if (!row || !end || row.shopify_subscription_id || (row.status ?? "").toUpperCase() !== "ACTIVE") return null;
+  const endMs = new Date(end).getTime();
+  if (!(endMs > (options.now ?? Date.now())) || !subscriptionCoverageEnded(row, endMs + 1)) return null;
+  return {
+    endsAt: end,
+    canStartMonthly: options.monthlyOffered && row.billing_cycle !== "yearly" && !row.cancel_at_period_end,
+  };
 }
 
 export const ORDER_LIMIT_MESSAGE =

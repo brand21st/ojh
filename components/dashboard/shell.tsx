@@ -21,6 +21,7 @@ import { membershipsFromMe, useMe } from "@/lib/hooks/use-me";
 import { useUserPresenceHeartbeat } from "@/lib/hooks/use-user-presence-heartbeat";
 import { usePlanEntitlements } from "@/lib/hooks/use-plan-entitlements";
 import { PlanLock } from "@/components/billing/plan-lock";
+import { PlanEndingBanner } from "@/components/billing/plan-ending-banner";
 import { TrialEndedModal } from "@/components/billing/trial-ended-modal";
 import { TrialStatusBar } from "@/components/dashboard/trial-status-bar";
 import { billingBlockKind, shouldBlockDashboardForBilling, trialBannerCopy } from "@/modules/billing/trial-policy";
@@ -233,6 +234,7 @@ export function DashboardShell({
           >
             {me.data?.organization && !confirmedLoss ? <IndiaPostStatusBanner /> : null}
             {me.data && !confirmedLoss ? <IndiaPostOnboardingHost /> : null}
+            {me.data && !confirmedLoss ? <PlanEndingBanner me={me.data} now={me.dataUpdatedAt} /> : null}
             {me.data && !confirmedLoss ? <WalletBalanceBanner me={me.data} /> : null}
             {transientAuth ? (
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted">
