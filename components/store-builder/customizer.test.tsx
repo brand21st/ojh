@@ -38,6 +38,10 @@ let client: QueryClient;
 const settings = { published: true, storeName: "Demo", logoUrl: null, accentColor: "#E11D48", seoTitle: null, seoDescription: null, featuredProductIds: [], featuredProducts: [], slides: [], workspace: "demo", footer: DEFAULT_FOOTER_CONFIG, pageLinks: [] };
 const store = (draft: StoreDraft): StoreDraft => clean({ ...draft, layout: normalizeStoreLayout(JSON.parse(JSON.stringify(draft.layout)))! });
 
+/** A server on the older release sends none. */
+let sendsDigests = true;
+const digestOf = (draft: StoreDraft) => (sendsDigests ? JSON.stringify(draft) : undefined);
+
 let host: HTMLDivElement;
 let root: Root;
 const settle = () => act(async () => { for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(1); });
@@ -85,6 +89,7 @@ beforeEach(() => {
   hold = null;
   trouble = null;
   replaceTrouble = null;
+  sendsDigests = true;
   shown.list = [];
   state = { draftUpdatedAt: null, publishedLayout: null, publishedAt: null, hasUnpublishedChanges: false, businessCategory: null } as unknown as StoreBuilderState;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -112,15 +117,15 @@ beforeEach(() => {
       state = { ...state, draft: older, draftUpdatedAt: null, hasUnpublishedChanges: false };
       if (replaceTrouble) return lost();
     }
-    if (url.endsWith("/versions")) return reply([{ id: "v1", label: "published", publishedAt: "2026-01-01T00:00:00.000Z", publishedBy: null, themeId: older.layout.themeId, sectionCount: older.layout.sections.length, accentColor: older.layout.tokens.accent.toUpperCase() }]);
+    if (url.endsWith("/versions")) return reply([{ id: "v1", label: "published", publishedAt: "2026-01-01T00:00:00.000Z", publishedBy: null, themeId: older.layout.themeId, sectionCount: older.layout.sections.length, accentColor: older.layout.tokens.accent.toUpperCase(), draftDigest: digestOf(older) }]);
     if (url.endsWith("/versions/v1/restore")) {
       state = { ...state, draft: older, draftUpdatedAt: `s${++stamp}`, hasUnpublishedChanges: true };
-      return replaceTrouble ? lost() : reply(state);
+      return replaceTrouble ? lost() : reply({ ...state, draftDigest: digestOf(state.draft) });
     }
     if (url === `${BUILDER}/publish` && !state.draftUpdatedAt) return refuse("There are no changes to publish.", "VALIDATION_ERROR", 422);
     if (url === `${BUILDER}/publish` && input.expectedDraftUpdatedAt !== state.draftUpdatedAt) return stale();
     if (url === `${BUILDER}/publish`) state = { ...state, draftUpdatedAt: null, publishedLayout: state.draft.layout, hasUnpublishedChanges: false };
-    if (url.startsWith(BUILDER) && !url.includes("summaries")) return reply(state);
+    if (url.startsWith(BUILDER) && !url.includes("summaries")) return reply({ ...state, draftDigest: digestOf(state.draft) });
     if (url.startsWith("/api/v1/products")) return reply({ items: [], total: 0 });
     return reply([]);
   }));
@@ -605,6 +610,7 @@ it("leaving never overwrites someone else’s version", async () => {
   await leave();
   expect(stored()).toMatchObject({ title: "Theirs again" });
   expect(attempts()).toBe(before);
+  expect(toast.error.mock.calls).toEqual([["Your last changes to the store design were not saved, because someone else changed it."]]);
 });
 
 it.each([["Publish", "Publish", `${BUILDER}/publish`, "POST", "Cancel"], ["Discard", "Discard draft", `${BUILDER}/draft`, "DELETE", "Keep editing"]])("%s waiting for an autosave can’t be pressed twice", async (opener, confirm, url, method, cancel) => {
@@ -669,6 +675,68 @@ it("a restore whose answer got lost is done", async () => {
   expect(toast.success).toHaveBeenLastCalledWith("Version copied to your draft. Review it, then publish.");
   expect(toast.error).not.toHaveBeenCalled();
   expect(host.querySelector("ol li button")!.textContent).toContain("Old");
+});
+
+it.each([true, false])("a failed restore over someone else’s draft that only has other words is not taken for done (server sends digests: %s)", async (digests) => {
+  sendsDigests = digests;
+  await open(makeSection("rich_text", "story", { title: "Old" }));
+  await click("History");
+  await type("Heading", "Mine");
+  // Not read here yet. Same theme, number of sections and colour as the version.
+  state = { ...state, draft: draftOf(makeSection("rich_text", "story", { title: "Theirs" })), draftUpdatedAt: `s${++stamp}`, hasUnpublishedChanges: true };
+  replaceTrouble = "not done";
+  await click("Restore to draft");
+  expect(toast.success).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenLastCalledWith("Bad gateway");
+  expect(field("Heading").value).toBe("Mine");
+  expect(host.textContent).toContain("Someone else changed this draft.");
+});
+
+const loading = () => host.querySelector("[aria-label='Loading store editor']") !== null;
+
+it.each([
+  ["publish", `${BUILDER}/publish`, ["Publish", "Publish"]],
+  ["discard", `${BUILDER}/draft`, ["Discard", "Discard draft"]],
+  ["restore", "/api/v1/inventory/storefront/versions/v1/restore", ["History", "Restore to draft"]],
+])("Customize opens again only after a running %s", async (what, url, presses) => {
+  await open(makeSection("rich_text", "story", { title: "Old" }));
+  await type("Heading", "New");
+  await autosave();
+  const finish = waiting(url);
+  for (const press of presses) await click(press);
+  await leave();
+  await comeBack();
+  expect(loading()).toBe(true);
+  await finish();
+  expect(loading()).toBe(false);
+  expect(host.querySelector("ol li button")!.textContent).toContain(what === "publish" ? "New" : "Old");
+});
+
+it("Customize opens again only after a save whose answer got lost has been read again", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  const finish = waiting(BUILDER);
+  trouble = "answer lost";
+  await type("Heading", "One");
+  await autosave();
+  trouble = null;
+  await leave();
+  await comeBack();
+  expect(loading()).toBe(true);
+  await finish();
+  await settle();
+  expect(host.querySelector("ol li button")!.textContent).toContain("One");
+  expect(host.textContent).not.toContain("Someone else changed this draft");
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
+it("an ordinary read in the background does not keep Customize closed", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  await leave();
+  const finish = waiting(BUILDER);
+  await comeBack();
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === BUILDER)).toHaveLength(2);
+  expect(loading()).toBe(false);
+  await finish();
 });
 
 it("a restore that did not happen says so, also when someone else changed the draft meanwhile", async () => {

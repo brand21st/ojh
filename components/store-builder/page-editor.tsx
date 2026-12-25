@@ -19,7 +19,7 @@ import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, ty
 import type { Paginated, ProductRecord } from "@/types/api";
 import { SwitchRow } from "./page-section-editors";
 import { Notice, PageStatusBadge, publicPageUrl, StoreFactsNotice } from "./pages-panel";
-import { AreaField, focusFirst, RetryButton, showOpened, StorefrontPreviewPane, TextField, usePreviewPlay, useRetry } from "./parts";
+import { AreaField, focusFirst, RetryButton, showOpened, StorefrontPreviewPane, TextField, useRetry } from "./parts";
 import { SectionSettingsForm } from "./section-editors";
 import { SectionList } from "./section-list";
 import styles from "./store-builder.module.css";
@@ -135,7 +135,6 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
     });
   }, [bundles.data, categories.data, content, facts.data, kind, products.data, savedSlug, store]);
   const deferredPreview = useDeferredValue(preview);
-  const { playRequest, play } = usePreviewPlay(deferredPreview === preview);
 
   const title = content.title.trim() || "Untitled page";
   const selected = content.sections.find((section) => section.id === selectedId) ?? null;
@@ -279,7 +278,6 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
                   canWrite={canWrite}
                   onChange={(sections) => draft.setContent({ sections })}
                   onSelect={(id) => { sectionOpened.current = true; setSelectedId(id); }}
-                  onRestyled={play}
                 />
               </>
             )}
@@ -289,7 +287,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
         <aside className="w-full min-w-0 space-y-2 lg:sticky lg:top-28 lg:self-start">
           <StoreFactsNotice facts={facts} sections={content.sections} />
           {deferredPreview && store ? (
-            <StorefrontPreviewPane store={deferredPreview} published={store.published} label="Page preview" note="in your published design · customers see changes after you publish" onSelect={openFromPreview} selectedId={panel === "sections" ? selected?.id ?? null : null} playRequest={playRequest} />
+            <StorefrontPreviewPane store={deferredPreview} published={store.published} label="Page preview" note="in your published design · customers see changes after you publish" onSelect={openFromPreview} selectedId={panel === "sections" ? selected?.id ?? null : null} />
           ) : storefront.isError || storeRetry.retrying ? (
             <Notice retry={storeRetry}>Could not load the preview. You can still edit the page.</Notice>
           ) : <Skeleton className="h-[min(72vh,760px)] w-full" />}

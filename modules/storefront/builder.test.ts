@@ -4,7 +4,7 @@ import type { TenantContext } from "@/lib/api/context";
 import { DEFAULT_FOOTER_CONFIG } from "./footer";
 import { defaultSections, makeSection, storeLayoutSchema, type LayoutSection, type StoreLayout } from "./layout/schema";
 import { buildStorefrontPreview, type StorefrontPreviewSettings } from "./preview";
-import { getStoreBuilderState, layoutFromLegacy, legacyColumnsFromDraft, parseDraft, publishStoreDraft, restoreStoreLayoutVersion, saveStoreDraft, type StoreDraft } from "./builder";
+import { getStoreBuilderState, layoutFromLegacy, legacyColumnsFromDraft, listStoreLayoutVersions, parseDraft, publishStoreDraft, restoreStoreLayoutVersion, saveStoreDraft, type StoreDraft } from "./builder";
 import { storeBuilderLegacyRedirects } from "@/lib/dashboard/legacy-redirects";
 
 const org = "10000000-0000-4000-8000-000000000001";
@@ -12,7 +12,7 @@ const ctx: TenantContext = { userId: "u1", email: null, fullName: null, organiza
 
 /** Minimal chainable Supabase stub: every query resolves to the queued result for its table. */
 type Owned = { id: string; organization_id: string };
-function fakeSupabase(rows: Record<string, unknown>, owned: { products?: Owned[]; product_categories?: Owned[]; failing?: string; snapshot?: unknown } = {}) {
+function fakeSupabase(rows: Record<string, unknown>, owned: { products?: Owned[]; product_categories?: Owned[]; failing?: string; snapshot?: unknown; versions?: unknown[] } = {}) {
   const calls: Array<{ table: string; op: string; payload?: unknown; filters: Array<[string, unknown]> }> = [];
   const rpc = vi.fn().mockResolvedValue({ data: new Date().toISOString(), error: null });
   const from = (table: string) => {
@@ -36,7 +36,7 @@ function fakeSupabase(rows: Record<string, unknown>, owned: { products?: Owned[]
       update: (payload: unknown) => { call.op = "update"; call.payload = payload; return builder; },
       insert: (payload: unknown) => { call.op = "insert"; call.payload = payload; return Promise.resolve({ error: null }); },
       maybeSingle: () => Promise.resolve({ data: table === "storefront_settings" ? rows : table === "storefront_layout_versions" ? { snapshot: owned.snapshot } : null, error: null }),
-      then: (resolve: (value: unknown) => void) => resolve(owned.failing === table ? { data: null, error: { message: "boom" } } : { data: found(), error: null, count: 0 }),
+      then: (resolve: (value: unknown) => void) => resolve(owned.failing === table ? { data: null, error: { message: "boom" } } : { data: table === "storefront_layout_versions" ? owned.versions ?? [] : found(), error: null, count: 0 }),
     });
     return builder;
   };
@@ -171,6 +171,37 @@ describe("store builder draft helpers", () => {
       const restored = (calls.find((call) => call.op === "upsert")?.payload as { draft_layout: StoreDraft }).draft_layout;
       expectClean(restored.layout);
       expect(restored.featuredProductIds).toEqual([mine]);
+    });
+
+    describe("the digest that tells whether the draft is a version", () => {
+      /** The database gives the keys back in its own order. */
+      const reordered = (value: unknown): unknown => (Array.isArray(value) ? value.map(reordered)
+        : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).reverse().map(([key, item]) => [key, reordered(item)])) : value);
+      const restoredAndListed = async (snapshot: unknown) => {
+        const restoring = fakeSupabase({}, { ...owned, snapshot });
+        await restoreStoreLayoutVersion(restoring.client, ctx, id(9));
+        const { draft_layout } = restoring.calls.find((call) => call.op === "upsert")!.payload as { draft_layout: StoreDraft };
+        const [version] = await listStoreLayoutVersions(fakeSupabase({}, { versions: [{ id: id(9), label: "published", snapshot: reordered(snapshot) }] }).client, ctx);
+        return { draft: draft_layout, version, state: await getStoreBuilderState(fakeSupabase({ draft_layout: reordered(draft_layout) }).client, ctx) };
+      };
+
+      it.each([
+        ["a design", design(mine, myCategory)],
+        ["a classic store", { accentColor: "#059669", theme: { secondaryColor: "#111111", font: "manrope" }, footer: {}, featuredProductIds: [mine] }],
+      ])("is the same after restoring %s", async (_name, snapshot) => {
+        const { version, state } = await restoredAndListed(snapshot);
+        expect(version.draftDigest).toMatch(/^[0-9a-f]{64}$/);
+        expect(state.draftDigest).toBe(version.draftDigest);
+      });
+
+      it("differs when only words, the footer, the featured products or a deleted product differ", async () => {
+        const { draft, version } = await restoredAndListed(design(mine, myCategory));
+        const digest = async (changed: StoreDraft) => (await getStoreBuilderState(fakeSupabase({ draft_layout: changed }).client, ctx)).draftDigest;
+        const words = { ...draft.layout, sections: draft.layout.sections.map((section) => (section.id === "spotlight" ? { ...section, settings: { ...section.settings, title: "New" } } : section)) as LayoutSection[] };
+        for (const changed of [{ ...draft, layout: words }, { ...draft, footer: { ...draft.footer, backgroundColor: "#112233" } }, { ...draft, featuredProductIds: [] }]) expect(await digest(changed)).not.toBe(version.draftDigest);
+        const stripped = await restoredAndListed(design(gone, myCategory));
+        expect(stripped.state.draftDigest).not.toBe(stripped.version.draftDigest);
+      });
     });
 
     it.each(["products", "product_categories"])("a failed %s lookup refuses the restore and keeps the draft", async (failing) => {

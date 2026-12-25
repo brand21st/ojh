@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { TenantContext } from "@/lib/api/context";
@@ -26,6 +27,8 @@ export type StoreBuilderState = {
   publishedAt: string | null;
   hasUnpublishedChanges: boolean;
   businessCategory: string | null;
+  /** Names the content of `draft`. The same as a version's when the draft is exactly that version. */
+  draftDigest: string;
 };
 
 export type StoreLayoutVersion = {
@@ -36,6 +39,8 @@ export type StoreLayoutVersion = {
   themeId: string | null;
   sectionCount: number;
   accentColor: string | null;
+  /** The digest of the draft that restoring this version gives. It differs when a product or category was deleted since. */
+  draftDigest: string;
 };
 
 export const storeDraftSchema = z.object({
@@ -101,6 +106,18 @@ function liveDraft(row: Record<string, unknown> | null): StoreDraft {
   return draftFromRow(row ? { ...row, draft_layout: null } : null);
 }
 
+/** Both sides have been through the same normalizers, which put the keys in a fixed order. */
+const digestOf = (draft: StoreDraft) => createHash("sha256").update(JSON.stringify(draft)).digest("hex");
+
+/** The draft a published version stands for. */
+function draftFromSnapshot(snapshot: Record<string, unknown>): StoreDraft {
+  return {
+    layout: normalizeStoreLayout(snapshot.layout) ?? layoutFromLegacy({ accent_color: snapshot.accentColor, theme: snapshot.theme }),
+    footer: normalizeStorefrontFooterConfig(snapshot.footer),
+    featuredProductIds: z.array(z.string().uuid()).catch([]).parse(snapshot.featuredProductIds),
+  };
+}
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 async function loadRow(supabase: SupabaseClient, organizationId: string) {
@@ -126,6 +143,7 @@ export async function getStoreBuilderState(supabase: SupabaseClient, ctx: Tenant
     // A never-published store always has something to publish once a draft exists.
     hasUnpublishedChanges: Boolean(row?.draft_layout) && (!publishedLayout || !same(draft, live)),
     businessCategory: (row?.business_category as string | null) ?? null,
+    draftDigest: digestOf(draft),
   };
 }
 
@@ -260,6 +278,8 @@ export async function listStoreLayoutVersions(supabase: SupabaseClient, ctx: Ten
       themeId: layout?.themeId ?? null,
       sectionCount: layout?.sections.length ?? 0,
       accentColor: (snapshot.accentColor as string | null) ?? null,
+      // As it is read back once it is the draft.
+      draftDigest: digestOf(draftFromRow({ draft_layout: draftFromSnapshot(snapshot) })),
     };
   });
 }
@@ -276,15 +296,8 @@ export async function restoreStoreLayoutVersion(supabase: SupabaseClient, ctx: T
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
   if (!data) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Version not found.");
   const snapshot = (data.snapshot ?? {}) as Record<string, unknown>;
-  const legacyRow = { accent_color: snapshot.accentColor, theme: snapshot.theme };
-  const layout = normalizeStoreLayout(snapshot.layout) ?? layoutFromLegacy(legacyRow);
-  const featured = z.array(z.string().uuid()).catch([]).parse(snapshot.featuredProductIds);
   // Products and categories may have been deleted since that version.
-  const draft = await withoutMissingReferences(supabase, ctx.organizationId, {
-    layout,
-    footer: normalizeStorefrontFooterConfig(snapshot.footer),
-    featuredProductIds: featured,
-  });
+  const draft = await withoutMissingReferences(supabase, ctx.organizationId, draftFromSnapshot(snapshot));
   const { error: saveError } = await supabase
     .from("storefront_settings")
     .upsert({ organization_id: ctx.organizationId, draft_layout: draft, draft_updated_at: new Date().toISOString() }, { onConflict: "organization_id" });

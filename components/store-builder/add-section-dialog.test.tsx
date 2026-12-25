@@ -70,7 +70,10 @@ it("offers the moving photo hero until the store shows one", async () => {
 it("on a page offers only page sections, and says nothing about covers", async () => {
   await show({ types: PAGE_SECTION_TYPES, context: "page" });
   expect(names()).not.toContain("Profile tabs");
-  expect(names()).toHaveLength(PAGE_SECTION_TYPES.length + 1);
+  expect(names()).toHaveLength(PAGE_SECTION_TYPES.length);
+  expect(names()).not.toContain("Moving photo hero");
+  await show({ types: PAGE_SECTION_TYPES, context: "page", sections: [makeSection("hero", "h", { style: "split" })] });
+  expect(names()).not.toContain("Moving photo hero");
   expect(window_().textContent).not.toMatch(/covers/i);
 });
 

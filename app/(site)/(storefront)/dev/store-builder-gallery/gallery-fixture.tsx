@@ -23,6 +23,7 @@ function seededClient() {
     publishedAt: "2026-11-30T04:00:00.000Z",
     hasUnpublishedChanges: true,
     businessCategory: "jewellery",
+    draftDigest: "sample",
   });
   return client;
 }

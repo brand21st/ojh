@@ -78,8 +78,8 @@ export function useStoreBuilder() {
 
 const DRAFT_SCOPE = "store-builder-draft";
 
-/** A save of the draft is on its way, for example the last one of an editor that was just closed. */
-export function useIsSavingDraft() {
+/** Something that changes the draft is on its way, for example the last save of an editor that was just closed. */
+export function useIsDraftChanging() {
   return useIsMutating({ predicate: ({ options }) => options.scope?.id === DRAFT_SCOPE }) > 0;
 }
 
@@ -100,7 +100,10 @@ export function useBuilderMutations() {
       api<StoreBuilderState>("/api/v1/inventory/storefront/builder/draft", { method: "PUT", body: JSON.stringify(input) }),
     onSuccess: setState,
   });
+  /** Reads the draft again after an answer got lost. Until then nobody knows what the server holds, so it counts as a change. */
+  const readAgain = useMutation({ scope: { id: DRAFT_SCOPE }, mutationFn: (read: () => Promise<unknown>) => read() });
   const publish = useMutation({
+    scope: { id: DRAFT_SCOPE },
     mutationFn: (expectedDraftUpdatedAt: string | null) =>
       api<StoreBuilderState>("/api/v1/inventory/storefront/builder/publish", { method: "POST", body: JSON.stringify({ expectedDraftUpdatedAt }) }),
     onSuccess: async (state) => {
@@ -109,10 +112,12 @@ export function useBuilderMutations() {
     },
   });
   const discard = useMutation({
+    scope: { id: DRAFT_SCOPE },
     mutationFn: () => api<StoreBuilderState>("/api/v1/inventory/storefront/builder/draft", { method: "DELETE" }),
     onSuccess: onState,
   });
   const restore = useMutation({
+    scope: { id: DRAFT_SCOPE },
     mutationFn: (versionId: string) => api<StoreBuilderState>(`/api/v1/inventory/storefront/versions/${versionId}/restore`, { method: "POST" }),
     onSuccess: onState,
   });
@@ -129,7 +134,7 @@ export function useBuilderMutations() {
     onSuccess: onState,
     onError: (error: Error) => toast.error(error.message),
   });
-  return { saveDraft, publish, discard, restore, revertClassic, setCategory };
+  return { saveDraft, readAgain, publish, discard, restore, revertClassic, setCategory };
 }
 
 export function useLayoutVersions(enabled = true) {

@@ -32,9 +32,11 @@ export type SectionPick = {
 
 const plain = (group: SectionPick["group"], ...types: SectionType[]): SectionPick[] => types.map((type) => ({ key: type, type, group, ...SECTION_LABELS[type] }));
 
+const MOVING_HERO = "moving_hero";
+
 /** What the Add section window shows, in order. */
 export const SECTION_PICKS: SectionPick[] = [
-  { key: "moving_hero", type: "hero", group: "Hero", label: "Moving photo hero", description: "Large photos that change behind your headline.", settings: { style: "moving" } },
+  { key: MOVING_HERO, type: "hero", group: "Hero", label: "Moving photo hero", description: "Large photos that change behind your headline.", settings: { style: "moving" } },
   ...plain("Hero", "hero", "profile_tabs"),
   ...plain("Products", "featured_products", "best_sellers", "product_spotlight", "category_grid", "collection", "bundles", "upsell", "video_shopping"),
   ...plain("Photos", "photo_strip", "tile_mosaic", "shop_look", "before_after", "image_text"),
@@ -46,9 +48,11 @@ export const SECTION_PICKS: SectionPick[] = [
 const existingFor = (pick: SectionPick, sections: LayoutSection[]) => (SINGLETON_SECTIONS.includes(pick.type) ? sections.find(({ type }) => type === pick.type) : undefined);
 
 /** The picks that would change something. A section that may appear once is left out when it is there, unless the pick gives it another style or shows it again. */
-export function offeredPicks(types: SectionType[], sections: LayoutSection[]): SectionPick[] {
+export function offeredPicks(types: SectionType[], context: SectionContext, sections: LayoutSection[]): SectionPick[] {
   return SECTION_PICKS.filter((pick) => {
     if (!types.includes(pick.type)) return false;
+    // A page draws every photo hero as the plain one.
+    if (context === "page" && pick.key === MOVING_HERO) return false;
     const existing = existingFor(pick, sections);
     if (!existing) return true;
     if (!pick.settings) return false;

@@ -62,7 +62,7 @@ beforeEach(() => {
   const layout = normalizeStoreLayout({
     sections: [makeSection("hero", "hero"), makeSection("rich_text", "story", { title: "Our story" }), makeSection("bundles", "bundles"), makeSection("catalog", "catalog")],
   })!;
-  state.current = { draft: { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] }, draftUpdatedAt: null, publishedLayout: null, publishedAt: null, hasUnpublishedChanges: false, businessCategory: null };
+  state.current = { draft: { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] }, draftUpdatedAt: null, publishedLayout: null, publishedAt: null, hasUnpublishedChanges: false, businessCategory: null, draftDigest: "" };
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });

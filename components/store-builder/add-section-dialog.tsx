@@ -19,7 +19,7 @@ export function AddSectionDialog({ open, onOpenChange, types, context, sections,
   sections: LayoutSection[];
   onPick: (pick: SectionPick) => void;
 }) {
-  const picks = offeredPicks(types, sections);
+  const picks = offeredPicks(types, context, sections);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-w-3xl flex-col gap-0 overflow-hidden p-0" onCloseAutoFocus={(event) => { event.preventDefault(); focusFirst(ADD_SECTION_ID); }}>

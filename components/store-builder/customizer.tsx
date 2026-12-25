@@ -33,7 +33,7 @@ import { MotionControl } from "./motion-control";
 import { SectionList } from "./section-list";
 import { VersionHistoryDialog } from "./version-history";
 import styles from "./store-builder.module.css";
-import { uploadSectionImage, useCanEditStore, useIsSavingDraft, useStoreBuilder, useStorefront, type Storefront } from "./use-store-builder";
+import { uploadSectionImage, useCanEditStore, useIsDraftChanging, useStoreBuilder, useStorefront, type Storefront } from "./use-store-builder";
 import { useStoreDraft } from "./use-store-draft";
 import { useStoreFacts } from "./use-store-pages";
 
@@ -52,10 +52,10 @@ const BACK_ID = "customize-back";
 export function StoreCustomizer() {
   const storefront = useStorefront();
   const builder = useStoreBuilder();
-  const saving = useIsSavingDraft();
-  // Not before the last save of an editor that was just closed. Once open, it stays: a later read that fails must not take unsaved edits with it.
+  const changing = useIsDraftChanging();
+  // Not while an editor that was just closed is still changing the draft. Once open, it stays: a later read that fails must not take unsaved edits with it.
   const [opened, setOpened] = useState(false);
-  if (!opened && !saving && storefront.data && builder.data) setOpened(true);
+  if (!opened && !changing && storefront.data && builder.data) setOpened(true);
   if (opened && storefront.data && builder.data) return <Customizer storefront={storefront.data} builder={builder.data} refetch={builder.refetch} />;
   if (storefront.isError || builder.isError) {
     const error = storefront.error ?? builder.error;

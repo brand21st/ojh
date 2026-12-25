@@ -46,10 +46,12 @@ function createPretendApi({ role, full, theme, forms }: Options) {
 
   const layout = sampleLayout(theme);
   const draftLayout = layout ?? sampleLayout("classic-draft")!;
-  let design: StoreBuilderState = {
+  let design: Omit<StoreBuilderState, "draftDigest"> = {
     draft: { layout: forms ? { ...draftLayout, sections: premiumForms(products.map(({ id }) => id)) } : draftLayout, footer: sampleSettings([]).footer, featuredProductIds: sampleSettings([]).featuredProductIds },
     draftUpdatedAt: null, publishedLayout: layout, publishedAt: layout ? at(0) : null, hasUnpublishedChanges: false, businessCategory: null,
   };
+
+  const builderState = (): StoreBuilderState => ({ ...design, draftDigest: JSON.stringify(design.draft) });
 
   const state = ({ id, kind, slug, draft, published, stamp: n, locked }: Row): StorePageState => {
     const content = draft ?? published ?? blankPage("");
@@ -113,14 +115,14 @@ function createPretendApi({ role, full, theme, forms }: Options) {
         return { id, name: product?.name ?? "Deleted product", sku: product?.sku ?? null, imageUrl: product?.imageUrls?.[0] ?? null, visible: Boolean(product), missing: !product };
       });
     }
-    if (method === "GET") return design;
+    if (method === "GET") return builderState();
     if (action === "publish") design = { ...design, draftUpdatedAt: null, publishedLayout: design.draft.layout, publishedAt: at(++stamp), hasUnpublishedChanges: false };
     else if (method === "DELETE") design = { ...design, draft: { ...design.draft, layout: design.publishedLayout ?? design.draft.layout }, draftUpdatedAt: null, hasUnpublishedChanges: false };
     else if (method === "PUT") {
       const { layout: next, footer, featuredProductIds } = body as unknown as StoreDraft;
       design = { ...design, draft: { layout: normalizeStoreLayout(next) ?? next, footer, featuredProductIds }, draftUpdatedAt: at(++stamp), hasUnpublishedChanges: true };
     }
-    return design;
+    return builderState();
   }
 
   function quote(body: Body) {
