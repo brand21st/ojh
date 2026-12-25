@@ -237,6 +237,25 @@ describe("one campaign send", () => {
     expect([(await state())[1], await count("instagram_rule_sends")]).toEqual([{ state: "unknown" }, 1]);
   });
 
+  it("saves a DM that went out although its answers cannot be marked", async () => {
+    const chat = await one<string>("insert into instagram_chats (organization_id, connection_id, customer_igsid) values ($1, $2, 'person') returning id as value", [ORG, connection]);
+    const send = (await take("c1"))!;
+    await rows("select instagram_save_message(p_org => $1, p_chat => $2, p_sender => 'customer', p_status => 'received', p_at => now() + interval '1 second', p_text => 'Yes')", [ORG, chat]);
+    const works = (await one<string>("select pg_get_functiondef('instagram_mark_answers(uuid,uuid)'::regprocedure) as value"))!;
+    await db.exec("create or replace function instagram_mark_answers(p_org uuid, p_chat uuid) returns void language plpgsql as $$ begin raise exception 'private words'; end $$");
+    const warnings: string[] = [];
+    try {
+      await db.query("select instagram_finish_campaign_send($1, $2, 'sent', 'person', 'Here it is', now(), 'mid')", [ORG, send], { onNotice: ({ message }) => void warnings.push(message ?? "") });
+    } finally {
+      await db.exec(works);
+    }
+    expect(warnings).toEqual([`instagram: the answers of send ${send} were not marked (P0001)`]);
+    expect(await rows("select state, chat_id, answered_at from instagram_campaign_sends")).toEqual([{ state: "sent", chat_id: chat, answered_at: null }]);
+    expect(await rows("select send_status from instagram_messages where sender = 'rule'")).toEqual([{ send_status: "sent" }]);
+    await rows("select instagram_mark_answers($1, $2)", [ORG, chat]);
+    expect(await rows("select answered_at from instagram_campaign_sends")).toEqual([{ answered_at: expect.any(Date) }]);
+  });
+
   it("saves the result once, in any order, and never turns a sent DM back", async () => {
     const send = (await take("c1"))!;
     expect(await finish(send, "sent", OTHER_ORG)).toBeNull();

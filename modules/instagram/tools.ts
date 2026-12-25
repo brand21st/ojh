@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { AppError } from "@/lib/api/errors";
 import { publicAppOrigin } from "@/lib/auth/urls";
+import { logError } from "@/lib/logger";
 import { defineTool, type AgentTools } from "@/modules/agent-core/tools";
 import type { CampaignSend } from "@/modules/instagram/chats";
 import { unwrap } from "@/modules/instagram/db";
@@ -161,22 +162,26 @@ const productsById = (ctx: ReplyCtx, ids: string[]) => loadPublicProductDetails(
 
 const CAPTION_CHARS = 1000;
 
+/** Null too when it cannot be read: the products are what the answer needs. */
+async function readCaption({ admin, organizationId }: ReplyCtx, connectionId: string, mediaId: string): Promise<string | null> {
+  try {
+    const post = unwrap<{ caption: string | null } | null>(
+      "read a caption",
+      await admin.from("instagram_posts").select("caption").eq("organization_id", organizationId).eq("connection_id", connectionId).eq("media_id", mediaId).maybeSingle()
+    );
+    return post?.caption?.trim() || null;
+  } catch (error) {
+    logError("instagram.caption_not_read", { organizationId, connectionId, message: error instanceof Error ? error.message : "unknown" });
+    return null;
+  }
+}
+
 /**
  * What the AI should know about a campaign's DM: its products as they are now, and what the post says. The answer may repeat
  * the products' prices, as after a search. The caption is not learned, so a price, offer or code in it stays refused.
  */
 export async function campaignContext(ctx: ReplyCtx, connectionId: string, { mediaId, productIds }: CampaignSend): Promise<ReplyContext> {
-  const [products, post] = await Promise.all([
-    productFacts(ctx.admin, ctx.organizationId, productIds),
-    ctx.admin
-      .from("instagram_posts")
-      .select("caption")
-      .eq("organization_id", ctx.organizationId)
-      .eq("connection_id", connectionId)
-      .eq("media_id", mediaId)
-      .maybeSingle(),
-  ]);
-  const caption = unwrap<{ caption: string | null } | null>("read a caption", post)?.caption?.trim();
+  const [products, caption] = await Promise.all([productFacts(ctx.admin, ctx.organizationId, productIds), readCaption(ctx, connectionId, mediaId)]);
   return {
     // First, because a long context is cut at its end.
     ...(products.length ? { products: products.map((product) => searchResult(ctx, product)) } : {}),

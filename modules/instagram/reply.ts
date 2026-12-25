@@ -121,7 +121,7 @@ export async function writeReply(
             tone: conn.tone,
             shopFacts: conn.shopFacts,
             offers: [...offers.map(({ text }) => text), ...(freeDelivery ? [freeDelivery] : [])],
-            fromCampaign: Object.keys(about).length > 0,
+            campaign: Object.keys(about).length ? { products: "products" in about } : null,
           }),
         },
         ...chatMessages(history, { ...input.context, ...about }),

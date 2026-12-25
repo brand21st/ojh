@@ -71,6 +71,9 @@ create index if not exists instagram_campaign_sends_campaign_idx on public.insta
 create index if not exists instagram_campaign_sends_chat_idx on public.instagram_campaign_sends (chat_id, created_at desc);
 -- Also finds an account's posts with sends, without reading every send.
 create index if not exists instagram_campaign_sends_post_idx on public.instagram_campaign_sends (connection_id, media_id, created_at);
+-- For instagram_mark_answers. Nearly empty: a send gets its chat together with its result, except after a crash.
+create index if not exists instagram_campaign_sends_no_chat_idx on public.instagram_campaign_sends (connection_id, person_id, created_at)
+  where chat_id is null and person_id is not null and state in ('sent', 'unknown');
 -- For taking away the person after 180 days.
 create index if not exists instagram_campaign_sends_person_idx on public.instagram_campaign_sends (created_at) where person_id is not null;
 create index if not exists instagram_campaign_sends_open_idx on public.instagram_campaign_sends (connection_id, created_at) where state = 'sending';
@@ -277,13 +280,23 @@ $$;
 
 -- When each person in this chat first wrote back after a campaign's DM, within 7 days, in the message's own time. A message
 -- answers only the newest DM before it. Worked out from what is saved, so the order of events and repeats do not matter,
--- and what one call missed the next one finds.
+-- and what one call missed the next one finds. First it links DMs of the last 7 days whose worker died before this person had
+-- a chat. One still 'sending' gets its chat when it is closed.
+-- Known limit: when a message and the result of a second DM are saved at the same moment, two calls that do not see each
+-- other can count one answer for both DMs, until the person's next message. No lock on the chat: with an echo it can deadlock.
 create or replace function public.instagram_mark_answers(p_org uuid, p_chat uuid)
 returns void
 language sql
 security invoker
 set search_path = public
 as $$
+  update public.instagram_campaign_sends s set chat_id = c.id
+    from public.instagram_chats c
+   where c.id = p_chat and c.organization_id = p_org
+     and s.organization_id = c.organization_id and s.connection_id = c.connection_id and s.person_id = c.customer_igsid
+     and s.chat_id is null and s.person_id is not null and s.state in ('sent', 'unknown')
+     and s.created_at > now() - interval '7 days';
+
   with dms as (
     select id, created_at, lead(created_at) over (order by created_at, id) as next_at
       from public.instagram_campaign_sends
@@ -301,7 +314,8 @@ as $$
    where s.id = a.id and s.organization_id = p_org and s.answered_at is distinct from a.answered_at;
 $$;
 
--- The person can answer before the DM's result is saved, whoever saves it.
+-- The person can answer before the DM's result is saved, whoever saves it. An error here must not undo that result: the DM
+-- went out, and the person's next message repairs the mark.
 create or replace function public.instagram_mark_answers_of_send()
 returns trigger
 language plpgsql
@@ -310,6 +324,10 @@ set search_path = public
 as $$
 begin
   perform public.instagram_mark_answers(new.organization_id, new.chat_id);
+  return null;
+exception when others then
+  -- The code only: the error's own words can repeat private data.
+  raise warning 'instagram: the answers of send % were not marked (%)', new.id, sqlstate;
   return null;
 end;
 $$;
