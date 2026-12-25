@@ -48,6 +48,32 @@ export function setSidekickOpen(open: boolean) {
   window.dispatchEvent(new Event(OPEN_EVENT));
 }
 
+const EXIT_MS = 150;
+let closing = false;
+
+/** Closes the panel, letting it shrink away first unless the merchant asked for less motion. */
+export function closeSidekick() {
+  const panel = document.getElementById("postbus-sidekick");
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (!panel || still || document.hidden || typeof panel.animate !== "function") {
+    setSidekickOpen(false);
+    return;
+  }
+  if (closing) return;
+  closing = true;
+  panel.animate(
+    [
+      { opacity: 1, transform: "none" },
+      { opacity: 0, transform: "translateY(14px) scale(0.96)" },
+    ],
+    { duration: EXIT_MS, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }
+  );
+  window.setTimeout(() => {
+    closing = false;
+    setSidekickOpen(false);
+  }, EXIT_MS);
+}
+
 /** Whether the panel is open. Read after mount (false on the server) so hydration matches. */
 export function useSidekickOpen() {
   return useSyncExternalStore(subscribeOpen, readOpen, () => false);
@@ -93,7 +119,7 @@ export function SidekickLauncher({ enabled }: { enabled: boolean }) {
       aria-expanded={open}
       aria-controls="postbus-sidekick"
       data-sidekick-launcher
-      onClick={() => setSidekickOpen(!open)}
+      onClick={() => (open ? closeSidekick() : setSidekickOpen(true))}
     >
       <Sparkles className="size-4 text-violet-600 dark:text-violet-300" />
       {unread > 0 ? <span aria-hidden className="absolute right-1.5 top-1.5 size-2 rounded-full bg-brand" /> : null}

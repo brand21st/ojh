@@ -55,7 +55,7 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
     const key = `${keyPrefix}-${index++}`;
     if (href) {
       nodes.push(
-        <Link key={key} href={href} prefetch={false} className="font-medium text-brand underline-offset-2 hover:underline">
+        <Link key={key} href={href} prefetch={false} className="font-medium text-violet-700 underline-offset-2 hover:underline dark:text-violet-300">
           {bare ?? label}
         </Link>
       );
@@ -96,7 +96,7 @@ function OpenButtons({ links }: { links: Array<{ label: string; href: string }> 
           key={link.href}
           href={link.href}
           prefetch={false}
-          className="inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand/5 px-3.5 py-1.5 text-[13px] font-medium text-brand hover:bg-brand/10"
+          className="inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/[0.07] px-3.5 py-1.5 text-[13px] font-medium text-violet-700 transition-[background-color,scale] duration-150 hover:bg-violet-500/15 active:scale-95 dark:text-violet-300"
         >
           Open {link.label}
           <ArrowUpRight className="size-3.5" aria-hidden="true" />
@@ -162,7 +162,7 @@ export function MessageList({
         if (message.role === "user") {
           return (
             <li key={message.id} className="flex justify-end">
-              <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-3xl rounded-br-lg bg-surface-soft px-4 py-2.5 text-[15px] leading-relaxed text-ink">
+              <p className="sidekick-bubble max-w-[85%] whitespace-pre-wrap break-words rounded-3xl rounded-br-lg px-4 py-2.5 text-[15px] leading-relaxed">
                 {message.content.text ?? ""}
               </p>
             </li>
@@ -171,7 +171,7 @@ export function MessageList({
         if (message.role === "assistant" || message.role === "admin") {
           const team = message.role === "admin";
           return (
-            <li key={message.id} className="flex gap-3">
+            <li key={message.id} className="sidekick-rise flex gap-3">
               {team ? (
                 <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-ink text-background">
                   <Headset className="size-3" />
@@ -199,7 +199,7 @@ export function MessageList({
             const override = decided[content.actionId];
             const card = override && content.status === "pending" ? { ...content, ...override } : content;
             return (
-              <li key={message.id} className="pl-9">
+              <li key={message.id} className="sidekick-rise pl-9">
                 <ActionCard
                   card={card}
                   createdAt={message.createdAt}

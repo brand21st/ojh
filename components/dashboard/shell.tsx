@@ -12,6 +12,7 @@ import { Sidebar } from "@/components/dashboard/sidebar";
 import { Topbar } from "@/components/dashboard/topbar";
 import { SidekickPanel } from "@/components/sidekick/sidekick-panel";
 import { useSidekickLayout } from "@/components/sidekick/sidekick-layout";
+import { useSidekickOffset } from "@/components/sidekick/sidekick-position";
 import { useSidekickOpen, useSidekickUnread } from "@/components/sidekick/sidekick-launcher";
 import { cn } from "@/lib/utils";
 import { WalletBalanceBanner } from "@/components/wallet/wallet-balance-banner";
@@ -160,8 +161,10 @@ export function DashboardShell({
   const sidekickOpen = useSidekickOpen();
   const sidekick = useSidekickUnread(sidekickEnabled);
   const sidekickLayout = useSidekickLayout();
+  const sidekickOffset = useSidekickOffset("panel");
+  const sidekickMoved = sidekickOffset.x !== 0 || sidekickOffset.y !== 0;
   // On wide screens the panel at the side takes room from the page instead of covering it.
-  const sidekickBeside = sidekickOpen && sidekick.available && sidekickLayout === "side";
+  const sidekickBeside = sidekickOpen && sidekick.available && sidekickLayout === "side" && !sidekickMoved;
 
   useEffect(() => {
     if (
@@ -205,7 +208,7 @@ export function DashboardShell({
       />
       <div
         className={cn(
-          "flex min-w-0 flex-1 flex-col",
+          "flex min-w-0 flex-1 flex-col transition-[margin] duration-300 ease-out",
           sidekickBeside && "xl:mr-[476px]",
           // Room to scroll the end of the page clear of the floating Sidekick bar.
           sidekick.available && "md:pb-16"

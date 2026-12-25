@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { setSidekickOffset } from "@/components/sidekick/sidekick-position";
 
 /** "center": a wide panel floating over the page. "side": floating on the right, beside the page. */
 export type SidekickLayout = "center" | "side";
@@ -25,7 +26,9 @@ function read(): SidekickLayout {
   }
 }
 
+/** Also puts a panel that was dragged elsewhere back in its place. */
 export function setSidekickLayout(layout: SidekickLayout) {
+  setSidekickOffset("panel", { x: 0, y: 0 });
   try {
     window.localStorage.setItem(LAYOUT_KEY, layout);
   } catch {
