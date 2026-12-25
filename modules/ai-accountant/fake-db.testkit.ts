@@ -56,7 +56,6 @@ export function fakeDb(
       in: (column: string, values: unknown[]) => (filters.push((row) => values.includes(row[column])), query),
       gte: (column: string, value: string) => (filters.push((row) => row[column] != null && (row[column] as string) >= value), query),
       lt: (column: string, value: string) => (filters.push((row) => row[column] != null && (row[column] as string) < value), query),
-      is: (column: string, value: null) => (filters.push((row) => (row[column] ?? null) === value), query),
       not: (column: string, _is: "is", value: null) => (filters.push((row) => (row[column] ?? null) !== value), query),
       order: (column: string, how?: { ascending?: boolean }) => (orders.push({ column, up: how?.ascending ?? true }), query),
       range: (from: number, to: number) => ((range = [from, to]), query),

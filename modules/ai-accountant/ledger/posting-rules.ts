@@ -325,21 +325,23 @@ export type CogsInput = {
   orderId: string;
   orderNumber: string;
   entryDate: string;
+  /** For a return, the order's net cost in the books. It can be negative after a reversal by hand. */
   cogsPaise: number;
   returned?: boolean;
 };
 
-/** Cost of goods for a dispatched order (Dr COGS, Cr inventory); RTO puts stock back. */
+/** Cost of goods for a dispatched order (Dr COGS, Cr inventory); RTO brings the order's cost to zero. */
 export function cogsEntry(input: CogsInput): PostingEntry {
-  assertPaise("COGS", input.cogsPaise);
-  const lines = [dr("cogs", input.cogsPaise), cr("inventory", input.cogsPaise)];
+  const paise = input.returned ? Math.abs(input.cogsPaise) : input.cogsPaise;
+  assertPaise("COGS", paise);
+  const lines = [dr("cogs", paise), cr("inventory", paise)];
   return assertBalanced({
     sourceType: "order",
     sourceId: input.orderId,
     sourceEvent: input.returned ? "rto_cogs" : "cogs",
     entryDate: input.entryDate,
     memo: `${input.returned ? "Stock returned" : "Cost of goods"} ${input.orderNumber}`,
-    lines: input.returned ? reversalLines(lines) : lines,
+    lines: input.returned && input.cogsPaise > 0 ? reversalLines(lines) : lines,
   });
 }
 

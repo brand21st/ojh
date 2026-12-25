@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_CHART } from "@/modules/ai-accountant/chart";
 import { fakeDb, type Row } from "@/modules/ai-accountant/fake-db.testkit";
 import { orderSaleEntry, splitTax } from "@/modules/ai-accountant/ledger/posting-rules";
-import { postEntries, reverseEntry, syncLedger } from "@/modules/ai-accountant/ledger/post";
+import { postEntries, reverseEntry, reverseSourceEntries, syncLedger } from "@/modules/ai-accountant/ledger/post";
 
 const ORG = "org-1";
 const OTHER = "org-2";
@@ -39,9 +39,9 @@ function postOne(tables: Tables, org: unknown, { entry, lines }: RpcEntry) {
 type Refuse = (entry: Row) => boolean;
 
 function books(tables: Tables = {}) {
-  const control = { refuse: (() => false) as Refuse, failRead: "", failBatch: false };
+  const control = { refuse: (() => false) as Refuse, failRead: "", readsBeforeFail: 0, failBatch: false };
   const db = fakeDb(tables, {
-    fail: ({ table, kind }) => kind === "read" && table === control.failRead,
+    fail: ({ table, kind }) => kind === "read" && table === control.failRead && (control.readsBeforeFail -= 1) < 0,
     rpc: {
       accounting_post_entries: (args, all) => {
         if (control.failBatch) return { data: null, error: { message: "statement timeout" } };
@@ -290,6 +290,35 @@ describe("returns", () => {
     expect(b.posted("o1").map(([event]) => event)).toEqual(["sale", "rto"]);
   });
 
+  it("finds a return by a late scan and dates it to the real return day", async () => {
+    const b = books();
+    b.order("o1", [booked("2026-10-10")]);
+    await b.sync({ from: "2026-10-01", to: "2026-10-31" });
+    Object.assign(b.parcel("o1-p0"), returned("2026-10-26"), { updated_at: "2026-12-25" + NOON });
+    const window = { from: "2026-11-20", to: "2026-12-25" };
+    await b.sync(window);
+    expect(b.find("o1", "rto")).toMatchObject({ entry_date: "2026-10-26" });
+    // Any later change to the row brings it back into the search.
+    expect(await b.sync(window)).toMatchObject({ posted: 0, failed: 0 });
+  });
+
+  it("does not post a return dated after the period", async () => {
+    const b = books();
+    b.order("o1", [booked("2026-12-10", { ...returned("2027-01-05"), updated_at: "2026-12-20" + NOON })]);
+    await b.sync();
+    expect(b.find("o1", "rto")).toBeUndefined();
+    await b.sync(JANUARY);
+    expect(b.find("o1", "rto")).toMatchObject({ entry_date: "2027-01-05" });
+  });
+
+  it("a return scan dated before the sale posts on the day of the sale", async () => {
+    const b = books();
+    b.order("o1", [booked("2026-12-10", { ...returned("2026-12-01"), updated_at: "2026-12-20" + NOON })]);
+    b.order("o2", [booked("2026-12-10", { ...returned("2026-10-01"), updated_at: "2026-12-20" + NOON })]);
+    await b.sync();
+    for (const id of ["o1", "o2"]) expect(b.find(id, "rto")).toMatchObject({ entry_date: "2026-12-10" });
+  });
+
   it("leaves a return posted earlier on the booking day alone", async () => {
     const b = books();
     b.order("o1", [booked("2026-12-10", returned("2026-12-20"))]);
@@ -362,6 +391,24 @@ describe("entries the seller reversed by hand", () => {
     expect(await b.sync()).toMatchObject({ posted: 0, failed: 0 });
   });
 
+  it("a return still posts when only the original cost was reversed after a fix", async () => {
+    const b = books();
+    b.order("o1", [booked("2026-12-10")]);
+    b.setCosts(["2000-01-01", 50000]);
+    await b.sync();
+    b.setCosts(["2000-01-01", 5000]);
+    await b.sync();
+    await b.reverse("o1", "cogs");
+    expect(b.balance("cogs")).toBe(-90000);
+    // Not returned yet: the cost the seller took out by hand is left alone.
+    expect(await b.sync()).toMatchObject({ posted: 0, failed: 0 });
+    Object.assign(b.parcel("o1-p0"), returned("2026-12-20"));
+    expect(await b.sync()).toMatchObject({ posted: 2, failed: 0 });
+    expect(b.find("o1", "rto")).toMatchObject({ entry_date: "2026-12-20" });
+    for (const key of ["cogs", "inventory", "accounts_receivable"]) expect(b.balance(key)).toBe(0);
+    expect(await b.sync()).toMatchObject({ posted: 0, failed: 0 });
+  });
+
   it("a reversed cost stays out", async () => {
     const b = books();
     b.order("back", [booked("2026-12-10")]);
@@ -404,6 +451,28 @@ describe("failures", () => {
     b.setCosts(["2000-01-01", 5000]);
     b.control.failRead = "journal_lines";
     await expect(b.sync()).rejects.toThrow("database is down");
+  });
+
+  it.each(["journal_entries", "journal_lines"])("reversing an entry throws when %s cannot be read", async (table) => {
+    const b = full();
+    await b.sync();
+    const id = b.find("o1", "sale")!.id as string;
+    const before = b.tables.journal_entries!.length;
+    Object.assign(b.control, { failRead: table });
+    await expect(reverseEntry(b.supabase, ORG, id, "user-1")).rejects.toThrow("Could not read the journal");
+    expect(b.tables.journal_entries).toHaveLength(before);
+  });
+
+  it.each([
+    ["the source's entries", 0],
+    ["earlier reversals", 1],
+  ])("reversing a source throws when %s cannot be read", async (_name, readsBeforeFail) => {
+    const b = full();
+    await b.sync();
+    const before = b.tables.journal_entries!.length;
+    Object.assign(b.control, { failRead: "journal_entries", readsBeforeFail });
+    await expect(reverseSourceEntries(b.supabase, ORG, "order", "o1", "user-1")).rejects.toThrow("Could not read the journal");
+    expect(b.tables.journal_entries).toHaveLength(before);
   });
 
   it("a failed batch throws and no update time is saved", async () => {

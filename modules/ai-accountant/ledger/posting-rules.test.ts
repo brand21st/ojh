@@ -176,6 +176,15 @@ describe("COGS", () => {
     expect(back.lines.find((line) => line.accountKey === "inventory")?.debitPaise).toBe(100);
   });
 
+  it("a return of a negative cost adds it back, but a first cost cannot be negative", () => {
+    const input = { orderId: "o", orderNumber: "#1", entryDate: "2026-10-01", cogsPaise: -100 };
+    const back = cogsEntry({ ...input, returned: true });
+    balanced(back);
+    expect(back.sourceEvent).toBe("rto_cogs");
+    expect(amount(back, "cogs", "D")).toBe(100);
+    expect(() => cogsEntry(input)).toThrow(/non-negative/);
+  });
+
   const fix = { orderId: "o", orderNumber: "#1", entryDate: "2026-10-01", fixNumber: 1 };
 
   it("fix entry for 50000 posted and 5000 expected credits COGS 45000", () => {

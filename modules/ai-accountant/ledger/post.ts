@@ -233,21 +233,27 @@ export async function postManualEntry(
   return { entryId: String(data) };
 }
 
+function assertRead(error: { message: string } | null) {
+  if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not read the journal. Please try again.");
+}
+
 /** Posts a mirror entry. The original stays posted; reports net to zero. */
 export async function reverseEntry(supabase: SupabaseClient, organizationId: string, entryId: string, userId: string) {
-  const { data: entry } = await supabase
+  const { data: entry, error: entryError } = await supabase
     .from("journal_entries")
     .select("id, memo, status, source_type")
     .eq("organization_id", organizationId)
     .eq("id", entryId)
     .maybeSingle();
+  assertRead(entryError);
   if (!entry) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Journal entry not found.");
   if (entry.source_type === "reversal") throw new AppError(ERROR_CODES.CONFLICT, "A reversal cannot be reversed.");
-  const { data: lines } = await supabase
+  const { data: lines, error: linesError } = await supabase
     .from("journal_lines")
     .select("debit_paise, credit_paise, memo, party, gst_component, ledger_accounts(code)")
     .eq("organization_id", organizationId)
     .eq("entry_id", entryId);
+  assertRead(linesError);
   const { data, error } = await supabase.rpc("accounting_post_entry", {
     p_org: organizationId,
     p_entry: {
@@ -308,19 +314,21 @@ export async function reverseSourceEntries(
   sourceId: string,
   userId: string
 ) {
-  const { data: entries } = await supabase
+  const { data: entries, error: entriesError } = await supabase
     .from("journal_entries")
     .select("id")
     .eq("organization_id", organizationId)
     .eq("source_type", sourceType)
     .eq("source_id", sourceId);
+  assertRead(entriesError);
   const ids = (entries ?? []).map((row) => row.id as string);
   if (!ids.length) return 0;
-  const { data: reversed } = await supabase
+  const { data: reversed, error: reversedError } = await supabase
     .from("journal_entries")
     .select("reversal_of")
     .eq("organization_id", organizationId)
     .in("reversal_of", ids);
+  assertRead(reversedError);
   const done = new Set((reversed ?? []).map((row) => row.reversal_of as string));
   let count = 0;
   for (const id of ids) {

@@ -361,14 +361,15 @@ function returnDate(parcels: Parcel[]): string | null {
 }
 
 /**
- * Returns that came back in the period, and cost corrections for orders booked in it. Both are worked
- * out from what is posted, so call this after the period's sales are in. Throws when a read fails.
+ * Returns that came back or last changed in the period, and cost corrections for orders booked in it.
+ * Both are worked out from what is posted, so call this after the period's sales are in. Throws when
+ * a read fails.
  */
 export async function collectCorrections(supabase: SupabaseClient, organizationId: string, period: Period): Promise<Collected> {
   const fromUtc = istDayStartUtc(period.from);
   const toUtc = istDayEndExclusiveUtc(period.to);
   const shipments = () => supabase.from("shipments").select("order_id").eq("organization_id", organizationId);
-  const [booked, returned, returnedUndated] = await Promise.all([
+  const [booked, returned, changed] = await Promise.all([
     fetchAll<{ order_id: string }>((from, to) =>
       shipments().gte("booked_at", fromUtc).lt("booked_at", toUtc).order("id").range(from, to)
     ),
@@ -376,17 +377,11 @@ export async function collectCorrections(supabase: SupabaseClient, organizationI
       shipments().eq("status", "RTO").gte("rto_initiated_at", fromUtc).lt("rto_initiated_at", toUtc).order("id").range(from, to)
     ),
     fetchAll<{ order_id: string }>((from, to) =>
-      shipments()
-        .eq("status", "RTO")
-        .is("rto_initiated_at", null)
-        .gte("updated_at", fromUtc)
-        .lt("updated_at", toUtc)
-        .order("id")
-        .range(from, to)
+      shipments().eq("status", "RTO").gte("updated_at", fromUtc).lt("updated_at", toUtc).order("id").range(from, to)
     ),
   ]);
   const bookedIds = new Set(booked.map((row) => row.order_id));
-  const orderIds = [...new Set([...booked, ...returned, ...returnedUndated].map((row) => row.order_id))];
+  const orderIds = [...new Set([...booked, ...returned, ...changed].map((row) => row.order_id))];
   const [parcelRows, books] = await Promise.all([
     fetchAllIn<Parcel & { order_id: string }>(orderIds, (ids, from, to) =>
       supabase
@@ -412,8 +407,10 @@ export async function collectCorrections(supabase: SupabaseClient, organizationI
     const costs = posted.filter((entry) => COST_EVENT.test(entry.event));
     const returnedOn = returnDate(parcels.get(orderId) ?? []);
     if (returnedOn) {
-      // A return dated outside the period is posted when its own period is updated.
-      if (returnedOn >= period.from && returnedOn <= period.to) returns.push({ orderId, saleId: sale.id, costs, date: returnedOn });
+      // The parcel is back, so a scan dated before its sale still counts, on the day of the sale.
+      const date = returnedOn < sale.date ? sale.date : returnedOn;
+      // It may be earlier than the period, when the scan reached us late. A later one waits for its own period.
+      if (date <= period.to) returns.push({ orderId, saleId: sale.id, costs, date });
       continue;
     }
     const cogs = costs.find((entry) => entry.event === "cogs");
