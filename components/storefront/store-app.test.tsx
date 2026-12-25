@@ -542,6 +542,22 @@ describe("StoreApp cart", () => {
     expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain(submitted[0].clientRequestId);
   });
 
+  it("sends the Instagram tap with the order, and nothing when there was none", async () => {
+    localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
+    writeCart(localStorage, KEY, [{ product: second, quantity: 1 }], Date.now());
+    await open();
+    await order();
+    expect(submitted[0]).not.toHaveProperty("instagramClick");
+    await act(async () => root.unmount());
+    host.remove();
+    writeCart(localStorage, KEY, [{ product: second, quantity: 1 }], Date.now());
+    window.history.replaceState(null, "", "/store/demo?ig=AbCd_efGh-123456");
+    await open();
+    expect(window.location.search).toBe("");
+    await order();
+    expect(submitted[1]).toMatchObject({ instagramClick: "AbCd_efGh-123456" });
+  });
+
   it("does not promise free delivery that a coupon can undo", async () => {
     const promise = "Free delivery on orders of ₹999 or more, after coupons";
     const promo = { code: "AUTO10", label: "10% off", description: null, autoApply: true, prepaidOnly: false, endsAt: null };

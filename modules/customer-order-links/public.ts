@@ -18,6 +18,7 @@ import { createOrderSchema } from "@/modules/orders/schema";
 import { formatWhatsAppOrderNumber } from "@/modules/orders/order-number";
 import { createManualOrder } from "@/modules/orders/service";
 import { loadCatalogProducts } from "@/modules/products/service";
+import { attachOrder } from "@/modules/instagram/stats";
 import { priceStoreCart, quoteCatalogPayment } from "@/modules/storefront/quote";
 import { attachRedemptionOrder, releaseCouponRedemption, reserveCouponRedemption } from "@/modules/storefront/coupons/service";
 import { resolveStoreCart } from "@/modules/storefront/resolve-cart";
@@ -487,6 +488,10 @@ export async function submitPublicCustomerOrderLink(
     throw error;
   }
   if (redemptionId) await attachRedemptionOrder(supabase, row.organization_id, redemptionId, order.id);
+  // Runs beside the audit log, so it adds no wait of its own. It never throws and gives up after a second.
+  const counted = input.instagramClick
+    ? attachOrder(supabase, { organizationId: row.organization_id, code: input.instagramClick, orderId: order.id })
+    : null;
 
   await supabase.from("audit_logs").insert({
     organization_id: row.organization_id,
@@ -496,6 +501,7 @@ export async function submitPublicCustomerOrderLink(
     entity_id: order.id,
     after: { collectionLinkId: row.id, itemCount: cart.length },
   });
+  if (counted) await counted;
 
   const total = Number(quote?.total ?? order.totalAmount ?? order.total_amount ?? 0);
   const advanceAmount = quote?.preference === "COD" ? Number(quote.amountDueNow ?? 0) : 0;

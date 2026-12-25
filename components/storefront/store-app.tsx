@@ -16,6 +16,7 @@ import { usePreviewEditing } from "./preview-mark";
 import { StoreBaseProvider, useStoreHref } from "./store-base";
 import { CouponBanner } from "./coupon-field";
 import { useStoreCoupon } from "./coupon-storage";
+import { readInstagramClick, useInstagramClick } from "./instagram-click";
 import { rememberBuyerPhone } from "./fast-checkout";
 import { CheckoutForm } from "./checkout-form";
 import { ShoppingBag } from "lucide-react";
@@ -223,6 +224,7 @@ function StoreAppInner({
   }, [isPreview, receiptKey]);
   // Coupon chosen by the shopper (typed or from a ?discount= magic link), remembered per store.
   const storeCoupon = useStoreCoupon(workspaceKey);
+  useInstagramClick(workspaceKey);
   const [promoDismissed, setPromoDismissed] = useState(false);
   useEffect(() => {
     if (isPreview) return;
@@ -800,6 +802,7 @@ function StoreAppInner({
                     ...cartRequest(cart),
                     couponCode: storeCoupon.coupon?.code ?? null,
                     skipAutoCoupon: storeCoupon.skipAuto,
+                    instagramClick: readInstagramClick(workspaceKey),
                     ...onlinePaymentFields(Boolean(store.onlinePayment), amountDueNow, window.location.href),
                   });
                   sentAt = Date.now();

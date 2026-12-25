@@ -138,6 +138,8 @@ export const submitCustomerOrderLinkSchema = z.object({
   /** Storefront page to come back to after a redirect-style gateway checkout. Sanitised server-side. */
   returnUrl: z.string().trim().max(500).optional(),
   clientRequestId: z.string().uuid().optional(),
+  /** The Buy now tap in Instagram that led here. Only for counting, so a bad value is dropped, never refused. */
+  instagramClick: z.string().regex(/^[A-Za-z0-9_-]{16}$/).optional().catch(undefined),
   items: z
     .array(
       z.object({

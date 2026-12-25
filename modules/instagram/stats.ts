@@ -1,0 +1,108 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { publicAppOrigin } from "@/lib/auth/urls";
+import { logError } from "@/lib/logger";
+import { unwrap } from "@/modules/instagram/db";
+import { storePublicUrl } from "@/modules/storefront/host";
+
+const CLICK_CODE = /^[A-Za-z0-9_-]{16}$/;
+const message = (error: unknown) => (error instanceof Error ? error.message : "unknown");
+
+// ---------------------------------------------------------------- opening a Buy now link
+
+/** "CUBOT" is a phone brand. */
+const BOT = /compatible;|externalhit|meta-external|facebookcatalog|(?<!cu)bot\b|crawler|spider|preview|headless/i;
+
+/**
+ * Browsers, and the ones inside Instagram and WhatsApp, all start with "Mozilla/".
+ * The apps' own link-preview fetchers ("WhatsApp/2...", "Instagram 361...", "facebookexternalhit/1.1") do not.
+ */
+function isPerson(userAgent: string | null) {
+  return Boolean(userAgent?.startsWith("Mozilla/")) && !BOT.test(userAgent ?? "");
+}
+
+async function saveTap(admin: SupabaseClient, organizationId: string, code: string) {
+  try {
+    unwrap(
+      "save the tap",
+      await admin.from("instagram_clicks").update({ tapped_at: new Date().toISOString() }).eq("organization_id", organizationId).eq("code", code).is("tapped_at", null)
+    );
+  } catch (error) {
+    // The customer can still buy. Only the counting is lost.
+    logError("instagram.tap_not_saved", { organizationId, message: message(error) });
+  }
+}
+
+/** The product's page, or the store's home when the product cannot be bought. Null when the store has no address. */
+async function shopAddress(admin: SupabaseClient, organizationId: string, productId: string | null, code: string) {
+  const [link, settings, product] = await Promise.all([
+    // Not storefrontPublicPath: without a live address it makes one from the shop's name, which can be another shop's.
+    admin.from("customer_order_links").select("public_workspace").eq("organization_id", organizationId).eq("status", "ACTIVE")
+      .order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    admin.from("storefront_settings").select("published").eq("organization_id", organizationId).maybeSingle(),
+    productId
+      ? admin.from("products").select("public_slug").eq("organization_id", organizationId).eq("id", productId).eq("active", true).eq("store_visible", true).maybeSingle()
+      : null,
+  ]);
+  const workspace = unwrap<{ public_workspace: string | null } | null>("read the store address", link)?.public_workspace;
+  if (!workspace) return null;
+  // The home page says when a store is closed. A product page would only say "not found".
+  const slug = settings.data?.published === false ? null : product?.data?.public_slug;
+  return storePublicUrl(workspace, `${slug ? `/products/${encodeURIComponent(slug)}` : ""}?ig=${code}`, publicAppOrigin());
+}
+
+/**
+ * Where `/ig/{code}` leads. Counts the first tap by a person; a null userAgent is never counted.
+ * Always gives an address: postbus.in when the code is unknown or nothing can be read.
+ */
+export async function openClick(admin: SupabaseClient, code: string, userAgent: string | null): Promise<string> {
+  if (!CLICK_CODE.test(code)) return publicAppOrigin();
+  try {
+    const click = unwrap<{ organization_id: string; product_id: string | null; tapped_at: string | null } | null>(
+      "read the click",
+      await admin.from("instagram_clicks").select("organization_id, product_id, tapped_at").eq("code", code).maybeSingle()
+    );
+    if (!click) return publicAppOrigin();
+    const [address] = await Promise.all([
+      shopAddress(admin, click.organization_id, click.product_id, code),
+      !click.tapped_at && isPerson(userAgent) ? saveTap(admin, click.organization_id, code) : null,
+    ]);
+    return address ?? publicAppOrigin();
+  } catch (error) {
+    logError("instagram.link_not_opened", { message: message(error) });
+    return publicAppOrigin();
+  }
+}
+
+// ---------------------------------------------------------------- orders
+
+const ATTACH_TIMEOUT_MS = 1000;
+
+/** Marks an order as coming from Instagram. Never throws, and gives up after a second: the order matters, the count does not. */
+export async function attachOrder(admin: SupabaseClient, input: { organizationId: string; code: string; orderId: string }): Promise<void> {
+  const { organizationId, code, orderId } = input;
+  if (!CLICK_CODE.test(code)) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const tooLate = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("timed out")), ATTACH_TIMEOUT_MS);
+    });
+    unwrap("attach the order", await Promise.race([admin.rpc("instagram_attach_order", { p_org: organizationId, p_code: code, p_order: orderId }), tooLate]));
+  } catch (error) {
+    logError("instagram.order_not_attached", { organizationId, orderId, message: message(error) });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------- numbers
+
+export type InstagramStats = { chats: number; taps: number; orders: number; sales: number };
+
+/** The last `days` days in India, today included. */
+export async function instagramStats(admin: SupabaseClient, organizationId: string, days: 7 | 30 | 90): Promise<InstagramStats> {
+  const row = unwrap<InstagramStats>(
+    "read the numbers",
+    await admin.rpc("instagram_stats", { p_org: organizationId, p_days: days, p_now: new Date().toISOString() })
+  );
+  return { chats: Number(row.chats), taps: Number(row.taps), orders: Number(row.orders), sales: Number(row.sales) };
+}
