@@ -19,6 +19,8 @@ export const STORE_PREVIEW_READY = "postbus:store-preview-ready";
 export const STORE_PREVIEW_MODE = "postbus:store-preview-mode";
 /** Frame to parent: what was clicked. */
 export const STORE_PREVIEW_SELECT = "postbus:store-preview-select";
+/** Parent to frame: replay the motion of one section, or with null everything from the top of the screen down. */
+export const STORE_PREVIEW_PLAY = "postbus:store-preview-play";
 export const STORE_PREVIEW_PAGE_SIZE = 100;
 
 export type PreviewEditMode = { edit: boolean; selectedId: string | null };
@@ -289,6 +291,12 @@ export function isPreviewModeMessage(data: unknown): data is { type: typeof STOR
   if (!data || typeof data !== "object") return false;
   const message = data as { type?: unknown } & Partial<Record<keyof PreviewEditMode, unknown>>;
   return message.type === STORE_PREVIEW_MODE && typeof message.edit === "boolean" && (message.selectedId === null || typeof message.selectedId === "string");
+}
+
+export function isPreviewPlayMessage(data: unknown): data is { type: typeof STORE_PREVIEW_PLAY; sectionId: string | null } {
+  if (!data || typeof data !== "object") return false;
+  const { type, sectionId } = data as { type?: unknown; sectionId?: unknown };
+  return type === STORE_PREVIEW_PLAY && (sectionId === null || typeof sectionId === "string");
 }
 
 export function isPreviewSelectMessage(data: unknown): data is { type: typeof STORE_PREVIEW_SELECT; target: PreviewTarget } {

@@ -1,14 +1,14 @@
 import { notFound } from "next/navigation";
 import { StoreApp } from "@/components/storefront/store-app";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
-import { makeSection, storeLayoutSchema } from "@/modules/storefront/layout/schema";
+import { makeSection, STORE_MOTION, storeLayoutSchema } from "@/modules/storefront/layout/schema";
 import { findTheme, installTheme } from "@/modules/storefront/layout/themes";
 import { applyLayoutPreset, findLayout } from "@/modules/storefront/layout/layouts";
 
 export const dynamic = "force-dynamic";
 
-/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top. `?classic=1` renders the classic store. */
-export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string; layout?: string; classic?: string }> }) {
+/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top, `&motion=gentle|lively` animates it. `?classic=1` renders the classic store. */
+export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string; layout?: string; classic?: string; motion?: string }> }) {
   if (process.env.NODE_ENV === "production") notFound();
   const params = await searchParams;
   const empty = params.empty === "1";
@@ -53,6 +53,7 @@ export default async function MarketplaceFixturePage({ searchParams }: { searchP
   const videoIds = base.products.items.slice(0, 3).map((p) => p.id);
   const visible = {
     ...layout,
+    motion: STORE_MOTION.find((level) => level === params.motion) ?? layout.motion,
     sections: layout.sections.map((s) =>
       s.type === "video_shopping"
         ? { ...s, visible: preset ? s.visible : true, settings: { ...s.settings, videos: (s.settings as { videos: Array<Record<string, unknown>> }).videos.map((v, i) => ({ ...v, productIds: [...videoIds.slice(i), ...videoIds.slice(0, i)] })) } }

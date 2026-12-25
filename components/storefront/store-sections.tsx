@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { ArrowUpRight, House, LayoutGrid, Mail, MessageCircle, Play, Quote, ShieldCheck, ShoppingBag, Star, Store } from "lucide-react";
 import { completeTestimonials } from "@/modules/storefront/layout/premium";
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
 import { usePreviewEditing } from "./preview-mark";
+import { PauseButton, useLoop } from "./store-motion";
 import s from "./marketplace.module.css";
 
 /** Store Builder sections that only need their own settings (no cart or catalog state). */
@@ -178,13 +179,21 @@ export function AnnouncementBar({ text, href, storeHref, marquee = false }: { te
   const external = /^https?:\/\//i.test(target) ? { target: "_blank", rel: "noopener noreferrer" } : {};
   const content = target ? <a href={target} {...external}>{text}</a> : <span>{text}</span>;
   if (!marquee) return <div className={s.announcement} role="region" aria-label="Announcement">{content}</div>;
+  return <MovingAnnouncement text={text}>{content}</MovingAnnouncement>;
+}
+
+/** Moves in every store that chose the scrolling style, whatever its Motion setting. */
+function MovingAnnouncement({ text, children }: { text: string; children: ReactNode }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const { moving, paused, toggle, available } = useLoop(bar, "gentle");
   // The visible copy is read once; the repeats are decorative so screen readers don't hear a loop.
   return (
-    <div className={`${s.announcement} ${s.marquee}`} role="region" aria-label="Announcement">
-      <span className="sr-only">{content}</span>
+    <div ref={bar} className={`${s.announcement} ${s.marquee}`} role="region" aria-label="Announcement" data-still={(available && !moving) || undefined}>
+      <span className="sr-only">{children}</span>
       <div className={s.marqueeTrack} aria-hidden>
         {Array.from({ length: 8 }, (_, i) => <span key={i}>{text}</span>)}
       </div>
+      {available ? <PauseButton paused={paused} onToggle={toggle} label="announcement" /> : null}
     </div>
   );
 }

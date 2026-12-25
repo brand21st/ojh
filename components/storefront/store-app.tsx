@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
 import dynamic from "next/dynamic";
 import { MarketplaceHome, EMPTY_FILTERS, type CatalogFilters } from "./marketplace-home";
 import { MarketplaceProduct } from "./marketplace-product";
 import marketStyles from "./marketplace.module.css";
+import premiumStyles from "./premium.module.css";
+import { MotionContext, useMotionLevel, useStoreMotion, type StoreMotionHandle } from "./store-motion";
 import { contrastText, onAccent } from "@/modules/storefront/config";
 import { bundleCartLine, cartRequest, ungroupBundle } from "@/modules/storefront/cart";
 import { isMissingProduct, mergeRefreshedCart, readCart, writeCart } from "@/modules/storefront/cart-storage";
@@ -99,6 +101,8 @@ type StoreAppProps = StoreRef & {
   preview?: StorePayload | null;
   /** `""` on the merchant's own subdomain, `/store/{slug}` on the PostBus host. Unset in previews. */
   basePath?: string;
+  /** Lets the editor's preview replay the motion. */
+  motionRef?: Ref<StoreMotionHandle>;
 };
 
 /** Store Builder tokens as data attributes (variants) and CSS variables; classic stores keep accent/secondary/font only. */
@@ -144,6 +148,7 @@ function StoreAppInner({
   initialProduct,
   initialCategoryId = "all",
   preview,
+  motionRef,
 }: Omit<StoreAppProps, "basePath">) {
   const storeHref = useStoreHref();
   const isPreview = Boolean(preview);
@@ -619,6 +624,14 @@ function StoreAppInner({
     }
   }
 
+  const root = useRef<HTMLDivElement>(null);
+  const motion = (store?.marketplace && store.layout?.motion) || "off";
+  const shownMotion = useMotionLevel(motion);
+  const shownSections = store?.page ? store.page.content.sections : store?.layout?.sections ?? [];
+  const contentKey = product ? `product:${product.group?.id ?? product.id}` : `${store?.page?.slug ?? "home"}:${shownSections.filter((section) => section.visible).map((section) => section.id).join()}`;
+  const storeMotion = useStoreMotion(root, motion, contentKey);
+  useImperativeHandle(motionRef, () => storeMotion, [storeMotion]);
+
   if (loadError) {
     return (
       <div className="flex min-h-[70dvh] items-center justify-center px-6 text-center">
@@ -672,7 +685,8 @@ function StoreAppInner({
       : null;
 
   return (
-    <div className={store.marketplace ? marketStyles.store : undefined} {...storeThemeAttributes(store)} style={store.marketplace ? { ...storeThemeVars(store), paddingBottom: product ? 0 : count ? 80 : 0 } as CSSProperties : undefined}>
+    <MotionContext value={shownMotion}>
+    <div ref={root} className={!store.marketplace ? undefined : shownMotion === "off" ? marketStyles.store : `${marketStyles.store} ${premiumStyles.motion}`} data-motion={shownMotion === "off" ? undefined : shownMotion} {...storeThemeAttributes(store)} style={store.marketplace ? { ...storeThemeVars(store), paddingBottom: product ? 0 : count ? 80 : 0 } as CSSProperties : undefined}>
       {storeCoupon.notice?.tone === "error" ? (
         <div role="alert" className="flex items-center justify-center gap-2 bg-zinc-900 px-4 py-2 text-center text-xs text-white sm:text-sm">
           <span>{storeCoupon.notice.text}</span>
@@ -887,5 +901,6 @@ function StoreAppInner({
       ) : null}
       {store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}
     </div>
+    </MotionContext>
   );
 }

@@ -1,0 +1,30 @@
+/* Sections arriving as they are scrolled to (store-motion.tsx). Printing and reduced motion skip all of it. */
+.motion { --shift: 16px; --arrive: .6s; --gap: 40ms; --ease: cubic-bezier(.16, .84, .3, 1); }
+.motion[data-motion="lively"] { --shift: 48px; --arrive: .7s; --gap: 50ms; }
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* Only opacity, so what waits keeps its place and the observer sees it where it is.
+     In a product tile only the photo, or what stands in for one. */
+  .motion :is([data-wait="rise"], [data-wait="photo"], [data-wait="tile"] > a:first-child > :first-child) { opacity: 0; }
+
+  .motion :is([data-arrive~="rise"], [data-arrive~="photo"], [data-arrive~="tile"] > a:first-child > :first-child) {
+    /* Longhands: the build does not rename a keyframe it finds in a shorthand with variables. */
+    animation-name: rise;
+    animation-duration: var(--arrive);
+    animation-timing-function: var(--ease);
+    animation-delay: calc(var(--step, 0) * var(--gap));
+    animation-fill-mode: backwards;
+  }
+  .motion[data-motion="lively"] :is([data-arrive~="photo"], [data-arrive~="tile"] > a:first-child > :first-child) { animation-name: unmask; }
+  /* Not after others, so that it still ends within 0.9 s. */
+  .motion[data-motion="lively"] [data-arrive~="photo"] { animation-duration: .9s; animation-delay: 0s; }
+  .motion [data-arrive~="1"] { --step: 1; }
+  .motion [data-arrive~="2"] { --step: 2; }
+  .motion [data-arrive~="3"] { --step: 3; }
+  .motion [data-arrive~="4"] { --step: 4; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(var(--shift)); } }
+@keyframes unmask { from { clip-path: inset(100% 0 0 0); transform: scale(1.06); } to { clip-path: inset(0); } }
+
+.pause { display: grid; place-items: center; min-width: 44px; min-height: 32px; color: inherit; background: inherit; }
+.pause:focus-visible { outline-color: currentColor !important; outline-offset: -4px !important; }

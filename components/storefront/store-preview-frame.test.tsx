@@ -10,7 +10,7 @@ import { StorePreviewFrame } from "@/components/storefront/store-preview-frame";
 import type { StorePayload } from "@/components/storefront/store-types";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
-import { STORE_PREVIEW_MESSAGE, STORE_PREVIEW_MODE, STORE_PREVIEW_READY, STORE_PREVIEW_SELECT, type PreviewTarget } from "@/modules/storefront/preview";
+import { STORE_PREVIEW_MESSAGE, STORE_PREVIEW_MODE, STORE_PREVIEW_PLAY, STORE_PREVIEW_READY, STORE_PREVIEW_SELECT, type PreviewTarget } from "@/modules/storefront/preview";
 
 const faq = makeSection("faq", "faq", { title: "Help", items: [{ question: "Gift wrap?", answer: "Yes." }] });
 const sections = [
@@ -235,6 +235,56 @@ describe("the framed store", () => {
     });
   });
 
+  describe("motion", () => {
+    const moving: StorePayload = { ...store, layout: { ...store.layout!, motion: "lively" } };
+    const playing = () => [...new Set([...document.querySelectorAll("[data-arrive]")].map((item) => item.closest<HTMLElement>("[data-preview-section]")?.dataset.previewSection))];
+    const settle = () => { for (const item of document.querySelectorAll("[data-arrive]")) item.removeAttribute("data-arrive"); };
+
+    beforeEach(() => {
+      vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 100, 300, 200));
+    });
+
+    it("plays a section once when it is selected or added, and not for typing or when it is selected again", async () => {
+      await mode(true);
+      await send(moving);
+      expect(playing()).toEqual([]);
+      await mode(true, "best");
+      expect(playing()).toEqual(["best"]);
+      settle();
+      await send({ ...moving });
+      await mode(true, null);
+      await mode(true, "best");
+      expect(playing()).toEqual([]);
+      const added = makeSection("rich_text", "new", { title: "New", body: "Text" });
+      await mode(true, "new");
+      await send({ ...moving, layout: { ...moving.layout!, sections: [...moving.layout!.sections, added] } });
+      expect(playing()).toEqual(["new"]);
+    });
+
+    it("plays when the editor asks, for a section or the screen, and only the editor", async () => {
+      await mode(true);
+      await send(moving);
+      const message = { type: STORE_PREVIEW_PLAY, sectionId: null };
+      await post(message, { origin: "https://evil.example" });
+      await post(message, { source: window });
+      await post({ type: STORE_PREVIEW_PLAY });
+      expect(playing()).toEqual([]);
+      await post({ ...message, sectionId: "best" });
+      expect(playing()).toEqual(["best"]);
+      settle();
+      await post(message);
+      expect(playing()).toContain("best");
+    });
+
+    it("plays nothing in a store with Motion off", async () => {
+      await mode(true, "best");
+      await send();
+      await post({ type: STORE_PREVIEW_PLAY, sectionId: null });
+      expect(playing()).toEqual([]);
+    });
+  });
+
   it("pointing at a section shows its name, without covering all of a small one", async () => {
     await mode(true, "faq");
     await send();
@@ -321,6 +371,20 @@ describe("the preview pane", () => {
     expect(posted.map((data) => data.type)).toEqual([STORE_PREVIEW_MESSAGE]);
     await render({ selectedId: "faq" });
     expect(modes()).toEqual([[true, "faq"]]);
+  });
+
+  it("sends each play request once, after the store, and waits until the frame is ready", async () => {
+    const plays = () => posted.filter((data) => data.type === STORE_PREVIEW_PLAY);
+    await render({ playRequest: { id: 1, sectionId: null } });
+    expect(posted).toEqual([]);
+    await fromFrame({ type: STORE_PREVIEW_READY });
+    expect(plays()).toEqual([{ type: STORE_PREVIEW_PLAY, sectionId: null }]);
+    expect(posted.at(-1)!.type).toBe(STORE_PREVIEW_PLAY);
+    await render({ store: { ...store }, playRequest: { id: 1, sectionId: null } });
+    expect(plays()).toHaveLength(1);
+    await render({ store: { ...store }, playRequest: { id: 2, sectionId: "faq" } });
+    expect(posted.slice(-2).map((data) => data.type)).toEqual([STORE_PREVIEW_MESSAGE, STORE_PREVIEW_PLAY]);
+    expect(plays().at(-1)).toEqual({ type: STORE_PREVIEW_PLAY, sectionId: "faq" });
   });
 
   it("messages from another origin or window are ignored", async () => {

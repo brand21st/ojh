@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { PreviewModeProvider } from "@/components/storefront/preview-mark";
 import { StoreApp } from "@/components/storefront/store-app";
 import { StoreSkeleton } from "@/components/storefront/store-skeleton";
+import type { StoreMotionHandle } from "@/components/storefront/store-motion";
 import type { StorePayload } from "@/components/storefront/store-types";
-import { isPreviewModeMessage, isStorePreviewMessage, STORE_PREVIEW_READY, STORE_PREVIEW_SELECT, type PreviewEditMode, type PreviewTarget } from "@/modules/storefront/preview";
+import { isPreviewModeMessage, isPreviewPlayMessage, isStorePreviewMessage, STORE_PREVIEW_READY, STORE_PREVIEW_SELECT, type PreviewEditMode, type PreviewTarget } from "@/modules/storefront/preview";
 
 const MARK = "[data-preview-section], [data-preview-area]";
 const FORM_CONTROL = "input, select, textarea";
@@ -83,6 +84,10 @@ export function StorePreviewFrame() {
   /** A selected section to scroll to once it is on screen. A new one arrives a moment after it is selected. */
   const waiting = useRef<string | null>(null);
   const editing = mode?.edit ?? false;
+  const motion = useRef<StoreMotionHandle>(null);
+  const [playing, setPlaying] = useState<{ sectionId: string | null } | null>(null);
+  /** Sections that played because they were selected. Each does so once. */
+  const played = useRef(new Set<string>());
 
   useEffect(() => {
     const parent = window.parent;
@@ -90,6 +95,7 @@ export function StorePreviewFrame() {
     function onMessage(event: MessageEvent) {
       if (event.origin !== window.location.origin || event.source !== parent) return;
       if (isStorePreviewMessage(event.data)) setStore(event.data.store);
+      if (isPreviewPlayMessage(event.data)) setPlaying({ sectionId: event.data.sectionId });
       if (!isPreviewModeMessage(event.data)) return;
       const { edit, selectedId } = event.data;
       if (selectedId !== selected.current) {
@@ -172,12 +178,22 @@ export function StorePreviewFrame() {
 
   useEffect(() => {
     if (store && waiting.current && scrollToSection(waiting.current)) waiting.current = null;
+    const id = mode?.edit ? mode.selectedId : null;
+    if (!id || played.current.has(id) || (store?.layout?.motion ?? "off") === "off") return;
+    const mark = markOf(id);
+    if (!mark || !boxOf(mark)) return;
+    played.current.add(id);
+    motion.current?.play(id);
   }, [mode, store]);
+
+  useEffect(() => {
+    if (playing) motion.current?.play(playing.sectionId);
+  }, [playing]);
 
   if (!store) return <StoreSkeleton />;
   return (
     <PreviewModeProvider value={mode}>
-      <StoreApp preview={store} workspace={store.workspace} />
+      <StoreApp preview={store} workspace={store.workspace} motionRef={motion} />
       {editing ? <MarkName pointed={pointed} selectedId={mode?.selectedId ?? null} /> : null}
     </PreviewModeProvider>
   );

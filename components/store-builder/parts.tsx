@@ -3,7 +3,7 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { EyeOff, ImagePlus, Loader2, Monitor, MousePointerClick, Pencil, RotateCcw, Smartphone, Trash2 } from "lucide-react";
 import styles from "./store-builder.module.css";
-import { isPreviewSelectMessage, STORE_PREVIEW_MESSAGE, STORE_PREVIEW_MODE, STORE_PREVIEW_READY, type PreviewTarget } from "@/modules/storefront/preview";
+import { isPreviewSelectMessage, STORE_PREVIEW_MESSAGE, STORE_PREVIEW_MODE, STORE_PREVIEW_PLAY, STORE_PREVIEW_READY, type PreviewTarget } from "@/modules/storefront/preview";
 import type { StorePayload } from "@/components/storefront/store-types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -217,7 +217,7 @@ export function AssetField({
  * Renders the draft store in a same-origin iframe so device widths, media queries, fixed sheets,
  * scroll locks and store fonts behave as they do on the live store without leaking into the dashboard.
  */
-export function StorefrontPreviewPane({ store, published, label = "Live preview", note = "updates as you edit · orders can’t be placed here", initialMode = "iphone", onSelect, selectedId = null }: {
+export function StorefrontPreviewPane({ store, published, label = "Live preview", note = "updates as you edit · orders can’t be placed here", initialMode = "iphone", onSelect, selectedId = null, playRequest }: {
   store: StorePayload;
   published: boolean;
   label?: string;
@@ -227,6 +227,8 @@ export function StorefrontPreviewPane({ store, published, label = "Live preview"
   onSelect?: (target: PreviewTarget) => void;
   /** The section whose settings are open. */
   selectedId?: string | null;
+  /** Replays the motion of a section, or with null everything from the top of the screen down. Each new id plays once. */
+  playRequest?: { id: number; sectionId: string | null };
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const selectable = Boolean(onSelect);
@@ -243,6 +245,14 @@ export function StorefrontPreviewPane({ store, published, label = "Live preview"
   useEffect(() => {
     if (ready) frame.current?.contentWindow?.postMessage({ type: STORE_PREVIEW_MESSAGE, store }, window.location.origin);
   }, [ready, store]);
+
+  const playedId = useRef<number | null>(null);
+  // After the store is sent, so a section that was just added can play.
+  useEffect(() => {
+    if (!ready || !playRequest || playRequest.id === playedId.current) return;
+    playedId.current = playRequest.id;
+    frame.current?.contentWindow?.postMessage({ type: STORE_PREVIEW_PLAY, sectionId: playRequest.sectionId }, window.location.origin);
+  }, [playRequest, ready]);
 
   const onMessage = useEffectEvent((event: MessageEvent) => {
     const content = frame.current?.contentWindow;

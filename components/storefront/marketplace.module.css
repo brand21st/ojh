@@ -402,10 +402,12 @@ a.primary { display: inline-flex; align-items: center; }
 /* ---------- Store Builder: header layouts, heroes, category styles, countdown, tab bar ---------- */
 
 /* Scrolling announcement ticker (paused for reduced motion and on hover). */
-.marquee { overflow: hidden; padding-inline: 0; white-space: nowrap; }
+.marquee { position: relative; overflow: hidden; padding-inline: 0; white-space: nowrap; }
+.marquee > button { position: absolute; inset: 0 0 0 auto; }
 .marqueeTrack { display: inline-flex; gap: 48px; padding-left: 48px; animation: marquee 32s linear infinite; }
 .marqueeTrack span { flex-shrink: 0; text-transform: uppercase; letter-spacing: .06em !important; font-size: 12px; }
-.marquee:hover .marqueeTrack { animation-play-state: paused; }
+.store[data-motion="gentle"] .marqueeTrack { animation-duration: 70s; }
+.marquee:hover .marqueeTrack, .marquee[data-still] .marqueeTrack { animation-play-state: paused; }
 @keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 @media (prefers-reduced-motion: reduce) { .marqueeTrack { animation: none; } }
 
