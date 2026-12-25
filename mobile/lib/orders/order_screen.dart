@@ -14,6 +14,7 @@ import 'live_sync.dart';
 import 'models.dart';
 import 'order_tile.dart';
 import 'orders_api.dart';
+import 'section.dart';
 
 class OrderScreen extends StatefulWidget {
   const OrderScreen({
@@ -108,7 +109,18 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Future<void> _book(Order order) async {
-    final agreed = await showConfirmBooking(context, order);
+    final agreed = await showConfirmBooking(
+      context,
+      title: 'Book ${order.number} with India Post?',
+      to: [
+        order.displayName,
+        [?order.address?.city, ?order.address?.pincode].join(' '),
+      ].where((part) => part.isNotEmpty).join(', '),
+      parcel: [
+        if (order.weightGrams > 0) '${order.weightGrams} g',
+        order.isCod && (order.codAmount ?? 0) > 0 ? 'Collect ${formatMoney(order.codAmount)}' : order.paymentLabel,
+      ].join(' · '),
+    );
     if (agreed != true || !mounted || _sending) return;
     setState(() {
       _sending = true;
@@ -250,7 +262,7 @@ class _OrderScreenState extends State<OrderScreen> {
         const SizedBox(height: 12),
       ],
       if (tracking != null) ...[
-        _Section(
+        Section(
           title: 'Tracking number',
           child: Row(
             children: [
@@ -290,7 +302,7 @@ class _OrderScreenState extends State<OrderScreen> {
         ],
         const SizedBox(height: 12),
       ],
-      _Section(
+      Section(
         title: 'Deliver to',
         onEdit: canEdit
             ? () => _edit(
@@ -328,7 +340,7 @@ class _OrderScreenState extends State<OrderScreen> {
         ),
       ),
       const SizedBox(height: 12),
-      _Section(
+      Section(
         title: 'Payment',
         child: Row(
           children: [
@@ -344,7 +356,7 @@ class _OrderScreenState extends State<OrderScreen> {
         ),
       ),
       const SizedBox(height: 12),
-      _Section(
+      Section(
         title: 'Parcel weight',
         onEdit: canEdit && order.items.any((item) => item.id != null)
             ? () => _edit(
@@ -356,7 +368,7 @@ class _OrderScreenState extends State<OrderScreen> {
         child: Text(order.weightGrams > 0 ? '${order.weightGrams} g' : 'Not set. PostBus uses your default weight.'),
       ),
       const SizedBox(height: 12),
-      _Section(
+      Section(
         title: order.items.length == 1 ? '1 item' : '${order.items.length} items',
         child: Column(
           children: [
@@ -413,41 +425,5 @@ class _NoImage extends StatelessWidget {
   Widget build(BuildContext context) => ColoredBox(
     color: Theme.of(context).colorScheme.outlineVariant,
     child: Icon(Icons.inventory_2_outlined, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
-  );
-}
-
-class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.child, this.onEdit});
-  final String title;
-  final Widget child;
-  final VoidCallback? onEdit;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              if (onEdit != null) TextButton(onPressed: onEdit, child: const Text('Edit')),
-            ],
-          ),
-          if (onEdit == null) const SizedBox(height: 8),
-          child,
-        ],
-      ),
-    ),
   );
 }

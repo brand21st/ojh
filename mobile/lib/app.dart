@@ -18,6 +18,8 @@ import 'documents/pdf_screen.dart';
 import 'intro/intro_screen.dart';
 import 'orders/live_sync.dart';
 import 'orders/models.dart';
+import 'orders/new_order/new_order_api.dart';
+import 'orders/new_order/new_order_screen.dart';
 import 'orders/order_screen.dart';
 import 'orders/orders_api.dart';
 import 'orders/orders_screen.dart';
@@ -110,6 +112,7 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   late final _orders = OrdersApi(widget.session.api);
+  late final _newOrder = NewOrderApi(widget.session.api);
   late final _live = LiveSync(workspaceId: widget.session.workspace!.id, orders: _orders, alerts: widget.alerts);
   late final NavigatorState _navigator = Navigator.of(context);
   late final _dashboard = DashboardApi(widget.session.api);
@@ -167,22 +170,36 @@ class _HomeShellState extends State<HomeShell> {
 
   void _openAlert(String? orderId) {
     if (!mounted) return;
-    _navigator.popUntil((route) => route.isFirst);
+    // A half-filled new order stays open underneath.
+    _navigator.popUntil((route) => route.isFirst || route.settings.name == NewOrderScreen.routeName);
     if (orderId != null) _openOrder(orderId);
   }
 
-  void _openOrder(String id, [Order? order]) {
-    _navigator.push(
-      OrderScreen.route(
-        id,
-        initial: order,
-        orders: _orders,
+  void _openOrder(String id, [Order? order]) => _navigator.push(_orderRoute(id, order));
+
+  Route<void> _orderRoute(String id, [Order? order]) => OrderScreen.route(
+    id,
+    initial: order,
+    orders: _orders,
+    workspace: widget.session.workspace!,
+    live: _live,
+    banner: IndiaPostBanner(_indiaPost),
+    onOpenLabel: widget.session.workspace!.permissions.contains('labels.read') ? _openLabel : null,
+  );
+
+  void _openNewOrder() {
+    late final MaterialPageRoute<void> form;
+    form = MaterialPageRoute(
+      settings: const RouteSettings(name: NewOrderScreen.routeName),
+      builder: (_) => NewOrderScreen(
+        api: _newOrder,
         workspace: widget.session.workspace!,
-        live: _live,
         banner: IndiaPostBanner(_indiaPost),
-        onOpenLabel: widget.session.workspace!.permissions.contains('labels.read') ? _openLabel : null,
+        // An alert may have opened another order on top meanwhile; leave that one open.
+        onCreated: (id) => form.isCurrent ? _navigator.pushReplacement(_orderRoute(id)) : _navigator.removeRoute(form),
       ),
     );
+    _navigator.push(form);
   }
 
   void _openLabel(Order order) => _navigator.push(
@@ -248,6 +265,7 @@ class _HomeShellState extends State<HomeShell> {
               live: _live,
               onOpen: (order) => _openOrder(order.id, order),
               onSettings: _openSettings,
+              onNew: widget.session.workspace!.canEdit ? _openNewOrder : null,
               banner: _banner,
             ),
             if (_documentsOpened)

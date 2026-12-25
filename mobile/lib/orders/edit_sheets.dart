@@ -5,7 +5,12 @@ import '../core/api_client.dart';
 import 'address_fields.dart';
 import 'models.dart';
 
-Future<bool?> showConfirmBooking(BuildContext context, Order order) {
+Future<bool?> showConfirmBooking(
+  BuildContext context, {
+  required String title,
+  required String to,
+  required String parcel,
+}) {
   return showModalBottomSheet<bool>(
     context: context,
     showDragHandle: true,
@@ -17,26 +22,11 @@ Future<bool?> showConfirmBooking(BuildContext context, Order order) {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Book ${order.number} with India Post?',
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-            ),
+            Text(title, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 12),
-            Text(
-              [
-                order.displayName,
-                [?order.address?.city, ?order.address?.pincode].join(' '),
-              ].where((part) => part.isNotEmpty).join(', '),
-            ),
+            Text(to),
             const SizedBox(height: 4),
-            Text(
-              [
-                if (order.weightGrams > 0) '${order.weightGrams} g',
-                order.isCod && (order.codAmount ?? 0) > 0
-                    ? 'Collect ${formatMoney(order.codAmount)}'
-                    : order.paymentLabel,
-              ].join(' · '),
-            ),
+            Text(parcel),
             const SizedBox(height: 8),
             Text('India Post charges apply.', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
             const SizedBox(height: 20),

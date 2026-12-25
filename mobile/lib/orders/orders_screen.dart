@@ -18,6 +18,7 @@ class OrdersScreen extends StatefulWidget {
     required this.live,
     required this.onOpen,
     required this.onSettings,
+    this.onNew,
     this.banner,
   });
 
@@ -26,6 +27,9 @@ class OrdersScreen extends StatefulWidget {
   final LiveSync live;
   final void Function(Order order) onOpen;
   final VoidCallback onSettings;
+
+  /// Starts a new order; null when this member may not create one.
+  final VoidCallback? onNew;
   final Widget? banner;
 
   @override
@@ -101,6 +105,13 @@ class OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSta
                 tabs: [for (final tab in OrderTab.values) Tab(text: tab.label)],
               ),
       ),
+      floatingActionButton: widget.onNew == null || _searching
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: widget.onNew,
+              icon: const Icon(Icons.add),
+              label: const Text('New order'),
+            ),
       body: Column(
         children: [
           ?widget.banner,
@@ -250,7 +261,7 @@ class _OrderListState extends State<_OrderList> with AutomaticKeepAliveClientMix
       child: ListView.separated(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
         itemCount: orders.isEmpty ? 1 : orders.length + 1,
         separatorBuilder: (_, _) => const SizedBox(height: 10),
         itemBuilder: (context, index) {

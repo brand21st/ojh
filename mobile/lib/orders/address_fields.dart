@@ -26,6 +26,9 @@ class AddressController {
   late final _all = [name, phone, line1, line2, line3, city, state, pincode];
   bool _filling = false;
 
+  /// Tells when any field changes.
+  late final Listenable changes = Listenable.merge(_all);
+
   Address get value => Address(
     name: name.text.trim(),
     phone: phone.text.trim(),
