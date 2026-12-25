@@ -21,9 +21,16 @@ export const SECTION_TEXT_LIMITS = {
   answer: 1000,
   longText: 1500,
   imageAlt: 120,
+  /** One entry of the big scrolling words. */
+  word: 30,
+  /** A mosaic tile's label, and the two labels of a before and after. */
+  photoLabel: 40,
+  spotlightText: 300,
+  stepText: 300,
 } as const;
 const LIMIT = SECTION_TEXT_LIMITS;
 const title = (fallback: string) => z.string().trim().max(LIMIT.heading).catch(fallback).default(fallback);
+const photoLabel = (fallback: string) => z.string().trim().max(LIMIT.photoLabel).catch(fallback).default(fallback);
 /** Same-site paths, store anchors and http(s) links only: never javascript: or data: URLs. */
 export const isStoreLink = (value: string) => !value || value.startsWith("/") || value.startsWith("#") || /^https?:\/\//i.test(value);
 const href = z
@@ -39,6 +46,12 @@ export const MAX_MENU_LABEL = 30;
 export const MAX_FAQ_ITEMS = 30;
 /** Products a store page's own featured list can hold. */
 export const MAX_PAGE_FEATURED = 12;
+/** Most rows each premium list can hold. */
+export const PREMIUM_ROW_LIMITS = { heroPhotos: 5, stripPhotos: 12, words: 8, lookPoints: 5, tiles: 6, steps: 5 } as const;
+
+/** How much a store moves as shoppers scroll. */
+export const STORE_MOTION = ["off", "gentle", "lively"] as const;
+export type StoreMotion = (typeof STORE_MOTION)[number];
 
 export const STORE_FONTS = ["geist", "inter", "manrope", "poppins", "playfair", "dm-serif"] as const;
 
@@ -55,6 +68,8 @@ export const layoutTokensSchema = z.object({
   /** classic: logo left + search; centered: logo centred; minimal: no bar; inline: menu links in the header row; split: links left, logo centred, icons right. */
   header: z.enum(["classic", "centered", "minimal", "inline", "split"]).catch("classic").default("classic"),
   density: z.enum(["comfortable", "compact"]).catch("comfortable").default("comfortable"),
+  /** display: bigger headings and more space between sections. */
+  scale: z.enum(["standard", "display"]).catch("standard").default("standard"),
   /** Floating bottom tab bar on phones: Home, Shop, Categories, Cart. */
   mobileNav: z.boolean().catch(false).default(false),
 });
@@ -97,9 +112,16 @@ export const layoutHeaderSchema = z.object({
   showCategoryBar: z.boolean().catch(true).default(true),
 });
 
+/** Half-written rows are kept so a merchant's draft never loses them. The row schema must accept any object. */
+const keptRows = <T extends z.ZodType>(row: T, max: number) =>
+  z.preprocess(
+    (value) => (Array.isArray(value) ? value.filter((item) => item && typeof item === "object" && !Array.isArray(item)).slice(0, max) : []),
+    z.array(row)
+  );
+
 const testimonialSchema = z.object({
-  name: z.string().trim().min(1).max(60),
-  quote: z.string().trim().min(1).max(400),
+  name: text(60),
+  quote: text(400),
   rating: z.number().int().min(1).max(5).catch(5).default(5),
   location: text(60).default(""),
 });
@@ -110,16 +132,32 @@ const videoSchema = z.object({
 });
 const trustItemSchema = z.object({ title: z.string().trim().min(1).max(40), body: text(80).default("") });
 
-/** Half-written questions are kept so a merchant's draft never loses them. */
 const faqItemSchema = z.object({ question: text(LIMIT.question), answer: text(LIMIT.answer) });
-const faqItems = z.preprocess(
-  (value) => (Array.isArray(value) ? value.filter((item) => item && typeof item === "object").slice(0, MAX_FAQ_ITEMS) : []),
-  z.array(faqItemSchema)
+const photoSchema = z.object({ url: href, alt: text(LIMIT.imageAlt) });
+const stripPhotoSchema = photoSchema.extend({ href });
+const tileSchema = z.object({ imageUrl: href, imageAlt: text(LIMIT.imageAlt), label: text(LIMIT.photoLabel), href });
+const stepSchema = z.object({ imageUrl: href, imageAlt: text(LIMIT.imageAlt), title: text(LIMIT.heading), body: text(LIMIT.stepText) });
+/** Percent of the photo's width or height, so a point stays on its product at every size. */
+const percent = z
+  .number()
+  .catch(50)
+  .transform((value) => Math.min(100, Math.max(0, value)));
+const productId = z.string().uuid().nullable().catch(null).default(null);
+const lookPointSchema = z.object({ id: text(40), x: percent, y: percent, productId });
+const words = z.preprocess(
+  (value) => (Array.isArray(value) ? value.filter((item) => typeof item === "string").slice(0, PREMIUM_ROW_LIMITS.words) : []),
+  z.array(text(LIMIT.word))
 );
 const shown = z.boolean().catch(true).default(true);
 
 /** rail: one swipeable row; grid: a few rows of product tiles. */
 const productDisplay = z.enum(["rail", "grid"]).catch("rail").default("rail");
+
+/** End dates saved before the mark: those the store set itself were a week from that moment, while the date field saves whole minutes. */
+const looksAutomatic = (iso: string) => {
+  const date = new Date(iso);
+  return date.getUTCSeconds() !== 0 || date.getUTCMilliseconds() !== 0;
+};
 
 /** Settings per section type. Unknown keys are dropped; bad values fall back to defaults. */
 export const SECTION_SETTINGS = {
@@ -127,10 +165,12 @@ export const SECTION_SETTINGS = {
     title: text(LIMIT.heading).default(""),
     subtitle: text(LIMIT.heroText).default(""),
     ctaLabel: text(LIMIT.buttonLabel).default(""),
-    /** covers: Cover Studio banner; intro: brand intro; split: image half + copy half; statement: oversized headline over a photo; profile: social-profile card (round logo, counts, bio, buttons). */
-    style: z.enum(["covers", "intro", "split", "statement", "profile"]).catch("covers").default("covers"),
+    /** covers: Cover Studio banner; intro: brand intro; split: image half + copy half; statement: oversized headline over a photo; profile: social-profile card (round logo, counts, bio, buttons); moving: full-width photos that change; duo: two photos beside the copy. */
+    style: z.enum(["covers", "intro", "split", "statement", "profile", "moving", "duo"]).catch("covers").default("covers"),
     /** Used on store pages only; the home page shows covers or product photos. */
     imageUrl: href.default(""),
+    /** Used by the moving and duo styles. */
+    photos: keptRows(photoSchema, PREMIUM_ROW_LIMITS.heroPhotos),
   }),
   trust_badges: z.object({ items: validRows(trustItemSchema, 4) }),
   category_grid: z.object({
@@ -142,7 +182,10 @@ export const SECTION_SETTINGS = {
   }),
   featured_products: z.object({
     title: title("Featured picks"),
-    display: productDisplay,
+    /** rail and grid as in productDisplay; tall: large swipe cards. */
+    display: z.enum(["rail", "grid", "tall"]).catch("rail").default("rail"),
+    /** Shows the newest products when none are picked. */
+    autoFill: z.boolean().catch(false).default(false),
     /** Used on store pages only; the home page shows the store-wide featured list. */
     productIds: z.array(z.string().uuid()).max(MAX_PAGE_FEATURED).catch([]).default([]),
   }),
@@ -164,16 +207,19 @@ export const SECTION_SETTINGS = {
   bundles: z.object({ title: title("Better together") }),
   upsell: z.object({ title: title("You may also like") }),
   best_sellers: z.object({ title: title("Best sellers"), display: productDisplay }),
-  testimonials: z.object({ title: title("What customers say"), items: validRows(testimonialSchema, 12) }),
+  testimonials: z.object({ title: title("What customers say"), items: keptRows(testimonialSchema, 12) }),
   rich_text: z.object({ title: text(80).default(""), body: text(1500).default("") }),
   countdown: z.object({
+    style: z.enum(["standard", "festive"]).catch("standard").default("standard"),
     eyebrow: text(40).default("Limited drop"),
     title: title("Ends soon"),
     body: text(160).default(""),
     endsAt: z.string().datetime({ offset: true }).nullable().catch(null).default(null),
+    /** A theme or layout set the end date, not the seller. Null, not left out, until worked out below: that keeps its place among the keys, which are compared as text. */
+    endsAtAuto: z.boolean().nullable().catch(null).default(null),
     ctaLabel: text(30).default("Shop the drop"),
     ctaHref: href.default("#all-products"),
-  }),
+  }).transform((settings) => ({ ...settings, endsAtAuto: settings.endsAt !== null && (settings.endsAtAuto ?? looksAutomatic(settings.endsAt)) })),
   /** Values come from the business profile when the page loads, so they are never saved here. */
   contact_details: z.object({
     title: title("Get in touch"),
@@ -186,7 +232,7 @@ export const SECTION_SETTINGS = {
   /** Written questions plus automatic answers worked out from live store settings. */
   faq: z.object({
     title: title("Questions and answers"),
-    items: faqItems,
+    items: keptRows(faqItemSchema, MAX_FAQ_ITEMS),
     autoDelivery: shown,
     autoPayment: shown,
     autoTracking: shown,
@@ -201,6 +247,34 @@ export const SECTION_SETTINGS = {
     ctaLabel: text(LIMIT.buttonLabel).default(""),
     ctaHref: href.default(""),
   }),
+  photo_strip: z.object({ title: title(""), photos: keptRows(stripPhotoSchema, PREMIUM_ROW_LIMITS.stripPhotos) }),
+  scrolling_words: z.object({ words }),
+  product_spotlight: z.object({
+    productId,
+    /** The chosen product was deleted. The words and photo are about that one, so the store leaves them out until a product is chosen. */
+    productRemoved: z.boolean().catch(false).default(false),
+    title: title(""),
+    body: text(LIMIT.spotlightText).default(""),
+    imageUrl: href.default(""),
+    imageAlt: text(LIMIT.imageAlt).default(""),
+  }),
+  before_after: z.object({
+    title: title("See the difference"),
+    beforeUrl: href.default(""),
+    beforeAlt: text(LIMIT.imageAlt).default(""),
+    beforeLabel: photoLabel("Before"),
+    afterUrl: href.default(""),
+    afterAlt: text(LIMIT.imageAlt).default(""),
+    afterLabel: photoLabel("After"),
+  }),
+  shop_look: z.object({
+    title: title("Shop the look"),
+    imageUrl: href.default(""),
+    imageAlt: text(LIMIT.imageAlt).default(""),
+    points: keptRows(lookPointSchema, PREMIUM_ROW_LIMITS.lookPoints),
+  }),
+  tile_mosaic: z.object({ title: title(""), tiles: keptRows(tileSchema, PREMIUM_ROW_LIMITS.tiles) }),
+  story_steps: z.object({ title: title(""), steps: keptRows(stepSchema, PREMIUM_ROW_LIMITS.steps) }),
   /** Profile-style tab row (Home, Shop, Categories, Contact) that jumps around the page. */
   profile_tabs: z.object({}),
   catalog: z.object({ title: title("All products") }),
@@ -228,6 +302,13 @@ export const SECTION_LABELS: Record<SectionType, { label: string; description: s
   contact_details: { label: "Contact details", description: "Your WhatsApp, phone, email and address, always up to date." },
   faq: { label: "Questions and answers", description: "Your own answers, plus automatic ones about delivery, payment and tracking." },
   image_text: { label: "Image with text", description: "A photo beside a heading, text and an optional button." },
+  photo_strip: { label: "Scrolling photo strip", description: "A moving row of your photos, each with an optional link." },
+  scrolling_words: { label: "Big scrolling words", description: "Short words or phrases about your brand in large, moving type." },
+  product_spotlight: { label: "Product spotlight", description: "One product, large, with its live price." },
+  before_after: { label: "Before and after", description: "Two photos of your product that shoppers slide between." },
+  shop_look: { label: "Shop the look", description: "One photo with points that open the products in it." },
+  tile_mosaic: { label: "Tile mosaic", description: "Photo tiles in different sizes, each with a label and a link." },
+  story_steps: { label: "Story steps", description: "Your story or process in 2 to 5 steps, each with a photo." },
   profile_tabs: { label: "Profile tabs", description: "Home, Shop, Categories and Contact tabs, like a social profile." },
   catalog: { label: "Product grid", description: "All products with search, filters and sort." },
 };
@@ -335,6 +416,8 @@ export const storeLayoutSchema = z.object({
   /** Layout preset last applied from the Layouts library ("" when the structure came from a theme or the merchant). */
   layoutId: z.string().trim().max(40).catch("").default(""),
   tokens: layoutTokensSchema.catch(layoutTokensSchema.parse({})).default(layoutTokensSchema.parse({})),
+  /** Beside the tokens, not inside them, so changing theme never changes it. */
+  motion: z.enum(STORE_MOTION).catch("off").default("off"),
   header: layoutHeaderSchema.catch(layoutHeaderSchema.parse({})).default(layoutHeaderSchema.parse({})),
   sections: z.unknown().transform(normalizeSections),
   whatsappButton: whatsappButtonSchema.catch(whatsappButtonSchema.parse({})).default(whatsappButtonSchema.parse({})),
@@ -353,10 +436,58 @@ export function layoutProductIds(layout: Pick<StoreLayout, "sections"> | null | 
   if (!layout) return [];
   const ids = new Set<string>();
   for (const section of layout.sections) {
-    if (!section.visible || section.type !== "video_shopping") continue;
-    for (const video of (section as LayoutSection<"video_shopping">).settings.videos) for (const id of video.productIds) ids.add(id);
+    if (!section.visible) continue;
+    if (section.type === "video_shopping") {
+      for (const video of (section as LayoutSection<"video_shopping">).settings.videos) for (const id of video.productIds) ids.add(id);
+    }
+    if (section.type === "product_spotlight") {
+      const { productId } = (section as LayoutSection<"product_spotlight">).settings;
+      if (productId) ids.add(productId);
+    }
+    if (section.type === "shop_look") {
+      for (const { productId } of (section as LayoutSection<"shop_look">).settings.points) if (productId) ids.add(productId);
+    }
   }
   return [...ids];
+}
+
+const LINKED_PRODUCT_SECTIONS: SectionType[] = ["video_shopping", "product_spotlight", "shop_look"];
+
+/** The products each section points at, keyed by section id. `find` returns nothing for a product shoppers can't see. */
+export function linkedSectionProducts<T>(layout: Pick<StoreLayout, "sections">, find: (id: string) => T | undefined): Record<string, T[]> {
+  return Object.fromEntries(
+    layout.sections
+      .filter((section) => section.visible && LINKED_PRODUCT_SECTIONS.includes(section.type))
+      // Sections look up their own products by id, so variants stay instead of one card per group.
+      .map((section) => [section.id, layoutProductIds({ sections: [section] }).flatMap((id) => find(id) ?? [])])
+  );
+}
+
+/** The photos of the premium sections and of the hero's photo styles. Only these must be the store's own. */
+export function sectionPhotoUrls(section: LayoutSection): string[] {
+  const urls = () => {
+    switch (section.type) {
+      case "hero":
+        return (section as LayoutSection<"hero">).settings.photos.map((photo) => photo.url);
+      case "photo_strip":
+        return (section as LayoutSection<"photo_strip">).settings.photos.map((photo) => photo.url);
+      case "product_spotlight":
+        return [(section as LayoutSection<"product_spotlight">).settings.imageUrl];
+      case "before_after": {
+        const { beforeUrl, afterUrl } = (section as LayoutSection<"before_after">).settings;
+        return [beforeUrl, afterUrl];
+      }
+      case "shop_look":
+        return [(section as LayoutSection<"shop_look">).settings.imageUrl];
+      case "tile_mosaic":
+        return (section as LayoutSection<"tile_mosaic">).settings.tiles.map((tile) => tile.imageUrl);
+      case "story_steps":
+        return (section as LayoutSection<"story_steps">).settings.steps.map((step) => step.imageUrl);
+      default:
+        return [];
+    }
+  };
+  return urls().filter(Boolean);
 }
 
 /** Categories shown as product rows (category grid in "rows" style), max 4. */
@@ -370,6 +501,17 @@ export function layoutCategoryRowIds(layout: Pick<StoreLayout, "sections"> | nul
     result[section.id] = (settings.categoryIds.length ? settings.categoryIds : allCategoryIds).slice(0, 4);
   }
   return result;
+}
+
+/** A home page that looks like a social profile: it opens with the profile header. */
+export function isProfileHome(layout: Pick<StoreLayout, "sections"> | null | undefined): boolean {
+  return Boolean(layout?.sections.some((section) => section.visible && section.type === "hero" && (section as LayoutSection<"hero">).settings.style === "profile"));
+}
+
+/** Categories listed in the Categories tab of a profile home, under the id of its tab row. */
+export function profileCategoryIds(layout: Pick<StoreLayout, "sections"> | null | undefined, allCategoryIds: string[]): Record<string, string[]> {
+  const tabs = layout?.sections.find((section) => section.visible && section.type === "profile_tabs");
+  return tabs && isProfileHome(layout) && allCategoryIds.length >= 2 ? { [tabs.id]: allCategoryIds } : {};
 }
 
 /** Category ids used by collection sections. */

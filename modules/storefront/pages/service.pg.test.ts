@@ -380,6 +380,21 @@ describe("products and categories that are gone", () => {
     expect((await row(saved.id)).draft).toEqual(saved.content);
   });
 
+  it("leave a spotlight and a look point without a product, on save and on publish", async () => {
+    const list = (product: string | null) => [
+      makeSection("product_spotlight", "spotlight", { productId: product, productRemoved: !product, title: "New in" }),
+      makeSection("shop_look", "look", { points: [{ id: "a", x: 10, y: 20, productId: product }, { id: "b", x: 30, y: 40, productId: MINE }] }),
+    ];
+    for (const id of [GONE, THEIRS]) {
+      const once = await save(await custom(), { sections: list(id) });
+      expect(once.content.sections).toEqual(list(null));
+      const saved = await save(once, { sections: once.content.sections });
+      expect(saved.content.sections).toEqual(list(null));
+      await store(saved, list(id));
+      expect((await publish(saved)).content.sections).toEqual(list(null));
+    }
+  });
+
   it("are removed on publish", async () => {
     const page = await custom();
     await store(page, sections([GONE, SECOND, THEIRS, MINE], [MY_CATEGORY, GONE, THEIR_CATEGORY]));
@@ -614,6 +629,19 @@ describe("who can change a page", () => {
 });
 
 describe("page images", () => {
+  it("in a new section must be the store's own, on save and on publish", async () => {
+    const refused = { code: "VALIDATION_ERROR", message: "Upload this photo to your store first. It is in the section “Scrolling photo strip”." };
+    const strip = (url: string) => [makeSection("photo_strip", "strip", { photos: [{ url, alt: "", href: "" }] })];
+    const { url } = await uploadStorePageImage(client, ctx, new File(["x"], "a.webp", { type: "image/webp" }));
+    const page = await save(await custom(), { sections: strip(url) });
+    expect(page.content.sections).toEqual(strip(url));
+
+    const other = strip(url.replace(ORG, OTHER_ORG));
+    await expect(save(page, { sections: other })).rejects.toMatchObject(refused);
+    await query("update public.storefront_pages set draft = $2 where id = $1", [page.id, JSON.stringify(content({ sections: other }))]);
+    await expect(publish(page)).rejects.toMatchObject(refused);
+  });
+
   it("are stored beside the store's other images", async () => {
     const { url } = await uploadStorePageImage(client, ctx, new File(["x"], "a.webp", { type: "image/webp" }));
     expect(uploads).toEqual([{ bucket: "product-images", path: expect.stringMatching(new RegExp(`^${ORG}/storefront/page-\\d+\\.webp$`)) }]);

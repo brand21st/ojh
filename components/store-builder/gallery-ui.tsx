@@ -7,6 +7,7 @@ import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import type { LayoutTokens } from "@/modules/storefront/layout/schema";
 import g from "./gallery.module.css";
+import styles from "./store-builder.module.css";
 
 /** Card with a pointer-following spotlight; `beam` marks the one in the merchant's draft. */
 export function GalleryCard({ children, beam, index = 0, className }: { children: ReactNode; beam?: boolean; index?: number; className?: string }) {
@@ -33,7 +34,7 @@ export function GalleryCard({ children, beam, index = 0, className }: { children
 /** Thumbnail stage: the mock store inside a small browser frame. Clicking opens the preview. */
 export function DeviceStage({ label, onOpen, children, badges }: { label: string; onOpen: () => void; children: ReactNode; badges?: ReactNode }) {
   return (
-    <button type="button" className={g.stage} onClick={onOpen} aria-label={label}>
+    <button type="button" className={`${g.stage} ${styles.plays}`} onClick={onOpen} aria-label={label}>
       <div className={g.device}>
         <div className={g.deviceBar} aria-hidden><span /><span /><span /></div>
         {children}
@@ -69,17 +70,38 @@ const FONT_NAMES: Record<LayoutTokens["font"], string> = {
   "dm-serif": "DM Serif Display",
 };
 
+const fontNames = ({ headingFont, font }: LayoutTokens) => (headingFont === font ? FONT_NAMES[font] : `${FONT_NAMES[headingFont]} and ${FONT_NAMES[font]}`);
+
+function Swatches({ tokens }: { tokens: LayoutTokens }) {
+  const colors: Array<[string, string]> = [["Accent", tokens.accent], ["Secondary", tokens.secondary], ["Background", tokens.background], ["Text", tokens.ink]];
+  return (
+    <span className="flex shrink-0" role="img" aria-label={`Colours: ${colors.map(([name, hex]) => `${name} ${hex}`).join(", ")}`}>
+      {colors.map(([name, hex]) => <span key={name} className={g.swatch} style={{ background: hex } as CSSProperties} />)}
+    </span>
+  );
+}
+
 /** The theme's palette and type pairing, so merchants compare looks without opening each one. */
 export function TokenSummary({ tokens }: { tokens: LayoutTokens }) {
-  const colors: Array<[string, string]> = [["Accent", tokens.accent], ["Secondary", tokens.secondary], ["Background", tokens.background], ["Text", tokens.ink]];
-  const fonts = tokens.headingFont === tokens.font ? FONT_NAMES[tokens.font] : `${FONT_NAMES[tokens.headingFont]} and ${FONT_NAMES[tokens.font]}`;
   return (
     <div className="flex min-w-0 items-center gap-2.5">
-      <span className="flex shrink-0" role="img" aria-label={`Colours: ${colors.map(([name, hex]) => `${name} ${hex}`).join(", ")}`}>
-        {colors.map(([name, hex]) => <span key={name} className={g.swatch} style={{ background: hex } as CSSProperties} />)}
-      </span>
-      <span className="truncate text-[11.5px] text-muted">{fonts}</span>
+      <Swatches tokens={tokens} />
+      <span className="truncate text-[11.5px] text-muted">{fontNames(tokens)}</span>
     </div>
+  );
+}
+
+/** The store's colours and fonts before and after a change, side by side. */
+export function LookChange({ current, next }: { current: LayoutTokens; next: LayoutTokens }) {
+  return (
+    <dl className={g.lookChange}>
+      {[{ label: "Current", tokens: current }, { label: "New", tokens: next }].map(({ label, tokens }) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd><Swatches tokens={tokens} /><span>{fontNames(tokens)}</span></dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

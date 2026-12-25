@@ -33,7 +33,7 @@ async function preparePhoto(file: File) {
   });
 }
 
-export function PhotoField({ id, uploadKey, url, alt, hint, onUploadImage, onChange }: { id: string; /** Tells this field apart from the same field on another page. */ uploadKey: string; url: string; alt: string; hint: string; onUploadImage: UploadImage; onChange: (url: string) => void }) {
+export function PhotoField({ id, label = "Photo", removable = true, uploadKey, url, alt, hint, onUploadImage, onChange }: { id: string; label?: string; /** Off for a row that is only this photo: the row is removed instead. */ removable?: boolean; /** Tells this field apart from the same field on another page or row. */ uploadKey: string; url: string; alt: string; hint: string; onUploadImage: UploadImage; onChange: (url: string) => void }) {
   const [uploading, setUploading] = useState(false);
 
   async function upload(input: HTMLInputElement) {
@@ -57,8 +57,8 @@ export function PhotoField({ id, uploadKey, url, alt, hint, onUploadImage, onCha
   }
 
   return (
-    <AssetField id={id} label="Photo" hint={hint} imageUrl={url || null} imageAlt={alt} canWrite uploading={uploading} busy={uploading}
-      onPick={(input) => void upload(input)} onRemove={() => { latestUpload.delete(uploadKey); onChange(""); }} />
+    <AssetField id={id} label={label} hint={hint} imageUrl={url || null} imageAlt={alt} canWrite uploading={uploading} busy={uploading}
+      onPick={(input) => void upload(input)} onRemove={removable ? () => { latestUpload.delete(uploadKey); onChange(""); } : undefined} />
   );
 }
 

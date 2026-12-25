@@ -342,6 +342,23 @@ describe("saving", () => {
     expect(saves()).toHaveLength(1);
   });
 
+  it("typing a word that ends in a space is never changed by an autosave", async () => {
+    rows.a = row({ draft: body("Sale", [makeSection("scrolling_words", "words", { words: ["Silk", "Zari"] })]) });
+    await render("a");
+    await openRow("Big scrolling words");
+    await type("Word or phrase 2", "Hand ");
+    await autosave();
+    expect(rows.a.draft!.sections[0].settings).toEqual({ words: ["Silk", "Hand"] });
+    expect(field("Word or phrase 2").value).toBe("Hand ");
+    await type("Word or phrase 2", "Hand made");
+    await click("Add word");
+    await autosave();
+    expect(rows.a.draft!.sections[0].settings).toEqual({ words: ["Silk", "Hand made", ""] });
+    expect(status()).toBe("Draft saved · not published");
+    await wait(5000);
+    expect(saves()).toHaveLength(2);
+  });
+
   it("an unfinished video does not cost the finished ones", async () => {
     const video = { url: "https://youtu.be/abc", caption: "", productIds: [] };
     rows.a = row({ draft: body("Sale", [makeSection("video_shopping", "videos", { title: "Watch", videos: [video] })]) });
@@ -779,6 +796,31 @@ describe("publishing and discarding", () => {
     await openRow("Our story");
     expect(field("Text").value).toBe("Hello");
     expect(text()).not.toContain("Someone else changed this page.");
+  });
+
+  it.each([["Publish", "Publish", "POST", "Cancel"], ["Discard changes", "Discard changes", "DELETE", "Keep editing"]])("%s waiting for a save can’t be pressed twice", async (opener, confirm, method, cancel) => {
+    rows.a = live();
+    await render("a");
+    await openRow("Our story");
+    const finish = defer(`PUT ${PAGES}/a/draft`);
+    await type("Text", "Mine");
+    await autosave();
+    await click(opener);
+    await inDialog(confirm);
+    const pressed = [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((item) => nameOf(item) === confirm)!;
+    expect(pressed.disabled).toBe(true);
+    expect(pressed.querySelector(".animate-spin")).not.toBeNull();
+    expect((control(cancel) as HTMLButtonElement).disabled).toBe(true);
+    await inDialog(confirm);
+    await act(async () => { document.querySelector("[role=dialog]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.querySelector("[role=dialog]")).not.toBeNull();
+    await finish();
+    await settle();
+    expect(count(method)).toBe(1);
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect((control("Publish") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("a discard after the merchant's own lost save works, without blaming someone else", async () => {

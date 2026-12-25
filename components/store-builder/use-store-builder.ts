@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "@/lib/hooks/use-api";
 import { useMe } from "@/lib/hooks/use-me";
@@ -76,38 +76,55 @@ export function useStoreBuilder() {
   return useQuery({ queryKey: BUILDER_KEY, queryFn: () => api<StoreBuilderState>("/api/v1/inventory/storefront/builder") });
 }
 
+const DRAFT_SCOPE = "store-builder-draft";
+
+/** Something that changes the draft is on its way, for example the last save of an editor that was just closed. */
+export function useIsDraftChanging() {
+  return useIsMutating({ predicate: ({ options }) => options.scope?.id === DRAFT_SCOPE }) > 0;
+}
+
 export function useBuilderMutations() {
   const queryClient = useQueryClient();
-  const onState = (state: StoreBuilderState) => {
+  /** Stops a read that started before the change, so it can't put the old copy back. */
+  const setState = async (state: StoreBuilderState) => {
+    await queryClient.cancelQueries({ queryKey: BUILDER_KEY, exact: true });
     queryClient.setQueryData(BUILDER_KEY, state);
+  };
+  const onState = async (state: StoreBuilderState) => {
+    await setState(state);
     void queryClient.invalidateQueries({ queryKey: STOREFRONT_KEY });
   };
   const saveDraft = useMutation({
-    scope: { id: "store-builder-draft" },
+    scope: { id: DRAFT_SCOPE },
     mutationFn: (input: StoreDraft & { expectedDraftUpdatedAt?: string | null }) =>
       api<StoreBuilderState>("/api/v1/inventory/storefront/builder/draft", { method: "PUT", body: JSON.stringify(input) }),
-    onSuccess: (state) => queryClient.setQueryData(BUILDER_KEY, state),
+    onSuccess: setState,
   });
+  /** Reads the draft again after an answer got lost. Until then nobody knows what the server holds, so it counts as a change. */
+  const readAgain = useMutation({ scope: { id: DRAFT_SCOPE }, mutationFn: (read: () => Promise<unknown>) => read() });
   const publish = useMutation({
+    scope: { id: DRAFT_SCOPE },
     mutationFn: (expectedDraftUpdatedAt: string | null) =>
       api<StoreBuilderState>("/api/v1/inventory/storefront/builder/publish", { method: "POST", body: JSON.stringify({ expectedDraftUpdatedAt }) }),
-    onSuccess: (state) => {
-      onState(state);
+    onSuccess: async (state) => {
+      await onState(state);
       void queryClient.invalidateQueries({ queryKey: VERSIONS_KEY });
     },
   });
   const discard = useMutation({
+    scope: { id: DRAFT_SCOPE },
     mutationFn: () => api<StoreBuilderState>("/api/v1/inventory/storefront/builder/draft", { method: "DELETE" }),
     onSuccess: onState,
   });
   const restore = useMutation({
+    scope: { id: DRAFT_SCOPE },
     mutationFn: (versionId: string) => api<StoreBuilderState>(`/api/v1/inventory/storefront/versions/${versionId}/restore`, { method: "POST" }),
     onSuccess: onState,
   });
   const revertClassic = useMutation({
     mutationFn: () => api<StoreBuilderState>("/api/v1/inventory/storefront/builder/revert-classic", { method: "POST" }),
-    onSuccess: (state) => {
-      onState(state);
+    onSuccess: async (state) => {
+      await onState(state);
       void queryClient.invalidateQueries({ queryKey: VERSIONS_KEY });
     },
   });
@@ -117,7 +134,7 @@ export function useBuilderMutations() {
     onSuccess: onState,
     onError: (error: Error) => toast.error(error.message),
   });
-  return { saveDraft, publish, discard, restore, revertClassic, setCategory };
+  return { saveDraft, readAgain, publish, discard, restore, revertClassic, setCategory };
 }
 
 export function useLayoutVersions(enabled = true) {

@@ -1,16 +1,22 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreApp } from "@/components/storefront/store-app";
+import { StorePolicyScreen } from "@/components/storefront/store-policy-screen";
 import { saveStoredCoupon, setSkipAutoCoupon } from "@/components/storefront/coupon-storage";
 import type { CartLine, StoreProduct, StoreProductDetail } from "@/components/storefront/store-types";
+import marketStyles from "@/components/storefront/marketplace.module.css";
 import { ApiError } from "@/lib/hooks/use-api";
 import { storeGroup, summaryCard, withGroup } from "@/modules/storefront/variants";
 import { makeSection, storeLayoutSchema } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { readCart, writeCart } from "@/modules/storefront/cart-storage";
+import { loadParts } from "@/components/storefront/store-parts";
+
+beforeAll(() => loadParts());
 
 const KEY = "postbus-store-cart:demo";
 const MARKER = "postbus-store-pending-order:demo";
@@ -69,13 +75,14 @@ describe("StoreApp cart", () => {
     return written;
   }
   const press = async (name: RegExp) => {
-    const button = await vi.waitFor(async () => {
+    // Not vi.waitFor: when it gives up inside `act`, every test after this one fails too.
+    const until = Date.now() + 3000;
+    for (;;) {
       await wait();
-      const found = [...document.querySelectorAll<HTMLElement>("button:not(:disabled), a")].find((item) => name.test(item.getAttribute("aria-label") ?? item.textContent ?? ""));
-      if (!found) throw new Error(`No button ${name}`);
-      return found;
-    }, { timeout: 3000 });
-    await act(async () => button.click());
+      const button = [...document.querySelectorAll<HTMLElement>("button:not(:disabled), a")].find((item) => name.test(item.getAttribute("aria-label") ?? item.textContent ?? ""));
+      if (button) return act(async () => button.click());
+      if (Date.now() > until) throw new Error(`No button ${name}`);
+    }
   };
   async function order() {
     const before = submitted.length;
@@ -109,6 +116,35 @@ describe("StoreApp cart", () => {
     await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
+  });
+
+  it("opens the cart light on a dark store", async () => {
+    await open({ ...marketplaceFixture, layout: storeLayoutSchema.parse({ tokens: { background: "#14110f", ink: "#f3e9dc", accent: "#d9b36c" }, sections: [makeSection("catalog", "catalog")] }) });
+    await press(/^Add to cart$/);
+    await press(/^Open cart/);
+    const dialog = await vi.waitFor(() => {
+      const found = document.querySelector("[role=dialog]");
+      if (!found) throw new Error("No cart");
+      return found;
+    });
+    expect(marketStyles.light).toBeTruthy();
+    expect(dialog.closest(`.${marketStyles.light}`)?.parentElement?.dataset.surface).toBe("dark");
+  });
+
+  it("sells when the browser blocks storage", async () => {
+    await open();
+    vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => { throw new Error("blocked"); });
+    vi.spyOn(window, "localStorage", "get").mockImplementation(() => { throw new Error("blocked"); });
+    try {
+      await press(/^Add to cart$/);
+      expect(cartCount()).toBe("Open cart, 1 items");
+      const events = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/events")).map(([, init]) => JSON.parse(String(init!.body)));
+      await press(/^Open cart/);
+      expect(events().map((event) => event.eventType)).toEqual(["ADD_TO_CART", "CART_OPENED"]);
+      expect(new Set(events().map((event) => event.sessionId)).size).toBe(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("restores the cart and refreshes price and stock once", async () => {
@@ -158,6 +194,24 @@ describe("StoreApp cart", () => {
       await wait();
       expect(submitted[0].items).toEqual([expect.objectContaining({ productId: second.id, quantity: 1 })]);
       expect(saved()).toEqual([]);
+    });
+
+    it("the order is sent when the browser blocks this tab's storage", async () => {
+      localStorage.setItem("postbus-buyer-phone:demo", "9876543210");
+      await open(store);
+      const blocked = vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => { throw new Error("blocked"); });
+      try {
+        await press(/^Add to cart$/);
+        await press(/^Open cart/);
+        await press(/^Proceed to checkout/);
+        await press(/^Place order/);
+        await vi.waitFor(() => expect(submitted).toHaveLength(1));
+        await wait();
+        expect(submitted[0].clientRequestId).toMatch(/^[\w-]{36}$/);
+        expect(document.body.textContent).toContain("WA-PB-1");
+      } finally {
+        blocked.mockRestore();
+      }
     });
 
     it("opens a product, and Back returns to the page", async () => {
@@ -651,6 +705,45 @@ describe("StoreApp cart", () => {
       expect([addressed(1), addressed(2)]).toEqual([addressed(0), addressed(0)]);
     });
 
+    it("sends a plain retry as the same order when the browser's storage is full", async () => {
+      submitAnswer = lost;
+      await open();
+      for (const name of ["localStorage", "sessionStorage"] as const) {
+        const held = window[name];
+        vi.spyOn(window, name, "get").mockReturnValue({ length: 0, key: () => null, clear: () => {}, getItem: (key) => held.getItem(key), removeItem: (key) => held.removeItem(key), setItem: () => { throw new Error("full"); } });
+      }
+      try {
+        await order();
+        await resend();
+        expect(addressed(0)).toMatch(/^[\w-]{36}$/);
+        expect(addressed(1)).toBe(addressed(0));
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
+
+    it("sends a plain retry as the same order when the browser blocks storage", async () => {
+      submitAnswer = lost;
+      await open();
+      for (const name of ["localStorage", "sessionStorage"] as const) vi.spyOn(window, name, "get").mockImplementation(() => { throw new Error("blocked"); });
+      try {
+        await press(/^Open cart/);
+        await press(/^Proceed to checkout/);
+        // Nothing remembers this shopper's number, so checkout asks for it.
+        const phone = document.getElementById("customer-phone") as HTMLInputElement;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(phone, "9876543210");
+          phone.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await resend();
+        await resend();
+        expect(addressed(0)).toMatch(/^[\w-]{36}$/);
+        expect(addressed(1)).toBe(addressed(0));
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
+
     it("sends a new order once the shopper chooses to order anyway", async () => {
       submitAnswer = lost;
       await open();
@@ -735,5 +828,44 @@ describe("StoreApp cart", () => {
       await act(async () => window.dispatchEvent(new StorageEvent("storage", { key: MARKER })));
       expect(noticeShown()).toBe(false);
     });
+  });
+});
+
+describe("the look on the store root", () => {
+  const themed = (tokens: Record<string, unknown>, marketplace = true) => {
+    const store = { ...marketplaceFixture, marketplace, layout: storeLayoutSchema.parse({ tokens, sections: [makeSection("catalog", "catalog")] }) };
+    const host = document.createElement("div");
+    host.innerHTML = renderToString(<QueryClientProvider client={new QueryClient()}><StoreApp preview={store} workspace="demo" /></QueryClientProvider>);
+    return host.querySelector<HTMLElement>("[data-font]")!;
+  };
+  const MAISON = { background: "#14110f", ink: "#f3e9dc", accent: "#d9b36c" };
+
+  it("says dark only for a dark page, and display only when chosen", () => {
+    const light = themed({ background: "#fbf7f4" });
+    expect([light.hasAttribute("data-surface"), light.hasAttribute("data-scale")]).toEqual([false, false]);
+    expect(light.style.getPropertyValue("--surface")).toBe("");
+    const dark = themed({ ...MAISON, scale: "display" });
+    expect([dark.dataset.surface, dark.dataset.scale]).toEqual(["dark", "display"]);
+    expect([dark.style.getPropertyValue("--ink"), dark.style.getPropertyValue("--surface")]).toEqual(["#f3e9dc", "#211e1b"]);
+  });
+  it("leaves the classic store alone", () => {
+    const classic = themed({ ...MAISON, scale: "display" }, false);
+    expect([classic.hasAttribute("data-surface"), classic.hasAttribute("data-scale")]).toEqual([false, false]);
+  });
+  it("reaches the policy pages, which are light otherwise", () => {
+    const policy = (background: string) => {
+      const store = { ...marketplaceFixture, marketplace: true, layout: storeLayoutSchema.parse({ tokens: { ...MAISON, background }, sections: [] }) };
+      const host = document.createElement("div");
+      host.innerHTML = renderToString(<StorePolicyScreen store={store} title="Shipping" body="Packed in a day." />);
+      return host.firstElementChild as HTMLElement;
+    };
+    expect(policy(MAISON.background).dataset.surface).toBe("dark");
+    expect(policy(MAISON.background).style.getPropertyValue("--ink")).toBe("#f3e9dc");
+    expect(policy("#fbf7f4").hasAttribute("data-surface")).toBe(false);
+    expect(policy("#fbf7f4").hasAttribute("style")).toBe(false);
+  });
+  it("gives a text tile its own colour only where the button's can't be read", () => {
+    expect(themed({ accent: "#7a7a7a" }).style.getPropertyValue("--tile-text")).toBe("#000000");
+    expect(themed({ accent: "#e11d48" }).style.getPropertyValue("--tile-text")).toBe("");
   });
 });

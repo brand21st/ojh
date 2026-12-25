@@ -4,12 +4,16 @@ import { useEffect, useRef, useState } from "react";
 import { PreviewModeProvider } from "@/components/storefront/preview-mark";
 import { StoreApp } from "@/components/storefront/store-app";
 import { StoreSkeleton } from "@/components/storefront/store-skeleton";
+import type { StoreMotionHandle } from "@/components/storefront/store-motion";
+import { loadParts } from "@/components/storefront/store-parts";
 import type { StorePayload } from "@/components/storefront/store-types";
-import { isPreviewModeMessage, isStorePreviewMessage, STORE_PREVIEW_READY, STORE_PREVIEW_SELECT, type PreviewEditMode, type PreviewTarget } from "@/modules/storefront/preview";
+import { isPreviewModeMessage, isPreviewPlayMessage, isStorePreviewMessage, STORE_PREVIEW_READY, STORE_PREVIEW_SELECT, type PreviewEditMode, type PreviewTarget } from "@/modules/storefront/preview";
 
 const MARK = "[data-preview-section], [data-preview-area]";
 const FORM_CONTROL = "input, select, textarea";
 const LABEL_HEIGHT = 20;
+/** The longest the builder keeps its skeleton for a slow download. */
+const READY_WITHIN_MS = 5_000;
 
 const markAt = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>(MARK) : null);
 const markOf = (id: string) => [...document.querySelectorAll<HTMLElement>("[data-preview-section]")].find((mark) => mark.dataset.previewSection === id);
@@ -83,6 +87,10 @@ export function StorePreviewFrame() {
   /** A selected section to scroll to once it is on screen. A new one arrives a moment after it is selected. */
   const waiting = useRef<string | null>(null);
   const editing = mode?.edit ?? false;
+  const motion = useRef<StoreMotionHandle>(null);
+  const [playing, setPlaying] = useState<{ sectionId: string | null } | null>(null);
+  /** Sections that played because they were selected. Each does so once. */
+  const played = useRef(new Set<string>());
 
   useEffect(() => {
     const parent = window.parent;
@@ -90,6 +98,7 @@ export function StorePreviewFrame() {
     function onMessage(event: MessageEvent) {
       if (event.origin !== window.location.origin || event.source !== parent) return;
       if (isStorePreviewMessage(event.data)) setStore(event.data.store);
+      if (isPreviewPlayMessage(event.data)) setPlaying({ sectionId: event.data.sectionId });
       if (!isPreviewModeMessage(event.data)) return;
       const { edit, selectedId } = event.data;
       if (selectedId !== selected.current) {
@@ -104,6 +113,8 @@ export function StorePreviewFrame() {
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
       if (!anchor) return;
       event.preventDefault();
+      // The store shows what is behind these itself.
+      if (anchor.matches("[data-opens-here]")) return;
       const url = new URL(anchor.getAttribute("href") ?? "", window.location.href);
       if (url.origin === window.location.origin && url.hash) {
         document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView({ behavior: "smooth" });
@@ -113,8 +124,19 @@ export function StorePreviewFrame() {
     }
     window.addEventListener("message", onMessage);
     document.addEventListener("click", onClick, true);
-    parent.postMessage({ type: STORE_PREVIEW_READY }, window.location.origin);
+    let waits = true;
+    function ready() {
+      if (!waits) return;
+      waits = false;
+      clearTimeout(timer);
+      parent.postMessage({ type: STORE_PREVIEW_READY }, window.location.origin);
+    }
+    // A section that is added or switched to then shows at once, whichever it is. One that is still on its way appears later.
+    const timer = setTimeout(ready, READY_WITHIN_MS);
+    void loadParts().then(ready);
     return () => {
+      waits = false;
+      clearTimeout(timer);
       window.removeEventListener("message", onMessage);
       document.removeEventListener("click", onClick, true);
     };
@@ -172,12 +194,27 @@ export function StorePreviewFrame() {
 
   useEffect(() => {
     if (store && waiting.current && scrollToSection(waiting.current)) waiting.current = null;
+    const id = mode?.edit ? mode.selectedId : null;
+    if (!id || played.current.has(id) || (store?.layout?.motion ?? "off") === "off") return;
+    const mark = markOf(id);
+    if (!mark || !boxOf(mark)) return;
+    played.current.add(id);
+    motion.current?.play(id);
   }, [mode, store]);
+
+  useEffect(() => {
+    if (!playing) return;
+    motion.current?.play(playing.sectionId);
+    if (playing.sectionId !== null || document.querySelector("[data-arrive]")) return;
+    // Nothing on screen can move, as with a plain hero. Then Play would seem to do nothing, so it goes to the first section that arrives.
+    const next = document.querySelector("[data-wait]")?.closest<HTMLElement>("[data-preview-section]")?.dataset.previewSection;
+    if (next) scrollToSection(next);
+  }, [playing]);
 
   if (!store) return <StoreSkeleton />;
   return (
     <PreviewModeProvider value={mode}>
-      <StoreApp preview={store} workspace={store.workspace} />
+      <StoreApp preview={store} workspace={store.workspace} motionRef={motion} />
       {editing ? <MarkName pointed={pointed} selectedId={mode?.selectedId ?? null} /> : null}
     </PreviewModeProvider>
   );

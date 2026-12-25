@@ -3,16 +3,10 @@
 import { useState, type DragEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { SECTION_LABELS, SINGLETON_SECTIONS, makeSection, sectionTitle, type LayoutSection, type SectionType } from "@/modules/storefront/layout/schema";
-
-export type SectionContext = "home" | "page";
-
-/** Covers never show on a page, so its hero is described without them. */
-export function sectionDescription(type: SectionType, context: SectionContext) {
-  return context === "page" && type === "hero" ? "A headline with a photo and a button." : SECTION_LABELS[type].description;
-}
+import { SECTION_LABELS, sectionTitle, type LayoutSection, type SectionType } from "@/modules/storefront/layout/schema";
+import { applyPick, type SectionContext, type SectionPick } from "@/modules/storefront/layout/section-picks";
+import { ADD_SECTION_ID, AddSectionDialog } from "./add-section-dialog";
 
 /** The ordered section list of the home page or a website page. */
 export function SectionList({
@@ -25,9 +19,10 @@ export function SectionList({
   canWrite,
   onChange,
   onSelect,
+  onRestyled,
 }: {
   sections: LayoutSection[];
-  /** Types the add menu can offer. */
+  /** Types the Add section window can offer. */
   types: SectionType[];
   max: number;
   title: string;
@@ -36,9 +31,11 @@ export function SectionList({
   canWrite: boolean;
   onChange: (sections: LayoutSection[]) => void;
   onSelect: (id: string) => void;
+  /** The Add section window changed a section that was already there. */
+  onRestyled?: (id: string) => void;
 }) {
   const [dragId, setDragId] = useState<string | null>(null);
-  const addable = types.filter((type) => type !== "catalog" && !(SINGLETON_SECTIONS.includes(type) && sections.some((s) => s.type === type)));
+  const [adding, setAdding] = useState(false);
 
   function move(index: number, to: number) {
     if (to < 0 || to >= sections.length || index === to) return;
@@ -47,14 +44,12 @@ export function SectionList({
     next.splice(to, 0, moved);
     onChange(next);
   }
-  function addSection(type: SectionType) {
-    if (sections.length >= max) return;
-    const section = makeSection(type);
-    const catalogIndex = sections.findIndex((s) => s.type === "catalog");
-    const next = [...sections];
-    next.splice(catalogIndex === -1 ? next.length : catalogIndex, 0, section);
-    onChange(next);
-    onSelect(section.id);
+  function pick(picked: SectionPick) {
+    const next = applyPick(sections, picked);
+    setAdding(false);
+    onChange(next.sections);
+    onSelect(next.id);
+    if (!next.isNew) onRestyled?.(next.id);
   }
   function onDrop(event: DragEvent, targetId: string) {
     event.preventDefault();
@@ -101,19 +96,10 @@ export function SectionList({
         ))}
       </ol>
       {canWrite ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" size="xs" variant="secondary" className="mt-3" disabled={sections.length >= max}><Plus />Add section</Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="max-h-80 w-72 overflow-y-auto">
-            {addable.map((type) => (
-              <DropdownMenuItem key={type} onSelect={() => addSection(type)} className="flex-col items-start gap-0">
-                <span className="text-xs font-medium">{SECTION_LABELS[type].label}</span>
-                <span className="text-[11px] text-muted">{sectionDescription(type, context)}</span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <>
+          <Button id={ADD_SECTION_ID} type="button" size="xs" variant="secondary" className="mt-3" aria-haspopup="dialog" disabled={sections.length >= max} onClick={() => setAdding(true)}><Plus />Add section</Button>
+          <AddSectionDialog open={adding} onOpenChange={setAdding} types={types} context={context} sections={sections} onPick={pick} />
+        </>
       ) : null}
     </>
   );

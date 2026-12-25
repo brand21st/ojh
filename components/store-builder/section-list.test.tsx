@@ -11,7 +11,7 @@ import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules
 import { MAX_PAGE_SECTIONS, PAGE_SECTION_TYPES } from "@/modules/storefront/pages/content";
 
 const previewed = vi.hoisted(() => vi.fn());
-const pane = vi.hoisted(() => ({ props: null as unknown as { onSelect: (target: unknown) => void; selectedId: string | null } }));
+const pane = vi.hoisted(() => ({ props: null as unknown as { onSelect: (target: unknown) => void; selectedId: string | null; playRequest?: { id: number; sectionId: string | null } } }));
 let canWrite: boolean;
 const state = { current: null as unknown as StoreBuilderState };
 const settings = {
@@ -43,9 +43,14 @@ async function drag(from: number, to: number) {
   await act(async () => host.querySelectorAll("ol li")[from].dispatchEvent(new Event("dragstart", { bubbles: true })));
   await act(async () => host.querySelectorAll("ol li")[to].dispatchEvent(new Event("drop", { bubbles: true, cancelable: true })));
 }
-async function openAddMenu() {
-  await act(async () => button("Add section")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-  return [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
+const nameOf = (item: HTMLElement) => document.getElementById(item.getAttribute("aria-labelledby")!)!.textContent!;
+async function openAddWindow() {
+  await click("Add section");
+  return [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] section button")];
+}
+async function add(name: string) {
+  const items = await openAddWindow();
+  await act(async () => items.find((item) => nameOf(item) === name)!.click());
 }
 const customize = () => act(async () => root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><StoreCustomizer /></QueryClientProvider>));
 
@@ -53,10 +58,11 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify({ success: true, data: url.endsWith("/pages/facts") ? facts : [] }))));
   canWrite = true;
+  idle.mutateAsync.mockReset().mockImplementation(async (input) => ({ ...state.current, draft: input?.layout ? input : state.current.draft }));
   const layout = normalizeStoreLayout({
     sections: [makeSection("hero", "hero"), makeSection("rich_text", "story", { title: "Our story" }), makeSection("bundles", "bundles"), makeSection("catalog", "catalog")],
   })!;
-  state.current = { draft: { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] }, draftUpdatedAt: null, publishedLayout: null, publishedAt: null, hasUnpublishedChanges: false, businessCategory: null };
+  state.current = { draft: { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] }, draftUpdatedAt: null, publishedLayout: null, publishedAt: null, hasUnpublishedChanges: false, businessCategory: null, draftDigest: "" };
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });
@@ -87,12 +93,12 @@ it("Customize still lists, moves, hides, removes and adds sections", async () =>
   await click("Remove Better together");
   expect(titles()).toEqual(["Hero banner", "Our story", "All products"]);
 
-  const items = await openAddMenu();
-  const names = items.map((item) => item.firstElementChild!.textContent);
+  const names = (await openAddWindow()).map(nameOf);
   expect(names).toContain("Bundles");
   expect(names).not.toContain("Hero banner");
   expect(names).not.toContain("Product grid");
-  await act(async () => items[names.indexOf("Questions and answers")].click());
+  await act(async () => document.querySelectorAll<HTMLButtonElement>("[role=dialog] section button")[names.indexOf("Questions and answers")].click());
+  expect(document.querySelector("[role=dialog]")).toBeNull();
   expect(host.textContent).toContain("Automatic answers");
   await click("← All sections");
   expect(titles()).toEqual(["Hero banner", "Our story", "Questions and answers", "All products"]);
@@ -122,8 +128,7 @@ it("Customize says when the store's details are missing from the preview, only w
   await customize();
   await settle();
   expect(host.textContent).not.toContain(notice);
-  const items = await openAddMenu();
-  await act(async () => items.find((item) => item.firstElementChild!.textContent === "Contact details")!.click());
+  await add("Contact details");
   expect(host.querySelector("aside")!.textContent).toContain(notice);
   down = false;
   await click("Retry");
@@ -147,7 +152,6 @@ it("Customize offers live pages in the menu editor", async () => {
 it("publishing right after clearing a menu label keeps the menu", async () => {
   state.current.draft.layout.header.menu = [{ label: "Shop", kind: "url", value: "/shop" }, { label: "Help", kind: "policy", value: "shipping" }];
   state.current.hasUnpublishedChanges = true;
-  idle.mutateAsync.mockReset().mockResolvedValue({ draftUpdatedAt: null });
   await customize();
   await click("Header");
   const type = (value: string) => act(async () => {
@@ -161,6 +165,52 @@ it("publishing right after clearing a menu label keeps the menu", async () => {
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((item) => item.textContent === "Publish")!.click());
   const saved = idle.mutateAsync.mock.calls.find(([input]) => input?.layout)![0];
   expect(normalizeStoreLayout(saved.layout)!.header.menu).toEqual([{ label: "Store", kind: "url", value: "/shop" }, { label: "Help", kind: "policy", value: "shipping" }]);
+});
+
+it("an added section opens its settings, takes the keyboard there and is selected in the preview", async () => {
+  await customize();
+  await add("Story steps");
+  expect(pane.props.selectedId).toMatch(/^story_steps-/);
+  expect(document.activeElement).toBe(button("← All sections"));
+  // The preview plays a section it has not shown yet by itself.
+  expect(pane.props.playRequest).toBeUndefined();
+  await click("← All sections");
+  expect(titles()).toEqual(["Hero banner", "Our story", "Better together", "Story steps", "All products"]);
+});
+
+it("the moving photo hero restyles the hero that is there, keeps its words, shows it and plays it once", async () => {
+  const photos = [{ url: "/a.jpg", alt: "" }];
+  state.current.draft.layout.sections[0] = { ...makeSection("hero", "hero", { title: "Hand made", ctaLabel: "Shop", style: "split", photos }), visible: false };
+  await customize();
+  await add("Moving photo hero");
+  const [hero, ...others] = previewed.mock.lastCall![0].layout.sections as LayoutSection[];
+  expect(hero).toMatchObject({ id: "hero", visible: true, settings: { style: "moving", title: "Hand made", ctaLabel: "Shop", photos } });
+  expect(others).toHaveLength(3);
+  expect(pane.props.selectedId).toBe("hero");
+  expect(pane.props.playRequest).toEqual({ id: 1, sectionId: "hero" });
+  await click("← All sections");
+  expect((await openAddWindow()).map(nameOf)).not.toContain("Moving photo hero");
+});
+
+it("a store without a hero gets a new moving photo hero before all products", async () => {
+  state.current.draft.layout.sections.shift();
+  await customize();
+  await add("Moving photo hero");
+  const sections = previewed.mock.lastCall![0].layout.sections as LayoutSection[];
+  expect(sections.map(({ type }) => type)).toEqual(["rich_text", "bundles", "hero", "catalog"]);
+  expect(sections[2].settings).toMatchObject({ style: "moving" });
+});
+
+it("closing the window without adding anything goes back to the button", async () => {
+  vi.useFakeTimers();
+  await customize();
+  await openAddWindow();
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await act(async () => { await vi.runOnlyPendingTimersAsync(); });
+  vi.useRealTimers();
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(document.activeElement).toBe(button("Add section"));
+  expect(titles()).toHaveLength(4);
 });
 
 const clickPreview = (target: unknown) => act(async () => pane.props.onSelect(target));
@@ -236,12 +286,11 @@ const text = (id: string) => makeSection("rich_text", id, { title: id });
 it("on a page, offers only page sections, adds at the end and stops at the limit", async () => {
   const onSelect = vi.fn();
   await act(async () => root.render(<PageList initial={[text("one")]} max={2} onSelect={onSelect} />));
-  const items = await openAddMenu();
-  const names = items.map((item) => item.firstElementChild!.textContent);
+  const names = (await openAddWindow()).map(nameOf);
   expect(names).not.toContain("Product grid");
   expect(names).not.toContain("Profile tabs");
   expect(document.body.textContent).not.toContain("live covers");
-  await act(async () => items[names.indexOf("Contact details")].click());
+  await act(async () => document.querySelectorAll<HTMLButtonElement>("[role=dialog] section button")[names.indexOf("Contact details")].click());
   expect(titles()).toEqual(["one", "Get in touch"]);
   expect(onSelect.mock.calls[0][0]).toMatch(/^contact_details-/);
   expect(host.textContent).toContain("2/2");

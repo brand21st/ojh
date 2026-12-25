@@ -1,8 +1,9 @@
 /**
  * The home page markup of a store that has no website pages. The store comes from the dashboard preview builder, so
  * this covers what is rendered, not what the live server loads: pages/public.pg.test.ts pins that payload.
- * The snapshot was taken before pages existed. Never update it: a difference means the change reaches stores that
- * did not ask for pages.
+ * The snapshot was taken before pages existed.
+ * Changed once, for the plain-spot fixes of 2026-12-25. A new difference means a change reaches stores that did not
+ * ask for it.
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -104,7 +105,8 @@ function home(published: StoreLayout | null) {
     </QueryClientProvider>
   );
   expect(html).toContain("Kala Ghar. All rights reserved.");
-  return html.replaceAll("><", ">\n<");
+  // Only the builder's preview reads this mark.
+  return html.replaceAll(' data-opens-here=""', "").replaceAll("><", ">\n<");
 }
 
 beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: NOW }));

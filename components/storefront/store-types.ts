@@ -57,6 +57,8 @@ export type StoreCategory = {
   name: string;
   slug: string;
   imageUrl?: string | null;
+  /** Photo of a product in it. Only set when imageUrl is missing. */
+  photoUrl?: string | null;
   description?: string | null;
 };
 
@@ -81,7 +83,7 @@ export type StorePayload = {
   marketplace?: boolean;
   /** Store Builder layout (published, or the draft inside the dashboard preview). Null = classic home order. */
   layout?: StoreLayout | null;
-  /** Products for collection / video sections, and a page's own featured products, keyed by section id. */
+  /** Products of the sections that show their own, keyed by section id, and the automatic ones under AUTO_PRODUCTS. */
   sectionProducts?: Record<string, StoreProduct[]>;
   /** Merchant WhatsApp (10 digits) when the floating chat button is on. */
   whatsappPhone?: string | null;
@@ -109,6 +111,8 @@ export type StorePayload = {
     bestSellers?: StoreProduct[];
     featured?: StoreProduct[];
   };
+  /** Products in the whole store. Only set when `products` lists a single category. */
+  productTotal?: number;
   workspace: string;
   footer?: StoreFooter | null;
   /** Addresses of the store's live pages, so menus can leave out links to any other page. */

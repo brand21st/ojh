@@ -3,14 +3,18 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreApp } from "@/components/storefront/store-app";
 import type { StorePayload } from "@/components/storefront/store-types";
 import { api } from "@/lib/hooks/use-api";
 import { pageStructuredData } from "@/modules/storefront/host-seo";
+import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import type { StoreFacts } from "@/modules/storefront/pages/facts";
+import { loadParts } from "@/components/storefront/store-parts";
+
+beforeAll(() => loadParts());
 
 vi.mock("@/lib/hooks/use-api", async (original) => ({ ...(await original<typeof import("@/lib/hooks/use-api")>()), api: vi.fn(async () => ({})) }));
 
@@ -111,6 +115,14 @@ describe("sections", () => {
     }
   });
 
+  it("a page hero prefers a best seller's photo to an automatic product's", () => {
+    const [auto, best] = [{ ...first, imageUrls: ["/auto.jpg"] }, { ...second, imageUrls: ["/best.jpg"] }];
+    const products = { ...marketplaceFixture.products, items: [auto], featured: [], bestSellers: [best], related: [] };
+    const html = show(page([makeSection("hero", "hero", { style: "split" })], { products, sectionProducts: { [AUTO_PRODUCTS]: [auto] } })).innerHTML;
+    expect(html).toContain("best.jpg");
+    expect(html).not.toContain("auto.jpg");
+  });
+
   it("featured products show the page's own list, or nothing", () => {
     const section = makeSection("featured_products", "picks", { title: "Our picks", display: "grid" });
     const names = (root: Element) => [...root.querySelectorAll("article a[aria-label]")].map((item) => item.getAttribute("aria-label"));
@@ -183,6 +195,14 @@ describe("questions", () => {
   it("no questions renders nothing", () => {
     expect(show(page([makeSection("faq", "faq", { items: items.slice(1) })])).querySelector("#section-faq")).toBeNull();
   });
+});
+
+it("shoppers never see a half-written review", () => {
+  const reviews = (...names: string[]) => makeSection("testimonials", "reviews", { title: "Reviews", items: names.map((name) => ({ name, quote: "Lovely lamps", rating: 5, location: "Kochi" })) });
+  const root = show(page([reviews("", "Asha")]));
+  expect(root.querySelectorAll("#section-reviews li")).toHaveLength(1);
+  expect(root.querySelector("#section-reviews")!.textContent).toContain("Asha");
+  expect(show(page([reviews("")])).querySelector("#section-reviews")).toBeNull();
 });
 
 describe("links", () => {

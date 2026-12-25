@@ -172,6 +172,31 @@ describe("storefront preview payload", () => {
     expect(store.products.items[0]).toMatchObject({ id: m, lowStockThreshold: 9 });
   });
 
+  it("never uses a product shoppers can't see, not even its photo in a group", () => {
+    const group = { id: "tee", name: "Tee", options: [{ name: "Size", values: ["S", "M"] }] };
+    const lamps = { id: "cat", name: "Lamps", slug: "lamps", active: true };
+    const layout = normalizeStoreLayout({ sections: [makeSection("photo_strip", "strip")] });
+    const photo = (name: string) => ({ imageUrls: [name], categoryIds: ["cat"] });
+    const store = buildStorefrontPreview({
+      settings: settings(),
+      products: [
+        product("hidden", { ...photo("hidden.jpg"), storeVisible: false }),
+        product("inactive", { ...photo("inactive.jpg"), active: false }),
+        product("s", { ...photo("s.jpg"), group, optionValues: { Size: "S" }, storeVisible: false }),
+        product("m", { group, optionValues: { Size: "M" }, variantPosition: 1 }),
+        product("mug", photo("mug.jpg")),
+      ],
+      productTotal: 5,
+      categories: [lamps],
+      bundles: [],
+      drafts: { layout },
+    });
+    expect(store.products.items.map((item) => item.id)).toEqual(["m", "mug"]);
+    expect(store.products.total).toBe(2);
+    expect(store.sectionProducts?.auto.map((item) => item.id)).toEqual(["mug"]);
+    expect(store.categories).toEqual([expect.objectContaining({ id: "cat", photoUrl: "mug.jpg" })]);
+  });
+
   it("hides bundles the live store would hide", () => {
     const bundle = (id: string, items: Array<{ productId: string; quantity: number }>, published = true) => ({
       id, name: id, pricingMode: "PERCENT" as const, priceValue: 10, published, sortOrder: 0, items,

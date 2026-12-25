@@ -1,15 +1,17 @@
 import type { StoreBuilderState, StoreDraft } from "@/modules/storefront/builder";
+import { normalizeStoreLayout } from "@/modules/storefront/layout/schema";
 import { blankPage } from "@/modules/storefront/pages/ready-made";
 import { freeSlug, isPageSlug, MAX_PAGES, normalizePageContent, publishProblem, slugFromTitle, STALE_PAGE_MESSAGE, type PageContent, type PageKind } from "@/modules/storefront/pages/content";
 import { READY_MADE_TITLES } from "@/modules/storefront/pages/ready-made";
 import type { StorePageState } from "@/modules/storefront/pages/service";
+import { premiumForms } from "../premium-sample";
 import { categories, facts, landingContent, products, readyMadeContent, sampleLayout, samplePages, sampleSettings, WORKSPACE } from "./sample-store";
 
 /** Answers the dashboard's and the store's /api calls inside the browser. Everything is forgotten on reload. */
 
 type Row = { id: string; kind: PageKind; slug: string; draft: PageContent | null; published: PageContent | null; stamp: number; locked: boolean };
 type Body = Record<string, unknown>;
-type Options = { role: string; full: boolean; theme: string | undefined };
+type Options = { role: string; full: boolean; theme: string | undefined; /** Customize starts with one of each premium section. */ forms?: boolean };
 
 const PAGES = "/api/v1/inventory/storefront/pages";
 const BUILDER = "/api/v1/inventory/storefront/builder";
@@ -26,7 +28,7 @@ class Refusal extends Error {
 const missing = () => new Refusal(404, "Page not found.", "RESOURCE_NOT_FOUND");
 const stale = () => new Refusal(409, STALE_PAGE_MESSAGE, "CONFLICT");
 
-function createPretendApi({ role, full, theme }: Options) {
+function createPretendApi({ role, full, theme, forms }: Options) {
   let ids = 0;
   let stamp = 0;
   const add = (kind: PageKind, slug: string, content: PageContent, published = false): Row => {
@@ -43,10 +45,13 @@ function createPretendApi({ role, full, theme }: Options) {
   while (full && rows.length < MAX_PAGES) add("custom", "page", blankPage(`Page ${rows.length + 1}`));
 
   const layout = sampleLayout(theme);
-  let design: StoreBuilderState = {
-    draft: { layout: layout ?? sampleLayout("classic-draft")!, footer: sampleSettings([]).footer, featuredProductIds: sampleSettings([]).featuredProductIds },
+  const draftLayout = layout ?? sampleLayout("classic-draft")!;
+  let design: Omit<StoreBuilderState, "draftDigest"> = {
+    draft: { layout: forms ? { ...draftLayout, sections: premiumForms(products.map(({ id }) => id)) } : draftLayout, footer: sampleSettings([]).footer, featuredProductIds: sampleSettings([]).featuredProductIds },
     draftUpdatedAt: null, publishedLayout: layout, publishedAt: layout ? at(0) : null, hasUnpublishedChanges: false, businessCategory: null,
   };
+
+  const builderState = (): StoreBuilderState => ({ ...design, draftDigest: JSON.stringify(design.draft) });
 
   const state = ({ id, kind, slug, draft, published, stamp: n, locked }: Row): StorePageState => {
     const content = draft ?? published ?? blankPage("");
@@ -110,14 +115,14 @@ function createPretendApi({ role, full, theme }: Options) {
         return { id, name: product?.name ?? "Deleted product", sku: product?.sku ?? null, imageUrl: product?.imageUrls?.[0] ?? null, visible: Boolean(product), missing: !product };
       });
     }
-    if (method === "GET") return design;
+    if (method === "GET") return builderState();
     if (action === "publish") design = { ...design, draftUpdatedAt: null, publishedLayout: design.draft.layout, publishedAt: at(++stamp), hasUnpublishedChanges: false };
     else if (method === "DELETE") design = { ...design, draft: { ...design.draft, layout: design.publishedLayout ?? design.draft.layout }, draftUpdatedAt: null, hasUnpublishedChanges: false };
     else if (method === "PUT") {
       const { layout: next, footer, featuredProductIds } = body as unknown as StoreDraft;
-      design = { ...design, draft: { layout: next, footer, featuredProductIds }, draftUpdatedAt: at(++stamp), hasUnpublishedChanges: true };
+      design = { ...design, draft: { layout: normalizeStoreLayout(next) ?? next, footer, featuredProductIds }, draftUpdatedAt: at(++stamp), hasUnpublishedChanges: true };
     }
-    return design;
+    return builderState();
   }
 
   function quote(body: Body) {

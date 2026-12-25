@@ -7,7 +7,8 @@ import { ApiError } from "@/lib/hooks/use-api";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
 import { isAutomaticSlug, isPageSlug, normalizePageContent, slugFromTitle, type PageContent } from "@/modules/storefront/pages/content";
 import type { StorePageState } from "@/modules/storefront/pages/service";
-import { hasUnfinishedRow, RowHistory, type StoredRows, type Unfinished } from "@/modules/storefront/pages/unfinished-rows";
+import { RowHistory, type StoredRows, type Unfinished } from "@/modules/storefront/pages/unfinished-rows";
+import { withServerCleaning } from "./server-cleaning";
 import { AUTOSAVE_MS } from "./use-store-builder";
 import { isMissingPageError as isMissing, isStalePageError, mayHaveWorked, stampOf, storePageKey, useStorePageMutations } from "./use-store-pages";
 
@@ -77,24 +78,6 @@ const isStuck = (state: State) => state.conflict || state.deleted;
 const canAutosave = (state: State) => isDirty(state) && !isStuck(state) && !(state.failed && same(state.failed, toSave(state)));
 const isPublished = (page: StorePageState) => page.status === "live" && !page.hasUnpublishedChanges;
 const holds = (page: StorePageState, { stored, slug }: Sent) => page.slug === slug && same(normalizePageContent(page.content), normalizePageContent(stored));
-
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Takes over what the server removed, like deleted products. Text, and lists with an unfinished row, stay as they are on screen. */
-function withServerCleaning(mine: PageContent, theirs: PageContent): PageContent {
-  const merge = (a: unknown, b: unknown): unknown => {
-    if (typeof a === "string" && typeof b === "string") return a;
-    if (Array.isArray(a) && Array.isArray(b)) {
-      if (a.every((item) => typeof item === "string")) return b;
-      return a.length === b.length ? a.map((item, index) => merge(item, b[index])) : a;
-    }
-    if (mine.sections.some((section) => section === a && hasUnfinishedRow(section))) return a;
-    if (isObject(a) && isObject(b)) return Object.fromEntries(Object.entries(a).map(([key, value]) => [key, key in b ? merge(value, b[key]) : value]));
-    return b;
-  };
-  const merged = merge(mine, theirs) as PageContent;
-  return same(merged, mine) ? mine : merged;
-}
 
 const reason = (error: unknown) => (error instanceof ApiError ? error.message : "Check your connection and try again.");
 

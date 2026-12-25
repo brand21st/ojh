@@ -1,8 +1,12 @@
+import { FESTIVE_TEXT, isSampleReview, PREMIUM_TITLES } from "./premium";
 import {
+  MAX_SECTIONS,
+  SECTION_SETTINGS,
   defaultSections,
   layoutTokensSchema,
   makeSection,
   normalizeSections,
+  sectionPhotoUrls,
   type LayoutSection,
   type LayoutTokens,
   type SectionType,
@@ -38,6 +42,8 @@ export const BUSINESS_CATEGORY_IDS = BUSINESS_CATEGORIES.map((c) => c.id) as Bus
 
 export type StoreThemeDefinition = {
   id: string;
+  /** One of the animated looks. */
+  premium?: true;
   name: string;
   tagline: string;
   description: string;
@@ -48,7 +54,16 @@ export type StoreThemeDefinition = {
   /** Conversion features the theme leans on, shown in the marketplace card. */
   highlights: string[];
   /** Presentation settings (never content) the theme applies to its sections, e.g. hero or category layout. */
-  presentation?: { hero?: LayoutSection<"hero">["settings"]["style"]; categories?: LayoutSection<"category_grid">["settings"]["style"]; categoriesEyebrow?: string; announcement?: "static" | "marquee" };
+  presentation?: {
+    hero?: LayoutSection<"hero">["settings"]["style"];
+    categories?: LayoutSection<"category_grid">["settings"]["style"];
+    categoriesEyebrow?: string;
+    announcement?: "static" | "marquee";
+    featured?: LayoutSection<"featured_products">["settings"]["display"];
+    /** Featured products show the newest ones when none are picked. */
+    autoFill?: true;
+    countdown?: "festive";
+  };
   /** Seed a starter header menu when the merchant has none (inline / split headers show links in the bar). */
   starterMenu?: boolean;
 };
@@ -214,7 +229,91 @@ export const STORE_THEMES: StoreThemeDefinition[] = [
     sections: ["hero", "promo_banner", "featured_products", "video_shopping", "best_sellers", "catalog"],
     highlights: ["Launch banner", "Training videos", "Best sellers"],
   },
+  {
+    id: "cinema",
+    premium: true,
+    name: "Cinema",
+    tagline: "Photos that fill the screen",
+    description: "Full-screen photos that slowly move and change, on warm ivory with deep wine. For sarees, ethnic wear and fashion.",
+    recommendedFor: ["ethnic", "fashion"],
+    tokens: t({ accent: "#8f1239", secondary: "#b08d57", background: "#fbf7f4", ink: "#2a1018", font: "manrope", headingFont: "playfair", radius: "sharp", card: "plain", header: "inline", scale: "display" }),
+    sections: ["hero", "scrolling_words", "featured_products", "tile_mosaic", "photo_strip", "catalog"],
+    highlights: ["Moving photo hero", "Big scrolling words", "Photo tiles"],
+    presentation: { hero: "moving", featured: "grid", autoFill: true },
+    starterMenu: true,
+  },
+  {
+    id: "runway",
+    premium: true,
+    name: "Runway",
+    tagline: "Oversized and sharp",
+    description: "Tall photo cards you swipe sideways, with oversized black type. For clothing drops.",
+    recommendedFor: ["fashion", "sports"],
+    tokens: t({ accent: "#0b0b0b", secondary: "#6b7280", background: "#f4f4f2", ink: "#0b0b0b", font: "inter", headingFont: "inter", radius: "sharp", card: "plain", header: "inline", scale: "display" }),
+    sections: ["scrolling_words", "featured_products", "shop_look", "photo_strip", "catalog"],
+    highlights: ["Tall swipe cards", "Shop the look", "Scrolling photo strip"],
+    presentation: { featured: "tall", autoFill: true },
+    starterMenu: true,
+  },
+  {
+    id: "maison",
+    premium: true,
+    name: "Maison",
+    tagline: "Quiet, dark luxury",
+    description: "Cream and gold on near-black, with a story that changes as you scroll. For jewellery and gifting.",
+    recommendedFor: ["jewellery", "gifts"],
+    tokens: t({ accent: "#d9b36c", secondary: "#8c6a3f", background: "#14110f", ink: "#f3e9dc", font: "manrope", headingFont: "playfair", radius: "sharp", card: "plain", header: "inline", scale: "display" }),
+    sections: ["hero", "story_steps", "featured_products", "product_spotlight", "catalog"],
+    highlights: ["Hero with two photos", "Your story in steps", "Product spotlight"],
+    presentation: { hero: "duo", featured: "grid", autoFill: true },
+    starterMenu: true,
+  },
+  {
+    id: "spotlight",
+    premium: true,
+    name: "Spotlight",
+    tagline: "One star product",
+    description: "One product gets the whole stage, on warm stone with amber. For stores with a few products.",
+    recommendedFor: ["beauty", "wellness", "ayurveda"],
+    tokens: t({ accent: "#8a4b12", secondary: "#4b5d3a", background: "#ece9e2", ink: "#22190f", font: "manrope", headingFont: "dm-serif", radius: "pill", card: "plain", header: "inline", scale: "display" }),
+    sections: ["product_spotlight", "scrolling_words", "story_steps", "featured_products", "catalog"],
+    highlights: ["Large product spotlight", "How it works in steps", "Big scrolling words"],
+    presentation: { featured: "rail", autoFill: true },
+    starterMenu: true,
+  },
+  {
+    id: "living",
+    premium: true,
+    name: "Living",
+    tagline: "Shop the room",
+    description: "Tap the dots in a room photo to shop it, on soft linen with olive. For decor, furniture and kitchen.",
+    recommendedFor: ["home-decor", "furniture", "kitchen"],
+    tokens: t({ accent: "#4b5d3a", secondary: "#b45309", background: "#f3f1ea", ink: "#23291f", font: "manrope", headingFont: "manrope", radius: "pill", card: "plain", header: "inline", scale: "display" }),
+    sections: ["tile_mosaic", "shop_look", "before_after", "featured_products", "catalog"],
+    highlights: ["Photo tiles", "Shop from a room photo", "Before and after"],
+    presentation: { featured: "grid", autoFill: true },
+    starterMenu: true,
+  },
+  {
+    id: "utsav",
+    premium: true,
+    name: "Utsav",
+    tagline: "Made for festivals",
+    description: "Falling petals, a live countdown and gift ideas, on cream with bright pink. For festivals and sale weeks.",
+    recommendedFor: ["gifts", "food", "handicrafts"],
+    tokens: t({ accent: "#c2185b", secondary: "#b45309", background: "#fff8ec", ink: "#3d0a22", font: "poppins", headingFont: "poppins", radius: "pill", card: "plain", header: "inline", scale: "display" }),
+    sections: ["countdown", "tile_mosaic", "featured_products", "photo_strip", "catalog"],
+    highlights: ["Festive countdown", "Gift tiles", "Scrolling photo strip"],
+    presentation: { countdown: "festive", featured: "grid", autoFill: true },
+    starterMenu: true,
+  },
 ];
+
+/** The AI Website Builder does not know the premium sections, so it neither picks nor is offered the looks made for them. */
+export const AI_THEMES = STORE_THEMES.filter((theme) => !theme.premium);
+
+/** A premium theme or layout. Each layout has the id of its look. */
+const isPremium = (id: string) => STORE_THEMES.some((theme) => theme.id === id && theme.premium);
 
 export function findTheme(id: string | null | undefined) {
   return STORE_THEMES.find((theme) => theme.id === id) ?? STORE_THEMES[0];
@@ -235,11 +334,39 @@ export function isRecommended(theme: StoreThemeDefinition, category: string | nu
   return Boolean(category) && theme.id !== "classic" && theme.recommendedFor.includes(category as BusinessCategory);
 }
 
-/** Sections a merchant filled in themselves; installing a theme must never drop them. */
-export function hasMerchantContent(section: LayoutSection) {
+/** The built-in labels and titles, which nobody wrote. */
+const BEFORE_AFTER = SECTION_SETTINGS.before_after.parse({});
+const COUNTDOWN_TITLES: string[] = ["", SECTION_SETTINGS.countdown.parse({}).title, FESTIVE_TEXT.title];
+
+/**
+ * Sections a merchant filled in themselves; installing a theme must never drop them. A title or end date alone does not
+ * count where a layout can supply it, or empty sections would pile up.
+ */
+export function hasMerchantContent(section: LayoutSection): boolean {
+  if (sectionPhotoUrls(section).length) return true;
   const settings = section.settings as Record<string, unknown>;
   switch (section.type) {
+    case "hero":
+      return Boolean(settings.title || settings.subtitle);
+    case "countdown":
+      return Boolean(settings.body || (settings.endsAt && !settings.endsAtAuto)) || !COUNTDOWN_TITLES.includes(settings.title as string);
     case "testimonials":
+      return (section as LayoutSection<"testimonials">).settings.items.some((item) => Boolean(item.name || item.quote) && !isSampleReview(item));
+    case "scrolling_words":
+      return (section as LayoutSection<"scrolling_words">).settings.words.some(Boolean);
+    case "product_spotlight":
+      return Boolean(settings.productId || settings.title || settings.body);
+    case "before_after": {
+      const { beforeLabel, afterLabel } = (section as LayoutSection<"before_after">).settings;
+      return !["", BEFORE_AFTER.beforeLabel].includes(beforeLabel) || !["", BEFORE_AFTER.afterLabel].includes(afterLabel);
+    }
+    case "shop_look":
+      return (section as LayoutSection<"shop_look">).settings.points.length > 0;
+    case "tile_mosaic":
+      return (section as LayoutSection<"tile_mosaic">).settings.tiles.some((tile) => Boolean(tile.label));
+    case "story_steps":
+      return (section as LayoutSection<"story_steps">).settings.steps.some((step) => Boolean(step.title || step.body));
+    case "trust_badges":
     case "faq":
       return Array.isArray(settings.items) && settings.items.length > 0;
     case "video_shopping":
@@ -254,9 +381,19 @@ export function hasMerchantContent(section: LayoutSection) {
       return Boolean(settings.body || settings.ctaHref || settings.imageUrl);
     case "collection":
       return Boolean(settings.categoryId);
+    case "category_grid":
+      return (section as LayoutSection<"category_grid">).settings.categoryIds.length > 0;
     default:
       return false;
   }
+}
+
+/** Whether a premium look or layout set how these sections show. */
+export const isPremiumDesign = ({ themeId, layoutId }: Pick<StoreLayout, "themeId" | "layoutId">) => isPremium(themeId) || isPremium(layoutId);
+
+/** The theme's tokens, with the merchant's own colours if they keep them. */
+export function themedTokens(base: StoreLayout, theme: StoreThemeDefinition, keepBrandColors = false): LayoutTokens {
+  return keepBrandColors ? { ...theme.tokens, accent: base.tokens.accent, secondary: base.tokens.secondary } : { ...theme.tokens };
 }
 
 /**
@@ -271,24 +408,30 @@ export function installTheme(
   options: { keepBrandColors?: boolean; applyLayout?: boolean } = {}
 ): StoreLayout {
   const base = current ?? storeLayoutSchema.parse({ sections: defaultSections() });
-  const tokens: LayoutTokens = options.keepBrandColors
-    ? { ...theme.tokens, accent: base.tokens.accent, secondary: base.tokens.secondary }
-    : { ...theme.tokens };
+  const tokens = themedTokens(base, theme, options.keepBrandColors);
+  // With only the style changing, a premium layout stays in place.
+  const leavesPremium = !theme.premium && isPremiumDesign(base) && (options.applyLayout || !isPremium(base.layoutId));
+  const titled = options.applyLayout ? withoutPremiumTitles(base) : base.sections;
+  const existing = leavesPremium ? titled.map(withoutPremiumDisplay) : titled;
   if (!options.applyLayout) {
-    const sections = base.sections.map((section) => withPresentation(section, theme));
+    const sections = existing.map((section) => withPresentation(section, theme));
     return { ...base, themeId: theme.id, tokens, header: themedHeader(base, theme, sections), sections };
   }
 
-  const sections = normalizeSections(arrangeSections(base.sections, theme.sections).map((section) => withPresentation(section, theme)));
+  const sections = normalizeSections(arrangeSections(existing, theme.sections).map((section) => withPresentation(section, theme)));
   // The theme's own structure replaces any layout picked from the library.
   return { ...base, themeId: theme.id, layoutId: "", tokens, header: themedHeader(base, theme, sections), sections };
 }
+
+/** How many new sections fit in a design beside `existing` ones, which are never left out for them. */
+export const roomForNew = (existing: number) => Math.max(0, MAX_SECTIONS - existing);
 
 /**
  * Orders sections to match `plan` (a list of section types). Existing sections are reused by
  * type, in their current order, so a plan asking for two category grids takes the merchant's
  * first two. Missing types get a fresh section from `create`. Filled-in sections the plan does
- * not use are kept, hidden, just before the catalog. The result is not normalized.
+ * not use are kept, hidden, just before the catalog. When that is more than a design can hold,
+ * the last fresh sections are left out, never an existing one. The result is not normalized.
  */
 export function arrangeSections<T extends SectionType>(
   current: LayoutSection[],
@@ -296,17 +439,58 @@ export function arrangeSections<T extends SectionType>(
   create: (type: T, index: number) => LayoutSection = (type) => makeSection(type, type === "catalog" ? "catalog" : undefined)
 ): LayoutSection[] {
   const pool = [...current];
-  const ordered: LayoutSection[] = plan.map((type, index) => {
+  const reused = plan.map((type) => {
     const at = pool.findIndex((section) => section.type === type);
-    return at === -1 ? create(type, index) : { ...pool.splice(at, 1)[0], visible: true };
+    return at === -1 ? null : { ...pool.splice(at, 1)[0], visible: true };
+  });
+  const kept = pool.filter(hasMerchantContent).map((section) => ({ ...section, visible: false }));
+  // The catalog is always there, so a fresh one takes its place first.
+  const needsCatalog = plan.some((type, index) => type === "catalog" && !reused[index]);
+  let room = roomForNew(kept.length + reused.filter(Boolean).length + (needsCatalog ? 1 : 0));
+  const ordered = plan.flatMap((type, index): LayoutSection[] => {
+    const own = reused[index];
+    if (own) return [own];
+    return type === "catalog" || room-- > 0 ? [create(type, index)] : [];
   });
   const catalogIndex = ordered.findIndex((section) => section.type === "catalog");
-  const kept = pool.filter(hasMerchantContent).map((section) => ({ ...section, visible: false }));
   ordered.splice(catalogIndex === -1 ? ordered.length : catalogIndex, 0, ...kept);
   return ordered;
 }
 
-/** Applies a theme's presentation choices (layout styles only; never merchant text, products or dates). */
+/** The sections without the titles a premium layout supplied. A premium look supplies none, so without such a layout they are the seller's. */
+export function withoutPremiumTitles({ layoutId, sections }: StoreLayout): LayoutSection[] {
+  return isPremium(layoutId) ? sections.map((section) => withoutTitles(section, PREMIUM_TITLES[section.type])) : sections;
+}
+
+/** Undoes what the premium looks and layouts set on featured products and the older ones do not know. */
+export function withoutPremiumDisplay(section: LayoutSection): LayoutSection {
+  if (section.type !== "featured_products") return section;
+  const settings = section.settings as LayoutSection<"featured_products">["settings"];
+  return { ...section, settings: { ...settings, display: settings.display === "tall" ? "grid" : settings.display, autoFill: false } as LayoutSection["settings"] };
+}
+
+/** The section with its built-in title when it has one of `titles`, which a layout supplied. */
+export function withoutTitles(section: LayoutSection, titles: string[] = []): LayoutSection {
+  if (!titles.includes((section.settings as { title?: string }).title ?? "")) return section;
+  const { title } = SECTION_SETTINGS[section.type].parse({}) as { title?: string };
+  return { ...section, settings: { ...section.settings, title } as LayoutSection["settings"] };
+}
+
+/** Gives a countdown without an end date one a week out, as it needs one to show. A festive one shows without. */
+export function withAutomaticEnd(settings: LayoutSection<"countdown">["settings"]): LayoutSection<"countdown">["settings"] {
+  if (settings.endsAt || settings.style === "festive") return settings;
+  return { ...settings, endsAt: new Date(Date.now() + 7 * 86_400_000).toISOString(), endsAtAuto: true };
+}
+
+/** Takes out an end date that a theme or layout set. */
+export function withoutAutomaticEnd(settings: LayoutSection<"countdown">["settings"]): LayoutSection<"countdown">["settings"] {
+  return settings.endsAtAuto ? { ...settings, endsAt: null, endsAtAuto: false } : settings;
+}
+
+/**
+ * Applies a theme's presentation choices: styles, never the merchant's text, products or dates. The end date of a countdown
+ * is the exception while the merchant has not set one: older themes give it an automatic one, premium looks take that out.
+ */
 export function withPresentation(section: LayoutSection, theme: StoreThemeDefinition): LayoutSection {
   const look = theme.presentation;
   if (!look) return section;
@@ -315,10 +499,16 @@ export function withPresentation(section: LayoutSection, theme: StoreThemeDefini
     const settings = section.settings as LayoutSection<"category_grid">["settings"];
     return { ...section, settings: { ...settings, style: look.categories, eyebrow: settings.eyebrow || look.categoriesEyebrow || "" } as LayoutSection["settings"] };
   }
+  if (section.type === "featured_products" && (look.featured || look.autoFill)) {
+    const settings = section.settings as LayoutSection<"featured_products">["settings"];
+    return { ...section, settings: { ...settings, display: look.featured ?? settings.display, autoFill: look.autoFill ?? settings.autoFill } as LayoutSection["settings"] };
+  }
   if (section.type === "countdown") {
     const settings = section.settings as LayoutSection<"countdown">["settings"];
-    // A fresh countdown needs an end date to show; default to one week out.
-    if (!settings.endsAt) return { ...section, settings: { ...settings, endsAt: new Date(Date.now() + 7 * 86_400_000).toISOString() } as LayoutSection["settings"] };
+    const next = theme.premium
+      ? { ...withoutAutomaticEnd(settings), style: look.countdown ?? settings.style }
+      : withAutomaticEnd(settings);
+    return { ...section, settings: next as LayoutSection["settings"] };
   }
   return section;
 }

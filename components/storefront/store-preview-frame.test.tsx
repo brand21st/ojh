@@ -3,14 +3,18 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StorefrontPreviewPane } from "@/components/store-builder/parts";
 import { StoreApp } from "@/components/storefront/store-app";
 import { StorePreviewFrame } from "@/components/storefront/store-preview-frame";
 import type { StorePayload } from "@/components/storefront/store-types";
+import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
-import { STORE_PREVIEW_MESSAGE, STORE_PREVIEW_MODE, STORE_PREVIEW_READY, STORE_PREVIEW_SELECT, type PreviewTarget } from "@/modules/storefront/preview";
+import { STORE_PREVIEW_MESSAGE, STORE_PREVIEW_MODE, STORE_PREVIEW_PLAY, STORE_PREVIEW_READY, STORE_PREVIEW_SELECT, type PreviewTarget } from "@/modules/storefront/preview";
+import { loadParts } from "@/components/storefront/store-parts";
+
+beforeAll(() => loadParts());
 
 const faq = makeSection("faq", "faq", { title: "Help", items: [{ question: "Gift wrap?", answer: "Yes." }] });
 const sections = [
@@ -130,8 +134,57 @@ describe("the framed store", () => {
     expect(named(/^Open cart/)!.getAttribute("aria-label")).toBe("Open cart, 1 items");
     await click(named(/^View /, mark("best"))!);
     expect(document.querySelector("h1")!.textContent).not.toBe("Light up");
+    expect(opened).not.toHaveBeenCalled();
     expect(sent()).toEqual([]);
     expect(document.querySelector("[data-editing], [data-selected]")).toBeNull();
+  });
+
+  it("in Browse, products in the premium sections open here, and a link to another page in a new tab", async () => {
+    const items = store.products.items.filter((item) => !item.group && item.inStock).map((item) => ({ ...item, imageUrls: ["/p.jpg"] }));
+    const list = [makeSection("product_spotlight", "spot"), makeSection("catalog", "catalog")];
+    await mode(false);
+    await send({ ...store, layout: layoutOf(list), products: { ...store.products, items, featured: [] }, sectionProducts: { [AUTO_PRODUCTS]: items } });
+    await click(named("Free delivery")!);
+    expect(opened).toHaveBeenCalledTimes(1);
+    await click(named(`View ${items[0].name}`, mark("spot"))!);
+    expect(document.querySelector("h1")!.textContent).toBe(items[0].name);
+    expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  it("in Browse, Shop above an open product goes back to the store here", async () => {
+    await mode(false);
+    await send();
+    await click(named(/^View /, mark("best"))!);
+    expect(document.querySelector("h1")!.textContent).not.toBe("Light up");
+    await click(named("Shop", element("[aria-label=Breadcrumb]"))!);
+    expect(document.querySelector("h1")!.textContent).toBe("Light up");
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it("a profile store's stories, photos and tabs work in Browse, and nothing leaves the page or records a visit", async () => {
+    const list = [
+      makeSection("hero", "hero", { style: "profile" }), makeSection("category_grid", "circles", { style: "round" }), makeSection("profile_tabs", "tabs"),
+      makeSection("best_sellers", "best", { display: "grid" }), makeSection("catalog", "catalog"),
+    ];
+    const fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
+    const items = store.products.items.map((item) => ({ ...item, imageUrls: ["/p.jpg"] }));
+    const { href } = window.location;
+    const viewer = async () => { await vi.waitFor(async () => { await act(() => new Promise((done) => setTimeout(done, 5))); if (!document.querySelector("[role=dialog]")) throw new Error("No viewer"); }, { timeout: 5000 }); return element("[role=dialog]"); };
+    await mode(false);
+    await send({ ...store, layout: layoutOf(list), products: { ...store.products, items, bestSellers: items.slice(0, 3) } });
+    expect((await click(element("[data-category-grid] a"))).defaultPrevented).toBe(true);
+    await click(named("Close", await viewer())!);
+    const name = element("[data-photo-grid] a img").getAttribute("alt");
+    expect((await click(element("[data-photo-grid] a"))).defaultPrevented).toBe(true);
+    const quick = await viewer();
+    expect(quick.getAttribute("aria-label")).toBe("Quick view");
+    await click(named(/^View details/, quick)!);
+    expect(document.querySelector("h1")!.textContent).toBe(name);
+    await act(async () => window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(opened).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalled();
+    expect(window.location.href).toBe(href);
   });
 
   it("clicking the header or footer sends that area", async () => {
@@ -235,6 +288,73 @@ describe("the framed store", () => {
     });
   });
 
+  describe("motion", () => {
+    const moving: StorePayload = { ...store, layout: { ...store.layout!, motion: "lively" } };
+    const playing = () => [...new Set([...document.querySelectorAll("[data-arrive]")].map((item) => item.closest<HTMLElement>("[data-preview-section]")?.dataset.previewSection))];
+    const settle = () => { for (const item of document.querySelectorAll("[data-arrive]")) item.removeAttribute("data-arrive"); };
+
+    beforeEach(() => {
+      vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 100, 300, 200));
+    });
+
+    it("plays a section once when it is selected or added, and not for typing or when it is selected again", async () => {
+      await mode(true);
+      await send(moving);
+      expect(playing()).toEqual([]);
+      await mode(true, "best");
+      expect(playing()).toEqual(["best"]);
+      settle();
+      await send({ ...moving });
+      await mode(true, null);
+      await mode(true, "best");
+      expect(playing()).toEqual([]);
+      const added = makeSection("rich_text", "new", { title: "New", body: "Text" });
+      await mode(true, "new");
+      await send({ ...moving, layout: { ...moving.layout!, sections: [...moving.layout!.sections, added] } });
+      expect(playing()).toEqual(["new"]);
+    });
+
+    it("plays when the editor asks, for a section or the screen, and only the editor", async () => {
+      await mode(true);
+      await send(moving);
+      const message = { type: STORE_PREVIEW_PLAY, sectionId: null };
+      await post(message, { origin: "https://evil.example" });
+      await post(message, { source: window });
+      await post({ type: STORE_PREVIEW_PLAY });
+      expect(playing()).toEqual([]);
+      await post({ ...message, sectionId: "best" });
+      expect(playing()).toEqual(["best"]);
+      settle();
+      await post(message);
+      expect(playing()).toContain("best");
+    });
+
+    it("when nothing on the screen can move, playing the screen goes to the first section that can", async () => {
+      await mode(true);
+      await send(moving);
+      const message = { type: STORE_PREVIEW_PLAY, sectionId: null };
+      await post(message);
+      expect(playing().length).toBeGreaterThan(0);
+      expect(scrollTo).not.toHaveBeenCalled();
+      settle();
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 900, 300, 200));
+      await post(message);
+      expect(playing()).toEqual([]);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      await send();
+      await post(message);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+    });
+
+    it("plays nothing in a store with Motion off", async () => {
+      await mode(true, "best");
+      await send();
+      await post({ type: STORE_PREVIEW_PLAY, sectionId: null });
+      expect(playing()).toEqual([]);
+    });
+  });
+
   it("pointing at a section shows its name, without covering all of a small one", async () => {
     await mode(true, "faq");
     await send();
@@ -321,6 +441,20 @@ describe("the preview pane", () => {
     expect(posted.map((data) => data.type)).toEqual([STORE_PREVIEW_MESSAGE]);
     await render({ selectedId: "faq" });
     expect(modes()).toEqual([[true, "faq"]]);
+  });
+
+  it("sends each play request once, after the store, and waits until the frame is ready", async () => {
+    const plays = () => posted.filter((data) => data.type === STORE_PREVIEW_PLAY);
+    await render({ playRequest: { id: 1, sectionId: null } });
+    expect(posted).toEqual([]);
+    await fromFrame({ type: STORE_PREVIEW_READY });
+    expect(plays()).toEqual([{ type: STORE_PREVIEW_PLAY, sectionId: null }]);
+    expect(posted.at(-1)!.type).toBe(STORE_PREVIEW_PLAY);
+    await render({ store: { ...store }, playRequest: { id: 1, sectionId: null } });
+    expect(plays()).toHaveLength(1);
+    await render({ store: { ...store }, playRequest: { id: 2, sectionId: "faq" } });
+    expect(posted.slice(-2).map((data) => data.type)).toEqual([STORE_PREVIEW_MESSAGE, STORE_PREVIEW_PLAY]);
+    expect(plays().at(-1)).toEqual({ type: STORE_PREVIEW_PLAY, sectionId: "faq" });
   });
 
   it("messages from another origin or window are ignored", async () => {
