@@ -357,6 +357,36 @@ describe("renewing", () => {
     expect(mocks.sendMail).not.toHaveBeenCalled();
   });
 
+  it("keeps a token Instagram rejects until under 2 days remain", async () => {
+    const early = await seed({ expires: 2.1 });
+    const late = await seed({ org: OTHER_ORG, ig: IG_2, expires: 1.9 });
+    meta.refresh = refused(100);
+    expect(await renewDueTokens(db())).toBe(0);
+    expect(calls).toEqual(["refresh", "refresh"]);
+    expect(await loadToken(db(), early.id)).toBe(TOKEN);
+    expect(await loadToken(db(), late.id)).toBeNull();
+    expect(await rows("select organization_id, status from instagram_connections order by organization_id")).toEqual([
+      { organization_id: ORG, status: "CONNECTED" }, { organization_id: OTHER_ORG, status: "RECONNECT_NEEDED" },
+    ]);
+    expect(await rows("select organization_id from notifications")).toEqual([{ organization_id: OTHER_ORG }]);
+    // The kept token is tried again on the next run.
+    meta.refresh = { body: { access_token: "IGAA-renewed", expires_in: 5183944 } };
+    expect(await renewDueTokens(db())).toBe(1);
+    expect(await loadToken(db(), early.id)).toBe("IGAA-renewed");
+  });
+
+  it("does not email a suspended owner", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("POSTBUS_ENV", "");
+    await pg.query("insert into organization_members values ($1, $2, 'OWNER', 'SUSPENDED')", [ORG, RAVI]);
+    try {
+      await markReconnectNeeded(db(), (await seed()).id);
+      expect(mocks.sendMail.mock.calls.map(([mail]) => mail.to)).toEqual([["asha@shop.test"]]);
+    } finally {
+      await pg.query("delete from organization_members where organization_id = $1 and status = 'SUSPENDED'", [ORG]);
+    }
+  });
+
   it("goes on when the email cannot be sent", async () => {
     vi.stubEnv("TEAM_EMAIL_TEST_RECIPIENT", "test@postbus.test");
     mocks.sendMail.mockRejectedValue(new Error("smtp down"));
@@ -386,6 +416,13 @@ describe("disconnecting", () => {
     expect(await rows("select * from instagram_connections where organization_id = $1", [OTHER_ORG])).toMatchObject([{ status: "CONNECTED", ai_on: true }]);
     await disconnect(db(), ORG);
     expect(calls).toEqual(["unsubscribe"]);
+  });
+
+  it("leaves every switch off when a teammate turns them on during the disconnect", async () => {
+    await seed();
+    before.unsubscribe = () => pg.exec("update instagram_connections set ai_on = true, comments_on = true, stories_on = true");
+    await disconnect(db(), ORG);
+    expect(await rows()).toMatchObject([{ status: "DISCONNECTED", ai_on: false, comments_on: false, stories_on: false }]);
   });
 
   it("deletes a token it can no longer read", async () => {

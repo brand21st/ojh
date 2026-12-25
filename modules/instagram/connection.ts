@@ -22,6 +22,8 @@ export const INSTAGRAM_STATE_COOKIE = "pb_instagram_oauth_state";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RENEW_BEFORE_MS = 10 * DAY_MS;
+/** A rejected renewal is tried again until this close to the end. The seller then has time to connect again. */
+const GIVE_UP_BEFORE_MS = 2 * DAY_MS;
 /** Renewed side by side, so a slow Meta costs one timeout and not twenty. */
 const RENEW_BATCH = 20;
 const MAIL_TIMEOUT_MS = 10_000;
@@ -77,6 +79,8 @@ function toConnection(row: Row): Connection {
     sendAfter: row.send_after as string | null,
   };
 }
+
+const SWITCHES_OFF = { ai_on: false, comments_on: false, stories_on: false };
 
 const now = () => new Date().toISOString();
 
@@ -247,7 +251,7 @@ export async function disconnect(admin: SupabaseClient, organizationId: string):
   const row = unwrap<{ id: string; ig_user_id: string; encrypted_token: string | null } | null>(
     await admin
       .from("instagram_connections")
-      .update({ ai_on: false, comments_on: false, stories_on: false, updated_at: now() })
+      .update({ ...SWITCHES_OFF, updated_at: now() })
       .eq("organization_id", organizationId)
       .in("status", LIVE)
       .select("id, ig_user_id, encrypted_token")
@@ -262,7 +266,15 @@ export async function disconnect(admin: SupabaseClient, organizationId: string):
   unwrap(
     await admin
       .from("instagram_connections")
-      .update({ status: "DISCONNECTED", encrypted_token: null, token_expires_at: null, token_issued_at: null, updated_at: now() })
+      .update({
+        // Again, because a teammate may have turned one on while Instagram was being asked.
+        ...SWITCHES_OFF,
+        status: "DISCONNECTED",
+        encrypted_token: null,
+        token_expires_at: null,
+        token_issued_at: null,
+        updated_at: now(),
+      })
       .eq("organization_id", organizationId)
       .eq("id", row.id)
   );
@@ -272,7 +284,12 @@ async function emailOwners(admin: SupabaseClient, organizationId: string, subjec
   const smtp = teamSmtpConfig();
   if (!smtp.host || !smtp.fromEmail) return logInfo("instagram.owner_email.skipped", { organizationId, reason: "NO_SMTP" });
   const members = unwrap<Array<{ user_id: string }>>(
-    await admin.from("organization_members").select("user_id").eq("organization_id", organizationId).eq("role", "OWNER")
+    await admin
+      .from("organization_members")
+      .select("user_id")
+      .eq("organization_id", organizationId)
+      .eq("role", "OWNER")
+      .eq("status", "ACTIVE")
   );
   const profiles = unwrap<Array<{ email: string | null }>>(
     await admin.from("profiles").select("email").in("id", members.map((member) => member.user_id))
@@ -340,8 +357,9 @@ export async function markReconnectNeeded(admin: SupabaseClient, connectionId: s
 type DueRow = { id: string; organization_id: string; encrypted_token: string; token_expires_at: string; token_issued_at: string };
 
 async function renewToken(admin: SupabaseClient, row: DueRow): Promise<boolean> {
+  const timeLeft = new Date(row.token_expires_at).getTime() - Date.now();
   try {
-    if (new Date(row.token_expires_at).getTime() <= Date.now()) {
+    if (timeLeft <= 0) {
       await markReconnectNeeded(admin, row.id, row.token_issued_at);
       return false;
     }
@@ -361,12 +379,12 @@ async function renewToken(admin: SupabaseClient, row: DueRow): Promise<boolean> 
   } catch (error) {
     const kind = error instanceof InstagramError ? error.kind : null;
     logError("instagram.renew_failed", { connectionId: row.id, kind, message: error instanceof Error ? error.message : "unknown" });
-    if (kind === "auth" || kind === "rejected") await markReconnectNeeded(admin, row.id, row.token_issued_at);
+    if (kind === "auth" || (kind === "rejected" && timeLeft < GIVE_UP_BEFORE_MS)) await markReconnectNeeded(admin, row.id, row.token_issued_at);
     return false;
   }
 }
 
-/** Renews tokens in their last 10 days. Temporary failures are tried again on the next run. */
+/** Renews tokens in their last 10 days. A failure that leaves the token in place is tried again on the next run. */
 export async function renewDueTokens(admin: SupabaseClient): Promise<number> {
   const rows = unwrap<DueRow[]>(
     await admin
