@@ -41,7 +41,7 @@
 - `instagram_posts`: primary key `(organization_id, media_id)`; `permalink, thumbnail_url, caption, is_reel, posted_at, missing_at, checked_at`
 - `instagram_post_numbers`: primary key `(organization_id, media_id, day)`; nullable `views, reach, likes, comments, saves, shares`
 - `instagram_clicks.campaign_send_id` (set null, indexed); `instagram_connections.insights_allowed bool default false`
-- `instagram_order_counts(p_order uuid) returns boolean`: the counting rule from the first plan's Task 9, moved here; its stats function is replaced to call it
+- `instagram_order_counts(p_org uuid, p_order uuid) returns boolean`: the counting rule from the first plan's Task 9 (already in 20261227093000_instagram_stats.sql); its stats function is replaced to call it
 
 - [ ] **Step 1: Write failing tests**
 
