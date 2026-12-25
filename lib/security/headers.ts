@@ -56,8 +56,6 @@ export function contentSecurityPolicy(options?: { embedShopify?: boolean; shop?:
     // Merchant storefront Cashfree Hosted Checkout (SDK telemetry and session calls).
     "https://*.cashfree.com",
     "https://api.stripe.com",
-    // PostHog product analytics (instrumentation-client.ts): event ingest, flags and remote config.
-    "https://*.i.posthog.com",
   ].join(" ");
 
   const scriptSrc = [
@@ -73,8 +71,6 @@ export function contentSecurityPolicy(options?: { embedShopify?: boolean; shop?:
     "https://checkout.razorpay.com",
     "https://sdk.cashfree.com",
     "https://cdn.jsdelivr.net",
-    // PostHog loads its remote config and lazy extensions (surveys, recorder) from its asset host.
-    "https://*.i.posthog.com",
     ...(options?.embedShopify ? ["https://cdn.shopify.com"] : []),
   ].join(" ");
 

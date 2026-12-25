@@ -18,7 +18,6 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { resetAnalyticsUser } from "@/lib/analytics/posthog";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
@@ -74,7 +73,6 @@ export function PartnerShell({
   }, [open]);
 
   const signOut = () => {
-    resetAnalyticsUser();
     void createClient().auth.signOut().then(() => {
       window.location.href = "/partner/login";
     });

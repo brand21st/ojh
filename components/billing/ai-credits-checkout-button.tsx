@@ -1,7 +1,6 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { trackPurchase } from "@/lib/analytics/posthog";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/hooks/use-api";
@@ -98,7 +97,6 @@ export function AiCreditsCheckoutButton({
                   razorpaySignature: response.razorpay_signature,
                 }),
               });
-              trackPurchase("ai-credits", data.amountPaise, { packSize: data.packSize });
               toast.success(`${data.packSize.toLocaleString("en-IN")} AI credits added.`);
               await client.invalidateQueries({ queryKey: ["ai-credits"] });
               await client.invalidateQueries({ queryKey: ["billing"] });
