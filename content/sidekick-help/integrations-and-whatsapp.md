@@ -36,13 +36,13 @@ The **Webhooks** tab sends shipment events to your HTTPS URL.
 
 ## ChatGPT and Claude
 
-Open [ChatGPT and Claude](/dashboard/integrations/ai) to ask about your orders, parcels, tracking and rates from ChatGPT or Claude. It is view-only: the app cannot book, edit or cancel anything. If the page says "Not open for this workspace yet": Ask the PostBus team.
+Open [ChatGPT and Claude](/dashboard/integrations/ai) to ask about your orders, parcels, tracking, rates and revenue from ChatGPT or Claude. It is view-only: the app cannot book, edit or cancel anything. If the page says "Not open for this workspace yet": Ask the PostBus team.
 
 1. Click **Copy link**.
 2. In ChatGPT or Claude, add it as shown under **Connect ChatGPT** or **Connect Claude**.
 3. Sign in to PostBus and choose **Allow**.
 
-The app can see customer names, cities, states and PIN codes, never phone numbers, email addresses or street addresses. To stop it, click **Disconnect** on the same page. Gemini is not available in India yet.
+The app can see customer names, cities, states and PIN codes, never phone numbers, email addresses or street addresses. It can also list labels, manifests and invoices. It gets a link to each file, not the file: the link opens in PostBus after you sign in. To stop it, click **Disconnect** on the same page. Gemini is not available in India yet.
 
 ## Razorpay and Cashfree (payments on your Mini Store)
 

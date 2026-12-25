@@ -7,6 +7,7 @@ import { searchPhoneNeedles } from "@/lib/phone/india-whatsapp";
 import { getSystemHealth } from "@/lib/api/health";
 import {
   createApiKeySchema,
+  switchOrganizationSchema,
   updateOrganizationPoliciesSchema,
   updateOrganizationSchema,
 } from "@/lib/api/v1-schemas";
@@ -17,6 +18,7 @@ import { merchantKeyMode, mintMerchantApiKey } from "@/modules/merchant-api/keys
 import { listMerchantApiLogs, merchantApiUsage } from "@/modules/merchant-api/logs";
 import { merchantPublicSchema } from "@/modules/merchant-api/public-contract";
 import { getAutomationSettings, updateAutomationSettings } from "@/modules/automation/service";
+import { switchOrganization } from "@/modules/organizations/service";
 import {
   mapOrganizationSettings,
   removeOrganizationLogo,
@@ -128,6 +130,8 @@ export async function handleWorkspaceRoutes(
   }
 
   if (key === "POST organizations/switch") {
+    const { organizationId } = switchOrganizationSchema.parse(await request.json());
+    await switchOrganization(supabase, ctx.userId, organizationId);
     return { switched: true };
   }
 
