@@ -18,8 +18,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { resetAnalyticsUser } from "@/lib/analytics/posthog";
-import { createClient } from "@/lib/supabase/client";
+import { signOutTo } from "@/lib/auth/leave-session";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -73,13 +72,6 @@ export function PartnerShell({
     };
   }, [open]);
 
-  const signOut = () => {
-    resetAnalyticsUser();
-    void createClient().auth.signOut().then(() => {
-      window.location.href = "/partner/login";
-    });
-  };
-
   const sidebar = (
     <div className="flex h-full flex-col">
       <div className="flex h-16 items-center justify-between gap-2 px-5">
@@ -128,7 +120,7 @@ export function PartnerShell({
         <Link href="/dashboard" className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm text-muted hover:bg-surface-soft hover:text-ink">
           <Store className="size-4" aria-hidden /> Merchant workspace
         </Link>
-        <button type="button" onClick={signOut} className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-sm text-muted hover:bg-surface-soft hover:text-ink">
+        <button type="button" onClick={() => void signOutTo("/partner/login")} className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-sm text-muted hover:bg-surface-soft hover:text-ink">
           <LogOut className="size-4" aria-hidden /> Sign out
         </button>
       </div>

@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,27 +12,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { initials } from "@/lib/format";
 import { useMe } from "@/lib/hooks/use-me";
-import { resetAnalyticsUser } from "@/lib/analytics/posthog";
-import { createClient } from "@/lib/supabase/client";
+import { signOutTo } from "@/lib/auth/leave-session";
 import { cn } from "@/lib/utils";
 
 export function AdminAccountMenu({ compact = false }: { compact?: boolean }) {
-  const router = useRouter();
   const me = useMe();
   const name = me.data?.user.fullName ?? "Account";
   const email = me.data?.user.email ?? "Super Admin";
-
-  async function logOut() {
-    resetAnalyticsUser();
-    try {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-    } catch {
-      // still leave admin
-    }
-    window.location.assign("/login");
-    router.refresh();
-  }
 
   return (
     <DropdownMenu>
@@ -67,7 +52,7 @@ export function AdminAccountMenu({ compact = false }: { compact?: boolean }) {
           <div className="truncate text-xs font-normal text-muted">{email}</div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void logOut()}>
+        <DropdownMenuItem onClick={() => void signOutTo("/login")}>
           <LogOut className="size-4" />
           Log out
         </DropdownMenuItem>

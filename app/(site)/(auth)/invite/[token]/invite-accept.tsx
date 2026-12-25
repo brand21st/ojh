@@ -7,6 +7,7 @@ import { Loader2, Users } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { signOutTo } from "@/lib/auth/leave-session";
 import { api } from "@/lib/hooks/use-api";
 import { roleLabel } from "@/lib/permissions/rbac";
 import { createClient } from "@/lib/supabase/client";
@@ -138,8 +139,7 @@ function WrongAccount({
   const [pending, setPending] = useState(false);
   async function switchAccount() {
     setPending(true);
-    await createClient().auth.signOut();
-    window.location.assign(`/login?next=${encodeURIComponent(invitePath)}`);
+    await signOutTo(`/login?next=${encodeURIComponent(invitePath)}`);
   }
   return (
     <div className="space-y-4">

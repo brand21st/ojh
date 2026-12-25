@@ -27,8 +27,7 @@ import { INDIA_POST_QUERY_KEY, useIndiaPost } from "@/lib/hooks/use-india-post";
 import { useNotifications } from "@/lib/hooks/use-notifications";
 import { parcelServiceCode } from "@/modules/india-post/booking-service";
 import { hideWorkspaceBookingToggle } from "@/modules/india-post/contracts";
-import { resetAnalyticsUser } from "@/lib/analytics/posthog";
-import { createClient } from "@/lib/supabase/client";
+import { signOutTo } from "@/lib/auth/leave-session";
 import { cn } from "@/lib/utils";
 import { indiaPostServiceLabel } from "@/types/domain";
 import type { IndiaPostConfig, ManifestRecord, MeResponse, OrderRecord, ShipmentRecord } from "@/types/api";
@@ -139,18 +138,6 @@ export function Topbar({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-
-  async function signOut() {
-    resetAnalyticsUser();
-    try {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-    } catch {
-      // still leave the product surface
-    }
-    router.push("/login");
-    router.refresh();
-  }
 
   return (
     <header className="flex h-14 items-center gap-2 border-b border-border bg-background px-3 sm:px-4 lg:px-5">
@@ -321,7 +308,7 @@ export function Topbar({
               Billing
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={signOut}>Sign out</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void signOutTo("/login")}>Sign out</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

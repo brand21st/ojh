@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -14,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { hasPlatformAdminRow } from "@/lib/admin/access";
 import { STAFF_HOME } from "@/lib/admin/staff-access";
+import { enterSignedIn } from "@/lib/auth/leave-session";
 import { safeAuthNext } from "@/lib/auth/safe-next";
 import { ApiError, api } from "@/lib/hooks/use-api";
 import { createClient } from "@/lib/supabase/client";
@@ -116,15 +116,10 @@ async function continueAfterSession(next: string) {
         ? next
         : STAFF_HOME
       : next;
-  if (dest.startsWith("/admin") || dest === "/sales" || dest.startsWith("/sales/")) {
-    window.location.assign(dest);
-    return;
-  }
-  return dest;
+  enterSignedIn(dest);
 }
 
 function PasswordFields({ next }: { next: string }) {
-  const router = useRouter();
   const [formError, setFormError] = useState<string | null>(null);
   // localStorage only exists in the browser; the server snapshot ("") keeps hydration in sync.
   const savedEmail = useSyncExternalStore(noSubscribe, readSavedEmail, () => "");
@@ -136,7 +131,7 @@ function PasswordFields({ next }: { next: string }) {
     defaultValues: { email: "", password: "" },
   });
   const errors = form.formState.errors;
-  // isSubmitting drops back to false before router.replace finishes, so keep the button busy
+  // isSubmitting drops back to false before the next page loads, so keep the button busy
   // until the next page takes over instead of letting it flash back to "Sign in".
   const [redirecting, setRedirecting] = useState(false);
 
@@ -168,10 +163,7 @@ function PasswordFields({ next }: { next: string }) {
       }
       writeSavedEmail(rememberEmail ? values.email : null);
       setRedirecting(true);
-      const dest = await continueAfterSession(next);
-      if (!dest) return;
-      router.replace(dest);
-      router.refresh();
+      await continueAfterSession(next);
     } catch (error) {
       setRedirecting(false);
       setFormError(friendlyAuthError(messageOf(error, "Could not sign in. Try again.")));
@@ -229,7 +221,6 @@ function PasswordFields({ next }: { next: string }) {
 }
 
 function WhatsappLogin({ next }: { next: string }) {
-  const router = useRouter();
   const [step, setStep] = useState<"phone" | "code" | "profile">("phone");
   const [phone, setPhone] = useState("");
   const [challengeId, setChallengeId] = useState("");
@@ -238,7 +229,10 @@ function WhatsappLogin({ next }: { next: string }) {
   const [businessName, setBusinessName] = useState("");
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [requesting, setBusy] = useState(false);
+  // Stay busy until the next page takes over, so the used code cannot be sent twice.
+  const [entering, setEntering] = useState(false);
+  const busy = requesting || entering;
   const [resendAt, setResendAt] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [passwordOpen, setPasswordOpen] = useState(false);
@@ -258,10 +252,13 @@ function WhatsappLogin({ next }: { next: string }) {
       setError(null);
       return;
     }
-    const dest = await continueAfterSession(next);
-    if (!dest) return;
-    router.replace(dest);
-    router.refresh();
+    setEntering(true);
+    try {
+      await continueAfterSession(next);
+    } catch (caught) {
+      setEntering(false);
+      throw caught;
+    }
   }
 
   async function sendCode() {
