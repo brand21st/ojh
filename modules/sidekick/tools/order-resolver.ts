@@ -7,11 +7,12 @@ import type { SidekickCtx } from "@/modules/sidekick/context";
 
 /**
  * Finds one of the merchant's orders from what the merchant typed: the order id, the full
- * number (VEYNCULT-1143) or the short visible number (1143). Shared by the read and propose
+ * number (SHOPCULT-1143) or the short visible number (1143). Shared by the read and propose
  * tools. Always scoped to ctx.tenant.organizationId through ctx.supabase.
  */
 
 type Row = Record<string, unknown>;
+type OrderCtx = Pick<SidekickCtx, "supabase" | "tenant"> & { fillImages?: boolean };
 const NUMBER_SEARCH_LIMIT = 10;
 
 export type ResolvedOrder = { order: Row } | { error: "Order not found" } | { error: "More than one order matches"; matches: string[] };
@@ -20,9 +21,9 @@ function isNotFound(error: unknown) {
   return error instanceof AppError && error.code === ERROR_CODES.RESOURCE_NOT_FOUND;
 }
 
-async function loadOrder(ctx: SidekickCtx, key: string): Promise<Row | null> {
+async function loadOrder(ctx: OrderCtx, key: string): Promise<Row | null> {
   try {
-    return (await getOrder(ctx.supabase, ctx.tenant, key)) as Row;
+    return (await getOrder(ctx.supabase, ctx.tenant, key, { fillImages: ctx.fillImages })) as Row;
   } catch (error) {
     if (isNotFound(error)) return null;
     throw error;
@@ -30,12 +31,12 @@ async function loadOrder(ctx: SidekickCtx, key: string): Promise<Row | null> {
 }
 
 /**
- * A visible number such as "1143" for VEYNCULT-1143. The match is anchored in the query itself
+ * A visible number such as "1143" for SHOPCULT-1143. The match is anchored in the query itself
  * (whole value, or ending in "-1143" / "#1143"), newest first, so a large org cannot push the
  * real order out of the result window. 1143 never resolves to 11430.
  */
 export async function resolveOrderNumber(
-  ctx: SidekickCtx,
+  ctx: OrderCtx,
   input: string
 ): Promise<{ id: string } | { matches: string[] } | null> {
   const wanted = canonicalOrderNumber(input);
@@ -72,7 +73,7 @@ export async function resolveOrderNumber(
 }
 
 /** The full order (getOrder shape) for an id or visible number, or why it could not be found. */
-export async function resolveOrder(ctx: SidekickCtx, input: string): Promise<ResolvedOrder> {
+export async function resolveOrder(ctx: OrderCtx, input: string): Promise<ResolvedOrder> {
   const key = input.trim();
   let order = await loadOrder(ctx, key);
   if (!order && !isUuid(key)) {
@@ -84,7 +85,7 @@ export async function resolveOrder(ctx: SidekickCtx, input: string): Promise<Res
 }
 
 /** The order's latest booking queue item (state and last error), or null when the queue is off. */
-export async function queueItemForOrder(ctx: SidekickCtx, orderId: string) {
+export async function queueItemForOrder(ctx: OrderCtx, orderId: string) {
   if (!bookingQueueEnabledFor(ctx.tenant.organizationId)) return null;
   const { data, error } = await ctx.supabase
     .from("booking_queue_items")

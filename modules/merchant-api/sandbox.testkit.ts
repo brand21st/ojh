@@ -63,6 +63,13 @@ class Query implements PromiseLike<unknown> {
   lt(column: string, value: unknown) {
     return this.compare(column, "lt", value);
   }
+  gt(column: string, value: unknown) {
+    return this.compare(column, "gt", value);
+  }
+  is(column: string, value: null) {
+    this.where.push(`${ident(column)} is ${String(value)}`);
+    return this;
+  }
   in(column: string, values: unknown[]) {
     this.where.push(`${ident(column)}::text = any(${this.param(values.map(String))}::text[])`);
     return this;
@@ -118,7 +125,7 @@ class Query implements PromiseLike<unknown> {
       }
       // Keep timestamptz as text: a JS Date would drop the microseconds that cursors rely on.
       const { rows } = await this.db.query<Record<string, unknown>>(sql, this.values, {
-        parsers: { 1184: (value: string) => value.replace(" ", "T") },
+        parsers: { 1184: (value: string) => value.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00") },
       });
       if (this.head) return { data: null, count: rows.length, error: null };
       if (this.one === "no") return { data: rows, error: null };

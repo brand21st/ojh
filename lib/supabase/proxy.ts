@@ -31,6 +31,8 @@ function needsProxyGetUser(pathname: string) {
     pathname === "/sales" ||
     pathname.startsWith("/sales/") ||
     pathname.startsWith("/onboarding") ||
+    // Not guarded here: the page itself sends signed-out sellers to login with its full address.
+    pathname === "/oauth/authorize" ||
     AUTH_PATHS.some((path) => pathname.startsWith(path))
   );
 }

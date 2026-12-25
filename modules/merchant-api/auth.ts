@@ -4,7 +4,7 @@ import { MerchantApiError, MERCHANT_ERROR_CODES } from "@/modules/merchant-api/e
 import { parseMerchantApiKey, MERCHANT_KEY_HASH_VERSION, type MerchantApiMode } from "@/modules/merchant-api/keys";
 import { hasScope, normalizeScopes, type MerchantApiScope } from "@/modules/merchant-api/scopes";
 
-const BLOCKED_ACCOUNT_STATUSES = new Set(["SUSPENDED", "DISABLED", "BLOCKED", "HOLD"]);
+export const BLOCKED_ACCOUNT_STATUSES = new Set(["SUSPENDED", "DISABLED", "BLOCKED", "HOLD"]);
 
 export type MerchantApiKeyContext = {
   /** null when the signed-in developer console makes the call instead of a key. */
