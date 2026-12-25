@@ -1,6 +1,6 @@
 # Instagram Automation: Design
 
-Date: 2026-12-25. Status: reviewed, waiting for the user's approval.
+Date: 2026-12-25. Status: approved by the user 2026-12-25.
 
 ## Intent
 
@@ -191,7 +191,7 @@ Messages are deleted after 180 days without activity. Meta's data deletion and d
 
 - Per chat: 30 AI replies in 24 hours, then hand over. Per workspace: 1,000 AI replies a day, adjustable by PostBus.
 - **AI cost (chosen by the user):** each workspace gets free AI replies every month, then each reply uses 1 AI credit.
-- **Free amount (our proposal): 100 replies a month.** PostBus admin can change the number for everyone or for one workspace without a deploy. It resets on the 1st, India time. Unused replies do not carry over. The Instagram page shows "Free replies left: 64 of 100", and the owner is told once when they run out.
+- **Free amount (approved with the design): 100 replies a month.** PostBus admin can change the number for everyone or for one workspace without a deploy. It resets on the 1st, India time. Unused replies do not carry over. The Instagram page shows "Free replies left: 64 of 100", and the owner is told once when they run out.
 - **Charging:** a free reply or a credit is used only when a reply is sent, and once per reply. Workspaces billed from the wallet pay a flat ₹0.20 a reply, the wallet's existing rate for one credit, not a price per token. Comment and story rules and "Try it" are free; "Try it" is limited to 20 a day.
 - **Plan (our call):** every plan and the trial. When the plan or trial ends, all automation stops and the page says why. This is checked before each automatic reply.
 - **Free replies and credits both finished, or daily limit reached:** a pause for the whole workspace, separate from each chat's state. Customers get no automated message, unanswered chats show "Waiting for reply", and the owner is told once. It clears by itself after a top-up, a new month, or the next day, whichever fits the cause. New messages are then answered; old ones are not answered late.
