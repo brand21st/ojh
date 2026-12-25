@@ -12,14 +12,21 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 // ---------------------------------------------------------------- words
 
-/** Comments and words are compared in this form. Joiners and emoji style marks cannot be seen, so they do not count. */
+/** Malayalam letters that are stored as one sign, or as this letter + U+0D4D + a joiner. Unicode does not treat the two as equal. */
+const CHILLU: Record<string, string> = { ണ: "\u0d7a", ന: "\u0d7b", ര: "\u0d7c", ല: "\u0d7d", ള: "\u0d7e", ക: "\u0d7f" };
+
+/** Comments and words are compared in this form. Other joiners and emoji style marks cannot be seen, so they do not count. */
 const plain = (text: string) =>
   text
     .normalize("NFKC")
     .toLowerCase()
+    .replace(/([ണനരലളക])\u0d4d\u200d/g, (_, letter: string) => CHILLU[letter])
     .replace(/[\u200c\u200d\ufe0f]/g, "")
     .replace(/\s+/g, " ")
     .trim();
+
+/** After `plain`. A username in a comment says nothing about what the person asks for. */
+const USERNAME = /@[a-z0-9._]+/g;
 
 const LETTER = "[\\p{L}\\p{M}\\p{N}]";
 
@@ -50,7 +57,7 @@ export const campaignSchema = z
     name: z.string().trim().min(1).max(80),
     posts: z.union([z.literal("all"), z.array(z.string().trim().min(1).max(100)).min(1).max(50).transform(unique)]),
     /** Empty means any comment. */
-    words: z.array(z.string().max(100)).transform(cleanWords).pipe(z.array(z.string()).max(20)),
+    words: z.array(z.string().max(100)).transform(cleanWords).pipe(z.array(z.string().refine((word) => !/^@|@[a-z0-9._]/.test(plain(word)), "Words cannot include a username such as @name.")).max(20)),
     products: z.discriminatedUnion("mode", [
       z.strictObject({ mode: z.literal("pick"), ids: z.array(z.string().toLowerCase().pipe(z.uuid())).min(1).max(3).transform(unique) }),
       z.strictObject({ mode: z.literal("ai") }),
@@ -100,7 +107,7 @@ export function campaignStatus(
  * then the latest launch. `comment.at` is when it was made, so one that waited is still answered after the end.
  */
 export function pickCampaign(campaigns: Campaign[], comment: { mediaId: string; text: string; at: Date }): Campaign | null {
-  const text = plain(comment.text);
+  const text = plain(comment.text).replace(USERNAME, " ");
   const launch = (campaign: Campaign) => Date.parse(campaign.launchedAt ?? "");
   const fitting = campaigns.filter(
     (campaign) =>
@@ -285,7 +292,7 @@ export async function saveCampaign(
   const now = new Date();
   const open = (await readCampaigns(admin, organizationId)).filter((campaign) => campaignStatus(campaign, now) !== "ended");
   if (open.length >= MAX_OPEN) {
-    throw refuse(`You already have ${MAX_OPEN} campaigns, drafts included. End, archive or delete one first.`);
+    throw refuse(`You already have ${MAX_OPEN} campaigns, counting drafts and those of an earlier Instagram account. End, archive or delete one first.`);
   }
   return toCampaign(
     unwrap<Row>(
@@ -303,45 +310,63 @@ export async function saveCampaign(
 
 const NOT_LAUNCHED = "This campaign has not been launched yet.";
 
-async function checkStore(admin: SupabaseClient, organizationId: string, products: CampaignInput["products"]) {
-  const store = await storeReady(admin, organizationId);
-  if (!store.ok) {
-    throw refuse(store.reason === "unpublished" ? "Publish your store before you launch this campaign." : "Add a product to your store before you launch this campaign.");
-  }
-  if (products.mode === "ai") return;
-  // One by one, because two sizes of one product come back as a single card. Sold out is fine: it can come back.
-  const shown = await Promise.all(products.ids.map((id) => loadPublicProductDetails(admin, organizationId, [id])));
-  if (shown.some((cards) => !cards.length)) {
-    throw refuse("One of the products is not shown in your store. Show it there, or choose another product.");
+async function readStore(admin: SupabaseClient, organizationId: string, products: CampaignInput["products"]) {
+  try {
+    const store = await storeReady(admin, organizationId);
+    if (!store.ok || products.mode === "ai") return { store, allShown: true };
+    // One by one, because two sizes of one product come back as a single card. Sold out is fine: it can come back.
+    const shown = await Promise.all(products.ids.map((id) => loadPublicProductDetails(admin, organizationId, [id])));
+    return { store, allShown: shown.every((cards) => cards.length > 0) };
+  } catch {
+    // The store's own errors carry the database's message, and an AppError would show it to the seller.
+    throw new Error("Instagram: could not check the store and its products.");
   }
 }
 
-/** Also turns campaign replies on for the account. Launching again changes nothing. */
-export async function launchCampaign(admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> {
-  const { campaign, status } = await readOpenCampaign(admin, organizationId, id);
-  if (status === "paused") throw refuse("This campaign is paused. Resume it instead.");
-  if (status !== "draft") return campaign;
-  checkEnd(campaign.endsAt);
-  const conn = await loadConnection(admin, organizationId);
-  const reconnect = () => refuse("Connect Instagram again before you launch this campaign.");
-  if (conn && conn.status !== "DISCONNECTED" && conn.id !== campaign.connectionId) {
-    throw refuse("This campaign belongs to another Instagram account. Create a new one for the account that is connected now.");
+async function checkStore(admin: SupabaseClient, organizationId: string, products: CampaignInput["products"]) {
+  const { store, allShown } = await readStore(admin, organizationId, products);
+  if (!store.ok) {
+    throw refuse(store.reason === "unpublished" ? "Publish your store before you launch this campaign." : "Add a product to your store before you launch this campaign.");
   }
-  if (conn?.status !== "CONNECTED") throw reconnect();
-  await checkStore(admin, organizationId, campaign.products);
-  // Before the launch, so a campaign never shows as active while a failure here keeps it silent.
+  if (!allShown) throw refuse("One of the products is not shown in your store. Show it there, or choose another product.");
+}
+
+const reconnect = () => refuse("Connect Instagram again before you launch this campaign.");
+
+async function turnOnReplies(admin: SupabaseClient, organizationId: string, connectionId: string) {
   const on = unwrap<Array<{ id: string }>>(
     "turn on campaign replies",
     await admin
       .from("instagram_connections")
       .update({ comments_on: true, updated_at: new Date().toISOString() })
       .eq("organization_id", organizationId)
-      .eq("id", campaign.connectionId)
+      .eq("id", connectionId)
       .eq("status", "CONNECTED")
       .select("id")
   );
   if (!on.length) throw reconnect();
-  return change(admin, organizationId, campaign, { launched_at: new Date().toISOString() });
+}
+
+/**
+ * Also turns campaign replies on for the account. That comes last: a launch that fails must not restart the other
+ * campaigns of a seller who had switched replies off. Launching again repairs a switch that failed, and keeps the launch time.
+ */
+export async function launchCampaign(admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> {
+  const { campaign, status } = await readOpenCampaign(admin, organizationId, id);
+  if (status === "paused") throw refuse("This campaign is paused. Resume it instead.");
+  const conn = await loadConnection(admin, organizationId);
+  if (conn && conn.status !== "DISCONNECTED" && conn.id !== campaign.connectionId) {
+    throw refuse("This campaign belongs to another Instagram account. Create a new one for the account that is connected now.");
+  }
+  if (conn?.status !== "CONNECTED") throw reconnect();
+  let launched = campaign;
+  if (status === "draft") {
+    checkEnd(campaign.endsAt);
+    await checkStore(admin, organizationId, campaign.products);
+    launched = await change(admin, organizationId, campaign, { launched_at: new Date().toISOString() });
+  }
+  await turnOnReplies(admin, organizationId, campaign.connectionId);
+  return launched;
 }
 
 export async function pauseCampaign(admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> {

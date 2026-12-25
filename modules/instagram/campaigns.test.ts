@@ -84,6 +84,36 @@ describe("words", () => {
     expect(matches("cafe", "cafe\u0301")).toBe(false);
     expect(matches("ക്\u200cഷ", "ക്ഷ")).toBe(true);
   });
+
+  it.each([
+    ["\u0d7a", "\u0d23"],
+    ["\u0d7b", "\u0d28"],
+    ["\u0d7c", "\u0d30"],
+    ["\u0d7d", "\u0d32"],
+    ["\u0d7e", "\u0d33"],
+    ["\u0d7f", "\u0d15"],
+  ])("matches the Malayalam letter %s in both ways of storing it", (single, base) => {
+    const joined = `${base}\u0d4d\u200d`;
+    expect(matches(`അവ${single}`, `അവ${joined}?`)).toBe(true);
+    expect(matches(`അവ${joined}`, `അവ${single}?`)).toBe(true);
+    // Without the joiner it is another letter.
+    expect(matches(`അവ${single}`, `അവ${base}\u0d4d`)).toBe(false);
+  });
+
+  it("matches ഓർഡർ however it was typed", () => {
+    const [single, joined] = ["ഓ\u0d7cഡ\u0d7c", "ഓ\u0d30\u0d4d\u200dഡ\u0d30\u0d4d\u200d"];
+    expect(matches(single, `${joined} ചെയ്യണം`)).toBe(true);
+    expect(matches(joined, `${single} ചെയ്യണം`)).toBe(true);
+    expect(campaignSchema.parse(input({ words: [single, joined] })).words).toEqual([single]);
+  });
+
+  it("does not look for words in usernames", () => {
+    for (const text of ["@price.kerala nice", "@kerala_price", "@Kerala.Price nice", "\uff20price"]) expect(matches("price", text), text).toBe(false);
+    expect(matches("price", "@price.kerala price?")).toBe(true);
+    expect(matches("വില", "@shopവില")).toBe(true);
+    // Any comment is still any comment.
+    expect(pickCampaign([campaign()], comment("@friend"))).not.toBeNull();
+  });
 });
 
 describe("which campaign answers", () => {
@@ -155,6 +185,12 @@ describe("what a seller may enter", () => {
       { products: { mode: "pick", ids: ["x"] } }, { name: " " }, { name: "a".repeat(81) }, { message: " " }, { message: "a".repeat(301) }, { publicReplies: list(6) }, { publicReplies: ["a".repeat(151)] },
       { publicReplies: [" "] }, { startsAt: "tomorrow" }, { extra: true },
     ]) expect(accepts(over), JSON.stringify(over).slice(0, 80)).toBe(false);
+  });
+
+  it("refuses words with a username", () => {
+    for (const word of ["@price", " @ ", "\uff20price", "ask @shop"]) {
+      expect(campaignSchema.safeParse(input({ words: ["price", word] })).error?.issues, word).toMatchObject([{ path: ["words", 1], message: "Words cannot include a username such as @name." }]);
+    }
   });
 
   it("refuses an end before the start", () => {

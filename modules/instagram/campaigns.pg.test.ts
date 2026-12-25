@@ -48,6 +48,20 @@ async function send(campaign: Campaign, comment: string, product = saree) {
      values ($1, $2, $3, 'reel', $4, 'person', 'sent', now()) returning id`, [ORG, campaign.connectionId, campaign.id, comment]);
   await rows("insert into instagram_clicks (code, organization_id, product_id, campaign_send_id) values ($1, $2, $3, $4)", [comment, ORG, product, id]);
 }
+/** The database fails for calls that `fails` picks. Its message must never reach a seller. */
+const SECRET = "canceling statement: secret detail";
+function failing(fails: (table: string, method: string) => boolean) {
+  return {
+    ...admin,
+    from(table: string) {
+      const query = admin.from(table);
+      const broken = { then: (ok: (value: unknown) => unknown) => Promise.resolve({ data: null, error: { code: "57014", message: SECRET } }).then(ok) };
+      const chain: unknown = new Proxy(broken, { get: (target, key) => (key === "then" ? target.then : () => chain) });
+      for (const method of ["limit", "in", "update"] as const) if (fails(table, method)) Object.assign(query, { [method]: () => chain });
+      return query;
+    },
+  } as unknown as SupabaseClient;
+}
 /** Runs `change` once, just before the next write to the campaigns: another person was quicker. */
 function racing(change: () => Promise<unknown>) {
   let done = false;
@@ -120,7 +134,7 @@ describe("saving", () => {
   it("refuses a 21st open campaign", async () => {
     const open: Campaign[] = [];
     for (let index = 0; index < 20; index++) open.push(await save({ name: `Campaign ${index}` }));
-    await expect(save()).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("20 campaigns") });
+    await expect(save()).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/20 campaigns.*earlier Instagram account/) });
     // Changing one and other workspaces are not held back.
     await expect(save({ name: "Renamed" }, open[0].id)).resolves.toMatchObject({ name: "Renamed" });
     const theirs = await addProduct(pg, "Theirs", { org: OTHER_ORG });
@@ -178,6 +192,37 @@ describe("launching", () => {
     let first: Campaign | undefined;
     await expect(launchCampaign(racing(async () => (first = await launchCampaign(admin, ORG, draft.id))), ORG, draft.id)).rejects.toMatchObject({ code: "CONFLICT" });
     expect((await row(draft.id)).launched_at).toEqual(new Date(first!.launchedAt!));
+  });
+
+  it("leaves campaign replies off when someone else was quicker", async () => {
+    const draft = await save();
+    await expect(launchCampaign(racing(() => save({ name: "Renamed" }, draft.id)), ORG, draft.id)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await row(draft.id)).toMatchObject({ name: "Renamed", launched_at: null });
+    expect((await connection()).comments_on).toBe(false);
+  });
+
+  it.each([null, later(1)])("turns replies on at the next press when that step failed (start %s)", async (startsAt) => {
+    const draft = await save({ startsAt });
+    const broken = failing((table, method) => table === "instagram_connections" && method === "update");
+    await expect(launchCampaign(broken, ORG, draft.id)).rejects.toThrow("could not turn on campaign replies");
+    const { launched_at } = await row(draft.id);
+    expect([launched_at, (await connection()).comments_on]).toEqual([expect.any(Date), false]);
+
+    await launchCampaign(admin, ORG, draft.id);
+    expect((await row(draft.id)).launched_at).toEqual(launched_at);
+    expect((await connection()).comments_on).toBe(true);
+  });
+
+  it("does not show the seller what the database said", async () => {
+    const small = await addProduct(pg, "Tee S");
+    await addSizes(pg, "Tee", [["S", small]]);
+    const draft = await save({ products: { mode: "pick", ids: [small] } });
+    for (const [table, method] of [["products", "in"], ["products", "limit"], ["product_groups", "in"]]) {
+      const error = await launchCampaign(failing((t, m) => t === table && m === method), ORG, draft.id).then(() => null, (cause: Error) => cause);
+      // Only an AppError's message is shown.
+      expect([error?.name, error?.message], `${table} ${method}`).toEqual(["Error", "Instagram: could not check the store and its products."]);
+    }
+    expect(await row(draft.id)).toMatchObject({ launched_at: null });
   });
 
   it("refuses to launch with a disconnected account, an unpublished store or products of another workspace", async () => {
@@ -326,6 +371,7 @@ describe("overlapping campaigns", () => {
     expect(await names(["third"])).toEqual(["All"]);
     expect(await names("all")).toEqual(["All", "Reel"]);
     expect(await names("all", old.id)).toEqual([]);
+    expect(await names("all", reel.id.toUpperCase())).toEqual(["All"]);
     expect(await names("all", undefined, OTHER_ORG)).toEqual([]);
     await pg.exec("update instagram_connections set status = 'DISCONNECTED'");
     expect(await names("all", undefined, OTHER_ORG)).toEqual([]);
