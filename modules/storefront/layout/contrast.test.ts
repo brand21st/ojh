@@ -49,15 +49,21 @@ describe("darkSurface", () => {
   it("gives a dark page light text when the seller only changed the page colour", () => {
     expect(darkSurface({ background: "#14110f", ink: "#18181b", accent: "#e11d48", secondary: "#0f766e" })?.["--ink"]).toBe("#ffffff");
   });
+  it("gives light text where the seller's can be read on the page but not on cards", () => {
+    expect(contrastRatio("#000000", "#757575")).toBeGreaterThan(4.5);
+    expect(darkSurface({ background: "#757575", ink: "#000000", accent: "#e11d48", secondary: "#0f766e" })?.["--ink"]).toBe("#ffffff");
+  });
   it("keeps all text readable on the page, on cards and on tinted cards, whatever the colours", () => {
-    for (const background of everyColour().filter(isDarkColor)) {
-      for (const accent of ["#000000", "#e11d48", "#1e3a8a", "#d9b36c", "#ffffff", background]) {
-        const vars = darkSurface({ background, ink: "#f3e9dc", accent, secondary: accent })!;
+    const unreadable: string[] = [];
+    for (const background of [...everyColour().filter(isDarkColor), "#757575"]) {
+      for (const ink of ["#f3e9dc", "#000000"]) for (const accent of ["#000000", "#e11d48", "#1e3a8a", "#d9b36c", "#ffffff", background]) {
+        const vars = darkSurface({ background, ink, accent, secondary: accent })!;
         for (const text of ["--ink", "--soft-ink", "--muted", "--accent-ink", "--secondary-ink", "--ok", "--warn"] as const)
-          for (const ground of [background, vars["--surface"], vars["--accent-soft"]])
-            expect(contrastRatio(vars[text], ground), `${text} ${vars[text]} on ${ground}, page ${background}, accent ${accent}`).toBeGreaterThanOrEqual(4.5);
+          for (const ground of [background, vars["--surface"], vars["--split"], vars["--accent-soft"]])
+            if (contrastRatio(vars[text], ground) < 4.5) unreadable.push(`${text} ${vars[text]} on ${ground}, page ${background}, ink ${ink}, accent ${accent}`);
       }
     }
+    expect(unreadable).toEqual([]);
   });
 });
 

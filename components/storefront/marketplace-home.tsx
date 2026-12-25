@@ -5,12 +5,12 @@ import { Banknote, ChevronRight, Grid2X2, Plus, RotateCcw, Search, ShoppingBag, 
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { CoverHero } from "./cover-hero";
 import { ProductRow, ProductTile, Rail } from "./marketplace-tile";
-import { StoreImage } from "./store-image";
+import { PlainImage, StoreImage } from "./store-image";
 import { StorefrontFooter } from "./storefront-footer";
 import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory } from "./store-types";
 import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { defaultSections, type LayoutSection, type MenuLink } from "@/modules/storefront/layout/schema";
-import { Action, onImageFailure, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
+import { Action, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
 import { PreviewMark, usePreviewEditing } from "./preview-mark";
 import { ContactDetailsSection, FaqSection, ImageTextSection } from "./page-sections";
 import { pageHeadingFromHero, pageSlugFromHref } from "@/modules/storefront/pages/content";
@@ -68,8 +68,7 @@ function StoreIntro({ store, pictures, ownImage, onImageFail, copy, shop, browse
       </div>
       {ownImage ? (
         <div className={s.introShowcase} data-count={1} aria-hidden>
-          {/* eslint-disable-next-line @next/next/no-img-element -- merchant-supplied URL; next/image would need every host allow-listed. */}
-          <span><img src={ownImage} alt="" className="absolute inset-0 size-full object-cover" fetchPriority="high" {...onImageFailure(onImageFail)} /></span>
+          <span><PlainImage src={ownImage} className="absolute inset-0 size-full object-cover" onFail={onImageFail} /></span>
         </div>
       ) : pictures.length ? (
         <div className={s.introShowcase} data-count={pictures.length} aria-hidden>

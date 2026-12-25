@@ -6,6 +6,7 @@ import { completeTestimonials } from "@/modules/storefront/layout/premium";
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
 import { usePreviewEditing } from "./preview-mark";
+import { PlainImage } from "./store-image";
 import { PauseButton, useLoop } from "./store-motion";
 import s from "./marketplace.module.css";
 
@@ -226,8 +227,7 @@ export function HeroProfile({ name, logoUrl, stats, headline, bio, ctaLabel, onC
     <section className={s.profile} aria-labelledby="hero-title">
       <span className={s.profileAvatar}>
         {logoUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element -- store logo already optimized at upload.
-          <img src={logoUrl} alt="" fetchPriority="high" />
+          <PlainImage src={logoUrl} />
         ) : <span aria-hidden>{name.trim().charAt(0).toUpperCase()}</span>}
       </span>
       <div className={s.profileHead}>

@@ -17,5 +17,6 @@ export default async function StorePagesFixturePage({ searchParams }: { searchPa
   const { page = "about", theme, hero, image, screen, id, role, full, ...look } = await searchParams;
   if (screen) return <DashboardFixture screen={screen} id={id ?? ""} role={role ?? "OWNER"} full={full === "1"} theme={theme} />;
   const store = samplePageStore({ page, theme, hero, image });
-  return <StorefrontFixture store={{ ...store, layout: withLook(store.layout ?? null, look) }} />;
+  const layout = withLook(store.layout ?? null, look);
+  return <StorefrontFixture store={{ ...store, layout, accentColor: layout?.tokens.accent ?? store.accentColor }} />;
 }

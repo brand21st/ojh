@@ -39,21 +39,30 @@ function lightened(color: string, surface: string, grounds: string[]) {
   return "#ffffff";
 }
 
+const raised = (page: string, ink: string) => mix(page, ink, 0.06);
+
+/** Cards are lighter than the page. On a half-dark page that would leave too little contrast, so there they are darker. */
+function cardColour(page: string, ink: string) {
+  const lighter = raised(page, ink);
+  return contrastRatio(ink, lighter) >= 7 ? lighter : mix(page, "#000000", 0.3);
+}
+
 /** The CSS variables of a store with a dark page. Null for a light one, which keeps those in marketplace.module.css. */
 export function darkSurface({ background: page, ink: chosen, accent, secondary }: Pick<LayoutTokens, "background" | "ink" | "accent" | "secondary">) {
   if (!isDarkColor(page)) return null;
-  const ink = contrastRatio(chosen, page) >= READABLE ? chosen : "#ffffff";
-  // Cards are lighter than the page. On a half-dark page that would leave too little contrast, so there they are darker.
-  const raised = mix(page, ink, 0.06);
-  const surface = contrastRatio(ink, raised) >= 7 ? raised : mix(page, "#000000", 0.3);
+  const ink = [page, cardColour(page, chosen)].every((ground) => contrastRatio(chosen, ground) >= READABLE) ? chosen : "#ffffff";
+  const surface = cardColour(page, ink);
+  // The split hero is lighter than the page by less than a card is, or as dark as one.
+  const split = surface === raised(page, ink) ? mix(page, ink, 0.04) : surface;
   const soft = mix(surface, accent, 0.09);
   const disabled = mix(surface, ink, 0.08);
-  const grounds = [page, surface, soft, disabled, mix(surface, secondary, 0.12)];
+  const grounds = [page, surface, split, soft, disabled, mix(surface, secondary, 0.12)];
   const text = (color: string) => lightened(color, surface, grounds);
   return {
     "--ink": ink,
     "--surface": surface,
     "--field": surface,
+    "--split": split,
     "--accent-soft": soft,
     "--disabled": disabled,
     "--line": mix(page, ink, 0.16),
@@ -67,4 +76,9 @@ export function darkSurface({ background: page, ink: chosen, accent, secondary }
     "--ok": text("#5fd39a"),
     "--warn": text("#f0b45a"),
   };
+}
+
+/** darkSurface() of a store. The classic store is always light. */
+export function darkStore(store: { marketplace?: boolean; layout?: { tokens: LayoutTokens } | null }) {
+  return store.marketplace && store.layout ? darkSurface(store.layout.tokens) : null;
 }

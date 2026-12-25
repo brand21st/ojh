@@ -40,4 +40,5 @@
   --color-white: var(--page); --color-zinc-100: var(--line); --color-zinc-200: var(--line);
   --color-zinc-500: var(--muted); --color-zinc-800: var(--soft-ink); --color-zinc-950: var(--ink);
 }
-.policy[data-surface="dark"] > header img { background: #fff; }
+.policy[data-surface="dark"] > header img { background: var(--photo); }
+.policy[data-surface="dark"] > header img[data-loaded] { background: #fff; }

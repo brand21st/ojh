@@ -8,7 +8,7 @@ import marketStyles from "./marketplace.module.css";
 import premiumStyles from "./premium.module.css";
 import { MotionContext, useMotionLevel, useStoreMotion, type StoreMotionHandle } from "./store-motion";
 import { contrastText, onAccent } from "@/modules/storefront/config";
-import { darkSurface, tileText } from "@/modules/storefront/layout/contrast";
+import { darkStore, tileText } from "@/modules/storefront/layout/contrast";
 import { bundleCartLine, cartRequest, ungroupBundle } from "@/modules/storefront/cart";
 import { isMissingProduct, mergeRefreshedCart, readCart, writeCart } from "@/modules/storefront/cart-storage";
 import type { OptionsFailure } from "@/components/storefront/variant-picker";
@@ -106,8 +106,10 @@ type StoreAppProps = StoreRef & {
   motionRef?: Ref<StoreMotionHandle>;
 };
 
+type DarkStore = ReturnType<typeof darkStore>;
+
 /** Store Builder tokens as data attributes (variants) and CSS variables; classic stores keep accent/secondary/font only. */
-function storeThemeAttributes(store: StorePayload) {
+function storeThemeAttributes(store: StorePayload, dark: DarkStore) {
   const tokens = store.layout?.tokens;
   if (!tokens) return { "data-font": store.theme?.font ?? "geist" };
   return {
@@ -119,18 +121,12 @@ function storeThemeAttributes(store: StorePayload) {
     "data-density": tokens.density,
     "data-theme": store.layout?.themeId,
     "data-mobile-nav": tokens.mobileNav ? "true" : undefined,
-    "data-surface": darkStore(store) ? "dark" : undefined,
+    "data-surface": dark ? "dark" : undefined,
     "data-scale": store.marketplace && tokens.scale === "display" ? "display" : undefined,
   };
 }
 
-/** The colours of a store with a dark page. The classic store is always light. */
-function darkStore(store: StorePayload) {
-  const tokens = store.marketplace ? store.layout?.tokens : undefined;
-  return tokens ? darkSurface(tokens) : null;
-}
-
-function storeThemeVars(store: StorePayload) {
+function storeThemeVars(store: StorePayload, dark: DarkStore) {
   const tokens = store.layout?.tokens;
   const accent = tokens?.accent ?? store.accentColor;
   const accentText = contrastText(accent);
@@ -140,7 +136,7 @@ function storeThemeVars(store: StorePayload) {
     ...(tileText(accent) === accentText ? {} : { "--tile-text": tileText(accent) }),
     "--secondary": tokens?.secondary ?? store.theme?.secondaryColor,
     ...(tokens ? { "--page": tokens.background, "--ink": tokens.ink } : {}),
-    ...darkStore(store),
+    ...dark,
   };
 }
 
@@ -675,6 +671,7 @@ function StoreAppInner({
     return <><StoreOrderSuccess receipt={orderReceipt} onContinue={dismissReceipt} payment={{ apiRef, storeName: store.storeName, accent: store.accentColor }} />{store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}</>;
   }
 
+  const dark = darkStore(store);
   const count = cart.reduce((sum, line) => sum + line.quantity, 0);
   const total = cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0);
   const recommendations = pickStoreRecommendations(
@@ -698,14 +695,14 @@ function StoreAppInner({
 
   return (
     <MotionContext value={shownMotion}>
-    <div ref={root} className={!store.marketplace ? undefined : shownMotion === "off" ? marketStyles.store : `${marketStyles.store} ${premiumStyles.motion}`} data-motion={shownMotion === "off" ? undefined : shownMotion} {...storeThemeAttributes(store)} style={store.marketplace ? { ...storeThemeVars(store), paddingBottom: product ? 0 : count ? 80 : 0 } as CSSProperties : undefined}>
+    <div ref={root} className={!store.marketplace ? undefined : shownMotion === "off" ? marketStyles.store : `${marketStyles.store} ${premiumStyles.motion}`} data-motion={shownMotion === "off" ? undefined : shownMotion} {...storeThemeAttributes(store, dark)} style={store.marketplace ? { ...storeThemeVars(store, dark), paddingBottom: product ? 0 : count ? 80 : 0 } as CSSProperties : undefined}>
       {storeCoupon.notice?.tone === "error" ? (
         <div role="alert" className="flex items-center justify-center gap-2 bg-zinc-900 px-4 py-2 text-center text-xs text-white sm:text-sm">
           <span>{storeCoupon.notice.text}</span>
           <button type="button" className="underline underline-offset-2" onClick={storeCoupon.dismissNotice}>Dismiss</button>
         </div>
       ) : bannerCoupon && !promoDismissed && !product ? (
-        <CouponBanner {...bannerCoupon} accentColor={store.accentColor} textColor={darkStore(store) ? contrastText(store.accentColor) : undefined} onDismiss={() => setPromoDismissed(true)} />
+        <CouponBanner {...bannerCoupon} accentColor={store.accentColor} textColor={dark ? contrastText(store.accentColor) : undefined} onDismiss={() => setPromoDismissed(true)} />
       ) : null}
       {store.marketplace ? <MarketplaceHome store={store} cart={cart} query={query} categoryId={categoryId} searching={searching} filters={filters} onFilters={setFilters} onSearch={isPreview ? (event) => event.preventDefault() : undefined} onQueryChange={(value) => { setQuery(value); if (product && !onPage) { pushedProduct.current = false; onProductPath.current = false; setProduct(null); } }} onCategoryChange={setCategoryId} onOpenCart={openCart} onOpenProduct={openProduct} onAdd={addToCart} onDecrease={decrease} onLoadMore={() => void loadMore()} onBundle={addBundle} onHome={closeProduct} onCoverEvent={(type, slideId) => {
           if (type === "COVER_IMPRESSION") {

@@ -8,6 +8,7 @@ import { StoreApp } from "@/components/storefront/store-app";
 import { StorePolicyScreen } from "@/components/storefront/store-policy-screen";
 import { saveStoredCoupon, setSkipAutoCoupon } from "@/components/storefront/coupon-storage";
 import type { CartLine, StoreProduct, StoreProductDetail } from "@/components/storefront/store-types";
+import premiumStyles from "@/components/storefront/premium.module.css";
 import { ApiError } from "@/lib/hooks/use-api";
 import { storeGroup, summaryCard, withGroup } from "@/modules/storefront/variants";
 import { makeSection, storeLayoutSchema } from "@/modules/storefront/layout/schema";
@@ -113,6 +114,18 @@ describe("StoreApp cart", () => {
     vi.unstubAllGlobals();
   });
 
+  it("opens the cart light on a dark store", async () => {
+    await open({ ...marketplaceFixture, layout: storeLayoutSchema.parse({ tokens: { background: "#14110f", ink: "#f3e9dc", accent: "#d9b36c" }, sections: [makeSection("catalog", "catalog")] }) });
+    await press(/^Add to cart$/);
+    await press(/^Open cart/);
+    const dialog = await vi.waitFor(() => {
+      const found = document.querySelector("[role=dialog]");
+      if (!found) throw new Error("No cart");
+      return found;
+    });
+    expect(premiumStyles.light).toBeTruthy();
+    expect(dialog.closest(`.${premiumStyles.light}`)?.parentElement?.dataset.surface).toBe("dark");
+  });
   it("restores the cart and refreshes price and stock once", async () => {
     writeCart(localStorage, KEY, [{ product: first, quantity: 5 }], Date.now());
     answers[first.id] = { ...first, price: 450, onHand: 2 };

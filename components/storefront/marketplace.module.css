@@ -474,7 +474,7 @@ a.primary { display: inline-flex; align-items: center; }
   .productGridSection .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 }
 
-.heroSplit { margin-top: 10px; display: grid; overflow: hidden; border-radius: 14px; background: color-mix(in srgb, var(--ink) 4%, var(--page)); }
+.heroSplit { margin-top: 10px; display: grid; overflow: hidden; border-radius: 14px; background: var(--split, color-mix(in srgb, var(--ink) 4%, var(--page))); }
 .heroSplitMedia { position: relative; aspect-ratio: 4 / 3; background: color-mix(in srgb, var(--accent) 10%, var(--page)); }
 .heroSplitMedia img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .heroSplitBlank { position: absolute; inset: 0; background: linear-gradient(135deg, var(--accent), var(--secondary)); opacity: .25; }
@@ -702,17 +702,23 @@ a.textButton { display: inline-flex; align-items: center; min-height: 44px; marg
 .store[data-surface="dark"] .pinRow button:disabled { background: var(--disabled); color: var(--muted); }
 /* Photos fill their frame, so a white background reads as a framed print and never as a box inside a box. */
 .store[data-surface="dark"] .productImage img { object-fit: cover; }
-/* Behind cut-out pictures and logos, which are usually drawn for white. */
-.store[data-surface="dark"] :is(.logo, .profileAvatar, .productImage, .categoryImage, .categoryArt, .categoryCardArt, .categoryBannerArt, .introShowcase, .bundleImage, .buyThumb, .reelChipImage) img { background: #fff; }
+/* Behind cut-out pictures and logos, which are usually drawn for white. Until one is there, the photo colour. */
+.store[data-surface="dark"] :is(.logo, .profileAvatar, .productImage, .categoryImage, .categoryArt, .categoryCardArt, .categoryBannerArt, .introShowcase, .bundleImage, .buyThumb, .reelChipImage) img { background: var(--photo); }
+.store[data-surface="dark"] :is(.logo, .profileAvatar, .productImage, .categoryImage, .categoryArt, .categoryCardArt, .categoryBannerArt, .introShowcase, .bundleImage, .buyThumb, .reelChipImage) img[data-loaded] { background: #fff; }
 .store[data-surface="dark"] .buyPrice, .store[data-surface="dark"] > [data-store-tracking] > :is(button, details) { color: var(--muted); }
 
 /* ---------- Display scale: larger headings and more space on the home page and website pages, not on a product ---------- */
-.store[data-scale="display"] .inner:not(:has(> .detail)) :is(.sectionHead h2, .promoCopy h2, .countdownTitle h2, .richText h2, .reading > h2, .imageTextCopy h2, .pageTitle) { min-width: 0; font-size: clamp(28px, 4.4cqi, 58px); line-height: 1.08; overflow-wrap: anywhere; text-wrap: balance; }
+/* max(): never smaller than in the standard scale. */
+.store[data-scale="display"] .inner:not(:has(> .detail)) :is(.sectionHead h2, .promoCopy h2, .countdownTitle h2, .richText h2, .reading > h2, .imageTextCopy h2, .pageTitle) { min-width: 0; font-size: max(clamp(28px, 4.4cqi, 58px), var(--standard, 0px)); line-height: 1.08; overflow-wrap: anywhere; text-wrap: balance; }
+.store[data-scale="display"] .inner:not(:has(> .detail)) .promoCopy h2 { --standard: clamp(22px, 5cqi, 34px); }
+.store[data-scale="display"] .inner:not(:has(> .detail)) .countdownTitle h2 { --standard: clamp(26px, 5cqi, 38px); }
+.store[data-scale="display"] .inner:not(:has(> .detail)) :is(.richText h2, .reading > h2, .imageTextCopy h2) { --standard: clamp(22px, 4.5cqi, 30px); }
+.store[data-scale="display"] .inner:not(:has(> .detail)) .pageTitle { --standard: clamp(28px, 6cqi, 58px); }
 .store[data-scale="display"] .inner:not(:has(> .detail)) .sectionHead { margin-bottom: clamp(20px, 3cqi, 40px); }
 .store[data-scale="display"] .inner:not(:has(> .detail)) .section:not(.promo) { padding-block: clamp(48px, 8cqi, 112px); }
 .store[data-scale="display"] .inner:not(:has(> .detail)) .promo { margin-block: clamp(48px, 8cqi, 112px); }
-.store[data-scale="display"] .inner:not(:has(> .detail)) :is(h1, h2, h3) { letter-spacing: -.02em !important; }
-.store[data-scale="display"] .inner:not(:has(> .detail)) :is(h1, h2, h3) * { letter-spacing: inherit !important; }
+.store[data-scale="display"] .inner:not(:has(> .detail)) :is(.sectionHead h2, .promoCopy h2, .countdownTitle h2, .richText h2, .reading > h2, .imageTextCopy h2, .pageTitle, .intro :is(h1, h2), .banner h2, .heroSplitCopy :is(h1, h2), .heroStatementTitle, .profileHead h1) { letter-spacing: -.02em !important; }
+.store[data-scale="display"] .inner:not(:has(> .detail)) :is(.sectionHead h2, .promoCopy h2, .countdownTitle h2, .richText h2, .reading > h2, .imageTextCopy h2, .pageTitle, .intro :is(h1, h2), .banner h2, .heroSplitCopy :is(h1, h2), .heroStatementTitle, .profileHead h1) * { letter-spacing: inherit !important; }
 
 /* ---------- Click to edit: dashboard previews only (preview-mark.tsx) ---------- */
 /* The header and footer reach the edge of the screen, so their line goes inside. */

@@ -1,8 +1,39 @@
 "use client";
 
+import { useState, type SyntheticEvent } from "react";
 import Image from "next/image";
 import { Package } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+/** `data-loaded` once the picture is there. A dark store puts white behind it only then (marketplace.module.css). */
+function useLoaded(src?: string | null) {
+  const [loaded, setLoaded] = useState<string>();
+  const check = (img: HTMLImageElement | null) => {
+    if (src && img?.complete && img.naturalWidth) setLoaded(src);
+  };
+  return { check, props: { "data-loaded": src && loaded === src ? "" : undefined, onLoad: (event: SyntheticEvent<HTMLImageElement>) => check(event.currentTarget) } };
+}
+
+/** An image from any address, shown as it is. */
+export function PlainImage({ src, className, onFail }: { src: string; className?: string; onFail?: () => void }) {
+  const { check, props } = useLoaded(src);
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- next/image would need every host allow-listed.
+    <img
+      src={src}
+      alt=""
+      className={className}
+      fetchPriority="high"
+      {...props}
+      onError={onFail}
+      // An image that loaded or failed before React took over sends no event.
+      ref={(img) => {
+        check(img);
+        if (onFail && img?.complete && img.currentSrc && !img.naturalWidth) onFail();
+      }}
+    />
+  );
+}
 
 export function StoreImage({
   src,
@@ -19,6 +50,7 @@ export function StoreImage({
   preload?: boolean;
   objectPosition?: string;
 }) {
+  const { props } = useLoaded(src);
   if (!src) {
     return (
       <span className="flex size-full items-center justify-center bg-[var(--photo,#f4f4f5)] text-zinc-300" aria-hidden>
@@ -37,6 +69,7 @@ export function StoreImage({
       loading={preload ? undefined : "lazy"}
       className={cn("object-cover", className)}
       style={objectPosition ? { objectPosition } : undefined}
+      {...props}
     />
   );
 }
