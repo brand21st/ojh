@@ -21,7 +21,8 @@ vi.mock("@/lib/notifications/billing", () => ({ insertBillingNotification: vi.fn
 vi.mock("@/modules/ai-credits/service", () => ({ fulfillCapturedAiCreditPayment: async () => ({ handled: false }) }));
 vi.mock("@/modules/addons/activate", () => ({ activateAddonFromPayment: async () => ({ handled: false }) }));
 
-import { changePlan, resumeSubscription, startCheckout, verifyCheckout } from "@/modules/billing/subscriptions";
+import { applyCheckoutIntent, activateSubscription, changePlan, resumeSubscription, startCheckout, verifyCheckout, type SubscriptionRow } from "@/modules/billing/subscriptions";
+import { fetchRazorpayPayment } from "@/modules/razorpay/client";
 
 type Row = Record<string, unknown>;
 const ORG = "org-1";
@@ -150,6 +151,106 @@ describe("checkout intent", () => {
     await startCheckout(db, checkoutInput);
     await verifyCheckout(db, { organizationId: ORG, userId: "user-1", paymentId: "pay_1", razorpayOrderId: "order_new", signature: "sig" });
     expect(tables.subscriptions[0]).toMatchObject({ plan_id: "pro", status: "ACTIVE" });
+  });
+});
+
+describe("paying before the plan ends", () => {
+  const NOW = new Date("2026-12-28T06:00:00.000Z");
+  const DAY = 86_400_000;
+  const paidAt = new Date("2026-12-28T05:59:30.000Z");
+  let tables: Record<string, Row[]>;
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    tables = { plans: [plan("starter", 50000, 300), plan("pro", 150000, 3000)], subscriptions: [], payments: [], invoices: [] };
+    return () => vi.useRealTimers();
+  });
+
+  const running = (overrides: Row = {}) =>
+    liveSub({
+      plan_id: "pro", amount_paise: 150000, order_limit: 3000,
+      current_period_start: "2026-12-07T10:00:00.000Z", current_period_end: "2027-01-07T10:00:00.000Z", ...overrides,
+    });
+  const daysFromPayment = () => (Date.parse(String(tables.subscriptions[0].current_period_end)) - NOW.getTime()) / DAY;
+
+  async function pay(planId: string, billingCycle: "monthly" | "yearly", paymentId = "pay_1", at = paidAt) {
+    const db = fakeDb(tables);
+    const checkout = await startCheckout(db, { ...checkoutInput, planId, billingCycle });
+    vi.mocked(fetchRazorpayPayment).mockResolvedValue({
+      status: "captured", amount: checkout.amountPaise, order_id: "order_new", method: "upi", created_at: at.getTime() / 1000,
+    });
+    await verifyCheckout(db, { organizationId: ORG, userId: "user-1", paymentId, razorpayOrderId: "order_new", signature: "sig" });
+  }
+
+  it("adds the new month after the days already paid for", async () => {
+    tables.subscriptions.push(running());
+    await pay("pro", "monthly");
+    expect(tables.subscriptions[0]).toMatchObject({
+      status: "ACTIVE",
+      current_period_start: paidAt.toISOString(),
+      current_period_end: "2027-02-07T10:00:00.000Z",
+      renews_at: "2027-02-07T10:00:00.000Z",
+      expires_at: "2027-02-07T10:00:00.000Z",
+    });
+    // The receipt is for the month that was bought, not for the days that were already paid.
+    expect(tables.invoices[0]).toMatchObject({ period_start: "2027-01-07", period_end: "2027-02-07" });
+  });
+
+  it("adds a year after the days already paid for", async () => {
+    tables.subscriptions.push(running());
+    await pay("pro", "yearly");
+    expect(tables.subscriptions[0]).toMatchObject({ billing_cycle: "yearly", current_period_end: "2028-01-07T10:00:00.000Z" });
+  });
+
+  it("turns unused days into days of a bigger plan by price", async () => {
+    tables.subscriptions.push(running({ plan_id: "starter", amount_paise: 50000, order_limit: 300 }));
+    await pay("pro", "monthly");
+    expect(tables.subscriptions[0]).toMatchObject({ plan_id: "pro", order_limit: 3000 });
+    // 10 days and 4 hours of a plan at a third of the price, then the month (31 days).
+    const extra = daysFromPayment() - 31;
+    expect(extra).toBeGreaterThan(3.3);
+    expect(extra).toBeLessThan(3.5);
+  });
+
+  it("never gives more days than were left when moving to a smaller plan", async () => {
+    tables.subscriptions.push(running());
+    await pay("starter", "monthly");
+    expect(tables.subscriptions[0]).toMatchObject({ plan_id: "starter", current_period_end: "2027-02-07T10:00:00.000Z" });
+  });
+
+  it("starts today when the plan already ended, on a trial, or on a Shopify plan", async () => {
+    for (const row of [
+      running({ current_period_end: "2026-12-20T10:00:00.000Z" }),
+      running({ status: "TRIAL", trial_end: "2027-01-02T10:00:00.000Z", current_period_end: "2027-01-02T10:00:00.000Z" }),
+      running({ shopify_subscription_id: "gid" }),
+    ]) {
+      tables.subscriptions = [row];
+      tables.payments = [];
+      await pay("pro", "monthly");
+      expect(tables.subscriptions[0].current_period_end).toBe("2027-01-28T06:00:00.000Z");
+    }
+  });
+
+  it.each(["pro", "starter"])("counts one payment once when the browser and Razorpay both report it (from %s)", async (from) => {
+    tables.subscriptions.push(running(from === "starter" ? { plan_id: "starter", amount_paise: 50000, order_limit: 300 } : {}));
+    await pay("pro", "monthly");
+    const end = tables.subscriptions[0].current_period_end;
+    // The second report started before the first one had saved the payment as captured.
+    Object.assign(tables.payments[0], { status: "PENDING", razorpay_payment_id: null });
+    const db = fakeDb(tables);
+    const seen = { ...tables.subscriptions[0], plans: tables.plans.find((p) => p.id === "pro") } as unknown as SubscriptionRow;
+    const subscription = await applyCheckoutIntent(db, seen, "order_new", 150000, paidAt);
+    await activateSubscription(db, {
+      subscription, paymentId: "pay_1", amountPaise: 150000, razorpayOrderId: "order_new", oneTime: true, paidAt,
+    });
+    expect(tables.subscriptions[0].current_period_end).toBe(end);
+  });
+
+  it("adds both months when two payments are made", async () => {
+    tables.subscriptions.push(running());
+    await pay("pro", "monthly");
+    tables.payments[0].razorpay_order_id = "order_old";
+    await pay("pro", "monthly", "pay_2", new Date(paidAt.getTime() + 20_000));
+    expect(tables.subscriptions[0].current_period_end).toBe("2027-03-07T10:00:00.000Z");
   });
 });
 
