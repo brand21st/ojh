@@ -37,7 +37,7 @@ type UpdateProgress = { from: string; to: string; posted: number; failed: number
  */
 export type UpdateOutcome = "finished" | "stepped_aside" | "lost";
 
-/** `lockedAt` is the row's `locked_at` as read by this run. It proves the job is still its own. */
+/** `lockedAt` is the row's `locked_at` as this run claimed it. It proves the job is still its own. */
 export type UpdateJob = { id: string; organizationId: string; lockedAt: string | null; from: string; to: string } & Partial<UpdateProgress>;
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
@@ -133,7 +133,7 @@ async function anotherUpdateGoesFirst(supabase: SupabaseClient, job: UpdateJob, 
 }
 
 /** This run's claim on its job row. Every write goes through it and fails once another run has the row. */
-function holdClaim(supabase: SupabaseClient, job: UpdateJob, now: () => number) {
+function holdClaim(supabase: SupabaseClient, job: Pick<UpdateJob, "id" | "organizationId" | "lockedAt">, now: () => number) {
   // Kept exactly as the database returned it: Postgres stores microseconds.
   let token = job.lockedAt;
 
@@ -255,6 +255,38 @@ export async function runLedgerUpdate(
       code: "TEMPORARY_PROVIDER_FAILURE",
     });
   }
+}
+
+/**
+ * Reads where the job is and runs it. `lockedAt` comes from the claim; only a job from Redis,
+ * which has no claim, takes it from the row.
+ */
+export async function runLedgerUpdateJob(
+  supabase: SupabaseClient,
+  job: { id: string; organizationId: string; lockedAt?: string }
+): Promise<UpdateOutcome> {
+  const { data: row, error } = await supabase
+    .from("background_jobs")
+    .select("progress, locked_at")
+    .eq("organization_id", job.organizationId)
+    .eq("id", job.id)
+    .maybeSingle();
+  if (error || !row) {
+    // The caller marks the job as failed when this throws, so the job must still be this run's.
+    const lost = job.lockedAt && !(await holdClaim(supabase, { ...job, lockedAt: job.lockedAt }, Date.now).renew().catch(() => false));
+    if (lost) {
+      logError("ai_accountant.update_job_lost", { organizationId: job.organizationId, jobId: job.id, message: error?.message ?? "not found" });
+      return "lost";
+    }
+    throw Object.assign(new Error("Could not read the update job.", { cause: error }), { code: "TEMPORARY_PROVIDER_FAILURE" });
+  }
+  const { outcome } = await runLedgerUpdate(supabase, {
+    ...readUpdateProgress(row.progress),
+    id: job.id,
+    organizationId: job.organizationId,
+    lockedAt: job.lockedAt ?? row.locked_at,
+  });
+  return outcome;
 }
 
 export async function createUpdateJob(supabase: SupabaseClient, input: { organizationId: string; from: string; to: string; userId?: string }) {
