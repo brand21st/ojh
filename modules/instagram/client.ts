@@ -87,7 +87,7 @@ const asText = (value: unknown) => (typeof value === "string" && value ? value :
 /** Null unless `raw` is a JSON object. Meta may send ids as numbers too long for JavaScript, which would change their last digits. */
 export function parseJson(raw: string): Json | null {
   try {
-    const json: unknown = JSON.parse(raw.replace(/"(id|user_id|recipient_id|comment_id|parent_id)"\s*:\s*(\d+)/g, '"$1":"$2"'));
+    const json: unknown = JSON.parse(raw.replace(/"(id|user_id|recipient_id|comment_id|parent_id|original_media_id)"\s*:\s*(\d+)/g, '"$1":"$2"'));
     return json && typeof json === "object" ? (json as Json) : null;
   } catch {
     return null;

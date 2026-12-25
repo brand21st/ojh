@@ -1,11 +1,17 @@
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 const ORG = "40000000-0000-4000-8000-00000000000a";
 const OTHER_ORG = "40000000-0000-4000-8000-00000000000b";
 const TABLES = ["instagram_campaigns", "instagram_campaign_sends", "instagram_posts", "instagram_post_numbers"];
-const FUNCTIONS = ["instagram_claim_rule_send(uuid,uuid,text,text,text,int)", "instagram_delete_account(uuid,uuid)"];
+const FUNCTIONS = [
+  "instagram_claim_rule_send(uuid,uuid,text,text,text,int)",
+  "instagram_delete_account(uuid,uuid)",
+  "instagram_claim_campaign_send(uuid,uuid,uuid,uuid,text,text,text,int)",
+  "instagram_release_campaign_send(uuid,uuid,boolean)",
+  "instagram_finish_campaign_send(uuid,uuid,text,text,text,timestamptz,text,text)",
+];
 
 let db: PGlite;
 const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, params)).rows;
@@ -163,4 +169,62 @@ it("claims a rule send for an account of the same workspace only", async () => {
   const next = await connect(ORG, "2");
   expect(await claim(ORG, next)).toBe(true);
   expect(await rows("select connection_id from instagram_rule_sends")).toEqual([{ connection_id: next }]);
+});
+
+describe("one campaign send", () => {
+  let connection: string;
+  let campaign: string;
+  const take = (comment: string, org = ORG) =>
+    one<string | null>("select instagram_claim_campaign_send($1, $2, $3, gen_random_uuid(), 'post', $4, 'person', 24) as value", [org, connection, campaign, comment]);
+  const letGo = (send: string, failed = false, org = ORG) => one<boolean>("select instagram_release_campaign_send($1, $2, $3) as value", [org, send, failed]);
+  const finish = (send: string, status: string, org = ORG) =>
+    one<string | null>("select instagram_finish_campaign_send($1, $2, $3, 'person', 'Here it is', now(), $4) as value", [org, send, status, status === "sent" ? "mid" : null]);
+  const state = () => rows("select state from instagram_campaign_sends order by created_at");
+  beforeEach(async () => {
+    connection = await connect(ORG, "1");
+    campaign = await newCampaign(ORG, connection);
+  });
+
+  it("saves the claim and the send together, or neither", async () => {
+    expect(await take("c1")).toBeTruthy();
+    // The same person, and the same comment.
+    expect([await take("c2"), await take("c1")]).toEqual([null, null]);
+    await rows("delete from instagram_campaign_sends");
+    await rows("delete from instagram_rule_sends");
+    campaign = "40000000-0000-4000-8000-0000000000ff";
+    await expect(take("c3")).rejects.toMatchObject({ code: "23503" });
+    expect([await count("instagram_campaign_sends"), await count("instagram_rule_sends")]).toEqual([0, 0]);
+  });
+
+  it("lets go only while the DM is being sent, and only of its own claim", async () => {
+    const first = (await take("c1"))!;
+    expect(await letGo(first, false, OTHER_ORG)).toBe(false);
+    await rows("insert into instagram_clicks (code, organization_id, campaign_send_id) values ('code', $1, $2)", [ORG, first]);
+    expect(await letGo(first)).toBe(true);
+    for (const table of ["instagram_campaign_sends", "instagram_rule_sends", "instagram_clicks"]) expect(await count(table)).toBe(0);
+
+    const second = (await take("c1"))!;
+    // Another DM claimed the person since.
+    await rows("update instagram_rule_sends set sent_at = sent_at + interval '1 second'");
+    expect(await letGo(second, true)).toBe(true);
+    expect([await state(), await count("instagram_rule_sends")]).toEqual([[{ state: "failed" }], 1]);
+
+    await rows("delete from instagram_rule_sends");
+    const third = (await take("c3"))!;
+    await finish(third, "unknown");
+    expect(await letGo(third)).toBe(false);
+    expect([(await state())[1], await count("instagram_rule_sends")]).toEqual([{ state: "unknown" }, 1]);
+  });
+
+  it("saves the result once, in any order, and never turns a sent DM back", async () => {
+    const send = (await take("c1"))!;
+    expect(await finish(send, "sent", OTHER_ORG)).toBeNull();
+    const chat = await finish(send, "unknown");
+    expect(await finish(send, "sent")).toBe(chat);
+    expect(await finish(send, "unknown")).toBe(chat);
+    expect(await state()).toEqual([{ state: "sent" }]);
+    expect(await rows("select chat_id, sender, send_status, ig_message_id from instagram_messages")).toEqual([{ chat_id: chat, sender: "rule", send_status: "sent", ig_message_id: "mid" }]);
+    expect(await rows("select window_ends_at, reply_due_at from instagram_chats")).toEqual([{ window_ends_at: null, reply_due_at: null }]);
+    await expect(finish(send, "failed")).rejects.toThrow(/wrong status/);
+  });
 });

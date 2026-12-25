@@ -66,6 +66,7 @@ create table if not exists public.instagram_campaign_sends (
 create index if not exists instagram_campaign_sends_campaign_idx on public.instagram_campaign_sends (campaign_id, created_at);
 create index if not exists instagram_campaign_sends_chat_idx on public.instagram_campaign_sends (chat_id, created_at desc);
 create index if not exists instagram_campaign_sends_connection_idx on public.instagram_campaign_sends (connection_id);
+create index if not exists instagram_campaign_sends_open_idx on public.instagram_campaign_sends (connection_id, created_at) where state = 'sending';
 
 -- Keyed by account, not workspace: someone who logs in again while a deletion runs gets a new connection with the
 -- same post ids, and the deletion must take only the old rows.
@@ -86,6 +87,9 @@ create table if not exists public.instagram_posts (
   primary key (connection_id, media_id),
   foreign key (organization_id, connection_id) references public.instagram_connections(organization_id, id) on delete cascade
 );
+-- "Let AI choose": the products picked for this post, and when. Without products, the pick was started and is not finished.
+alter table public.instagram_posts add column if not exists picked_product_ids uuid[];
+alter table public.instagram_posts add column if not exists picked_at timestamptz;
 create index if not exists instagram_posts_org_idx on public.instagram_posts (organization_id, media_id);
 
 -- Totals since the post was published, as they stood on that day in India. Null means Instagram did not give the number.
@@ -142,6 +146,122 @@ begin
 end;
 $$;
 
+-- Takes on a comment: claims the person and post, and saves the send, in one step. So a crash cannot leave a person
+-- claimed without a send to show for it. Returns the send's id, or null when this comment has a send already or the
+-- person had a DM for this post in the last p_hours. The caller makes the id, to let go of it when the answer is lost.
+create or replace function public.instagram_claim_campaign_send(
+  p_org uuid, p_connection uuid, p_campaign uuid, p_send uuid, p_media text, p_comment text, p_person text, p_hours int
+)
+returns uuid
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  insert into public.instagram_campaign_sends (id, organization_id, connection_id, campaign_id, media_id, comment_id, person_id)
+  values (p_send, p_org, p_connection, p_campaign, p_media, p_comment, p_person)
+  on conflict (organization_id, comment_id) do nothing;
+  if not found then
+    return null;
+  end if;
+  if not public.instagram_claim_rule_send(p_org, p_connection, 'comment', p_person, p_media, p_hours) then
+    delete from public.instagram_campaign_sends where id = p_send and organization_id = p_org;
+    return null;
+  end if;
+  return p_send;
+end;
+$$;
+
+-- For a DM that surely did not go out: the person can be answered again. The send goes too, with its links, or stays as
+-- 'failed' with p_failed. Does nothing once the send has another result.
+create or replace function public.instagram_release_campaign_send(p_org uuid, p_send uuid, p_failed boolean default false)
+returns boolean
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_send public.instagram_campaign_sends;
+begin
+  select * into v_send from public.instagram_campaign_sends
+   where id = p_send and organization_id = p_org and state = 'sending' for update;
+  if not found then
+    return false;
+  end if;
+  -- Both were written in one transaction, so the time tells this claim from a newer one.
+  delete from public.instagram_rule_sends
+   where organization_id = p_org and kind = 'comment' and person_id = v_send.person_id and target_id = v_send.media_id
+     and sent_at = v_send.created_at;
+  if p_failed then
+    update public.instagram_campaign_sends set state = 'failed' where id = p_send and organization_id = p_org;
+  else
+    delete from public.instagram_clicks where organization_id = p_org and campaign_send_id = p_send;
+    delete from public.instagram_campaign_sends where id = p_send and organization_id = p_org;
+  end if;
+  return true;
+end;
+$$;
+
+-- Saves a DM that went out ('sent') or may have ('unknown') in the person's chat, together with the result of its send.
+-- Makes the chat when there is none: without a 24-hour window, and with no reply due. The echo of the DM and the worker
+-- that sent it both call this, in any order. Returns the chat.
+create or replace function public.instagram_finish_campaign_send(
+  p_org uuid, p_send uuid, p_status text, p_person text, p_text text, p_at timestamptz,
+  p_mid text default null, p_username text default null
+)
+returns uuid
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_key text := 'campaign:' || p_send::text;
+  v_send public.instagram_campaign_sends;
+  v_chat uuid;
+  v_before uuid;
+begin
+  if p_status not in ('sent', 'unknown') then
+    raise exception 'instagram_finish_campaign_send: wrong status';
+  end if;
+  select * into v_send from public.instagram_campaign_sends
+   where id = p_send and organization_id = p_org and state in ('sending', 'unknown', 'sent') for update;
+  if not found then
+    return null;
+  end if;
+  if v_send.state = 'sent' then
+    -- The echo was first, and it does not carry the name.
+    update public.instagram_chats set username = coalesce(username, p_username) where id = v_send.chat_id and organization_id = p_org;
+    return v_send.chat_id;
+  end if;
+
+  insert into public.instagram_chats (organization_id, connection_id, customer_igsid)
+  values (p_org, v_send.connection_id, p_person)
+  on conflict (connection_id, customer_igsid) do nothing;
+  update public.instagram_chats set username = coalesce(username, p_username)
+   where organization_id = p_org and connection_id = v_send.connection_id and customer_igsid = p_person
+  returning id into v_chat;
+
+  select chat_id into v_before from public.instagram_messages where organization_id = p_org and send_key = v_key and send_status = 'unknown';
+  if v_before is null then
+    perform public.instagram_save_message(
+      p_org => p_org, p_chat => v_chat, p_sender => 'rule', p_status => p_status, p_at => p_at, p_text => p_text,
+      p_mid => p_mid, p_send_key => v_key);
+  elsif p_status = 'sent' then
+    update public.instagram_messages set send_status = 'sent', ig_message_id = p_mid, chat_id = v_chat
+     where organization_id = p_org and send_key = v_key;
+    if v_before <> v_chat then
+      -- The comment named the person by another id than the DM.
+      update public.instagram_chats set last_message_at = greatest(last_message_at, p_at) where id = v_chat and organization_id = p_org;
+      delete from public.instagram_chats c
+       where c.id = v_before and c.organization_id = p_org
+         and not exists (select 1 from public.instagram_messages m where m.chat_id = c.id);
+    end if;
+  end if;
+  update public.instagram_campaign_sends set state = p_status, chat_id = v_chat where id = p_send and organization_id = p_org;
+  return v_chat;
+end;
+$$;
+
 -- As before, but rule sends now go with their connection, like campaigns, their sends, posts and post numbers.
 create or replace function public.instagram_delete_account(p_org uuid, p_connection uuid)
 returns void
@@ -189,3 +309,9 @@ revoke all on function public.instagram_claim_rule_send(uuid, uuid, text, text, 
 revoke all on function public.instagram_delete_account(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.instagram_claim_rule_send(uuid, uuid, text, text, text, int) to service_role;
 grant execute on function public.instagram_delete_account(uuid, uuid) to service_role;
+revoke all on function public.instagram_claim_campaign_send(uuid, uuid, uuid, uuid, text, text, text, int) from public, anon, authenticated;
+grant execute on function public.instagram_claim_campaign_send(uuid, uuid, uuid, uuid, text, text, text, int) to service_role;
+revoke all on function public.instagram_release_campaign_send(uuid, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.instagram_release_campaign_send(uuid, uuid, boolean) to service_role;
+revoke all on function public.instagram_finish_campaign_send(uuid, uuid, text, text, text, timestamptz, text, text) from public, anon, authenticated;
+grant execute on function public.instagram_finish_campaign_send(uuid, uuid, text, text, text, timestamptz, text, text) to service_role;

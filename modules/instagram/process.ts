@@ -1,14 +1,17 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logError } from "@/lib/logger";
 import {
+  adoptCampaignEcho,
   adoptOwnEcho,
   findChat,
+  isCampaignSending,
   isKnownMessage,
   isSending,
   recordCustomerMessage,
   recordSellerMessage,
   removeMessage,
 } from "@/modules/instagram/chats";
+import { handleComment } from "@/modules/instagram/comments";
 import { loadConnection, type Connection } from "@/modules/instagram/connection";
 import { unwrap } from "@/modules/instagram/db";
 import { eventKey, type IgEvent } from "@/modules/instagram/webhook";
@@ -83,20 +86,21 @@ async function forgetIfUnsent(admin: SupabaseClient, conn: Connection, mid: stri
 /** Every message the account sends comes back as an echo: ours, and those the seller types in the Instagram app. */
 async function handleEcho(admin: SupabaseClient, conn: Connection, event: Extract<IgEvent, { kind: "echo" }>): Promise<"done" | "later"> {
   if (await isKnownMessage(admin, conn, event.mid)) return "done";
+  if (await adoptCampaignEcho(admin, conn, event)) return "done";
   const chatId = await findChat(admin, conn, event.igsid);
   if (chatId) {
     if (await isSending(admin, conn, chatId)) return "later";
     if (await adoptOwnEcho(admin, conn, chatId, event)) return "done";
-  }
+  } else if (await isCampaignSending(admin, conn)) return "later";
   await recordSellerMessage(admin, conn, event);
   return "done";
 }
 
 /**
  * Every step may run twice: a crash can come after the work and before the event is marked done.
- * A customer's message gives the chat that now waits for a reply.
+ * A customer's message gives the chat that now waits for a reply. "later" and "until" have the event taken again.
  */
-async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent): Promise<"done" | "later" | { chatId: string }> {
+async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent): Promise<"done" | "later" | { until: Date } | { chatId: string }> {
   switch (event.kind) {
     case "message":
     case "postback": {
@@ -113,8 +117,7 @@ async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent): 
       await forget(admin, conn, event.mid);
       return "done";
     case "comment":
-      // Only saved for now. Campaigns will answer comments.
-      return "done";
+      return handleComment(admin, conn, event);
   }
 }
 
@@ -132,12 +135,12 @@ export async function processClaimedEvent(admin: SupabaseClient, row: ClaimedEve
     }
     const event = { ...row.payload, at: new Date(String(row.payload.at)) } as IgEvent;
     const result = await handle(admin, conn, event);
-    if (result === "later") {
+    if (result === "later" || (typeof result === "object" && "until" in result)) {
       // Waiting is not a failure, so it does not use up an attempt.
       await release(admin, row, {
         status: "new",
         attempts: row.attempts - 1,
-        run_after: new Date(Date.now() + ECHO_RETRY_MS).toISOString(),
+        run_after: (result === "later" ? new Date(Date.now() + ECHO_RETRY_MS) : result.until).toISOString(),
       });
       return null;
     }

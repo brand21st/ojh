@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({ admin: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: mocks.admin, hasAdminClient: () => true }));
 
 import { GET, POST } from "@/app/api/webhooks/instagram/route";
+import { parseJson } from "@/modules/instagram/client";
 import { parseEvents, verifySignature } from "@/modules/instagram/webhook";
 
 const IG = "17841405793187218";
@@ -97,7 +98,7 @@ describe("reading events", () => {
 
   it("reads comments from entry.changes and from entry.field", () => {
     const event = {
-      key: `${IG}:comment:c1`, igUserId: IG, at: new Date(1_766_600_000_000), kind: "comment", commentId: "c1", mediaId: "media-1",
+      key: `${IG}:comment:c1`, igUserId: IG, at: new Date(1_766_600_000_000), kind: "comment", commentId: "c1", mediaId: "media-1", originalMediaId: null,
       from: { id: CUSTOMER, username: "asha" }, text: "Price?", parentId: null,
     };
     // Meta gives this time in seconds in some examples and in milliseconds in others.
@@ -106,6 +107,9 @@ describe("reading events", () => {
       { ...event, parentId: "c0" },
     ]);
     expect(parseEvents(body({ ...seconds, time: 1_766_600_000_000, field: "comments", value: { ...comment, id: "c1" } }))).toEqual([event]);
+    // A boosted copy names its post. A long number would lose digits.
+    const boosted = JSON.stringify(body({ ...seconds, field: "comments", value: { ...comment, id: "c1", media: { id: "copy", original_media_id: "DIGITS" } } }));
+    expect(parseEvents(parseJson(boosted.replace('"DIGITS"', "17900000000000012345")))).toEqual([{ ...event, mediaId: "copy", originalMediaId: "17900000000000012345" }]);
   });
 
   it("skips tests to self, unknown kinds, notices without a message, and the account's own comments", () => {

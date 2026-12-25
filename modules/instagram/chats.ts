@@ -185,6 +185,83 @@ export async function adoptOwnEcho(admin: SupabaseClient, conn: Connection, chat
   return true;
 }
 
+// ---------------------------------------------------------------- campaign messages
+
+/**
+ * Saves a campaign's DM in the person's chat, and the result of its send, in one step. The worker that sent it and the
+ * echo both call this, in any order. `at` is when it was sent. Returns the chat, or null when the send is gone.
+ */
+export async function finishCampaignSend(
+  admin: SupabaseClient,
+  organizationId: string,
+  sendId: string,
+  dm: { status: "sent" | "unknown"; person: string; text: string; at: Date; mid?: string; username?: string }
+): Promise<string | null> {
+  return unwrap(
+    "finish a campaign send",
+    await admin.rpc("instagram_finish_campaign_send", {
+      p_org: organizationId,
+      p_send: sendId,
+      p_status: dm.status,
+      p_person: dm.person,
+      p_text: dm.text,
+      p_at: dm.at.toISOString(),
+      p_mid: dm.mid ?? null,
+      p_username: dm.username || null,
+    })
+  );
+}
+
+const CLICK_LINK = /\/ig\/([A-Za-z0-9_-]{16})(?![A-Za-z0-9_-])/g;
+
+/**
+ * True when this echo is a campaign's DM: the link in it belongs to one send only. It proves that the DM arrived, also when
+ * Instagram's answer never came. Works without a chat, because the first DM to a person comes before one. A send that is
+ * finished has its message, so the same words then come from a seller who copied them.
+ */
+export async function adoptCampaignEcho(admin: SupabaseClient, conn: Connection, event: EventOf<"echo">): Promise<boolean> {
+  const codes = [...(event.text ?? "").matchAll(CLICK_LINK)].map(([, code]) => code);
+  if (!event.text || !codes.length) return false;
+  const clicks = unwrap<Array<{ campaign_send_id: string | null }>>(
+    "find the links of an echo",
+    await admin.from("instagram_clicks").select("campaign_send_id").eq("organization_id", conn.organizationId).in("code", codes)
+  );
+  const sendIds = clicks.flatMap(({ campaign_send_id: id }) => id ?? []);
+  if (!sendIds.length) return false;
+  const [send] = unwrap<Array<{ id: string }>>(
+    "find the campaign send of an echo",
+    await admin
+      .from("instagram_campaign_sends")
+      .select("id")
+      .eq("organization_id", conn.organizationId)
+      .eq("connection_id", conn.id)
+      .in("id", sendIds)
+      .in("state", ["sending", "unknown"])
+      .gt("created_at", new Date(event.at.getTime() - SEND_MS).toISOString())
+  );
+  if (!send) return false;
+  await finishCampaignSend(admin, conn.organizationId, send.id, { status: "sent", person: event.igsid, text: event.text, at: event.at, mid: event.mid });
+  return true;
+}
+
+/** True while this account sends a campaign's DM. Its person may have no chat yet, so `isSending` cannot see it. */
+export async function isCampaignSending(admin: SupabaseClient, conn: Connection): Promise<boolean> {
+  const rows = unwrap<unknown[]>(
+    "find campaign sends",
+    await admin
+      .from("instagram_campaign_sends")
+      .select("id")
+      .eq("organization_id", conn.organizationId)
+      .eq("connection_id", conn.id)
+      .eq("state", "sending")
+      .gt("created_at", new Date(Date.now() - SEND_MS).toISOString())
+      .limit(1)
+  );
+  return rows.length > 0;
+}
+
+// ---------------------------------------------------------------- unsent messages
+
 type Content = { text: string | null; media: string | null };
 
 /** Clears `reply_due_at` when every message it was set for has been unsent. */

@@ -19,7 +19,7 @@ vi.mock("next/server", async (original) => ({
 }));
 
 /** The answer itself is tested in reply.pg.test.ts. */
-vi.mock("@/modules/instagram/reply", () => ({ runDueReplies: async (_admin: unknown, chatIds: Iterable<string>) => void mocks.replies.push([...chatIds]) }));
+vi.mock("@/modules/instagram/reply", async (original) => ({ ...(await original<object>()), runDueReplies: async (_admin: unknown, chatIds: Iterable<string>) => void mocks.replies.push([...chatIds]) }));
 
 import { POST } from "@/app/api/webhooks/instagram/route";
 import { beginSend, effectiveAiState, finishSend, setAiState } from "@/modules/instagram/chats";
@@ -96,7 +96,9 @@ beforeAll(async () => {
     create table public.orders(id uuid primary key);
     insert into organizations values ('${ORG}', 'Demo Shop'), ('${OTHER_ORG}', 'Rival Traders');
   `);
-  await pg.exec(readFileSync("supabase/migrations/20261227090000_instagram_automation.sql", "utf8"));
+  for (const file of ["090000_instagram_automation", "094000_instagram_sweep", "100000_instagram_campaigns"]) {
+    await pg.exec(readFileSync(`supabase/migrations/20261227${file}.sql`, "utf8"));
+  }
   mocks.db = createPgSupabase(pg, []);
 }, 60_000);
 afterAll(() => pg.close());
@@ -217,7 +219,7 @@ describe("receiving", () => {
     ]);
   });
 
-  it("saves a comment for later, but not the shop's own", async () => {
+  it("saves a comment, but not the shop's own", async () => {
     const comment = (id: string, username: string) => ({
       object: "instagram",
       entry: [{ id: IG, time: Date.now(), changes: [{ field: "comments", value: { id, from: { id: `scoped-${username}`, username }, text: "Price?", media: { id: "media-1" } } }] }],

@@ -28,6 +28,8 @@ export type IgEvent = {
       kind: "comment";
       commentId: string;
       mediaId: string;
+      /** For a comment on a boosted copy: the post it was made from. Meta does not promise it for our login type. */
+      originalMediaId: string | null;
       from: { id: string; username: string };
       text: string;
       parentId: string | null;
@@ -103,7 +105,8 @@ function readComment(igUserId: string, change: Json, entryTime: unknown): IgEven
   const from = asObject(value.from);
   // Meta documents both names.
   const commentId = asId(value.id) ?? asId(value.comment_id);
-  const mediaId = asId(asObject(value.media).id);
+  const media = asObject(value.media);
+  const mediaId = asId(media.id);
   const fromId = asId(from.id);
   if (!commentId || !mediaId || !fromId || fromId === igUserId) return null;
   return {
@@ -113,6 +116,7 @@ function readComment(igUserId: string, change: Json, entryTime: unknown): IgEven
     at: asDate(entryTime),
     commentId,
     mediaId,
+    originalMediaId: asId(media.original_media_id),
     from: { id: fromId, username: asText(from.username) ?? "" },
     text: asText(value.text) ?? "",
     parentId: asId(value.parent_id),

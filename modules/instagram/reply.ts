@@ -199,7 +199,7 @@ async function slowDown(admin: SupabaseClient, conn: Connection) {
 }
 
 /** A send went through after the wait, so the next slow-down starts at 5 minutes again. */
-async function endSlowDown(admin: SupabaseClient, conn: Connection) {
+export async function endSlowDown(admin: SupabaseClient, conn: Connection) {
   unwrap(
     "end the slow-downs",
     await admin
@@ -213,7 +213,7 @@ async function endSlowDown(admin: SupabaseClient, conn: Connection) {
 }
 
 /** What a refusal means for the whole account. */
-async function reactTo(admin: SupabaseClient, conn: Connection, token: string, error: InstagramError) {
+export async function reactTo(admin: SupabaseClient, conn: Connection, token: string, error: InstagramError) {
   if (error.kind === "rate_limit") await slowDown(admin, conn);
   // A login that finished in the meantime brought another token, which still works.
   if (error.kind === "auth" && (await loadToken(admin, conn.id)) === token) await markReconnectNeeded(admin, conn.id);
@@ -485,11 +485,15 @@ async function finishEarlierRun(admin: SupabaseClient, { chat }: Held): Promise<
   return stuck;
 }
 
+/** Whether this account may send automatic messages of this kind. The plan is checked apart, and for AI replies also what pays for them. */
+export function isSwitchedOn(conn: Connection | null, connectionId: string, kind: "aiOn" | "commentsOn"): conn is Connection {
+  return conn?.id === connectionId && conn.status === "CONNECTED" && conn[kind] && isInstagramOpenForOrg(conn.organizationId);
+}
+
 /** Why no automatic message may go out now, or null. */
 function blocked(conn: Connection | null, chat: Chat, asked: Message[]): "stop" | null {
   const now = new Date();
-  const connected = conn?.id === chat.connection_id && conn.status === "CONNECTED" && conn.aiOn && isInstagramOpenForOrg(conn.organizationId);
-  if (!connected || effectiveAiState(chat, now) !== "on" || time(chat.window_ends_at) <= now.getTime()) return "stop";
+  if (!isSwitchedOn(conn, chat.connection_id, "aiOn") || effectiveAiState(chat, now) !== "on" || time(chat.window_ends_at) <= now.getTime()) return "stop";
   // The seller answered, and then turned AI back on.
   return time(chat.last_seller_at) > time(asked[asked.length - 1].created_at) ? "stop" : null;
 }

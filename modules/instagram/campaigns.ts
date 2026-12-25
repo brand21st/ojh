@@ -173,7 +173,7 @@ const invalid = (message: string) => new AppError(ERROR_CODES.VALIDATION_ERROR, 
 const changedMeanwhile = () => refuse("This campaign was changed a moment ago. Load it again.");
 
 /** Every campaign that is not archived, the newest first. */
-async function readCampaigns(admin: SupabaseClient, organizationId: string): Promise<Campaign[]> {
+export async function readCampaigns(admin: SupabaseClient, organizationId: string): Promise<Campaign[]> {
   const rows = unwrap<Row[]>(
     "read the campaigns",
     await admin

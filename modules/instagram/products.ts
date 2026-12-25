@@ -155,21 +155,40 @@ function cardImage(url: string | undefined) {
 }
 
 /** One insert for the whole set: either every code is saved or none is. */
-async function saveClicks(admin: SupabaseClient, input: { organizationId: string; chatId: string | null; productIds: string[] }) {
+async function saveClicks(
+  admin: SupabaseClient,
+  input: { organizationId: string; chatId: string | null; productIds: string[]; campaignSendId?: string | null }
+) {
   const clicks = input.productIds.map((productId) => ({
     code: randomBytes(12).toString("base64url"),
     organization_id: input.organizationId,
     chat_id: input.chatId,
     product_id: productId,
+    ...(input.campaignSendId ? { campaign_send_id: input.campaignSendId } : {}),
   }));
   unwrap("save the clicks", await admin.from("instagram_clicks").insert(clicks));
   return clicks.map(({ code }) => code);
 }
 
-/** The code for `/ig/{code}`. The chat and product must be this workspace's. */
-export async function createClick(admin: SupabaseClient, input: { organizationId: string; chatId: string | null; productId: string }): Promise<string> {
-  const { organizationId, chatId, productId } = input;
-  return (await saveClicks(admin, { organizationId, chatId, productIds: [productId] }))[0];
+/** The code for `/ig/{code}`. The chat, product and campaign send must be this workspace's. */
+export async function createClick(
+  admin: SupabaseClient,
+  input: { organizationId: string; chatId: string | null; productId: string; campaignSendId?: string | null }
+): Promise<string> {
+  const { productId, ...rest } = input;
+  return (await saveClicks(admin, { ...rest, productIds: [productId] }))[0];
+}
+
+/** Products customers can buy now, in the order given, with the price as the store's cards show it. None while the store is closed. */
+export async function buyableProducts(
+  admin: SupabaseClient,
+  organizationId: string,
+  productIds: string[]
+): Promise<Array<{ id: string; name: string; price: string }>> {
+  if (!productIds.length || !(await storeReady(admin, organizationId)).ok) return [];
+  return (await loadPublicProductDetails(admin, organizationId, productIds))
+    .filter(cardInStock)
+    .map((card) => ({ id: card.id, name: cardName(card), price: priceLabel(card) }));
 }
 
 /** Cards for products customers can buy now, in the order given. Any other id is left out. */
