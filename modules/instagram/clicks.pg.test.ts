@@ -44,9 +44,9 @@ const click = async (productId?: string, organizationId = ORG) =>
   createClick(admin, { organizationId, chatId: organizationId === ORG ? chatId : null, productId: productId ?? (await product(organizationId)).id });
 const row = async (code: string) => (await rows<{ tapped_at: Date | null; order_id: string | null }>("select tapped_at, order_id from instagram_clicks where code = $1", [code]))[0];
 
-type NewOrder = { org?: string; status?: string; paid?: string; total?: number; at?: string; preference?: string; online?: boolean };
-async function order({ org = ORG, status = "IMPORTED", paid = "PENDING", total = 500, at, preference = "COD", online }: NewOrder = {}) {
-  const metadata = { storefront: { paymentPreference: preference, ...(online ? { onlinePayment: { status: "PENDING" } } : {}) } };
+type NewOrder = { org?: string; status?: string; paid?: string; total?: number; at?: string; preference?: string; online?: boolean; advance?: unknown };
+async function order({ org = ORG, status = "IMPORTED", paid = "PENDING", total = 500, at, preference = "COD", online, advance }: NewOrder = {}) {
+  const metadata = { storefront: { paymentPreference: preference, expectedAdvance: advance, ...(online ? { onlinePayment: { status: "PENDING" } } : {}) } };
   const [{ id }] = await rows<{ id: string }>(
     "insert into orders (organization_id, status, payment_status, total_amount, created_at, metadata) values ($1, $2::order_status, $3::payment_status, $4, coalesce($5::timestamptz, now()), $6) returning id",
     [org, status, paid, total, at ?? null, JSON.stringify(metadata)]
@@ -234,6 +234,19 @@ describe("opening a Buy now link", () => {
   });
 });
 
+describe("a tap that is slow to save", () => {
+  it("does not hold up the customer", async () => {
+    const { id, slug } = await product();
+    const code = await click(id);
+    const never = { eq: () => never, is: () => new Promise(() => {}) };
+    const slow = { from: (table: string) => Object.assign(admin.from(table), { update: () => never }) } as unknown as SupabaseClient;
+    const started = Date.now();
+    expect(await openClick(slow, code, SAFARI)).toBe(`${STORE}/products/${slug}?ig=${code}`);
+    expect(Date.now() - started).toBeLessThan(2500);
+    expect(logs).toHaveLength(1);
+  });
+});
+
 describe("/ig/{code}", () => {
   const open = (code: string, init: { method?: string; headers?: Record<string, string> } = {}) =>
     GET(new NextRequest(`https://www.postbus.in/ig/${code}?next=https://evil.example`, { method: init.method, headers: { "user-agent": IN_APP, ...init.headers } }), { params: Promise.resolve({ code }) });
@@ -303,6 +316,8 @@ describe("placing an order", () => {
   it("keeps the first order when the customer orders again with the same click", async () => {
     const code = await tapped();
     const { orderId } = await placeOrder(code);
+    // This form has no cart, so the seller sets the payment. A cart order chooses COD at checkout.
+    await rows("update orders set payment_status = 'COD' where id = $1", [orderId]);
     expect((await placeOrder(code)).status).toBe("SUBMITTED");
     expect((await row(code)).order_id).toBe(orderId);
     expect(logs).toEqual([]);
@@ -315,6 +330,42 @@ describe("placing an order", () => {
     expect((await row(first)).order_id).toBeNull();
     for (const code of [first, second]) await attachOrder(admin, { organizationId: ORG, code, orderId: mine });
     expect([(await row(first)).order_id, (await row(second)).order_id]).toEqual([mine, null]);
+  });
+
+  const attach = (code: string, orderId: string) => attachOrder(admin, { organizationId: ORG, code, orderId });
+
+  it("counts the COD order once when an online payment was abandoned before it", async () => {
+    const code = await tapped();
+    const abandoned = await order({ preference: "PREPAID", online: true });
+    await payment(abandoned, "CREATED");
+    await attach(code, abandoned);
+    expect((await row(code)).order_id).toBe(abandoned);
+    const cod = await order({ total: 300 });
+    await attach(code, cod);
+    expect((await row(code)).order_id).toBe(cod);
+    expect(await numbers()).toEqual({ orders: 1, sales: 300 });
+  });
+
+  it("gives the tap to a new order after the first was cancelled, inside the 7 days only", async () => {
+    const [code, old] = [await tapped(), await tapped()];
+    const cancelled = [await order({ status: "CANCELLED" }), await order({ status: "CANCELLED" })];
+    await attach(code, cancelled[0]);
+    await attach(old, cancelled[1]);
+    await rows("update instagram_clicks set tapped_at = now() - interval '8 days' where code = $1", [old]);
+    const next = await order();
+    await attach(old, next);
+    expect((await row(old)).order_id).toBe(cancelled[1]);
+    await attach(code, next);
+    expect((await row(code)).order_id).toBe(next);
+  });
+
+  it("leaves exactly one order when two arrive together", async () => {
+    const code = await tapped();
+    const both = [await order(), await order()];
+    await Promise.all(both.map((id) => attach(code, id)));
+    expect(both).toContain((await row(code)).order_id);
+    expect(await numbers()).toEqual({ orders: 1, sales: 500 });
+    expect(logs).toEqual([]);
   });
 
   it("places the order when counting fails or hangs", async () => {
@@ -362,15 +413,42 @@ describe("instagramStats", () => {
   });
 
   it("does not count a COD advance until it is paid", async () => {
-    const started = await fromInstagram({ online: true });
+    const started = await fromInstagram({ online: true, advance: 100 });
     await payment(started, "CREATED", { kind: "COD_ADVANCE" });
     // The gateway could not be reached when the order was placed, so there is no payment row yet.
-    const notStarted = await fromInstagram({ online: true });
+    const notStarted = await fromInstagram({ online: true, advance: 100 });
     expect(await numbers()).toEqual({ orders: 0, sales: 0 });
     await payment(notStarted, "CREATED", { kind: "COD_ADVANCE" });
     await pay(started);
     await pay(notStarted);
     expect(await numbers()).toEqual({ orders: 2, sales: 1000 });
+  });
+
+  it("does not count a COD advance paid straight to the seller until the seller confirms it", async () => {
+    const direct = await fromInstagram({ advance: 100 });
+    const paidInFull = await fromInstagram({ advance: "100.50" });
+    await fromInstagram({ total: 300, advance: 0 });
+    await fromInstagram({ total: 20, advance: "0.00" });
+    await fromInstagram({ total: 1, advance: null });
+    expect(await numbers()).toEqual({ orders: 3, sales: 321 });
+    await rows("update orders set payment_status = 'PARTIAL', status = 'READY' where id = $1", [direct]);
+    expect(await numbers()).toEqual({ orders: 4, sales: 821 });
+    await rows("update orders set payment_status = 'PAID', status = 'READY' where id = $1", [paidInFull]);
+    expect(await numbers()).toEqual({ orders: 5, sales: 1321 });
+  });
+
+  it("survives a malformed advance, and waits for the seller as the order page does", async () => {
+    for (const advance of ["abc", "1e", {}, [], true, "-", "1e999999"]) await fromInstagram({ advance });
+    await fromInstagram({ total: 300 });
+    expect(await numbers()).toEqual({ orders: 1, sales: 300 });
+    await rows("update orders set payment_status = 'PARTIAL'");
+    expect((await numbers()).orders).toBe(8);
+  });
+
+  it("says no for another workspace's order", async () => {
+    const id = await order();
+    const counts = async (org: string) => (await rows<{ yes: boolean }>("select instagram_order_counts($1, $2) as yes", [org, id]))[0].yes;
+    expect([await counts(ORG), await counts(OTHER_ORG)]).toEqual([true, false]);
   });
 
   it("counts days in India time", async () => {

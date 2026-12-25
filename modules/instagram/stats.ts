@@ -7,6 +7,21 @@ import { storePublicUrl } from "@/modules/storefront/host";
 const CLICK_CODE = /^[A-Za-z0-9_-]{16}$/;
 const message = (error: unknown) => (error instanceof Error ? error.message : "unknown");
 
+const COUNTING_LIMIT_MS = 1000;
+
+/** Counting must not hold up a customer: rejects after a second. An answer that comes later is ignored, also a failed one. */
+async function inTime<T>(work: PromiseLike<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooLate = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("timed out")), COUNTING_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([work, tooLate]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---------------------------------------------------------------- opening a Buy now link
 
 /** "CUBOT" is a phone brand. */
@@ -24,7 +39,7 @@ async function saveTap(admin: SupabaseClient, organizationId: string, code: stri
   try {
     unwrap(
       "save the tap",
-      await admin.from("instagram_clicks").update({ tapped_at: new Date().toISOString() }).eq("organization_id", organizationId).eq("code", code).is("tapped_at", null)
+      await inTime(admin.from("instagram_clicks").update({ tapped_at: new Date().toISOString() }).eq("organization_id", organizationId).eq("code", code).is("tapped_at", null))
     );
   } catch (error) {
     // The customer can still buy. Only the counting is lost.
@@ -75,22 +90,14 @@ export async function openClick(admin: SupabaseClient, code: string, userAgent: 
 
 // ---------------------------------------------------------------- orders
 
-const ATTACH_TIMEOUT_MS = 1000;
-
 /** Marks an order as coming from Instagram. Never throws, and gives up after a second: the order matters, the count does not. */
 export async function attachOrder(admin: SupabaseClient, input: { organizationId: string; code: string; orderId: string }): Promise<void> {
   const { organizationId, code, orderId } = input;
   if (!CLICK_CODE.test(code)) return;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const tooLate = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error("timed out")), ATTACH_TIMEOUT_MS);
-    });
-    unwrap("attach the order", await Promise.race([admin.rpc("instagram_attach_order", { p_org: organizationId, p_code: code, p_order: orderId }), tooLate]));
+    unwrap("attach the order", await inTime(admin.rpc("instagram_attach_order", { p_org: organizationId, p_code: code, p_order: orderId })));
   } catch (error) {
     logError("instagram.order_not_attached", { organizationId, orderId, message: message(error) });
-  } finally {
-    clearTimeout(timer);
   }
 }
 
