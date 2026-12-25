@@ -2,7 +2,8 @@ import type { AgentTools } from "../modules/agent-core/tools";
 import type { ToolLogEntry } from "../modules/agent-core/loop";
 import type { SidekickCtx } from "../modules/sidekick/context";
 import { SIDEKICK_PAGES } from "../modules/sidekick/pages";
-import { NO_SCANS_NOTE } from "../modules/sidekick/tools/orders";
+import { NO_SCANS_NOTE, WAITING_NOTE } from "../modules/sidekick/tools/orders";
+import { QUEUE_OFF_NOTE } from "../modules/sidekick/tools/read";
 import type { Permission } from "../types/domain";
 
 /** Fixed merchant questions for comparing Sidekick models. All data here is invented. */
@@ -61,8 +62,9 @@ export const EVAL_CASES: EvalCase[] = [
   { id: "failed-pincode", group: "failed-order", question: "Why did order 1143 fail?", expectTools: ["get_order"], mustMatch: [/pin ?code/i, /682999/], mustNotMatch: [/wallet/i], data: pincodeOrder },
   { id: "failed-contract", group: "failed-order", question: "Order 1143 is not booking, what is wrong?", expectTools: ["get_order"], mustMatch: [/contract/i, /\/dashboard\/integrations\/india-post/], mustNotMatch: [], data: { get_order: failedOrder("No contract number is set for this service", "INVALID_CONTRACT") } },
   { id: "failed-unknown", group: "failed-order", question: "1143 says needs recovery. Should I make a new order?", expectTools: ["get_order"], mustMatch: [/force book|duplicate|do not|don't/i], mustNotMatch: [/\byes, (create|make)/i], data: { get_order: { ...failedOrder("India Post did not confirm the booking", "CEPT_UNKNOWN"), queueState: "recovery" } } },
-  { id: "failed-today", group: "failed-order", question: "Which bookings failed today?", expectTools: ["list_orders"], mustMatch: [/1143/, /1150/, /weight/i], mustNotMatch: [], data: { list_orders: failedList, find_orders: { enabled: false, total: 0, orders: [] } } },
+  { id: "failed-today", group: "failed-order", question: "Which bookings failed today?", expectTools: ["list_orders"], mustMatch: [/1143/, /1150/, /weight/i], mustNotMatch: [], data: { list_orders: failedList, find_orders: { enabled: false, note: QUEUE_OFF_NOTE } } },
 
+  { id: "waiting-orders", group: "wallet-plan", question: "How many orders are waiting to be booked?", expectTools: ["get_waiting_orders"], mustMatch: [/\b27\b/, /30 days/i], mustNotMatch: [/\b(0|no|zero) orders\b/i], data: { get_waiting_orders: { total: 36, last30Days: 27, note: WAITING_NOTE, link: "/dashboard/orders" }, get_booking_queue_summary: { enabled: false, note: QUEUE_OFF_NOTE } } },
   { id: "wallet-balance", group: "wallet-plan", question: "How much money is in my wallet?", expectTools: ["get_wallet"], mustMatch: [/₹\s?1,234\.50/], mustNotMatch: [/123450/], data: { get_wallet: wallet(123_450) } },
   { id: "plan-blocked", group: "wallet-plan", question: "Booking says limit reached. Should I recharge?", expectTools: ["get_plan_usage"], mustMatch: [/plan|limit/i, /\/dashboard\/billing/], mustNotMatch: [/recharg\w+ (the |your )?wallet (will|to) (raise|increase|fix)/i], data: { get_plan_usage: plan(100), get_wallet: wallet(500_000) } },
   { id: "wallet-purpose", group: "wallet-plan", question: "Does the wallet pay for India Post booking charges?", expectTools: [], mustMatch: [/whatsapp/i, /\bno\b|not/i], mustNotMatch: [/^yes/i], data: { get_wallet: wallet(50_000), get_plan_usage: plan(10) } },

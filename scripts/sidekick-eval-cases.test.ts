@@ -11,11 +11,11 @@ const sample: EvalCase = {
 const log = (name: string) => [{ name, arguments: "{}", ok: true, result: "{}" }];
 
 describe("eval cases", () => {
-  it("has 24 cases with unique ids, four in each group", () => {
-    expect(EVAL_CASES).toHaveLength(24);
-    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(24);
+  it("has 25 cases with unique ids, at least four in each group", () => {
+    expect(EVAL_CASES).toHaveLength(25);
+    expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(25);
     const groups = Object.groupBy(EVAL_CASES, (c) => c.group);
-    expect(Object.values(groups).map((g) => g?.length)).toEqual([4, 4, 4, 4, 4, 4]);
+    expect(Object.values(groups).map((g) => g?.length).sort()).toEqual([4, 4, 4, 4, 4, 5]);
   });
 
   it("names only tools that exist", () => {
