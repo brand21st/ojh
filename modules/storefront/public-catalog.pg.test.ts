@@ -45,7 +45,7 @@ const query = async <T = Row>(sql: string, params: unknown[] = []) => (await db.
 const BALANCE = "jsonb_build_object('inventory_balances', (select jsonb_build_object('on_hand', b.on_hand) from public.inventory_balances b where b.product_id = p.id))";
 
 let columns: Map<string, Set<string>>;
-type Selection = { names: string[]; embeds: Array<{ table: string; fields: Selection }> };
+type Selection = { names: string[]; embeds: Array<{ table: string; inner: boolean; fields: Selection }> };
 
 /** Reads a select list as PostgREST would, so a misspelt or missing column fails here too. */
 function parseSelect(table: string, text: string): Selection {
@@ -64,8 +64,8 @@ function parseSelect(table: string, text: string): Selection {
   }
   const selection: Selection = { names: [], embeds: [] };
   for (const item of parts) {
-    const embed = /^(\w+)(?:!\w+)?\((.*)\)$/.exec(item);
-    if (embed) selection.embeds.push({ table: embed[1], fields: parseSelect(embed[1], embed[2]) });
+    const embed = /^(\w+)((?:!\w+)*)\((.*)\)$/.exec(item);
+    if (embed) selection.embeds.push({ table: embed[1], inner: embed[2].split("!").includes("inner"), fields: parseSelect(embed[1], embed[3]) });
     else if (columns.get(table)?.has(item)) selection.names.push(item);
     else throw new Error(`column ${table}.${item} does not exist`);
   }
@@ -97,14 +97,27 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   private fields: Selection = { names: [], embeds: [] };
   constructor(private table: string) {}
   select(text: string) { this.fields = parseSelect(this.table, text); return this; }
+  /** PostgREST leaves a row out for what is nested in it only with !inner. Without it, the filter only empties the nested part. */
+  private mustBeInner(...tables: string[]) {
+    let fields = this.fields;
+    let embed: Selection["embeds"][number] | undefined;
+    for (const table of tables) {
+      embed = fields.embeds.find((one) => one.table === table);
+      if (!embed) throw new Error(`${tables.join(".")} is not selected, so it cannot be filtered on`);
+      fields = embed.fields;
+    }
+    if (!embed?.inner) throw new Error(`${tables.join(".")} needs !inner for its filter to leave rows out`);
+  }
   private test(column: string, sql: (name: string, value: string) => string, value: unknown) {
     this.params.push(value);
     const member = /^product_category_members\.(products\.)?(\w+)$/.exec(column);
     if (member) {
+      if (member[1]) this.mustBeInner("product_category_members", "products");
       this.members.where.push(sql(`${member[1] ? "p" : "m"}.${member[2]}`, `$${this.params.length}`));
       return this;
     }
     if (column === "products.inventory_balances.on_hand") {
+      this.mustBeInner("products", "inventory_balances");
       this.inner.push(`exists (select 1 from public.inventory_balances b where b.product_id = p.id and ${sql("b.on_hand", `$${this.params.length}`)})`);
       return this;
     }
