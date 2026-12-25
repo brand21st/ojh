@@ -41,6 +41,8 @@ export const BUSINESS_CATEGORY_IDS = BUSINESS_CATEGORIES.map((c) => c.id) as Bus
 
 export type StoreThemeDefinition = {
   id: string;
+  /** One of the animated looks. */
+  premium?: true;
   name: string;
   tagline: string;
   description: string;
@@ -51,7 +53,16 @@ export type StoreThemeDefinition = {
   /** Conversion features the theme leans on, shown in the marketplace card. */
   highlights: string[];
   /** Presentation settings (never content) the theme applies to its sections, e.g. hero or category layout. */
-  presentation?: { hero?: LayoutSection<"hero">["settings"]["style"]; categories?: LayoutSection<"category_grid">["settings"]["style"]; categoriesEyebrow?: string; announcement?: "static" | "marquee" };
+  presentation?: {
+    hero?: LayoutSection<"hero">["settings"]["style"];
+    categories?: LayoutSection<"category_grid">["settings"]["style"];
+    categoriesEyebrow?: string;
+    announcement?: "static" | "marquee";
+    featured?: LayoutSection<"featured_products">["settings"]["display"];
+    /** Featured products show the newest ones when none are picked. */
+    autoFill?: true;
+    countdown?: "festive";
+  };
   /** Seed a starter header menu when the merchant has none (inline / split headers show links in the bar). */
   starterMenu?: boolean;
 };
@@ -217,7 +228,88 @@ export const STORE_THEMES: StoreThemeDefinition[] = [
     sections: ["hero", "promo_banner", "featured_products", "video_shopping", "best_sellers", "catalog"],
     highlights: ["Launch banner", "Training videos", "Best sellers"],
   },
+  {
+    id: "cinema",
+    premium: true,
+    name: "Cinema",
+    tagline: "Photos that fill the screen",
+    description: "Full-screen photos that slowly move and change, on warm ivory with deep wine. For sarees, ethnic wear and fashion.",
+    recommendedFor: ["ethnic", "fashion"],
+    tokens: t({ accent: "#8f1239", secondary: "#b08d57", background: "#fbf7f4", ink: "#2a1018", font: "manrope", headingFont: "playfair", radius: "sharp", card: "plain", header: "inline", scale: "display" }),
+    sections: ["hero", "scrolling_words", "featured_products", "tile_mosaic", "photo_strip", "catalog"],
+    highlights: ["Moving photo hero", "Big scrolling words", "Photo tiles"],
+    presentation: { hero: "moving", featured: "grid", autoFill: true },
+    starterMenu: true,
+  },
+  {
+    id: "runway",
+    premium: true,
+    name: "Runway",
+    tagline: "Oversized and sharp",
+    description: "Tall photo cards you swipe sideways, with oversized black type. For clothing drops.",
+    recommendedFor: ["fashion", "sports"],
+    tokens: t({ accent: "#0b0b0b", secondary: "#6b7280", background: "#f4f4f2", ink: "#0b0b0b", font: "inter", headingFont: "inter", radius: "sharp", card: "plain", header: "inline", scale: "display" }),
+    sections: ["scrolling_words", "featured_products", "shop_look", "photo_strip", "catalog"],
+    highlights: ["Tall swipe cards", "Shop the look", "Scrolling photo strip"],
+    presentation: { featured: "tall", autoFill: true },
+    starterMenu: true,
+  },
+  {
+    id: "maison",
+    premium: true,
+    name: "Maison",
+    tagline: "Quiet, dark luxury",
+    description: "Cream and gold on near-black, with a story that changes as you scroll. For jewellery and gifting.",
+    recommendedFor: ["jewellery", "gifts"],
+    tokens: t({ accent: "#d9b36c", secondary: "#8c6a3f", background: "#14110f", ink: "#f3e9dc", font: "manrope", headingFont: "playfair", radius: "sharp", card: "plain", header: "inline", scale: "display" }),
+    sections: ["hero", "story_steps", "featured_products", "product_spotlight", "catalog"],
+    highlights: ["Hero with two photos", "Your story in steps", "Product spotlight"],
+    presentation: { hero: "duo", featured: "grid", autoFill: true },
+    starterMenu: true,
+  },
+  {
+    id: "spotlight",
+    premium: true,
+    name: "Spotlight",
+    tagline: "One star product",
+    description: "One product gets the whole stage, on warm stone with amber. For stores with a few products.",
+    recommendedFor: ["beauty", "wellness", "ayurveda"],
+    tokens: t({ accent: "#8a4b12", secondary: "#4b5d3a", background: "#ece9e2", ink: "#22190f", font: "manrope", headingFont: "dm-serif", radius: "rounded", card: "plain", header: "inline", scale: "display" }),
+    sections: ["product_spotlight", "scrolling_words", "story_steps", "featured_products", "catalog"],
+    highlights: ["Large product spotlight", "How it works in steps", "Big scrolling words"],
+    presentation: { featured: "rail", autoFill: true },
+    starterMenu: true,
+  },
+  {
+    id: "living",
+    premium: true,
+    name: "Living",
+    tagline: "Shop the room",
+    description: "Tap the dots in a room photo to shop it, on soft linen with olive. For decor, furniture and kitchen.",
+    recommendedFor: ["home-decor", "furniture", "kitchen"],
+    tokens: t({ accent: "#4b5d3a", secondary: "#b45309", background: "#f3f1ea", ink: "#23291f", font: "manrope", headingFont: "manrope", radius: "rounded", card: "plain", header: "inline", scale: "display" }),
+    sections: ["tile_mosaic", "shop_look", "before_after", "featured_products", "catalog"],
+    highlights: ["Photo tiles", "Shop from a room photo", "Before and after"],
+    presentation: { featured: "grid", autoFill: true },
+    starterMenu: true,
+  },
+  {
+    id: "utsav",
+    premium: true,
+    name: "Utsav",
+    tagline: "Made for festivals",
+    description: "Falling petals, a live countdown and gift ideas, on cream with bright pink. For festivals and sale weeks.",
+    recommendedFor: ["gifts", "food", "handicrafts"],
+    tokens: t({ accent: "#c2185b", secondary: "#b45309", background: "#fff8ec", ink: "#3d0a22", font: "poppins", headingFont: "poppins", radius: "pill", card: "plain", header: "inline", scale: "display" }),
+    sections: ["countdown", "tile_mosaic", "featured_products", "photo_strip", "catalog"],
+    highlights: ["Festive countdown", "Gift tiles", "Scrolling photo strip"],
+    presentation: { countdown: "festive", featured: "grid", autoFill: true },
+    starterMenu: true,
+  },
 ];
+
+/** The AI Website Builder does not know the premium sections, so it neither picks nor is offered the looks made for them. */
+export const AI_THEMES = STORE_THEMES.filter((theme) => !theme.premium);
 
 export function findTheme(id: string | null | undefined) {
   return STORE_THEMES.find((theme) => theme.id === id) ?? STORE_THEMES[0];
@@ -346,10 +438,15 @@ export function withPresentation(section: LayoutSection, theme: StoreThemeDefini
     const settings = section.settings as LayoutSection<"category_grid">["settings"];
     return { ...section, settings: { ...settings, style: look.categories, eyebrow: settings.eyebrow || look.categoriesEyebrow || "" } as LayoutSection["settings"] };
   }
+  if (section.type === "featured_products" && (look.featured || look.autoFill)) {
+    const settings = section.settings as LayoutSection<"featured_products">["settings"];
+    return { ...section, settings: { ...settings, display: look.featured ?? settings.display, autoFill: look.autoFill ?? settings.autoFill } as LayoutSection["settings"] };
+  }
   if (section.type === "countdown") {
     const settings = section.settings as LayoutSection<"countdown">["settings"];
-    // A fresh countdown needs an end date to show; default to one week out.
-    if (!settings.endsAt) return { ...section, settings: { ...settings, endsAt: new Date(Date.now() + 7 * 86_400_000).toISOString() } as LayoutSection["settings"] };
+    if (look.countdown) return { ...section, settings: { ...settings, style: look.countdown } as LayoutSection["settings"] };
+    // A fresh countdown needs an end date to show; default to one week out. A festive one shows without, and the premium looks never set a date the seller did not.
+    if (!settings.endsAt && settings.style !== "festive" && !theme.premium) return { ...section, settings: { ...settings, endsAt: new Date(Date.now() + 7 * 86_400_000).toISOString() } as LayoutSection["settings"] };
   }
   return section;
 }

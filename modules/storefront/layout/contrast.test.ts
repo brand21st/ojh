@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { contrastText } from "../config";
 import { contrastRatio, darkSurface, isDarkColor, tileText } from "./contrast";
 import { STORE_THEMES } from "./themes";
 
@@ -16,9 +18,26 @@ describe("isDarkColor", () => {
     expect(["#14110f", "#000000", "#14532d", "#1e3a8a"].map(isDarkColor)).toEqual([true, true, true, true]);
     expect(["#fbf7f4", "#ffffff", "#e8dcc8", "#d9b36c", "#808080"].map(isDarkColor)).toEqual([false, false, false, false, false]);
   });
-  it("is false for every built-in theme that is light, and for something that is no colour", () => {
-    expect(STORE_THEMES.filter((theme) => isDarkColor(theme.tokens.background)).map((theme) => theme.id)).toEqual([]);
+  it("is true for Maison only of the built-in themes, and false for something that is no colour", () => {
+    expect(STORE_THEMES.filter((theme) => isDarkColor(theme.tokens.background)).map((theme) => theme.id)).toEqual(["maison"]);
     expect(isDarkColor("black")).toBe(false);
+  });
+});
+
+describe("premium looks", () => {
+  const css = readFileSync("components/storefront/marketplace.module.css", "utf8");
+  const lightMuted = /--muted: (#[0-9a-f]{6});/.exec(css)![1];
+  it.each(STORE_THEMES.filter((theme) => theme.premium).map((theme) => [theme.name, theme.tokens] as const))("%s can be read", (_name, tokens) => {
+    const dark = darkSurface(tokens);
+    const { background, accent } = tokens;
+    const pairs = {
+      ink: [dark?.["--ink"] ?? tokens.ink, background],
+      button: [contrastText(accent), accent],
+      muted: [dark?.["--muted"] ?? lightMuted, background],
+      accentText: [dark?.["--accent-ink"] ?? accent, background],
+    };
+    for (const [name, [text, ground]] of Object.entries(pairs)) expect(contrastRatio(text, ground), `${name}: ${text} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+    expect(dark?.["--ink"] ?? tokens.ink).toBe(tokens.ink);
   });
 });
 

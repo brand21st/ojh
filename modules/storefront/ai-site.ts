@@ -22,7 +22,7 @@ import {
   type SectionType,
   type StoreLayout,
 } from "./layout/schema";
-import { BUSINESS_CATEGORIES, STORE_THEMES, findTheme, hasMerchantContent, themedHeader } from "./layout/themes";
+import { AI_THEMES, BUSINESS_CATEGORIES, findTheme, hasMerchantContent, themedHeader } from "./layout/themes";
 import { videoEmbed } from "./layout/video";
 
 export const AI_CREDIT_REASON_SITE_BUILDER = "AI_SITE_BUILDER";
@@ -96,11 +96,11 @@ const SECTION_GUIDE = `Section types and their "settings" keys (all text optiona
 - countdown: { eyebrow, title, body, ctaLabel }  (only if the merchant mentions a sale or drop)
 - catalog: { title }  (always last)`;
 
-function systemPrompt(themeIds: string[]) {
+export function systemPrompt() {
   return `You are a senior e-commerce designer building a high-converting Shopify-quality storefront for an Indian D2C merchant on PostBus.
 Return ONE JSON object only, no markdown, with keys:
 {
-  "themeId": one of ${JSON.stringify(themeIds)},
+  "themeId": one of ${JSON.stringify(AI_THEMES.map((t) => t.id))},
   "tokens": { "accent": "#hex", "secondary": "#hex", "background": "#hex (light)", "ink": "#hex (dark, readable on background)", "font": "geist|inter|manrope|poppins|playfair|dm-serif", "headingFont": same set, "radius": "sharp|rounded|pill", "card": "plain|bordered|elevated", "header": "classic|centered|minimal|inline|split", "density": "comfortable|compact", "mobileNav": boolean },
   "announcement": { "text": "short offer or delivery line", "style": "static|marquee" },
   "sections": [ { "type": "...", "settings": { ... } } ],
@@ -169,9 +169,9 @@ export function contrastRatio(a: string, b: string) {
  */
 export function buildLayoutFromAi(raw: unknown, store: StoreContext, brief: string, requestedTheme: string, current: StoreLayout | null) {
   const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const themeId = requestedTheme !== "auto" && STORE_THEMES.some((t) => t.id === requestedTheme)
+  const themeId = requestedTheme !== "auto" && AI_THEMES.some((t) => t.id === requestedTheme)
     ? requestedTheme
-    : STORE_THEMES.some((t) => t.id === data.themeId) ? String(data.themeId) : "classic";
+    : AI_THEMES.some((t) => t.id === data.themeId) ? String(data.themeId) : "classic";
   const theme = findTheme(themeId);
   const aiTokens = layoutTokensSchema.partial().safeParse(data.tokens);
   let tokens: LayoutTokens = layoutTokensSchema.parse({ ...theme.tokens, ...(aiTokens.success ? stripUndefined(aiTokens.data) : {}), scale: theme.tokens.scale });
@@ -320,7 +320,7 @@ export async function generateAiSite(supabase: SupabaseClient, ctx: TenantContex
   const [store, state] = await Promise.all([loadStoreContext(supabase, ctx), getStoreBuilderState(supabase, ctx)]);
   let built: ReturnType<typeof buildLayoutFromAi>;
   try {
-    const content = await callModel(config, systemPrompt(STORE_THEMES.map((t) => t.id)), userPrompt(input, store));
+    const content = await callModel(config, systemPrompt(), userPrompt(input, store));
     built = buildLayoutFromAi(extractJsonObject(content), store, input.prompt, input.themeId, state.draft.layout);
   } catch (error) {
     if (error instanceof AppError) throw error;

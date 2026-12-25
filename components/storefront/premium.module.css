@@ -62,6 +62,8 @@
 .photos .heroTitle { font-weight: 700; }
 :is([data-heading-font="inter"], [data-heading-font="poppins"]) .photos :is(.heroTitle, .wordRow) { font-weight: 800; }
 [data-heading-font="playfair"] :is(.photos .heroTitle, .wordRow, .tileLabel) { font-weight: 500; }
+/* As the other headings of a dark page, see marketplace.module.css. */
+[data-heading-font="playfair"][data-scale="display"][data-surface="dark"] :is(.photos .heroTitle, .wordRow, .tileLabel) { font-weight: 400; }
 [data-heading-font="dm-serif"] :is(.photos .heroTitle, .wordRow, .tileLabel) { font-weight: 400; }
 .photos :is(.heroTitle, .heroTitle *, .tileLabel) { letter-spacing: -.02em !important; }
 .photos :is(.wordRow, .wordRow *) { letter-spacing: -.03em !important; }

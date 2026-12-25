@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
-import { STORE_THEMES, findTheme } from "@/modules/storefront/layout/themes";
+import { AI_THEMES, findTheme } from "@/modules/storefront/layout/themes";
 import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, type PreviewCategory } from "@/modules/storefront/preview";
 import type { StoreBuilderState } from "@/modules/storefront/builder";
 import type { Paginated, ProductRecord } from "@/types/api";
@@ -146,7 +146,7 @@ export function AiWebsiteBuilder() {
               <Label htmlFor="ai-theme">Theme</Label>
               <select id="ai-theme" className="mt-1.5 h-9 w-full rounded-md border border-border bg-card px-2 text-sm" value={themeId} disabled={generate.isPending} onChange={(event) => setThemeId(event.target.value)}>
                 <option value="auto">Let AI choose the best theme</option>
-                {STORE_THEMES.map((theme) => <option key={theme.id} value={theme.id}>{theme.name} · {theme.tagline}</option>)}
+                {AI_THEMES.map((theme) => <option key={theme.id} value={theme.id}>{theme.name} · {theme.tagline}</option>)}
               </select>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">

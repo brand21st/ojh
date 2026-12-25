@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/supabase/admin", () => ({ hasAdminClient: () => false, createAdminClient: () => { throw new Error("no admin"); } }));
 
-import { buildLayoutFromAi, contrastRatio, extractJsonObject } from "./ai-site";
+import { buildLayoutFromAi, contrastRatio, extractJsonObject, systemPrompt } from "./ai-site";
 import { isGeminiSiteModel, mergeSiteModels, sanitizeSiteBuilderModel } from "@/modules/openrouter/site-models";
 import { makeSection, storeLayoutSchema, type StoreLayout } from "./layout/schema";
+import { STORE_THEMES } from "./layout/themes";
 
 const cat = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`;
 const prod = (n: number) => `10000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`;
@@ -104,6 +105,17 @@ describe("AI website builder: turning the model reply into a safe layout", () =>
       expect(layout.sections[2].settings).toMatchObject({ style: "standard" });
       expect(layout).toMatchObject({ motion: "off", tokens: { scale: "standard" } });
     }
+  });
+
+  it("never uses a premium look, whether the AI or the request names it", () => {
+    const premium = STORE_THEMES.filter((theme) => theme.premium).map((theme) => theme.id);
+    expect(premium).toHaveLength(6);
+    for (const id of premium) {
+      expect(systemPrompt()).not.toContain(`"${id}"`);
+      expect(buildLayoutFromAi({ themeId: id }, store, "x".repeat(20), "auto", null).layout).toMatchObject({ themeId: "classic", tokens: { scale: "standard" } });
+      expect(buildLayoutFromAi({ themeId: "glow" }, store, "x".repeat(20), id, null).layout).toMatchObject({ themeId: "glow", tokens: { scale: "standard" } });
+    }
+    expect(systemPrompt()).toContain('"glow"');
   });
 
   it("allows video sections only for links the merchant wrote", () => {

@@ -12,7 +12,7 @@ import {
   storeLayoutSchema,
   type LayoutSection,
 } from "./schema";
-import { BUSINESS_CATEGORIES, BUSINESS_CATEGORY_IDS, STORE_THEMES, findTheme, hasMerchantContent, installTheme, isRecommended, recommendThemes } from "./themes";
+import { AI_THEMES, BUSINESS_CATEGORIES, BUSINESS_CATEGORY_IDS, STORE_THEMES, findTheme, hasMerchantContent, installTheme, isRecommended, recommendThemes } from "./themes";
 import { applyLayoutPreset, findLayout, isLayoutRecommended, recommendLayouts, STORE_LAYOUTS } from "./layouts";
 import { FESTIVE_TEXT } from "./premium";
 import { videoEmbed } from "./video";
@@ -342,6 +342,68 @@ describe("reference-style themes (Verdant, Aurum, Mono, Atelier)", () => {
     const layout = normalizeStoreLayout({ tokens: { header: "classic" }, header: { announcement: { enabled: true, text: "Hi" } }, sections: [{ id: "h", type: "hero", settings: { style: "covers" } }] });
     expect(layout?.tokens.mobileNav).toBe(false);
     expect(layout?.header.announcement.style).toBe("static");
+  });
+});
+
+describe("premium looks", () => {
+  const LOOKS: Array<[id: string, sections: string[]]> = [
+    ["cinema", ["hero", "scrolling_words", "featured_products", "tile_mosaic", "photo_strip", "catalog"]],
+    ["runway", ["scrolling_words", "featured_products", "shop_look", "photo_strip", "catalog"]],
+    ["maison", ["hero", "story_steps", "featured_products", "product_spotlight", "catalog"]],
+    ["spotlight", ["product_spotlight", "scrolling_words", "story_steps", "featured_products", "catalog"]],
+    ["living", ["tile_mosaic", "shop_look", "before_after", "featured_products", "catalog"]],
+    ["utsav", ["countdown", "tile_mosaic", "featured_products", "photo_strip", "catalog"]],
+  ];
+  const ids = LOOKS.map(([id]) => id);
+  const settingsOf = (layout: { sections: LayoutSection[] }, type: LayoutSection["type"]) => layout.sections.find((s) => s.type === type)?.settings;
+  const withCountdown = (settings: object) => storeLayoutSchema.parse({ sections: [makeSection("countdown", "drop", settings), makeSection("catalog", "catalog")] });
+
+  it("are 6 of the 21 themes, and the AI builder is offered only the other 15", () => {
+    expect(STORE_THEMES).toHaveLength(21);
+    expect(STORE_THEMES.filter((theme) => theme.premium).map((theme) => theme.id)).toEqual(ids);
+    expect(AI_THEMES).toEqual(STORE_THEMES.filter((theme) => !ids.includes(theme.id)));
+  });
+
+  it.each(LOOKS)("%s installs its sections in order, large type and plain cards", (id, sections) => {
+    const layout = installTheme(null, findTheme(id), { applyLayout: true });
+    expect(layout.themeId).toBe(id);
+    expect(layout.sections.map((s) => s.type)).toEqual(sections);
+    expect(layout.tokens).toMatchObject({ scale: "display", card: "plain", header: "inline" });
+    expect(settingsOf(layout, "featured_products")).toMatchObject({ autoFill: true });
+  });
+
+  it("set the styles of their sections, also over another look's", () => {
+    let layout = installTheme(null, findTheme("cinema"), { applyLayout: true });
+    expect(settingsOf(layout, "hero")).toMatchObject({ style: "moving" });
+    const displays = ids.map((id) => {
+      layout = installTheme(layout, findTheme(id), { applyLayout: true });
+      return (settingsOf(layout, "featured_products") as { display: string }).display;
+    });
+    expect(displays).toEqual(["grid", "tall", "grid", "rail", "grid", "grid"]);
+    expect(settingsOf(installTheme(null, findTheme("maison"), { applyLayout: true }), "hero")).toMatchObject({ style: "duo" });
+  });
+
+  it("no theme changes motion, and an older theme brings back the standard scale", () => {
+    const base = storeLayoutSchema.parse({ motion: "gentle", tokens: { scale: "display" }, sections: [] });
+    for (const theme of STORE_THEMES) {
+      const next = installTheme(base, theme, { applyLayout: true });
+      expect(next.motion).toBe("gentle");
+      expect(next.tokens.scale).toBe(theme.premium ? "display" : "standard");
+    }
+  });
+
+  it("Utsav makes a festive countdown without inventing an end date, and keeps the seller's", () => {
+    expect(settingsOf(installTheme(null, findTheme("utsav"), { applyLayout: true }), "countdown")).toMatchObject({ style: "festive", endsAt: null });
+    const endsAt = "2027-08-20T00:00:00Z";
+    expect(settingsOf(installTheme(withCountdown({ endsAt, title: "Onam sale" }), findTheme("utsav")), "countdown")).toMatchObject({ style: "festive", endsAt, title: "Onam sale" });
+  });
+
+  it("a countdown without an end date gets one from an older theme only, and never when festive", () => {
+    const endAfter = (id: string, settings: object) => (settingsOf(installTheme(withCountdown(settings), findTheme(id)), "countdown") as { endsAt: string | null }).endsAt;
+    const days = (new Date(endAfter("atelier", {})!).getTime() - Date.now()) / 86_400_000;
+    expect(days).toBeCloseTo(7, 2);
+    expect(endAfter("atelier", { style: "festive" })).toBeNull();
+    for (const id of ids) expect(endAfter(id, {})).toBeNull();
   });
 });
 

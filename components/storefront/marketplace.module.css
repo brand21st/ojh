@@ -738,6 +738,9 @@ a.textButton { display: inline-flex; align-items: center; min-height: 44px; marg
 /* ---------- Display scale: larger headings and more space on the home page and website pages, not on a product ---------- */
 /* max(): never smaller than in the standard scale. */
 .store[data-scale="display"] .inner:not(:has(> .detail)) :is(.sectionHead h2, .promoCopy h2, .countdownTitle h2, .richText h2, .reading > h2, .imageTextCopy h2, .pageTitle) { min-width: 0; font-size: max(clamp(28px, 4.4cqi, 58px), var(--standard, 0px)); line-height: 1.08; overflow-wrap: anywhere; text-wrap: balance; }
+/* Playfair Display is drawn lighter at this size, and lighter still on a dark page, where light text looks heavier. */
+.store[data-scale="display"][data-heading-font="playfair"] .inner:not(:has(> .detail)) :is(h1, h2) { font-weight: 500; }
+.store[data-scale="display"][data-heading-font="playfair"][data-surface="dark"] .inner:not(:has(> .detail)) :is(h1, h2) { font-weight: 400; }
 .store[data-scale="display"] .inner:not(:has(> .detail)) .promoCopy h2 { --standard: clamp(22px, 5cqi, 34px); }
 .store[data-scale="display"] .inner:not(:has(> .detail)) .countdownTitle h2 { --standard: clamp(26px, 5cqi, 38px); }
 .store[data-scale="display"] .inner:not(:has(> .detail)) :is(.richText h2, .reading > h2, .imageTextCopy h2) { --standard: clamp(22px, 4.5cqi, 30px); }
