@@ -376,6 +376,14 @@ describe("festive countdown", () => {
     expect(host.textContent).toContain("When it ends, the timer goes and shoppers see “Festive picks are here”.");
   });
 
+  it.each([["sets", "2027-01-01T10:30"], ["clears", ""]])("a date the seller %s is no longer an automatic one, but one beside other changes still is", async (_name, value) => {
+    await festive({ endsAt: FUTURE, endsAtAuto: true });
+    await choose("#sec-countdown-cstyle", "standard");
+    expect(settings<"countdown">()).toMatchObject({ endsAt: FUTURE, endsAtAuto: true });
+    await type("Ends at", value);
+    expect(settings<"countdown">()).toMatchObject({ endsAt: value ? new Date(value).toISOString() : null, endsAtAuto: false });
+  });
+
   it("says that a past date hides the seller's words", async () => {
     await festive({ endsAt: "2020-01-01T00:00:00.000Z", title: "Big sale" });
     expect(host.textContent).toContain("This date has passed, so shoppers see “Festive picks are here” and not your words.");

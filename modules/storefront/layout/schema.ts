@@ -153,6 +153,12 @@ const shown = z.boolean().catch(true).default(true);
 /** rail: one swipeable row; grid: a few rows of product tiles. */
 const productDisplay = z.enum(["rail", "grid"]).catch("rail").default("rail");
 
+/** End dates saved before the mark: those the store set itself were a week from that moment, while the date field saves whole minutes. */
+const looksAutomatic = (iso: string) => {
+  const date = new Date(iso);
+  return date.getUTCSeconds() !== 0 || date.getUTCMilliseconds() !== 0;
+};
+
 /** Settings per section type. Unknown keys are dropped; bad values fall back to defaults. */
 export const SECTION_SETTINGS = {
   hero: z.object({
@@ -209,9 +215,11 @@ export const SECTION_SETTINGS = {
     title: title("Ends soon"),
     body: text(160).default(""),
     endsAt: z.string().datetime({ offset: true }).nullable().catch(null).default(null),
+    /** A theme or layout set the end date, not the seller. */
+    endsAtAuto: z.boolean().optional().catch(undefined),
     ctaLabel: text(30).default("Shop the drop"),
     ctaHref: href.default("#all-products"),
-  }),
+  }).transform((settings) => ({ ...settings, endsAtAuto: settings.endsAt !== null && (settings.endsAtAuto ?? looksAutomatic(settings.endsAt)) })),
   /** Values come from the business profile when the page loads, so they are never saved here. */
   contact_details: z.object({
     title: title("Get in touch"),

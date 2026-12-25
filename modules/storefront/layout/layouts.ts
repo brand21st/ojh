@@ -1,5 +1,5 @@
 import { makeSection, normalizeSections, SECTION_SETTINGS, type LayoutSection, type SectionType, type StoreLayout, storeLayoutSchema, defaultSections } from "./schema";
-import { arrangeSections, BUSINESS_CATEGORY_IDS, starterMenu, type BusinessCategory } from "./themes";
+import { arrangeSections, BUSINESS_CATEGORY_IDS, starterMenu, withAutomaticEnd, type BusinessCategory } from "./themes";
 
 /**
  * Layout library: ready-made home-page structures. A layout decides which sections appear, in
@@ -260,9 +260,8 @@ function styled(section: LayoutSection, block: LayoutBlock, fresh: boolean): Lay
   // An empty block title hides the heading (e.g. story-style category circles).
   if ("title" in block && block.title !== undefined && (fresh || !settings.title || settings.title === defaultTitle)) settings.title = block.title;
   if (block.type === "category_grid" && block.eyebrow && !settings.eyebrow) settings.eyebrow = block.eyebrow;
-  // A countdown with no end date never shows; start new ones a week out.
-  if (block.type === "countdown" && !settings.endsAt) settings.endsAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
-  return { ...section, settings: settings as LayoutSection["settings"] };
+  const styledSettings = block.type === "countdown" ? withAutomaticEnd(settings as LayoutSection<"countdown">["settings"]) : settings;
+  return { ...section, settings: styledSettings as LayoutSection["settings"] };
 }
 
 /**

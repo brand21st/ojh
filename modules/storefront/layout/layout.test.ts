@@ -11,6 +11,7 @@ import {
   normalizeStoreLayout,
   storeLayoutSchema,
   type LayoutSection,
+  type StoreLayout,
 } from "./schema";
 import { AI_THEMES, BUSINESS_CATEGORIES, BUSINESS_CATEGORY_IDS, STORE_THEMES, findTheme, hasMerchantContent, installTheme, isRecommended, recommendThemes } from "./themes";
 import { applyLayoutPreset, findLayout, isLayoutRecommended, recommendLayouts, STORE_LAYOUTS } from "./layouts";
@@ -234,6 +235,7 @@ describe("themes", () => {
     ["trust badge", makeSection("trust_badges", "a", { items: [{ title: "Fast", body: "" }] })],
     ["countdown title", makeSection("countdown", "a", { title: "Onam sale" })],
     ["countdown text", makeSection("countdown", "a", { body: "Until Sunday" })],
+    ["countdown end date", makeSection("countdown", "a", { endsAt: "2027-01-01T00:00:00Z" })],
     ["review name", makeSection("testimonials", "a", { items: [{ ...review, name: "Asha" }] })],
     ["review quote", makeSection("testimonials", "a", { items: [{ ...review, quote: "Lovely" }] })],
     ["strip photo", makeSection("photo_strip", "a", { photos: [{ url: photo, alt: "", href: "" }] })],
@@ -264,7 +266,7 @@ describe("themes", () => {
     ...(["hero", "trust_badges", "countdown", "testimonials", "photo_strip", "scrolling_words", "product_spotlight", "before_after", "shop_look", "tile_mosaic", "story_steps"] as const)
       .map((type): [string, LayoutSection] => [`fresh ${type}`, makeSection(type)]),
     ["festive countdown", makeSection("countdown", "a", { style: "festive", title: FESTIVE_TEXT.title })],
-    ["countdown with only an end date", makeSection("countdown", "a", { endsAt: "2027-01-01T00:00:00Z" })],
+    ["countdown with only an automatic end date", makeSection("countdown", "a", { endsAt: "2027-01-01T00:00:00Z", endsAtAuto: true })],
     ["sample review", makeSection("testimonials", "a", { items: [{ ...review, name: "Customer", quote: "Lovely quality and quick delivery!" }] })],
     ["blank review", makeSection("testimonials", "a", { items: [review] })],
     ["blank strip row", makeSection("photo_strip", "a", { photos: [{ url: "", alt: "", href: "" }] })],
@@ -368,7 +370,8 @@ describe("premium looks", () => {
     const layout = installTheme(null, findTheme(id), { applyLayout: true });
     expect(layout.themeId).toBe(id);
     expect(layout.sections.map((s) => s.type)).toEqual(sections);
-    expect(layout.tokens).toMatchObject({ scale: "display", card: "plain", header: "inline" });
+    const radius = ["spotlight", "living", "utsav"].includes(id) ? "pill" : "sharp";
+    expect(layout.tokens).toMatchObject({ scale: "display", card: "plain", header: "inline", radius });
     expect(settingsOf(layout, "featured_products")).toMatchObject({ autoFill: true });
   });
 
@@ -404,6 +407,42 @@ describe("premium looks", () => {
     expect(days).toBeCloseTo(7, 2);
     expect(endAfter("atelier", { style: "festive" })).toBeNull();
     for (const id of ids) expect(endAfter(id, {})).toBeNull();
+  });
+
+  const countdownAfter = (start: StoreLayout | null, ...themes: string[]) =>
+    settingsOf(themes.reduce<StoreLayout | null>((layout, id) => installTheme(layout, findTheme(id), { applyLayout: true }), start)!, "countdown");
+
+  it("an automatic end date is marked, and goes with a festive or premium look", () => {
+    const dated = installTheme(null, findTheme("atelier"), { applyLayout: true });
+    expect(settingsOf(dated, "countdown")).toMatchObject({ endsAt: expect.any(String), endsAtAuto: true });
+    expect(countdownAfter(dated, "utsav")).toMatchObject({ style: "festive", endsAt: null, endsAtAuto: false });
+    expect(settingsOf(installTheme(dated, findTheme("runway")), "countdown")).toMatchObject({ style: "standard", endsAt: null, endsAtAuto: false });
+    expect(countdownAfter(dated, "atelier")).toEqual(settingsOf(dated, "countdown"));
+  });
+
+  it("keeps the seller's end date under the built-in title through every theme", () => {
+    const endsAt = "2027-08-20T00:00:00.000Z";
+    expect(countdownAfter(withCountdown({ endsAt }), "runway")).toMatchObject({ endsAt });
+    expect(countdownAfter(withCountdown({ endsAt }), "runway", "atelier")).toMatchObject({ endsAt, endsAtAuto: false });
+    expect(countdownAfter(withCountdown({ endsAt }), "utsav")).toMatchObject({ endsAt, style: "festive" });
+  });
+
+  it("tells saved dates without a mark apart by their seconds", () => {
+    expect(countdownAfter(withCountdown({ endsAt: "2027-08-20T10:15:00.000Z" }), "utsav")).toMatchObject({ endsAt: "2027-08-20T10:15:00.000Z" });
+    for (const endsAt of ["2027-08-20T10:15:42.000Z", "2027-08-20T10:15:00.317Z"]) expect(countdownAfter(withCountdown({ endsAt }), "utsav")).toMatchObject({ endsAt: null });
+  });
+
+  it("an older theme after a premium one shows only picked products again, and no tall cards", () => {
+    const featured = (from: string, to: string, applyLayout: boolean) => settingsOf(installTheme(installTheme(null, findTheme(from), { applyLayout: true }), findTheme(to), { applyLayout }), "featured_products");
+    for (const applyLayout of [true, false]) {
+      expect(featured("runway", "classic", applyLayout)).toMatchObject({ display: "grid", autoFill: false });
+      expect(featured("spotlight", "mono", applyLayout)).toMatchObject({ display: "rail", autoFill: false });
+    }
+  });
+
+  it("an older theme after another older one leaves featured products as they are", () => {
+    const own = storeLayoutSchema.parse({ themeId: "nest", sections: [makeSection("featured_products", "f", { display: "tall", autoFill: true })] });
+    expect(settingsOf(installTheme(own, findTheme("classic"), { applyLayout: true }), "featured_products")).toMatchObject({ display: "tall", autoFill: true });
   });
 });
 
@@ -497,6 +536,7 @@ describe("layout library", () => {
     const next = applyLayoutPreset(null, findLayout("offer-led")!);
     const countdown = next.sections.find((s) => s.type === "countdown")!.settings as { endsAt: string | null };
     expect(new Date(countdown.endsAt!).getTime()).toBeGreaterThan(Date.now());
+    expect(countdown).toMatchObject({ endsAtAuto: true });
     expect(next.header.announcement.style).toBe("marquee");
   });
 

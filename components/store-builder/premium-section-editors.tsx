@@ -234,7 +234,7 @@ export function CountdownForm({ id, settings, change }: Pick<PremiumFormProps<"c
       <TextField id={`${id}-ce`} label="Small label" value={eyebrow} max={40} placeholder={festive ? "Diwali offers" : "Limited drop"} hint={instead(eyebrow, seen.eyebrow)} onChange={(value) => set({ eyebrow: value })} />
       <TextField id={`${id}-ct`} label="Heading" value={title} max={80} hint={instead(title, seen.title)} onChange={(value) => set({ title: value })} />
       <Field id={`${id}-cend`} label={festive ? "Ends at (optional)" : "Ends at"} hint={!festive ? "The section hides itself when the timer reaches zero." : endsAt ? `When it ends, the timer goes and shoppers see “${FESTIVE_TEXT.title}”.` : "Without a date, shoppers see your words and no timer."}>
-        <Input id={`${id}-cend`} type="datetime-local" className="mt-1 min-w-0" value={endsAt ? toLocalInput(endsAt) : ""} onChange={(event) => set({ endsAt: event.target.value ? new Date(event.target.value).toISOString() : null })} />
+        <Input id={`${id}-cend`} type="datetime-local" className="mt-1 min-w-0" value={endsAt ? toLocalInput(endsAt) : ""} onChange={(event) => set({ endsAt: event.target.value ? new Date(event.target.value).toISOString() : null, endsAtAuto: false })} />
       </Field>
       {festive && ended ? <Missing>This date has passed, so shoppers see “{FESTIVE_TEXT.title}” and not your words. Choose a new date, or clear it.</Missing> : null}
       <AreaField id={`${id}-cb`} label="Text" value={settings.body} max={160} placeholder={festive ? "Gift boxes packed and posted anywhere in India." : "Reserve the pieces before they disappear."} onChange={(body) => set({ body })} />

@@ -148,6 +148,17 @@ describe("store builder draft helpers", () => {
       expect(sent.p_featured_product_ids).toEqual([mine]);
     });
 
+    it("keeps whether a countdown's end date was automatic, on save and on publish", async () => {
+      // Both against what their seconds say, so the mark itself has to be saved.
+      const stored = { layout: storeLayoutSchema.parse({ sections: [makeSection("countdown", "auto", { endsAt: "2027-08-20T10:15:00.000Z", endsAtAuto: true }), makeSection("countdown", "own", { endsAt: "2027-08-20T10:15:42.000Z", endsAtAuto: false })] }), footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] };
+      const marks = (layout: unknown) => (layout as StoreLayout).sections.slice(0, 2).map((section) => (section as LayoutSection<"countdown">).settings.endsAtAuto);
+      const { client, calls, rpc } = fakeSupabase({ draft_layout: stored });
+      await saveStoreDraft(client, ctx, stored);
+      expect(marks((calls.find((call) => call.op === "upsert")?.payload as { draft_layout: StoreDraft }).draft_layout.layout)).toEqual([true, false]);
+      await publishStoreDraft(client, ctx, {});
+      expect(marks(rpc.mock.calls[0][1].p_layout)).toEqual([true, false]);
+    });
+
     it("takes out a menu link whose category is not an id, without asking the database for it", async () => {
       const layout = storeLayoutSchema.parse({ header: { menu: [menuLink("Odd", "sarees"), policy] }, sections: [] });
       const { client, calls } = fakeSupabase({}, owned);

@@ -328,6 +328,12 @@ a.primary { display: inline-flex; align-items: center; }
 .store[data-heading-font="playfair"] :is(h1, h2, h3) { font-family: var(--font-store-playfair), serif; font-weight: 700; }
 .store[data-heading-font="dm-serif"] :is(h1, h2, h3) { font-family: var(--font-store-dm-serif), serif; font-weight: 400; }
 
+.store[data-scale="display"][data-heading-font="inter"] .brand { font-family: var(--font-store-inter), sans-serif; }
+.store[data-scale="display"][data-heading-font="manrope"] .brand { font-family: var(--font-store-manrope), sans-serif; }
+.store[data-scale="display"][data-heading-font="poppins"] .brand { font-family: var(--font-store-poppins), sans-serif; }
+.store[data-scale="display"][data-heading-font="playfair"] .brand { font-family: var(--font-store-playfair), serif; }
+.store[data-scale="display"][data-heading-font="dm-serif"] .brand { font-family: var(--font-store-dm-serif), serif; font-weight: 400; }
+
 .store[data-radius="sharp"] :is(.product, .bundle, .categoryArt, .banner, .search input, .primary, .ghost, .add, .promo, .testimonials li, .videoFrame) { border-radius: 2px; }
 .store[data-radius="pill"] :is(.product, .bundle, .categoryArt, .banner, .promo, .testimonials li, .videoFrame) { border-radius: 22px; }
 .store[data-radius="pill"] .add { border-radius: 999px; }
@@ -735,12 +741,18 @@ a.textButton { display: inline-flex; align-items: center; min-height: 44px; marg
 .store[data-surface="dark"] :is(.logo, .profileAvatar, .productImage, .categoryImage, .categoryArt, .categoryCardArt, .categoryBannerArt, .introShowcase, .bundleImage, .buyThumb, .reelChipImage) img[data-loaded] { background: #fff; }
 .store[data-surface="dark"] .buyPrice, .store[data-surface="dark"] > [data-store-tracking] > :is(button, details) { color: var(--muted); }
 
+/* ---------- Display scale: the header takes the page colour, so its search box and hover take the card colour. ---------- */
+/* Set on the header, as .story has a --bar of its own. */
+.store[data-scale="display"] .header { --bar: var(--page); }
+.store[data-scale="display"] .header :is(.search input, .icon:hover) { background: var(--surface); }
+.store[data-scale="display"] .header ::placeholder { color: var(--muted); opacity: 1; }
+
 /* ---------- Display scale: larger headings and more space on the home page and website pages, not on a product ---------- */
 /* max(): never smaller than in the standard scale. */
 .store[data-scale="display"] .inner:not(:has(> .detail)) :is(.sectionHead h2, .promoCopy h2, .countdownTitle h2, .richText h2, .reading > h2, .imageTextCopy h2, .pageTitle) { min-width: 0; font-size: max(clamp(28px, 4.4cqi, 58px), var(--standard, 0px)); line-height: 1.08; overflow-wrap: anywhere; text-wrap: balance; }
 /* Playfair Display is drawn lighter at this size, and lighter still on a dark page, where light text looks heavier. */
-.store[data-scale="display"][data-heading-font="playfair"] .inner:not(:has(> .detail)) :is(h1, h2) { font-weight: 500; }
-.store[data-scale="display"][data-heading-font="playfair"][data-surface="dark"] .inner:not(:has(> .detail)) :is(h1, h2) { font-weight: 400; }
+.store[data-scale="display"][data-heading-font="playfair"] .inner:not(:has(> .detail)) :is(h1, h2, .brand) { font-weight: 500; }
+.store[data-scale="display"][data-heading-font="playfair"][data-surface="dark"] .inner:not(:has(> .detail)) :is(h1, h2, .brand) { font-weight: 400; }
 .store[data-scale="display"] .inner:not(:has(> .detail)) .promoCopy h2 { --standard: clamp(22px, 5cqi, 34px); }
 .store[data-scale="display"] .inner:not(:has(> .detail)) .countdownTitle h2 { --standard: clamp(26px, 5cqi, 38px); }
 .store[data-scale="display"] .inner:not(:has(> .detail)) :is(.richText h2, .reading > h2, .imageTextCopy h2) { --standard: clamp(22px, 4.5cqi, 30px); }

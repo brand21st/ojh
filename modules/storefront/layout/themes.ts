@@ -274,7 +274,7 @@ export const STORE_THEMES: StoreThemeDefinition[] = [
     tagline: "One star product",
     description: "One product gets the whole stage, on warm stone with amber. For stores with a few products.",
     recommendedFor: ["beauty", "wellness", "ayurveda"],
-    tokens: t({ accent: "#8a4b12", secondary: "#4b5d3a", background: "#ece9e2", ink: "#22190f", font: "manrope", headingFont: "dm-serif", radius: "rounded", card: "plain", header: "inline", scale: "display" }),
+    tokens: t({ accent: "#8a4b12", secondary: "#4b5d3a", background: "#ece9e2", ink: "#22190f", font: "manrope", headingFont: "dm-serif", radius: "pill", card: "plain", header: "inline", scale: "display" }),
     sections: ["product_spotlight", "scrolling_words", "story_steps", "featured_products", "catalog"],
     highlights: ["Large product spotlight", "How it works in steps", "Big scrolling words"],
     presentation: { featured: "rail", autoFill: true },
@@ -287,7 +287,7 @@ export const STORE_THEMES: StoreThemeDefinition[] = [
     tagline: "Shop the room",
     description: "Tap the dots in a room photo to shop it, on soft linen with olive. For decor, furniture and kitchen.",
     recommendedFor: ["home-decor", "furniture", "kitchen"],
-    tokens: t({ accent: "#4b5d3a", secondary: "#b45309", background: "#f3f1ea", ink: "#23291f", font: "manrope", headingFont: "manrope", radius: "rounded", card: "plain", header: "inline", scale: "display" }),
+    tokens: t({ accent: "#4b5d3a", secondary: "#b45309", background: "#f3f1ea", ink: "#23291f", font: "manrope", headingFont: "manrope", radius: "pill", card: "plain", header: "inline", scale: "display" }),
     sections: ["tile_mosaic", "shop_look", "before_after", "featured_products", "catalog"],
     highlights: ["Photo tiles", "Shop from a room photo", "Before and after"],
     presentation: { featured: "grid", autoFill: true },
@@ -335,8 +335,8 @@ const BEFORE_AFTER = SECTION_SETTINGS.before_after.parse({});
 const COUNTDOWN_TITLES: string[] = ["", SECTION_SETTINGS.countdown.parse({}).title, FESTIVE_TEXT.title];
 
 /**
- * Sections a merchant filled in themselves; installing a theme must never drop them. A title alone does not count
- * where a layout can supply it, or empty sections would pile up.
+ * Sections a merchant filled in themselves; installing a theme must never drop them. A title or end date alone does not
+ * count where a layout can supply it, or empty sections would pile up.
  */
 export function hasMerchantContent(section: LayoutSection): boolean {
   if (sectionPhotoUrls(section).length) return true;
@@ -345,7 +345,7 @@ export function hasMerchantContent(section: LayoutSection): boolean {
     case "hero":
       return Boolean(settings.title || settings.subtitle);
     case "countdown":
-      return Boolean(settings.body) || !COUNTDOWN_TITLES.includes(settings.title as string);
+      return Boolean(settings.body || (settings.endsAt && !settings.endsAtAuto)) || !COUNTDOWN_TITLES.includes(settings.title as string);
     case "testimonials":
       return (section as LayoutSection<"testimonials">).settings.items.some((item) => Boolean(item.name || item.quote) && !isSampleReview(item));
     case "scrolling_words":
@@ -397,12 +397,14 @@ export function installTheme(
   const tokens: LayoutTokens = options.keepBrandColors
     ? { ...theme.tokens, accent: base.tokens.accent, secondary: base.tokens.secondary }
     : { ...theme.tokens };
+  const leavesPremium = findTheme(base.themeId).premium && !theme.premium;
+  const existing = leavesPremium ? base.sections.map(withoutPremiumDisplay) : base.sections;
   if (!options.applyLayout) {
-    const sections = base.sections.map((section) => withPresentation(section, theme));
+    const sections = existing.map((section) => withPresentation(section, theme));
     return { ...base, themeId: theme.id, tokens, header: themedHeader(base, theme, sections), sections };
   }
 
-  const sections = normalizeSections(arrangeSections(base.sections, theme.sections).map((section) => withPresentation(section, theme)));
+  const sections = normalizeSections(arrangeSections(existing, theme.sections).map((section) => withPresentation(section, theme)));
   // The theme's own structure replaces any layout picked from the library.
   return { ...base, themeId: theme.id, layoutId: "", tokens, header: themedHeader(base, theme, sections), sections };
 }
@@ -429,7 +431,23 @@ export function arrangeSections<T extends SectionType>(
   return ordered;
 }
 
-/** Applies a theme's presentation choices (layout styles only; never merchant text, products or dates). */
+/** Undoes what the premium looks set on featured products and the older themes do not know. */
+function withoutPremiumDisplay(section: LayoutSection): LayoutSection {
+  if (section.type !== "featured_products") return section;
+  const settings = section.settings as LayoutSection<"featured_products">["settings"];
+  return { ...section, settings: { ...settings, display: settings.display === "tall" ? "grid" : settings.display, autoFill: false } as LayoutSection["settings"] };
+}
+
+/** Gives a countdown without an end date one a week out, as it needs one to show. A festive one shows without. */
+export function withAutomaticEnd(settings: LayoutSection<"countdown">["settings"]): LayoutSection<"countdown">["settings"] {
+  if (settings.endsAt || settings.style === "festive") return settings;
+  return { ...settings, endsAt: new Date(Date.now() + 7 * 86_400_000).toISOString(), endsAtAuto: true };
+}
+
+/**
+ * Applies a theme's presentation choices: styles, never the merchant's text, products or dates. The end date of a countdown
+ * is the exception while the merchant has not set one: older themes give it an automatic one, premium looks take that out.
+ */
 export function withPresentation(section: LayoutSection, theme: StoreThemeDefinition): LayoutSection {
   const look = theme.presentation;
   if (!look) return section;
@@ -444,9 +462,10 @@ export function withPresentation(section: LayoutSection, theme: StoreThemeDefini
   }
   if (section.type === "countdown") {
     const settings = section.settings as LayoutSection<"countdown">["settings"];
-    if (look.countdown) return { ...section, settings: { ...settings, style: look.countdown } as LayoutSection["settings"] };
-    // A fresh countdown needs an end date to show; default to one week out. A festive one shows without, and the premium looks never set a date the seller did not.
-    if (!settings.endsAt && settings.style !== "festive" && !theme.premium) return { ...section, settings: { ...settings, endsAt: new Date(Date.now() + 7 * 86_400_000).toISOString() } as LayoutSection["settings"] };
+    const next = theme.premium
+      ? { ...settings, style: look.countdown ?? settings.style, ...(settings.endsAtAuto ? { endsAt: null, endsAtAuto: false } : {}) }
+      : withAutomaticEnd(settings);
+    return { ...section, settings: next as LayoutSection["settings"] };
   }
   return section;
 }

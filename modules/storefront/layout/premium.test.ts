@@ -26,9 +26,19 @@ describe("saved settings for motion and looks", () => {
     expect(layout.sections).toEqual([
       { ...hero, settings: { ...hero.settings, photos: [] } },
       { ...featured, settings: { ...featured.settings, autoFill: false } },
-      { ...countdown, settings: { ...countdown.settings, style: "standard" } },
+      { ...countdown, settings: { ...countdown.settings, style: "standard", endsAtAuto: false } },
       catalog,
     ]);
+  });
+
+  it("marks a countdown's saved end date as automatic when it has seconds, unless the mark is saved too", () => {
+    const [whole, seconds] = ["2027-08-20T10:15:00.000Z", "2027-08-20T10:15:42.317Z"];
+    const load = (settings: object) => normalizeStoreLayout({ sections: [{ id: "c", type: "countdown", settings }] })!.sections[0].settings;
+    expect(load({ endsAt: seconds })).toMatchObject({ endsAt: seconds, endsAtAuto: true });
+    expect(load({ endsAt: whole })).toMatchObject({ endsAt: whole, endsAtAuto: false });
+    expect(load({ endsAt: seconds, endsAtAuto: false })).toMatchObject({ endsAt: seconds, endsAtAuto: false });
+    expect(load({ endsAt: whole, endsAtAuto: true })).toMatchObject({ endsAt: whole, endsAtAuto: true });
+    for (const endsAt of [null, "soon", undefined]) expect(load({ endsAt, endsAtAuto: true })).toMatchObject({ endsAt: null, endsAtAuto: false });
   });
 
   it("keeps known motion levels and scales, and falls back for others", () => {
