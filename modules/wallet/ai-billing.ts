@@ -21,6 +21,7 @@ const REASON_FEATURE: Record<string, AiFeature> = {
   AI_PROMPT_ENHANCE: "prompt_enhance",
   AI_IMAGE_STUDIO: "image_studio",
   AI_ERROR_STATUS: "order_error_explain",
+  AI_INSTAGRAM_REPLY: "instagram_reply",
 };
 
 export function featureForReason(reason: string | null | undefined, feature?: AiFeature | null): AiFeature | "*" {
@@ -166,14 +167,17 @@ export async function reserveWalletAi(input: {
   };
 }
 
-/** Finishes a held AI job: charge on success, release on failure. */
+/**
+ * Finishes a held AI job: charge on success, release on failure. For a job that was already finished the
+ * status is DUPLICATE, and recordStatus says how it ended (CHARGED, RELEASED, ...).
+ */
 export async function settleWalletAi(input: {
   organizationId: string;
   idempotencyKey: string;
   success: boolean;
   usage?: AiUsage;
   reason?: string;
-}) {
+}): Promise<{ status: string; recordStatus?: string }> {
   const db = walletDb();
   if (!db) return { status: "DISABLED" };
   const { data, error } = await db.rpc("wallet_ai_settle", {
@@ -188,7 +192,8 @@ export async function settleWalletAi(input: {
     logError("wallet.ai_settle_failed", { organizationId: input.organizationId, message: error.message });
     return { status: "ERROR" };
   }
-  return { status: String(((data ?? {}) as Record<string, unknown>).status) };
+  const raw = (data ?? {}) as Record<string, unknown>;
+  return { status: String(raw.status), ...(typeof raw.recordStatus === "string" ? { recordStatus: raw.recordStatus } : {}) };
 }
 
 /** Reads OpenRouter's usage block. Missing or malformed counts become zero. */

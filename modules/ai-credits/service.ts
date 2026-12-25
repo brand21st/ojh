@@ -187,6 +187,7 @@ function ledgerDescription(type: string, reason: string) {
   if (reason === "AI_PRODUCT_COPY") return "AI Product copy";
   if (reason === "AI_IMAGE_STUDIO") return "AI Image studio";
   if (reason === "AI_PROMPT_ENHANCE") return "AI Prompt enhance";
+  if (reason === "AI_INSTAGRAM_REPLY") return "AI Instagram replies";
   if (type === "REFUND" || reason === "REFUND") return "Refund";
   if (type === "BONUS" || reason === "BONUS") return "Bonus";
   return reason.replaceAll("_", " ");
@@ -293,7 +294,7 @@ export async function finalizeAiCreditReservation(
   if (await walletBillsAi(organizationId)) {
     const settled = await settleWalletAi({ organizationId, idempotencyKey, success: true, usage });
     // NOT_FOUND: the job was held on legacy credits before this organization moved.
-    if (settled.status !== "NOT_FOUND") return { ok: settled.status !== "ERROR", status: settled.status };
+    if (settled.status !== "NOT_FOUND") return { ok: settled.status !== "ERROR", ...settled };
   }
   const { data, error } = await supabase.rpc("finalize_ai_credit_reservation", {
     p_org: organizationId,
@@ -313,7 +314,7 @@ export async function releaseAiCreditReservation(
 ) {
   if (await walletBillsAi(organizationId)) {
     const settled = await settleWalletAi({ organizationId, idempotencyKey, success: false, reason: "job_failed" });
-    if (settled.status !== "NOT_FOUND") return { ok: settled.status !== "ERROR", status: settled.status };
+    if (settled.status !== "NOT_FOUND") return { ok: settled.status !== "ERROR", ...settled };
   }
   const { data, error } = await supabase.rpc("release_ai_credit_reservation", {
     p_org: organizationId,

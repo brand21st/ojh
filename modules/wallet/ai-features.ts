@@ -10,6 +10,7 @@ export const AI_FEATURES = [
   "order_error_explain",
   "image_studio",
   "cover_studio",
+  "instagram_reply",
 ] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
 
@@ -23,4 +24,5 @@ export const AI_FEATURE_LABELS: Record<AiFeature, string> = {
   order_error_explain: "AI order error explanations",
   image_studio: "AI Image Studio",
   cover_studio: "AI Cover Studio",
+  instagram_reply: "AI Instagram replies",
 };
