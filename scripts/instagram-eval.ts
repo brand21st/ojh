@@ -8,7 +8,7 @@
  *   ... --yes en-price hi-price                                            only these questions
  */
 import { mkdirSync, writeFileSync } from "node:fs";
-import { costLimit, estimateCost, estimateText, LONG_CHAT_CALLS, LONG_CHAT_IDS, LONG_HISTORY, reportText, runEval, saveReport, type Purse } from "./instagram-eval-kit";
+import { costLimit, estimateCost, estimateText, LONG_CHAT_IDS, runReport } from "./instagram-eval-kit";
 import { allowPaidCalls } from "./instagram-eval-env";
 import { openRouterFetch, type ChatFetch } from "../modules/agent-core/loop";
 import { EVAL_QUESTIONS } from "../modules/instagram/eval-questions";
@@ -33,21 +33,20 @@ async function main() {
 
   allowPaidCalls();
   const openRouter = openRouterFetch("PostBus Instagram eval");
-  const startedAt = Date.now();
   const chat: ChatFetch = (body, _key, options) => openRouter(body, apiKey, options);
-  // One purse for both runs.
-  const purse: Purse = { maxCost: costLimit(estimate.cost), spent: 0 };
-  const results = await runEval({ questions, chat, purse });
-  const ms = Date.now() - startedAt;
-  const long = longChats
-    ? await runEval({ questions: EVAL_QUESTIONS.filter(({ id }) => LONG_CHAT_IDS.includes(id)), chat, history: LONG_HISTORY, parallel: 1, maxCalls: LONG_CHAT_CALLS, purse })
-    : [];
-  const report = reportText(results, ms, long);
-  const saved = saveReport(report.text, apiKey, console.log, (file, text) => {
-    mkdirSync("tmp", { recursive: true });
-    writeFileSync(file, text);
+  const done = await runReport({
+    questions,
+    longQuestions: longChats ? EVAL_QUESTIONS.filter(({ id }) => LONG_CHAT_IDS.includes(id)) : [],
+    chat,
+    purse: { maxCost: costLimit(estimate.cost), spent: 0 },
+    key: apiKey,
+    print: console.log,
+    write: (file, text) => {
+      mkdirSync("tmp", { recursive: true });
+      writeFileSync(file, text);
+    },
   });
-  if (!saved || !report.finished) process.exitCode = 1;
+  if (!done) process.exitCode = 1;
 }
 
 main().catch((error: unknown) => {

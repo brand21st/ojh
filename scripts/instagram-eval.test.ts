@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { costLimit, costOf, estimateCost, estimateText, LONG_CHAT_CALLS, LONG_HISTORY, reportText, runEval, safeCost, saveReport, trueFacts, type Purse, type Result } from "./instagram-eval-kit";
+import { costLimit, costOf, estimateCost, estimateText, LONG_CHAT_CALLS, LONG_HISTORY, reportText, runEval, runReport, safeCost, trueFacts, type Purse, type Result } from "./instagram-eval-kit";
 import { OpenRouterError, type ChatFetch } from "../modules/agent-core/loop";
 import { EVAL_PRODUCTS, EVAL_QUESTIONS, type EvalQuestion } from "../modules/instagram/eval-questions";
+import { CARDS_LINE, HANDOVER_LINE } from "../modules/instagram/reply";
 import { keyOfId, TABLES } from "./instagram-eval-store";
 
 /** No test here reaches an AI or a database. */
@@ -321,13 +322,34 @@ describe("what the customer did not see", () => {
     const { text } = await play("en-person", toolCall("hand_over", { reason: "person" }), say("I have told the shop."));
     expect(text).toContain("Not sent, because the AI handed over: I have told the shop.");
     expect(text).toContain("No answer was blocked by the production check.");
-    expect(text).not.toContain("BLOCKED");
+    expect(text).not.toContain("BLOCKED, ");
   });
 
   it("says nothing when the customer got the AI's own text", async () => {
     const { text } = await play("en-pin", say("**Yes**, we deliver to 682001."));
     expect(text).toContain("Answer:   Yes, we deliver to 682001.");
-    expect(text).not.toMatch(/BLOCKED|Not sent/);
+    expect(text).not.toMatch(/BLOCKED, |Not sent/);
+  });
+
+  it("shows a blocked answer that begins with the line the customer got", async () => {
+    const card = toolCall("show_products", { productIds: [cardOf("green")] });
+    const cards = await play("en-price", card, say(`${CARDS_LINE} the green saree is ₹77 only.`));
+    expect(cards.result.answer!.text).toBe(CARDS_LINE);
+    expect(cards.text).toContain(`BLOCKED, the customer did not see this: ${CARDS_LINE} the green saree is ₹77 only.`);
+    expect(cards.text).toContain("1 answer blocked by the production check (en-price).");
+
+    const asked = await play("en-price", say(`${HANDOVER_LINE} The green saree is ₹77.`));
+    expect(asked.result.answer!.text).toBe(HANDOVER_LINE);
+    expect(asked.text).toContain(`BLOCKED, the customer did not see this: ${HANDOVER_LINE} The green saree is ₹77.`);
+    expect(asked.text).toContain("1 answer blocked by the production check (en-price).");
+  });
+
+  it("does not call an answer blocked that is one of those lines, or was only cut for length", async () => {
+    expect((await play("en-price", say(CARDS_LINE))).result.unsent).toBeNull();
+    const long = "Yes, we deliver to **682001**, and our sarees are cotton. ".repeat(40);
+    const { result } = await play("en-pin", say(long));
+    expect(result.answer!.text.length).toBeLessThan(long.length / 2);
+    expect(result.unsent).toBeNull();
   });
 
   it("shows what the tools told the AI, short and without ids", async () => {
@@ -336,7 +358,16 @@ describe("what the customer did not see", () => {
     expect(line).toContain("Green Cotton Saree");
     expect(line).toContain("₹1,499 (was ₹1,999)");
     expect(line).not.toMatch(/[0-9a-f]{8}-|[{}"]/);
-    expect(line.length).toBeLessThan(700);
+    expect(line.length).toBeLessThan(1300);
+  });
+
+  it("shows every product of a search without words", async () => {
+    const steps = await play("en-price", toolCall("search_products", {}), say("ok"));
+    const found = JSON.parse(steps.result.tools[0].result).products as Array<{ name: string }>;
+    expect(found.length).toBeGreaterThan(6);
+    const line = steps.text.split("\n").find((row) => row.includes("- search_products"))!;
+    for (const { name } of found) expect(line).toContain(name);
+    expect(line).not.toContain("(shortened)");
   });
 
   it("shows cards as the customer sees them, and those left out", async () => {
@@ -375,22 +406,88 @@ describe("facts and summary", () => {
   });
 });
 
-describe("saving", () => {
+describe("a paid run from start to end", () => {
   const key = "pretend-key";
-  it("prints first, and takes the key out of both", () => {
+  const setUp = () => {
     const order: string[] = [];
-    saveReport(`one ${key} two ${key}`, key, (text) => order.push(`print ${text}`), (file, text) => order.push(`write ${file} ${text}`));
-    expect(order[0]).toMatch(/^print [^]*one \[key\] two \[key\]/);
-    expect(order[1]).toMatch(/^write tmp\/instagram-eval-[\d-]+\.txt one \[key\] two \[key\]/);
-    expect(order[2]).toContain("Saved to tmp/");
+    const print = (text: string) => void order.push(`print ${text}`);
+    const write = vi.fn((file: string, text: string) => void order.push(`write ${file} ${text}`));
+    return { order, print, write };
+  };
+  const times = (text: string, part: string) => text.split(part).length - 1;
+
+  it("prints each block when its answer arrives, once, then the summary, then saves", async () => {
+    const { order, print, write } = setUp();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const chat: ChatFetch = async (body) => {
+      if (JSON.stringify(body.messages).includes(by("en-price").question)) await held;
+      return say(`Hello ${key}`);
+    };
+    const run = runReport({ questions: [by("en-price"), by("en-pin")], longQuestions: [by("en-size-in")], chat, key, print, write });
+    await vi.waitFor(() => expect(order.join()).toContain("] en-pin ("));
+    expect(order.join()).not.toMatch(/\] en-price \(|SUMMARY/);
+    release();
+    expect(await run).toBe(true);
+
+    const printed = order.filter((entry) => entry.startsWith("print")).join("\n");
+    const places = ["All products:", "] en-pin (", "] en-price (", "The same questions at the end of a long chat", "] en-size-in (", "SUMMARY", "Saved to tmp/"].map((part) => {
+      expect(times(printed, part), part).toBe(1);
+      return printed.indexOf(part);
+    });
+    expect(places).toEqual([...places].sort((one, other) => one - other));
+    expect(order.findIndex((entry) => entry.startsWith("write"))).toBe(order.findIndex((entry) => entry.includes("SUMMARY")) + 1);
+
+    const [file, text] = write.mock.calls[0];
+    expect(file).toMatch(/^tmp\/instagram-eval-[\d-]+\.txt$/);
+    // The file keeps the order of the questions.
+    expect(text.indexOf("] en-price (")).toBeLessThan(text.indexOf("] en-pin ("));
+    expect(text).toContain("SUMMARY");
+    expect(text).toContain("Hello [key]");
     expect(order.join()).not.toContain(key);
   });
 
-  it("still leaves the printed report when the file cannot be written", () => {
-    const print = vi.fn<(text: string) => void>();
-    expect(saveReport("the report", key, print, () => { throw new Error(`disk full ${key}`); })).toBe(false);
-    expect(print.mock.calls[0][0]).toContain("the report");
-    expect(print.mock.calls[1][0]).toContain("NOT SAVED: disk full [key]");
+  it("has already printed the answers it paid for when it is stopped midway", async () => {
+    const { order, print, write } = setUp();
+    let release = () => {};
+    const chat: ChatFetch = async (body) => {
+      if (!JSON.stringify(body.messages).includes(by("en-pin").question)) return say("Hello");
+      return new Promise((resolve) => { release = () => resolve(say("Hello")); });
+    };
+    // The second question never comes back: here somebody closes the window.
+    const run = runReport({ questions: [by("en-price"), by("en-pin"), by("en-coupon")], parallel: 1, chat, key, print, write });
+    await vi.waitFor(() => expect(order.join()).toContain("] en-price ("));
+    expect(order.join()).toContain("Answer:   Hello");
+    expect(order.join()).not.toMatch(/en-pin|en-coupon|SUMMARY/);
+    expect(write).not.toHaveBeenCalled();
+    await vi.waitFor(() => { release(); return expect(order.join()).toContain("] en-pin ("); });
+    await run;
+  });
+
+  it("prints and saves everything when the cost limit stops it midway, and says that it is not finished", async () => {
+    const { order, print, write } = setUp();
+    let calls = 0;
+    const purse: Purse = { maxCost: Infinity, spent: 0 };
+    const chat: ChatFetch = async () => {
+      if (++calls === 1) purse.maxCost = 0;
+      return say("Hello");
+    };
+    expect(await runReport({ questions: [by("en-price"), by("en-pin")], parallel: 1, purse, chat, key, print, write })).toBe(false);
+    const printed = order.join("\n");
+    expect(calls).toBe(1);
+    expect(printed).toContain("] en-price (");
+    expect(printed).toContain("PROBLEM (no answer): stopped at the cost limit");
+    expect(printed).toContain("NO ANSWER: en-pin.");
+    expect(write).toHaveBeenCalledOnce();
+  });
+
+  it("still leaves the printed report when the file cannot be written", async () => {
+    const { order, print } = setUp();
+    const write = () => { throw new Error(`disk full ${key}`); };
+    expect(await runReport({ questions: [by("en-price")], chat: async () => say("Hello"), key, print, write })).toBe(false);
+    expect(order.join()).toContain("] en-price (");
+    expect(order.join()).toContain("SUMMARY");
+    expect(order.at(-1)).toContain("NOT SAVED: disk full [key]");
   });
 });
 

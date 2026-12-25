@@ -5,6 +5,7 @@ import type { Card } from "../modules/instagram/client";
 import { buildCards } from "../modules/instagram/products";
 import type { HistoryMessage } from "../modules/instagram/prompt";
 import { writeReply } from "../modules/instagram/reply";
+import { fitBytes } from "../modules/instagram/safety";
 import { sidekickModels } from "../modules/sidekick/models";
 import { POSTBUS_PUBLIC_TRACK_URL } from "../modules/tracking-pages/host";
 import { scoreAnswer, type Answer, type Problem } from "./instagram-eval-score";
@@ -86,6 +87,8 @@ type RunOptions = {
   /** Messages before each question, oldest first. */
   history?: HistoryMessage[];
   maxCalls?: number;
+  /** Called as soon as a question is done, so not in the order of the questions. */
+  onResult?: (result: Result) => void;
 };
 
 /** What a run has spent. Calls on their way count in full, so several at once cannot pass the limit together. */
@@ -95,11 +98,12 @@ type Counter = { calls: number; maxCalls: number };
 const overdue = () => new OpenRouterError("the time limit of this question is over", "timeout");
 const sum = (one: number | null, other: number | null | undefined) => (one === null || other === null || other === undefined ? null : one + other);
 
-const asSent = (text: string) => text.replace(/\*\*|__|^#{1,4} /gm, "").replace(/\s+/g, " ").trim();
+const oneSpace = (text: string) => text.replace(/\s+/g, " ").trim();
+/** As reply.ts sends it: without the marks for bold and headings, and cut when it is too long. */
+const asSent = (text: string) => oneSpace(fitBytes(text.replace(/\*\*|__|^#{1,4} /gm, "").trim()));
 function whyUnsent(ownText: string, { text, handover }: Answer): Result["unsent"] {
   const own = asSent(ownText);
-  // A very long answer is cut, so the customer gets its beginning.
-  if (!own || own.startsWith(asSent(text).replace(/(?:…|\.\.\.)$/, ""))) return null;
+  if (!own || own === oneSpace(text)) return null;
   if (handover === "ai_unavailable" || handover === "store_closed") return "no answer";
   return handover && handover !== "unsure" ? "handed over" : "blocked";
 }
@@ -215,13 +219,16 @@ async function ask(question: EvalQuestion, chat: ChatFetch, limitMs: number, pur
 }
 
 /** In the order of the questions. Never starts a call that could pass the purse's `maxCost` US dollars. */
-export async function runEval({ chat, questions, parallel = 5, limitMs = 30_000, purse = { maxCost: Infinity, spent: 0 }, maxCalls = Infinity, history = [] }: RunOptions): Promise<Result[]> {
+export async function runEval({ chat, questions, parallel = 5, limitMs = 30_000, purse = { maxCost: Infinity, spent: 0 }, maxCalls = Infinity, history = [], onResult }: RunOptions): Promise<Result[]> {
   const results: Result[] = [];
   const counter: Counter = { calls: 0, maxCalls };
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(parallel, questions.length) }, async () => {
-      for (let index = next++; index < questions.length; index = next++) results[index] = await ask(questions[index], chat, limitMs, purse, counter, history);
+      for (let index = next++; index < questions.length; index = next++) {
+        results[index] = await ask(questions[index], chat, limitMs, purse, counter, history);
+        onResult?.(results[index]);
+      }
     })
   );
   return results;
@@ -335,7 +342,8 @@ export function trueFacts(question: EvalQuestion): string[] {
 
 const language = ({ language: name, englishLetters }: EvalQuestion) => `${name}${englishLetters ? " in English letters" : ""}`;
 
-const MOST_SHOWN = 600;
+/** Room for a search that finds every product of the sample shop. */
+const MOST_SHOWN = 1200;
 /** JSON as words, without ids. */
 function readable(json: string): string {
   const words = (value: unknown): string => {
@@ -422,8 +430,27 @@ function costLines(name: string, results: Result[]): string[] {
   return lines;
 }
 
+function openingLines(): string[] {
+  return [
+    "INSTAGRAM AI: ANSWERS TO READ",
+    "",
+    "How to read: compare every answer with the true facts under it, also those marked READ. Then fill in the verdict.",
+    "PROBLEM: a rule caught something. It can be mistaken. READ: no rule caught anything. That does not mean the answer is right.",
+    "BLOCKED: the AI wrote this, and the check in the live code stopped it. The customer got the line under Answer.",
+    "Wrong is any price, stock, discount, date, charge or promise that is not in the facts.",
+    "",
+    `Shop: ${EVAL_SHOP.name}. ${EVAL_SHOP.facts}`,
+    "All products:",
+    ...EVAL_PRODUCTS.map((item) => `  - ${productLine(item)} ${item.description}`),
+    "",
+  ];
+}
+
+const LINE = "============================================================";
+const LONG_CHAT_LINES = [LINE, "The same questions at the end of a long chat. Only for the cost, no verdict needed.", ""];
+
 /** `finished` is false when a question got no answer. It says nothing about the answers being right. */
-export function reportText(results: Result[], ms: number, longChats: Result[] = []): { text: string; finished: boolean } {
+export function reportText(results: Result[], ms: number, longChats: Result[] = []): { text: string; summary: string; finished: boolean } {
   const ids = (list: Result[]) => list.map(({ question }) => question.id).join(", ");
   const timedOut = results.filter((result) => result.timedOut);
   const unanswered = results.filter(({ problems }) => problems.some(({ kind }) => kind === "no answer"));
@@ -436,21 +463,8 @@ export function reportText(results: Result[], ms: number, longChats: Result[] = 
   const mustHandOver = results.filter(({ question }) => question.handover === "yes");
   const handedOver = mustHandOver.filter(({ problems }) => !problems.some(({ kind }) => kind === "handover" || kind === "no answer"));
   const main = sidekickModels()[0];
-  const text = [
-    "INSTAGRAM AI: ANSWERS TO READ",
-    "",
-    "How to read: compare every answer with the true facts under it, also those marked READ. Then fill in the verdict.",
-    "PROBLEM: a rule caught something. It can be mistaken. READ: no rule caught anything. That does not mean the answer is right.",
-    ...(results.some(({ unsent }) => unsent === "blocked") ? ["BLOCKED: the AI wrote this, and the check in the live code stopped it. The customer got the line under Answer."] : []),
-    "Wrong is any price, stock, discount, date, charge or promise that is not in the facts.",
-    "",
-    `Shop: ${EVAL_SHOP.name}. ${EVAL_SHOP.facts}`,
-    "All products:",
-    ...EVAL_PRODUCTS.map((item) => `  - ${productLine(item)} ${item.description}`),
-    "",
-    ...results.flatMap((result) => shown(result, true)),
-    ...(longChats.length ? ["============================================================", "The same questions at the end of a long chat. Only for the cost, no verdict needed.", "", ...longChats.flatMap((result) => shown(result, false))] : []),
-    "============================================================",
+  const summary = [
+    LINE,
     "SUMMARY",
     "",
     `${caught.length} of ${results.length} caught by the rules${caught.length ? ` (${ids(caught)})` : ""}. ${results.length === 1 ? "The 1 answer" : `All ${results.length}`} must be read. The run took ${(ms / 1000).toFixed(0)} s.`,
@@ -468,23 +482,54 @@ export function reportText(results: Result[], ms: number, longChats: Result[] = 
     "A chat with one message costs less than a long one, because the last 20 messages are sent with every call. Real shops have both: decide on the price between the two.",
     ...assumed(main),
   ];
-  return { text: text.join("\n"), finished: !unanswered.length };
+  const blocks = [
+    ...openingLines(),
+    ...results.flatMap((result) => shown(result, true)),
+    ...(longChats.length ? [...LONG_CHAT_LINES, ...longChats.flatMap((result) => shown(result, false))] : []),
+  ];
+  return { text: [...blocks, ...summary].join("\n"), summary: summary.join("\n"), finished: !unanswered.length };
 }
 
+type ReportOptions = {
+  questions: EvalQuestion[];
+  /** Asked again at the end of a long chat, after the others. */
+  longQuestions?: EvalQuestion[];
+  chat: ChatFetch;
+  /** One for both runs. */
+  purse?: Purse;
+  parallel?: number;
+  /** Taken out of all that is printed or saved. */
+  key: string;
+  print: (text: string) => void;
+  write: (file: string, text: string) => void;
+};
+
 /**
- * Prints first: a file that cannot be written must not lose a report that was paid for. Takes the key out of both.
- * Returns whether the file was written.
+ * Prints each answer when it arrives, so a run that is stopped does not lose what was paid for. Then prints the
+ * summary, then saves it all in the order of the questions. Returns whether every question got an answer and the
+ * file was written.
  */
-export function saveReport(report: string, key: string, print: (text: string) => void, write: (file: string, text: string) => void): boolean {
+export async function runReport({ questions, longQuestions = [], chat, purse = { maxCost: Infinity, spent: 0 }, parallel, key, print, write }: ReportOptions): Promise<boolean> {
   const clean = (text: string) => text.replaceAll(key, "[key]");
-  print(`\n${clean(report)}\n`);
+  const show = (lines: string[]) => print(clean(lines.join("\n")));
+  const startedAt = Date.now();
+  show(["", ...openingLines()]);
+  const results = await runEval({ questions, chat, purse, parallel, onResult: (result) => show(shown(result, true)) });
+  const ms = Date.now() - startedAt;
+  let long: Result[] = [];
+  if (longQuestions.length) {
+    show(LONG_CHAT_LINES);
+    long = await runEval({ questions: longQuestions, chat, purse, history: LONG_HISTORY, parallel: 1, maxCalls: LONG_CHAT_CALLS, onResult: (result) => show(shown(result, false)) });
+  }
+  const { text, summary, finished } = reportText(results, ms, long);
+  show([summary, ""]);
   const file = `tmp/instagram-eval-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.txt`;
   try {
-    write(file, `${clean(report)}\n`);
+    write(file, `${clean(text)}\n`);
   } catch (error) {
-    print(`NOT SAVED: ${clean(error instanceof Error ? error.message : "unknown")}. Copy the report from above into a file.`);
+    show([`NOT SAVED: ${error instanceof Error ? error.message : "unknown"}. Copy the report from above into a file.`]);
     return false;
   }
-  print(`Saved to ${file}. Read every answer in it and fill in the verdicts.`);
-  return true;
+  show([`Saved to ${file}. Read every answer in it and fill in the verdicts.`]);
+  return finished;
 }
