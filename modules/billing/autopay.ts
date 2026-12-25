@@ -3,7 +3,7 @@ import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
 import { BILLING_NOTICE, insertBillingNotification } from "@/lib/notifications/billing";
 import { writeBillingAudit, writeSubscriptionHistory } from "@/modules/billing/audit";
-import { autopayIsOn } from "@/modules/billing/autopay-state";
+import { autopayEnabled, autopayIsOn } from "@/modules/billing/autopay-state";
 import {
   activateSubscription,
   getLiveSubscription,
@@ -35,10 +35,7 @@ const AUTOPAY_MAX_PAISE = 1_500_000;
 
 const FINISHED = ["cancelled", "completed", "expired"];
 
-/** Server-only switch, read on every call. */
-export function autopayEnabled() {
-  return (process.env.POSTBUS_AUTOPAY_ENABLED ?? "").trim().toLowerCase() === "true";
-}
+export { autopayEnabled };
 
 async function ensureMonthlyPlanId(supabase: SupabaseClient, plan: PlanRow) {
   if (plan.razorpay_monthly_plan_id) return plan.razorpay_monthly_plan_id;

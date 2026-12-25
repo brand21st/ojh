@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 
 const exchangeCodeForSession = vi.fn();
 const verifyOtp = vi.fn();
+const memberCount = vi.fn();
 
 vi.mock("@/lib/env", () => ({
   env: {
@@ -22,6 +23,7 @@ vi.mock("@supabase/ssr", () => ({
       };
     }
   ) => ({
+    from: () => ({ select: () => ({ eq: memberCount }) }),
     auth: {
       exchangeCodeForSession: async (code: string) => {
         options.cookies.setAll([{ name: "sb-access-token", value: "session", options: { path: "/" } }]);
@@ -45,6 +47,25 @@ describe("GET /auth/callback", () => {
   beforeEach(() => {
     exchangeCodeForSession.mockReset();
     verifyOtp.mockReset();
+    memberCount.mockReset();
+    vi.unstubAllEnvs();
+  });
+
+  it("sends a brand-new customer to the autopay offer, and nobody else", async () => {
+    exchangeCodeForSession.mockResolvedValue({ data: { user: { id: "u1" } }, error: null });
+    const go = async (next: string) => (await GET(callbackRequest(`?code=c&next=${next}`))).headers.get("location");
+
+    memberCount.mockResolvedValue({ count: 0, error: null });
+    expect(await go("/dashboard")).toBe("https://www.postbus.in/dashboard");
+    expect(memberCount).not.toHaveBeenCalled();
+
+    vi.stubEnv("POSTBUS_AUTOPAY_ENABLED", "true");
+    expect(await go("/dashboard")).toBe("https://www.postbus.in/onboarding/autopay");
+    expect(await go("/dashboard/orders")).toBe("https://www.postbus.in/dashboard/orders");
+    memberCount.mockResolvedValue({ count: 1, error: null });
+    expect(await go("/dashboard")).toBe("https://www.postbus.in/dashboard");
+    memberCount.mockResolvedValue({ count: null, error: { message: "down" } });
+    expect(await go("/dashboard")).toBe("https://www.postbus.in/dashboard");
   });
 
   it("exchanges the confirmation code and sets session cookies on the dashboard redirect", async () => {

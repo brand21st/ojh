@@ -9,6 +9,7 @@ import { Logo } from "@/components/layout/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { AFTER_SIGNUP } from "@/lib/auth/safe-next";
 import { api } from "@/lib/hooks/use-api";
 import { useMe } from "@/lib/hooks/use-me";
 import { useOnboarding } from "@/lib/hooks/use-onboarding";
@@ -75,7 +76,7 @@ function CreateWorkspace() {
         body: JSON.stringify({ name: values.name }),
       });
       // Sends itself on to the dashboard when autopay is not on offer.
-      router.replace("/onboarding/autopay");
+      router.replace(AFTER_SIGNUP);
       router.refresh();
     } catch (error) {
       setFormError(error instanceof Error ? error.message : "Could not create the workspace.");

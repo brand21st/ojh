@@ -9,6 +9,8 @@ import {
   requestPublicOrigin,
   safeAuthNext,
 } from "@/lib/auth/urls";
+import { AFTER_SIGNUP } from "@/lib/auth/safe-next";
+import { autopayEnabled } from "@/modules/billing/autopay-state";
 import {
   appendLegacyDomainExpiryHeaders,
   authStorageKeyFromSupabaseUrl,
@@ -87,6 +89,16 @@ export async function GET(request: NextRequest) {
 
   if (result.error) {
     return loginError(origin, "auth_callback_failed");
+  }
+
+  // The emailed link keeps next=/dashboard (Supabase allow-lists that URL), so a first sign-in is spotted here.
+  const userId = result.data?.user?.id;
+  if (autopayEnabled() && userId && next === DEFAULT_AFTER_AUTH) {
+    const { count, error } = await supabase
+      .from("organization_members")
+      .select("organization_id", { count: "exact", head: true })
+      .eq("user_id", userId);
+    if (!error && count === 0) redirect.headers.set("location", new URL(AFTER_SIGNUP, origin).toString());
   }
 
   return redirect;

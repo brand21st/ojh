@@ -5,6 +5,11 @@ export const AUTOPAY_ON_STATUSES = ["authenticated", "active", "pending"] as con
 /** Razorpay can take a while to collect, and retries a failed charge for up to three days. */
 export const AUTOPAY_GRACE_MS = 3 * 86_400_000;
 
+/** Server-only switch, read on every call (always off in the browser). */
+export function autopayEnabled() {
+  return (process.env.POSTBUS_AUTOPAY_ENABLED ?? "").trim().toLowerCase() === "true";
+}
+
 export type AutopayFields = {
   autopay_subscription_id?: string | null;
   autopay_status?: string | null;

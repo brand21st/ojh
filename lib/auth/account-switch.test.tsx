@@ -183,6 +183,6 @@ describe("signing in loads the app in full, so an expired session's data is gone
   it("registration (both forms)", () => {
     const src = readFileSync("app/(site)/(auth)/register/register-form.tsx", "utf8");
     expect(src.includes("useRouter")).toBe(false);
-    expect(src.split('enterSignedIn("/dashboard")').length - 1).toBe(2);
+    expect(src.split("enterSignedIn(AFTER_SIGNUP)").length - 1).toBe(2);
   });
 });

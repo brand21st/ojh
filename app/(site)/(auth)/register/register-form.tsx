@@ -18,6 +18,7 @@ import {
   type RegisterAccountValues,
 } from "@/lib/auth/register-schema";
 import { enterSignedIn } from "@/lib/auth/leave-session";
+import { AFTER_SIGNUP } from "@/lib/auth/safe-next";
 import { ApiError, api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
@@ -150,7 +151,7 @@ function PasswordRegister() {
         return;
       }
       setRedirecting(true);
-      enterSignedIn("/dashboard");
+      enterSignedIn(AFTER_SIGNUP);
     } catch (error) {
       const existing = error instanceof ApiError && error.status === 409;
       setFormError({
@@ -377,7 +378,7 @@ function WhatsappRegister() {
         return;
       }
       trackSignUp("whatsapp");
-      enterSignedIn("/dashboard");
+      enterSignedIn(AFTER_SIGNUP);
     } catch (caught) {
       setError(messageOf(caught, "Invalid or expired OTP."));
       setBusy(false);
