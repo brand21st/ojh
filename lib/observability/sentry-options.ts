@@ -1,3 +1,5 @@
+import type { init } from "@sentry/nextjs";
+
 /**
  * Share of requests that send performance data. The free plan allows 5M spans a month and
  * full tracing used 5M in three days. Errors are not sampled: every one is still sent.
@@ -45,4 +47,49 @@ export function isLocalBrowser(hostname: string, nodeEnv: string | undefined): b
  */
 export function isLocalServer(nodeEnv: string | undefined, platform: string | undefined): boolean {
   return nodeEnv === "development" || platform === "win32" || platform === "darwin";
+}
+
+/**
+ * Sentry is outside India and must not receive customer data. An option left out here is ON by
+ * default, so every one that can carry customer data is set. Database lookups put phone numbers
+ * and emails in the address, which is why queries are off too.
+ */
+export const SENTRY_DATA_COLLECTION = {
+  httpBodies: [],
+  urlQueryParams: false,
+  cookies: false,
+  // Every other header is sent as "[Filtered]": the referring page and the proxy headers carry queries and IP addresses.
+  httpHeaders: { allow: ["user-agent", "content-type", "content-length"] },
+  userInfo: false,
+  stackFrameVariables: false,
+  databaseQueryData: false,
+  genAI: { inputs: false, outputs: false },
+} satisfies NonNullable<Parameters<typeof init>[0]>["dataCollection"];
+
+type EventWithAddresses = {
+  request?: { url?: string };
+  contexts?: Record<string, Record<string, unknown> | undefined>;
+  breadcrumbs?: Array<{ data?: Record<string, unknown> }>;
+};
+
+function dropQuery(record: Record<string, unknown> | undefined, keys: string[]) {
+  for (const key of keys) {
+    const value = record?.[key];
+    if (record && typeof value === "string") record[key] = value.replace(/[?#][\s\S]*$/, "");
+  }
+}
+
+/** Removes the query from the addresses that `urlQueryParams` does not cover. */
+export function dropUrlQueries<T extends EventWithAddresses>(event: T): T {
+  dropQuery(event.request, ["url"]);
+  dropQuery(event.contexts?.nextjs, ["request_path"]);
+  for (const breadcrumb of event.breadcrumbs ?? []) dropQuery(breadcrumb.data, ["url", "from", "to"]);
+  return event;
+}
+
+/** The same for traces: Next.js records these addresses itself, outside Sentry's settings. */
+export function dropSpanQueries<T extends { name?: string; attributes?: Record<string, unknown> }>(span: T): T {
+  dropQuery(span, ["name"]);
+  dropQuery(span.attributes, ["http.target", "http.url", "next.span_name", "sentry.segment.name"]);
+  return span;
 }
