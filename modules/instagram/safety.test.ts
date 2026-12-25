@@ -434,6 +434,25 @@ describe("postal addresses", () => {
     ["नीली साड़ी चाहिए। मकान नंबर 12, गांधी नगर, पुणे 411001 पर भेजो", "नीली साड़ी चाहिए। [address] पर भेजो"],
     ["Flat 4B, MG Road ethra divasam?", "[address] ethra divasam?"],
     ["Flat 4B, Kochi, 2 green sarees venam", "[address], 2 green sarees venam"],
+    ["my address is 12 MG Road Kochi 682001", "my address is [address]"],
+    ["my address is 21 Park Street Kolkata 700016, is COD ok?", "my address is [address], is COD ok?"],
+    ["My address is 12/345 Anna Nagar Chennai 600040", "My address is [address]"],
+    ["my address is Rose Villa MG Road Kochi 682001", "my address is [address]"],
+    ["my address is Flat 302 Shanti Apartments Mumbai 400058", "my address is [address]"],
+    ["my address is 302 Shanti Apartments Mumbai", "my address is [address]"],
+    ["mera address 21 Park Street Kolkata 700016", "mera address [address]"],
+    ["मेरा पता है 21 पार्क रोड कोलकाता 700016", "मेरा पता है [address]"],
+    ["എന്റെ വിലാസം 12 എംജി റോഡ് കൊച്ചി 682001", "എന്റെ വിലാസം [address]"],
+    ["Flat 4B Blue Heaven Apartments, MG Road, Kochi 682001", "[address]"],
+    ["House No 12, Black Street, Kochi 682001", "[address]"],
+    ["मकान नंबर 12, लाल चौक, श्रीनगर 190001", "[address]"],
+    ["मकान नंबर 12, लाल चौक, श्रीनगर", "[address]"],
+    ["my address is 12, White House, MG Road, Kochi", "my address is [address]"],
+    ["White House, MG Road, Kochi 682001", "[address]"],
+    ["Blue Heaven Apartments, MG Road, Kochi 682001", "[address]"],
+    ["Flat 4B, Order Colony, Pune 411001. blue saree venam", "[address]. blue saree venam"],
+    ["Flat 4B, Kochi, blue one, size M", "[address], blue one, size M"],
+    ["Flat 4B Kochi blue saree", "[address] blue saree"],
     ["House No 12 Gandhi Nagar Pune can you deliver tomorrow?", "[address] can you deliver tomorrow?"],
     ["Flat 4B Rose Villa MG Road Kochi 682001 how many days?", "[address] how many days?"],
     ["Asha, Kunnath House, Ayyanthole, Thrissur 680003", "Asha, [address]"],
@@ -442,6 +461,7 @@ describe("postal addresses", () => {
   ])("hides %j", (text, expected) => expect(maskPersonal(text)).toBe(expected));
 
   it.each([
+    "blue house slippers, red bag, Kochi 682001", "price for the blue house", "red doll house, MG Road, Kochi",
     "do you deliver to Kochi 682001?", "682001", "PIN 682001", "Kochi", "Kochi, Kerala, India", "do you have a road trip bag?", "2 road trip bags, blue",
     "house number plate", "house number plate, 2 pieces, black", "flat 50% off", "flat 499?", "flat sandals, size 7, black", "street style kurta, size M, blue",
     "doll house, 2 pieces", "doll house, village theme, 2 pieces", "Village Rampur", "home decor", "I live near Kochi", "building blocks 100 pieces", "is the one in your last post, blue, 2 pieces, for 682001?",
@@ -454,11 +474,12 @@ describe("postal addresses", () => {
     "രണ്ടാമത്തെ പോസ്റ്റ് വില?", "പോസ്റ്റ് 3 വില എത്ര?", "എംജി റോഡ്, കൊച്ചി 682001 ഡെലിവറി ഉണ്ടോ?", "2 സാരി, 1 കുർത്ത, എംജി റോഡ്", "ഗാന്ധി നഗർ 600040 എത്ര ദിവസം?",
     "2 doll house", "2 doll house, Kochi 682001", "house slippers size 7", "villa print saree 899", "door mat 2 pieces", "flat sandals size 6", "flat 499, Kochi 682001?", "I like your house, nice, wow",
     "what is your address?", "is your shop address MG Road, Kochi, Kerala?", "my address is wrong, please change it", "wooden house, 2 pieces, Kochi 682001", "tree house, MG Road, Kochi", "full house, wow, nice",
+    "My address is 2 km from Kochi", "my address is Kochi 682001, how many days?", "my address is 2 km from Kochi 682001", "blue saree, MG Road, Kochi 682001", "मेरा पता है कोच्चि 682001",
     "villa painting 2 pcs, 1499", "door mat 2 pcs", "house number 12 plate",
   ])("keeps %j", (text) => expect(maskPersonal(text)).toBe(text));
 
   it("stays quick on long hostile text", () => {
-    for (const part of ["road ", "road, ", "flat ", "flat 1 ", "no ", "near a, ", "682001 ", "nagar 682001 ", ", ", "house no 1 ", "a, 12, ", "H.No. ", "to ", "റോഡ് ", "rose villa, ", "rose villa ", "address is a, ", "villa ", "a b c d "]) {
+    for (const part of ["road ", "road, ", "flat ", "flat 1 ", "no ", "near a, ", "682001 ", "nagar 682001 ", ", ", "house no 1 ", "a, 12, ", "H.No. ", "to ", "റോഡ് ", "rose villa, ", "rose villa ", "address is a, ", "villa ", "a b c d ", "red x ", "flat 4b red road ", "red road, ", "my address is red x "]) {
       const started = performance.now();
       maskPersonal(part.repeat(Math.ceil(100_000 / part.length)));
       expect(performance.now() - started, JSON.stringify(part)).toBeLessThan(1_500);

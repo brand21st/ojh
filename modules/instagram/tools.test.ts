@@ -317,6 +317,63 @@ describe("codes and links in an answer", () => {
       "At checkout, DIWALI gives a lower price.",
     ])("excuses only the denied code: %s", (text) => expect(unpicked(text)).toEqual(refused));
 
+    // Unclear means refuse (R36): the chat then goes to the seller.
+    it.each([
+      "Use code HELLO at checkout for 10% off.",
+      "Yes, the coupon HELLO is active.",
+      "Yes, use code GIFT at checkout.",
+      "Use coupon COMBO for a discount.",
+      "Coupon code: PREMIUM",
+      "Use code SPF50 at checkout",
+      "Enter GIFT when you pay.",
+      "GIFT is active.",
+      "HELLO at checkout gives a lower price.",
+      "HELLO कोड इस्तेमाल करें।",
+      "कोड HELLO लगाएं।",
+      "HELLO नाम का कोड लगाएं।",
+      "HELLO കോഡ് ഉപയോഗിക്കൂ.",
+      "HELLO എന്ന കോഡ് ഉപയോഗിക്കൂ.",
+      "HELLO ഉപയോഗിക്കൂ.",
+      "HELLO wala code lagao",
+      "Yes, GIFT is fine to use.",
+      "GIFT is free to apply.",
+    ])("does not excuse an ordinary word used as a code: %s", (text) => {
+      expect(unpicked(text)).toEqual(refused);
+      expect(after(["does GIFT work?"], text)).toEqual(refused);
+    });
+    it("refuses an ordinary word that the customer asked about", () =>
+      expect(after(["is GIFT ok?"], "Yes, GIFT is fine to use.")).toEqual(refused));
+
+    it.each([
+      "WELCOME10 is not valid on COD but is on prepaid.",
+      "WELCOME10 is not valid for sarees but gives 10% off on kurtas.",
+      "WELCOME10 is not valid now, but it is from tomorrow.",
+      "WELCOME10 is not active now but starts tomorrow.",
+      "WELCOME10 is not valid, only for new customers",
+      "WELCOME10 is not valid, but flash20 is.",
+      "WELCOME10 abhi valid nahi hai lekin kal se milega",
+      "WELCOME10 अभी मान्य नहीं है लेकिन कल से मिलेगा।",
+      "WELCOME10 मान्य नहीं है, सिर्फ नए ग्राहकों के लिए।",
+      "WELCOME10 ഇപ്പോൾ സാധുവല്ല പക്ഷേ നാളെ മുതൽ കിട്ടും.",
+      "WELCOME10 സാധുവല്ല, പുതിയ കസ്റ്റമേഴ്സിന് മാത്രം.",
+      "WELCOME10 is not accepted, FESTIVE is accepted",
+      "WELCOME10 is not valid today, use tomorrow",
+      "WELCOME10 is not active now starts tomorrow.",
+      "WELCOME10 is not valid now. But it is from tomorrow.",
+      "WELCOME10 is not valid. Only for new customers.",
+      "WELCOME10 valid nahi hai. Kal se chalega.",
+      "WELCOME10 is not valid. Tomorrow it is active.",
+      "WELCOME10 मान्य नहीं है। लेकिन कल से मिलेगा।",
+      "It works on prepaid, WELCOME10 is not valid on COD.",
+    ])("refuses a denial that goes on: %s", (text) => expect(unpicked(text)).toEqual(refused));
+
+    it.each([
+      "WELCOME10 is not valid, but you can use DIWALI10 at checkout and save 10%.",
+      "WELCOME10 is not valid. But DIWALI10 works.",
+      "WELCOME10 is not a valid code, sorry.",
+      "WELCOME10 is not a valid code. The saree is ₹1,499.",
+    ])("allows a denial that ends or names a picked code: %s", (text) => expect(after(["WELCOME10?"], text)).toEqual({ ok: true }));
+
     it.each([
       "Sorry, WELCOME10 is not a valid code, but you can use DIWALI10",
       "WELCOME10 is not valid. Use DIWALI10 at checkout.",

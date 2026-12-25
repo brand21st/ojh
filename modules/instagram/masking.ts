@@ -209,6 +209,13 @@ const NOT_IN_ADDRESS = new RegExp(
   String.raw`[?₹]|(?<!\p{L})(?:rs|price|rate|cod|size|pcs|pieces?|sets?|colou?rs?|red|blue|black|white|pink|yellow|deliver\w*|want|need|have|order\w*|please|pls|send|buy|when|how|what|which|where|is|are|can|will|do|does|and|sarees?|saris?|kurt(?:a|i|as|is)|shirts?|dress(?:es)?|blouses?|tops?|bags?|chahiye|kitn\w*|kab|kya|hai|bhejo|bhej\w*|milega|hoga|venam|undo|ethra|etra|eppol|vila|ayakk\w*)(?!\p{L})|(?<![\p{L}\p{M}])(?:चाहिए|कितन[\p{L}\p{M}]*|कब|क्या|है|हैं|पर|में|भेज[\p{L}\p{M}]*|मिलेगा|दाम|कीमत|डिलीवरी|साड़ी|कुर्ता|नीली|लाल)(?![\p{L}\p{M}])|വേണം|എത്ര|എപ്പോ|ഉണ്ടോ|വില(?![\p{L}\p{M}])|ഡെലിവറി|അയക്ക|അയയ്ക്ക|സാരി|കുർത്ത|ആണോ`,
   "iu",
 );
+/** Words of NOT_IN_ADDRESS that are also in names: "Blue Heaven Apartments", "लाल चौक". */
+const ALSO_A_NAME = /^(?:red|blue|black|white|pink|yellow|green|order|price|top|नीली|लाल)$/iu;
+/** What follows such a word in a name. "Blue one" is a wish. */
+const NAME_GOES_ON = /^ (?!(?:one|ones|wala|wali|colou?r|in|for|to|with|या|वाला|वाली)(?![\p{L}\p{M}]))[\p{L}\p{M}]{2,}/iu;
+const HOUSE_INSIDE = new RegExp(word(`${HOUSE_WORDS}|flat|apartment|plot|फ्लैट|मकान|ഫ്ലാറ്റ്`), "iu");
+/** "2 km from Kochi" is a distance. A PIN code is not a house number. */
+const STREET_NUMBER = /(?<![\p{Nd}/])(?![1-9]\p{Nd}{2} ?\p{Nd}{3}(?!\p{Nd}))\p{Nd}{1,5}(?:[/-]\p{Nd}{1,5})?\p{L}?(?![\p{L}\p{M}\p{Nd}])(?!\s*(?:kms?|kilomet\p{L}*|m|met\p{L}*|min\p{L}*|hours?|hrs?|days?|किमी|कि\.मी|മിനിറ്റ്|കിലോമീറ്റർ|കി\.മീ)(?![\p{L}\p{M}]))/iu;
 /** The customer's own address. "Your address" and "shop address" are ours. */
 const LABEL =
   /(?:(?<!\p{L})(?:(?:my|mera|ente|delivery|shipping|full|home|postal)(?: (?:full|new|home|delivery|shipping|postal))? (?:address|adress|addr|pata)|^\s*(?:address|addr))(?!\p{L})(?: (?:is|hai|aanu|anu)(?!\p{L}))?|(?<![\p{L}\p{M}])(?:(?:मेरा|डिलीवरी का) (?:पूरा )?(?:पता|एड्रेस)|^\s*पता)(?![\p{L}\p{M}])(?: है(?![\p{L}\p{M}]))?|(?:എന്റെ (?:വിലാസം|അഡ്രസ്|മേൽവിലാസം)|^\s*(?:വിലാസം|അഡ്രസ്))(?![\p{L}\p{M}])(?: ആണ്)?)[ \t]*[:=-]*[ \t]*/iu;
@@ -217,7 +224,7 @@ const PART_END = /[,;\n]|[?!।]|(?<!(?:^|[^\p{L}])(?:no|h|d|rd|st|opp|nr|apt|bl
 const LONG = 160;
 
 /** `at`: where a home or the text after a label starts, or -1. `sure`: needs no second sign. */
-type Part = { start: number; end: number; text: string; stop: string; at: number; sure: boolean; labelled: boolean; sign: boolean; pin: RegExpExecArray | null };
+type Part = { start: number; end: number; text: string; stop: string; at: number; sure: boolean; labelled: boolean; sign: boolean; pin: RegExpExecArray | null; listed: boolean };
 
 function readPart(source: string, start: number, end: number, stop: string): Part {
   const text = source.slice(start, end);
@@ -233,6 +240,7 @@ function readPart(source: string, start: number, end: number, stop: string): Par
     labelled: label !== null,
     sign: PLACE.test(short) || LANDMARK.test(short) || AREA.test(short),
     pin: PIN.exec(short),
+    listed: false,
   };
 }
 
@@ -244,7 +252,9 @@ function namedHome(text: string) {
     if (rest.trim() && (!more || NOT_IN_ADDRESS.test(rest.slice(0, PIN.exec(rest)?.index ?? rest.length)))) continue;
     const words = match[1].trimEnd().split(" ");
     let first = words.length;
-    while (first > 0 && !NOT_A_NAME.test(words[first - 1]) && !NOT_IN_ADDRESS.test(words[first - 1])) first -= 1;
+    // "White House": a colour may be the name, but "price" and "order" are not.
+    const inName = (part: string) => !NOT_A_NAME.test(part) && (!NOT_IN_ADDRESS.test(part) || (ALSO_A_NAME.test(part) && !/^(?:order|price|top)$/i.test(part)));
+    while (first > 0 && inName(words[first - 1])) first -= 1;
     if (first === words.length || !/[\p{L}\p{M}]{2}/u.test(words.slice(first).join(""))) continue;
     return match.index + words.slice(0, first).join(" ").length + (first ? 1 : 0);
   }
@@ -260,6 +270,15 @@ function maskAddresses(source: string): string {
     from = index + stop.length;
   }
   parts.push(readPart(source, from, source.length, ""));
+
+  // From the end, so that long text stays quick: whether a list of address parts follows.
+  for (let index = parts.length - 2; index >= 0; index -= 1) {
+    const { text, sign, pin, listed } = parts[index + 1];
+    if (!/[,;\n]/.test(parts[index].stop) || text.length > LONG) continue;
+    const ends = notAddress(text, 0, listed);
+    const plain = ends < 0 && !/\p{Nd}/u.test(text) && /[\p{L}\p{M}]{3}/u.test(text) && text.trim().split(/\s+/).length <= 3;
+    parts[index].listed = (ends < 0 || (pin !== null && pin.index < ends)) && (sign || pin !== null || plain || (!text.trim() && listed));
+  }
 
   let out = "";
   let kept = 0;
@@ -292,11 +311,11 @@ function belongs(part: Part, before: Part) {
   if (before.pin) return AFTER_PIN.test(part.text);
   if (part.at >= 0 && !part.text.slice(0, part.at).trim()) return true;
   const words = part.text.trim();
-  if (part.pin && part.pin.index <= 60) return !NOT_IN_ADDRESS.test(part.text.slice(0, part.pin.index));
+  const next = notAddress(words, 0, part.listed);
+  if (part.pin && part.pin.index <= 60) return next < 0 || next + part.text.search(/\S/) > part.pin.index;
   // "MG Road how many days": the road belongs to the address, the question does not.
-  const next = NOT_IN_ADDRESS.exec(words)?.index;
-  if (next && next <= 60 && PLACE_INSIDE.test(words.slice(0, next))) return true;
-  return words.length <= 60 && words.split(/\s+/).length <= 5 && !NOT_IN_ADDRESS.test(words + (part.stop === "?" ? "?" : ""));
+  if (next > 0 && next <= 60 && PLACE_INSIDE.test(words.slice(0, next))) return true;
+  return words.length <= 60 && words.split(/\s+/).length <= 5 && next < 0 && part.stop !== "?";
 }
 
 function isAddress(parts: Part[]) {
@@ -304,9 +323,36 @@ function isAddress(parts: Part[]) {
   const filled = parts.filter((part) => part.text.slice(part.labelled ? part.at : 0).trim());
   const homes = filled.filter(({ at, labelled }) => at >= 0 && !labelled);
   const second = filled.some(({ sign, pin }) => sign || pin) || homes.length > 1;
+  // "My address is" says it already, so one part without commas is enough.
+  if (parts.some(({ labelled, text, at }) => labelled && isHomeText(text.slice(at)))) return true;
   if (parts.some(({ labelled }) => labelled)) return filled.length > 1 && (second || filled.length > 2 || homes.length > 0 || filled.some(({ text }) => /\p{Nd}/u.test(text)));
   const inside = homes.some(({ text, at }) => PLACE_INSIDE.test(text.slice(at)));
   return second || inside || filled.length > 2;
+}
+
+function isHomeText(text: string) {
+  if (HOME.test(text) || namedHome(text) >= 0) return true;
+  return STREET_NUMBER.test(text) && (HOUSE_INSIDE.test(text) || PLACE_INSIDE.test(text) || PIN.test(text));
+}
+
+/** Where words start that are not part of an address, from `from` on, or -1. */
+function notAddress(text: string, from: number, listed: boolean) {
+  const rest = text.slice(from);
+  let at = 0;
+  for (;;) {
+    const match = NOT_IN_ADDRESS.exec(rest.slice(at));
+    if (!match) return -1;
+    const start = at + match.index;
+    const after = rest.slice(start + match[0].length);
+    // Prose is not a name, and reading on in it would be slow.
+    if (rest.length > 2 * LONG || !ALSO_A_NAME.test(match[0]) || !NAME_GOES_ON.test(after)) return from + start;
+    // Only where the address clearly goes on: in a list, or before a road, a building or a PIN code.
+    const more = [PIN, PLACE_INSIDE, HOUSE_INSIDE].flatMap((sign) => sign.exec(after)?.index ?? []);
+    const next = NOT_IN_ADDRESS.exec(after);
+    const blocked = next && !ALSO_A_NAME.test(next[0]) ? next.index : Infinity;
+    if (!more.some((index) => index < blocked) && !(listed && blocked === Infinity)) return from + start;
+    at = start + match[0].length;
+  }
 }
 
 /** The road before a home in the same part belongs to it: "12 MG Road Flat 4B". */
@@ -318,10 +364,9 @@ function startOf({ start, text, at, labelled }: Part) {
 }
 
 /** Without spaces at the end, and without what the customer says straight after the address. */
-function lengthOf({ text, pin }: Part, from: number) {
+function lengthOf({ text, pin, listed }: Part, from: number) {
   const all = text.trimEnd().length;
   const read = pin && pin.index >= from ? pin.index + pin[0].length : from;
-  const next = NOT_IN_ADDRESS.exec(text.slice(read));
-  if (next) return text.slice(0, read + next.index).trimEnd().length;
-  return all;
+  const next = notAddress(text, read, listed);
+  return next < 0 ? all : text.slice(0, next).trimEnd().length;
 }
