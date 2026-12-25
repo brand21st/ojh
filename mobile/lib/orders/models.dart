@@ -21,17 +21,29 @@ class Address {
   const Address({this.name, this.phone, this.line1, this.line2, this.line3, this.city, this.state, this.pincode});
 
   factory Address.fromJson(Map<String, dynamic> json) => Address(
-        name: _text(json['name']),
-        phone: _text(json['phone']),
-        line1: _text(json['line1']),
-        line2: _text(json['line2']),
-        line3: _text(json['line3']),
-        city: _text(json['city']),
-        state: _text(json['state']),
-        pincode: _text(json['pincode']),
-      );
+    name: _text(json['name']),
+    phone: _text(json['phone']),
+    line1: _text(json['line1']),
+    line2: _text(json['line2']),
+    line3: _text(json['line3']),
+    city: _text(json['city']),
+    state: _text(json['state']),
+    pincode: _text(json['pincode']),
+  );
 
   final String? name, phone, line1, line2, line3, city, state, pincode;
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'phone': phone,
+    'line1': line1,
+    'line2': line2 ?? '',
+    'line3': line3 ?? '',
+    'city': city,
+    'state': state,
+    'pincode': pincode,
+    'country': 'IN',
+  };
 
   String get oneLine => [line1, line2, line3, city, state, pincode].whereType<String>().join(', ');
 }
@@ -40,12 +52,12 @@ class LineItem {
   const LineItem({required this.id, required this.title, required this.quantity, this.weightGrams, this.imageUrl});
 
   factory LineItem.fromJson(Map<String, dynamic> json) => LineItem(
-        id: _text(json['id']),
-        title: _text(json['title']) ?? 'Item',
-        quantity: _num(json['quantity'])?.toInt() ?? 1,
-        weightGrams: _num(json['weightGrams'] ?? json['weight_grams'])?.toInt(),
-        imageUrl: _text(json['imageUrl'] ?? json['image_url']),
-      );
+    id: _text(json['id']),
+    title: _text(json['title']) ?? 'Item',
+    quantity: _num(json['quantity'])?.toInt() ?? 1,
+    weightGrams: _num(json['weightGrams'] ?? json['weight_grams'])?.toInt(),
+    imageUrl: _text(json['imageUrl'] ?? json['image_url']),
+  );
 
   final String? id;
   final String title;
@@ -58,13 +70,12 @@ class Shipment {
   const Shipment({required this.id, required this.status, this.trackingNumber, this.lastError, this.weightGrams});
 
   factory Shipment.fromJson(Map<String, dynamic> json) => Shipment(
-        id: json['id'].toString(),
-        status: (_text(json['status']) ?? '').toUpperCase(),
-        trackingNumber:
-            _text(json['trackingNumber'] ?? json['tracking_number']) ?? _text(json['barcode']),
-        lastError: _text(json['lastError'] ?? json['last_error']),
-        weightGrams: _num(json['weightGrams'] ?? json['weight_grams'])?.toInt(),
-      );
+    id: json['id'].toString(),
+    status: (_text(json['status']) ?? '').toUpperCase(),
+    trackingNumber: _text(json['trackingNumber'] ?? json['tracking_number']) ?? _text(json['barcode']),
+    lastError: _text(json['lastError'] ?? json['last_error']),
+    weightGrams: _num(json['weightGrams'] ?? json['weight_grams'])?.toInt(),
+  );
 
   final String id;
   final String status;
@@ -134,23 +145,23 @@ class Order {
   bool get isCod => paymentStatus == 'COD' || paymentStatus == 'PARTIAL';
 
   String get sourceLabel => switch (source) {
-        'SHOPIFY' => 'Shopify',
-        'WOOCOMMERCE' => 'WooCommerce',
-        'STORE' => 'Online store',
-        'WHATSAPP' => 'WhatsApp',
-        'MANUAL' => 'Manual',
-        final other => other ?? '',
-      };
+    'SHOPIFY' => 'Shopify',
+    'WOOCOMMERCE' => 'WooCommerce',
+    'STORE' => 'Online store',
+    'WHATSAPP' => 'WhatsApp',
+    'MANUAL' => 'Manual',
+    final other => other ?? '',
+  };
 
   String get paymentLabel => switch (paymentStatus) {
-        'PAID' => 'Paid',
-        'COD' => 'COD',
-        'PARTIAL' => 'Part paid',
-        'PENDING' => 'Not paid yet',
-        'REFUNDED' => 'Refunded',
-        'FAILED' => 'Payment failed',
-        _ => paymentStatus,
-      };
+    'PAID' => 'Paid',
+    'COD' => 'COD',
+    'PARTIAL' => 'Part paid',
+    'PENDING' => 'Not paid yet',
+    'REFUNDED' => 'Refunded',
+    'FAILED' => 'Payment failed',
+    _ => paymentStatus,
+  };
 
   /// Weight of the whole parcel: the seller's own figure, else the sum of the items.
   int get weightGrams {

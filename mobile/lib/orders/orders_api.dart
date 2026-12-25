@@ -25,12 +25,14 @@ class OrdersApi {
   static const pageSize = 20;
 
   Future<OrderPage> list(OrderTab tab, {int page = 1, String search = '', int pageSize = OrdersApi.pageSize}) async {
-    final data = await _api.get('/api/v1/orders', {
-      'page': '$page',
-      'pageSize': '$pageSize',
-      'statuses': ?tab.statuses,
-      if (search.isNotEmpty) 'q': search,
-    }) as Map<String, dynamic>;
+    final data =
+        await _api.get('/api/v1/orders', {
+              'page': '$page',
+              'pageSize': '$pageSize',
+              'statuses': ?tab.statuses,
+              if (search.isNotEmpty) 'q': search,
+            })
+            as Map<String, dynamic>;
     final raw = (data['items'] as List? ?? const []).whereType<Map<String, dynamic>>().toList();
     return OrderPage(raw.map(Order.fromJson).toList(), (data['total'] as num?)?.toInt() ?? raw.length, raw);
   }
@@ -39,27 +41,18 @@ class OrdersApi {
 
   /// The same call as the website's Ship button: the server guards against booking an order twice.
   Future<void> book(String orderId) => _api.post('/api/v1/shipments', {
-        'orderIds': [orderId],
-      });
+    'orderIds': [orderId],
+  });
 
-  Future<void> saveAddress(String orderId, Address address) => _api.patch('/api/v1/orders/$orderId/address', {
-        'name': address.name,
-        'phone': address.phone,
-        'line1': address.line1,
-        'line2': address.line2 ?? '',
-        'line3': address.line3 ?? '',
-        'city': address.city,
-        'state': address.state,
-        'pincode': address.pincode,
-        'country': 'IN',
-      });
+  Future<void> saveAddress(String orderId, Address address) =>
+      _api.patch('/api/v1/orders/$orderId/address', address.toJson());
 
   Future<void> saveWeight(Order order, int grams) => _api.patch('/api/v1/orders/${order.id}/weights', {
-        'parcelWeightMode': 'manual',
-        'parcelWeightGrams': grams,
-        'lineItems': [
-          for (final item in order.items)
-            if (item.id != null) {'id': item.id, 'weightGrams': item.weightGrams ?? 0},
-        ],
-      });
+    'parcelWeightMode': 'manual',
+    'parcelWeightGrams': grams,
+    'lineItems': [
+      for (final item in order.items)
+        if (item.id != null) {'id': item.id, 'weightGrams': item.weightGrams ?? 0},
+    ],
+  });
 }
