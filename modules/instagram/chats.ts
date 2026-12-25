@@ -181,33 +181,29 @@ export async function adoptOwnEcho(admin: SupabaseClient, conn: Connection, chat
 
 type Content = { text: string | null; media: string | null };
 
-/** Clears `reply_due_at` when every message since our last one was unsent. */
+/** Clears `reply_due_at` when every message it was set for has been unsent. */
 async function cancelEmptyReply(admin: SupabaseClient, organizationId: string, chatId: string) {
-  const chat = unwrap<{ reply_due_at: string | null } | null>(
+  const chat = unwrap<{ reply_due_at: string | null; reply_since: string | null } | null>(
     "read a chat",
-    await admin.from("instagram_chats").select("reply_due_at").eq("organization_id", organizationId).eq("id", chatId).maybeSingle()
+    await admin
+      .from("instagram_chats")
+      .select("reply_due_at, reply_since")
+      .eq("organization_id", organizationId)
+      .eq("id", chatId)
+      .maybeSingle()
   );
-  if (!chat?.reply_due_at) return;
-  const [answer] = unwrap<Array<{ created_at: string }>>(
-    "find the last answer",
+  if (!chat?.reply_due_at || !chat.reply_since) return;
+  const waiting = unwrap<Content[]>(
+    "find waiting messages",
     await admin
       .from("instagram_messages")
-      .select("created_at")
+      .select("text, media")
       .eq("organization_id", organizationId)
       .eq("chat_id", chatId)
-      .in("send_status", ["sending", "sent", "unknown"])
-      .order("created_at", { ascending: false })
-      .limit(1)
+      .eq("direction", "inbound")
+      .gte("created_at", chat.reply_since)
   );
-  let waiting = admin
-    .from("instagram_messages")
-    .select("text, media")
-    .eq("organization_id", organizationId)
-    .eq("chat_id", chatId)
-    .eq("direction", "inbound");
-  if (answer) waiting = waiting.gt("created_at", answer.created_at);
-  const rows = unwrap<Content[]>("find waiting messages", await waiting);
-  if (rows.some((row) => row.text !== null || row.media !== null)) return;
+  if (waiting.some((row) => row.text !== null || row.media !== null)) return;
   unwrap(
     "cancel a reply",
     await admin
@@ -235,19 +231,12 @@ export async function removeMessage(admin: SupabaseClient, conn: Connection, mid
   if (row) await cancelEmptyReply(admin, conn.organizationId, row.chat_id);
 }
 
-/**
- * Call before every send. A seller's message pauses AI at once, even if the send then fails.
- * `chatId` must come from a row of the right workspace.
- */
+/** Call before every send. A seller's message pauses AI at once, even if the send then fails. Throws if the chat is not this workspace's. */
 export async function beginSend(
   admin: SupabaseClient,
-  input: { chatId: string; sender: Sender; text: string | null; cards: Card[] | null; sentBy?: string | null }
+  input: { organizationId: string; chatId: string; sender: Sender; text: string | null; cards: Card[] | null; sentBy?: string | null }
 ): Promise<string> {
-  const chat = unwrap<{ organization_id: string }>(
-    "find a chat",
-    await admin.from("instagram_chats").select("organization_id").eq("id", input.chatId).single()
-  );
-  const id = await saveMessage(admin, chat.organization_id, { ...input, status: "sending", at: new Date() });
+  const id = await saveMessage(admin, input.organizationId, { ...input, status: "sending", at: new Date() });
   if (!id) throw new Error("Instagram: the message was not saved.");
   return id;
 }
@@ -255,6 +244,7 @@ export async function beginSend(
 /** Changes only a message that is still being sent, so an answer that comes late or twice does nothing. */
 export async function finishSend(
   admin: SupabaseClient,
+  organizationId: string,
   messageId: string,
   result: { igMessageId: string } | { failed: InstagramError }
 ): Promise<void> {
@@ -262,24 +252,35 @@ export async function finishSend(
     "failed" in result
       ? { send_status: result.failed.kind === "unknown" ? "unknown" : "failed" }
       : { send_status: "sent", ig_message_id: result.igMessageId };
-  unwrap("finish a send", await admin.from("instagram_messages").update(change).eq("id", messageId).eq("send_status", "sending"));
+  unwrap(
+    "finish a send",
+    await admin
+      .from("instagram_messages")
+      .update(change)
+      .eq("organization_id", organizationId)
+      .eq("id", messageId)
+      .eq("send_status", "sending")
+  );
 }
 
-/** `chatId` must come from a row of the right workspace. */
-export async function setAiState(admin: SupabaseClient, chatId: string, state: AiState): Promise<void> {
+export async function setAiState(admin: SupabaseClient, organizationId: string, chatId: string, state: AiState): Promise<void> {
   unwrap(
     "change who answers",
-    await admin.from("instagram_chats").update({ ai_state: state, ai_state_at: new Date().toISOString() }).eq("id", chatId)
+    await admin
+      .from("instagram_chats")
+      .update({ ai_state: state, ai_state_at: new Date().toISOString() })
+      .eq("organization_id", organizationId)
+      .eq("id", chatId)
   );
 }
 
 /** Takes a row of instagram_chats. Use this and not `ai_state`: a pause ends by itself and the row does not change. */
 export function effectiveAiState(
-  chat: { ai_state: AiState; ai_state_at: string | Date; last_seller_at: string | Date | null },
+  chat: { ai_state: AiState; ai_state_at: string | Date | null; last_seller_at: string | Date | null },
   now: Date
 ): AiState {
   if (chat.ai_state !== "paused") return chat.ai_state;
   // Also counted from the pause itself: the seller may press Pause days after their last message.
-  const since = Math.max(new Date(chat.ai_state_at).getTime(), chat.last_seller_at ? new Date(chat.last_seller_at).getTime() : 0);
+  const since = Math.max(...[chat.ai_state_at, chat.last_seller_at].map((time) => (time ? new Date(time).getTime() : 0)));
   return now.getTime() - since >= DAY_MS ? "on" : "paused";
 }

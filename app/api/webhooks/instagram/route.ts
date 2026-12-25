@@ -2,6 +2,7 @@ import { NextResponse, after, type NextRequest } from "next/server";
 import { logError } from "@/lib/logger";
 import { safeEqual } from "@/lib/security/crypto";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
+import { parseJson } from "@/modules/instagram/client";
 import { isInstagramEnabled } from "@/modules/instagram/flags";
 import { processEvent } from "@/modules/instagram/process";
 import { parseEvents, saveEvents, verifySignature } from "@/modules/instagram/webhook";
@@ -34,12 +35,8 @@ export async function POST(request: NextRequest) {
   if (!verifySignature(raw, request.headers.get("x-hub-signature-256"), secret)) return answer(401, "Invalid signature.");
   if (!hasAdminClient()) return answer(503, "Server is not configured.");
 
-  let body: unknown;
-  try {
-    body = JSON.parse(raw);
-  } catch {
-    return answer(400, "Invalid JSON.");
-  }
+  const body = parseJson(raw);
+  if (!body) return answer(400, "Invalid JSON.");
   const admin = createAdminClient();
   let ids: string[];
   try {

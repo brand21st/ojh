@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { logInfo } from "@/lib/logger";
 import { safeEqual } from "@/lib/security/crypto";
 import { unwrap } from "@/modules/instagram/db";
 import { isInstagramOpenForOrg } from "@/modules/instagram/flags";
@@ -118,7 +119,7 @@ function readComment(igUserId: string, change: Json, entryTime: unknown): IgEven
   };
 }
 
-/** Skips tests to self, comments by the account itself, and every kind we do not use. */
+/** Takes the result of `parseJson`, which keeps long ids intact. Skips tests to self, comments by the account itself, and every kind we do not use. */
 export function parseEvents(body: unknown): IgEvent[] {
   const root = asObject(body);
   if (root.object !== "instagram") return [];
@@ -137,8 +138,21 @@ export function parseEvents(body: unknown): IgEvent[] {
 
 type Account = { id: string; organization_id: string; ig_user_id: string; username: string | null };
 
-/** Returns the ids of new rows. Events for accounts nobody has connected are dropped. */
+/** Returns the ids of new rows. Events for accounts nobody has connected are dropped. Call once per request: it logs the counts. */
 export async function saveEvents(admin: SupabaseClient, events: IgEvent[]): Promise<string[]> {
+  const rows = await eventRows(admin, events);
+  const saved = rows.length
+    ? unwrap<Array<{ id: string }>>(
+        "save events",
+        await admin.from("instagram_events").upsert(rows, { onConflict: "dedupe_key", ignoreDuplicates: true }).select("id")
+      )
+    : [];
+  // Events in none of the last two counts were repeats.
+  logInfo("instagram.webhook_received", { received: events.length, saved: saved.length, dropped: events.length - rows.length });
+  return saved.map((row) => row.id);
+}
+
+async function eventRows(admin: SupabaseClient, events: IgEvent[]) {
   if (!events.length) return [];
   // Across workspaces on purpose: the account is what tells us the workspace. Only one can have it live.
   const accounts = unwrap<Account[]>(
@@ -152,7 +166,7 @@ export async function saveEvents(admin: SupabaseClient, events: IgEvent[]): Prom
   const byIgUser = new Map(
     accounts.filter((account) => isInstagramOpenForOrg(account.organization_id)).map((account) => [account.ig_user_id, account])
   );
-  const rows = events.flatMap((event) => {
+  return events.flatMap((event) => {
     const account = byIgUser.get(event.igUserId);
     if (!account) return [];
     // The account's own comment may carry an id other than the account's.
@@ -165,10 +179,4 @@ export async function saveEvents(admin: SupabaseClient, events: IgEvent[]): Prom
       payload: { ...event, at: event.at.toISOString() },
     }];
   });
-  if (!rows.length) return [];
-  const saved = unwrap<Array<{ id: string }>>(
-    "save events",
-    await admin.from("instagram_events").upsert(rows, { onConflict: "dedupe_key", ignoreDuplicates: true }).select("id")
-  );
-  return saved.map((row) => row.id);
 }

@@ -41,12 +41,15 @@ create table if not exists public.instagram_chats (
   username text,
   name text,
   ai_state text not null default 'on' check (ai_state in ('on', 'paused', 'needs_you')),
-  ai_state_at timestamptz not null default now(),
+  -- When ai_state last changed. Null until it does, so 'on' with a time means someone turned AI back on.
+  ai_state_at timestamptz,
   window_ends_at timestamptz,
   last_customer_at timestamptz,
   last_seller_at timestamptz,
   last_message_at timestamptz,
   reply_due_at timestamptz,
+  -- Time of the oldest customer message that the reply due at reply_due_at has to answer.
+  reply_since timestamptz,
   reply_lock_until timestamptz,
   disclosed_at timestamptz,
   context jsonb not null default '{}'::jsonb,
@@ -232,20 +235,24 @@ begin
     update public.instagram_chats
        set window_ends_at = greatest(window_ends_at, p_at + interval '24 hours'),
            last_customer_at = greatest(last_customer_at, p_at),
+           reply_since = case when reply_due_at is null then p_at else least(reply_since, p_at) end,
            reply_due_at = now() + make_interval(secs => p_wait_seconds)
      where id = p_chat and organization_id = p_org;
   elsif p_sender = 'seller' then
+    -- Can arrive late. It answers only what the customer wrote before it, so a newer message keeps its reply time.
     update public.instagram_chats
        set last_seller_at = greatest(last_seller_at, p_at),
-           reply_due_at = null,
+           reply_due_at = case when last_customer_at > p_at then reply_due_at end,
            ai_state = 'paused',
            ai_state_at = case when ai_state = 'paused' then greatest(ai_state_at, p_at) else p_at end
      where id = p_chat and organization_id = p_org
        and ai_state <> 'needs_you'
-       -- 'on' after an earlier seller message means someone turned AI back on. Only a newer message undoes that.
-       and not (ai_state = 'on' and last_seller_at is not null and ai_state_at > p_at);
+       -- Someone turned AI back on after this message was written. Only a newer message undoes that.
+       and not (ai_state = 'on' and coalesce(ai_state_at > p_at, false));
     if not found then
-      update public.instagram_chats set last_seller_at = greatest(last_seller_at, p_at), reply_due_at = null
+      update public.instagram_chats
+         set last_seller_at = greatest(last_seller_at, p_at),
+             reply_due_at = case when last_customer_at > p_at then reply_due_at end
        where id = p_chat and organization_id = p_org;
     end if;
   end if;

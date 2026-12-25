@@ -66,10 +66,10 @@ function errorKind({ status, code, subcode, transient }: Failure, sending: boole
 const asNumber = (value: unknown) => (typeof value === "number" ? value : null);
 const asText = (value: unknown) => (typeof value === "string" && value ? value : null);
 
-/** Meta may send ids as numbers too long for JavaScript, which would change their last digits. */
-function parseJson(raw: string): Json | null {
+/** Null unless `raw` is a JSON object. Meta may send ids as numbers too long for JavaScript, which would change their last digits. */
+export function parseJson(raw: string): Json | null {
   try {
-    const json: unknown = JSON.parse(raw.replace(/"(id|user_id)"\s*:\s*(\d+)/g, '"$1":"$2"'));
+    const json: unknown = JSON.parse(raw.replace(/"(id|user_id|comment_id|parent_id)"\s*:\s*(\d+)/g, '"$1":"$2"'));
     return json && typeof json === "object" ? (json as Json) : null;
   } catch {
     return null;
