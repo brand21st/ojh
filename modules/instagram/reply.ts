@@ -41,7 +41,12 @@ const LOCK_SECONDS = 150;
 const MAX_WAIT_MS = 6_000;
 /** New messages during an answer start another one. The minute job goes on after this many. */
 const MAX_PASSES = 5;
-const RATE_LIMIT_MS = 5 * 60_000;
+/** After this many answers thrown away in a row, the next one is sent although the customer wrote on. */
+const MAX_DISCARDS = 2;
+/** AI runs in one chat in 24 hours, sent or not. */
+const MAX_AI_RUNS = 60;
+/** After each slow-down in a row the account waits longer. */
+const SLOW_DOWN_MINUTES = [5, 10, 20, 40, 60];
 const RETRY_MS = 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const QUIET_MS = 7 * DAY_MS;
@@ -55,7 +60,7 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 // ---------------------------------------------------------------- writing
 
-type HandoverReason = (typeof HANDOVER_REASONS)[number] | "ai_unavailable" | "store_closed" | "unsure" | "chat_cap" | "not_sent";
+type HandoverReason = (typeof HANDOVER_REASONS)[number] | "ai_unavailable" | "store_closed" | "unsure" | "chat_cap" | "ai_runs" | "not_sent";
 
 export type Written = {
   text: string;
@@ -90,11 +95,15 @@ export async function writeReply(
   if (!config.enabled || !config.apiKey) return handOver("ai_unavailable");
 
   const [offers, delivery] = await Promise.all([loadOffers(admin, organizationId, conn.couponIds), loadDelivery(admin, organizationId)]);
-  const ctx: ReplyCtx = { admin, organizationId, workspace: store.workspace, offers, facts: new AllowedFacts(), known: [], cardIds: [], handover: null };
+  const ctx: ReplyCtx = { admin, organizationId, workspace: store.workspace, offers, facts: new AllowedFacts(), known: [], asked: [], cardIds: [], handover: null };
   const freeDelivery = freeDeliveryOffer(delivery);
   learn(ctx, store.storeName, conn.shopFacts, ...offers.map(({ text }) => text));
   learnFreeDelivery(ctx, freeDelivery, delivery);
-  for (const { sender, text } of history) if (sender === "customer" && text) ctx.facts.addCustomerText(maskPersonal(text));
+  for (const { sender, text } of history) {
+    if (sender !== "customer" || !text) continue;
+    ctx.facts.addCustomerText(maskPersonal(text));
+    ctx.asked!.push(text);
+  }
 
   const deadlineAt = Date.now() + AI_BUDGET_MS;
   const models = sidekickModels();
@@ -154,15 +163,15 @@ async function openingLine(admin: SupabaseClient, conn: Connection) {
 
 // ---------------------------------------------------------------- sending
 
-type Outgoing = { organizationId: string; chatId: string; sender: Sender; sentBy?: string | null; text: string | null; cards: Card[] | null; sendKey?: string };
+type Outgoing = { organizationId: string; chatId: string; sender: Sender; sentBy?: string | null; text: string | null; cards: Card[] | null; sendKey?: string; answers?: string[]; chargeable?: boolean };
 
 /** The message sent with this key, unless Instagram refused it. */
 async function findSend(admin: SupabaseClient, organizationId: string, sendKey: string) {
-  return unwrap<{ id: string; send_status: SendStatus; text: string | null } | null>(
+  return unwrap<{ send_status: SendStatus; chargeable: boolean } | null>(
     "find a send",
     await admin
       .from("instagram_messages")
-      .select("id, send_status, text")
+      .select("send_status, chargeable")
       .eq("organization_id", organizationId)
       .eq("send_key", sendKey)
       .in("send_status", ["sending", "sent", "unknown"])
@@ -170,18 +179,42 @@ async function findSend(admin: SupabaseClient, organizationId: string, sendKey: 
   );
 }
 
+/** Several chats can be refused at the same moment. That is one slow-down, so it counts once. */
+async function slowDown(admin: SupabaseClient, conn: Connection) {
+  const row = unwrap<{ send_after: string | null; slow_downs: number }>(
+    "read the slow-downs",
+    await admin.from("instagram_connections").select("send_after, slow_downs").eq("organization_id", conn.organizationId).eq("id", conn.id).single()
+  );
+  if (time(row.send_after) > Date.now()) return;
+  const minutes = SLOW_DOWN_MINUTES[Math.min(row.slow_downs, SLOW_DOWN_MINUTES.length - 1)];
+  unwrap(
+    "slow down",
+    await admin
+      .from("instagram_connections")
+      .update({ send_after: new Date(Date.now() + minutes * 60_000).toISOString(), slow_downs: row.slow_downs + 1 })
+      .eq("organization_id", conn.organizationId)
+      .eq("id", conn.id)
+      .eq("slow_downs", row.slow_downs)
+  );
+}
+
+/** A send went through after the wait, so the next slow-down starts at 5 minutes again. */
+async function endSlowDown(admin: SupabaseClient, conn: Connection) {
+  unwrap(
+    "end the slow-downs",
+    await admin
+      .from("instagram_connections")
+      .update({ slow_downs: 0 })
+      .eq("organization_id", conn.organizationId)
+      .eq("id", conn.id)
+      .gt("slow_downs", 0)
+      .lt("send_after", new Date().toISOString())
+  );
+}
+
 /** What a refusal means for the whole account. */
 async function reactTo(admin: SupabaseClient, conn: Connection, token: string, error: InstagramError) {
-  if (error.kind === "rate_limit") {
-    unwrap(
-      "slow down",
-      await admin
-        .from("instagram_connections")
-        .update({ send_after: new Date(Date.now() + RATE_LIMIT_MS).toISOString() })
-        .eq("organization_id", conn.organizationId)
-        .eq("id", conn.id)
-    );
-  }
+  if (error.kind === "rate_limit") await slowDown(admin, conn);
   // A login that finished in the meantime brought another token, which still works.
   if (error.kind === "auth" && (await loadToken(admin, conn.id)) === token) await markReconnectNeeded(admin, conn.id);
 }
@@ -208,7 +241,7 @@ async function deliver(admin: SupabaseClient, conn: Connection, token: string, t
     if ("failed" in result) {
       logError("instagram.send_failed", { organizationId, connectionId: conn.id, kind: result.failed.kind, code: result.failed.code });
       await reactTo(admin, conn, token, result.failed);
-    }
+    } else await endSlowDown(admin, conn);
   } catch (error) {
     logError("instagram.send_not_saved", { organizationId, messageId: id, message: messageOf(error) });
   }
@@ -221,30 +254,37 @@ async function deliver(admin: SupabaseClient, conn: Connection, token: string, t
  * text: once it is sent, cards that fail change nothing. "failed" means Instagram surely did not deliver it.
  * With a `sendKey` the same message goes out once at most, also when two runs or a crash repeat the call.
  * Slows the account down after a rate limit, and marks "Reconnect needed" when access is gone.
+ * `answers` and `chargeable` are saved with the text, so that a run after a crash knows them.
  */
 export async function sendToCustomer(
   admin: SupabaseClient,
-  input: { conn: Connection; chatId: string; sender: Sender; text: string; cards: Card[]; sentBy?: string | null; sendKey?: string }
+  input: { conn: Connection; chatId: string; sender: Sender; text: string; cards: Card[]; sentBy?: string | null; sendKey?: string; answers?: string[]; chargeable?: boolean }
 ): Promise<SendStatus> {
   const { conn, chatId, sender, sentBy, sendKey, text, cards } = input;
   const { organizationId } = conn;
-  const chat = unwrap<{ customer_igsid: string; window_ends_at: string | null } | null>(
-    "read a chat",
-    await admin
-      .from("instagram_chats")
-      .select("customer_igsid, window_ends_at")
-      .eq("organization_id", organizationId)
-      .eq("connection_id", conn.id)
-      .eq("id", chatId)
-      .maybeSingle()
-  );
+  const read = async () =>
+    unwrap<{ customer_igsid: string; window_ends_at: string | null; ai_state: AiState; last_seller_at: string | null } | null>(
+      "read a chat",
+      await admin
+        .from("instagram_chats")
+        .select("customer_igsid, window_ends_at, ai_state, last_seller_at")
+        .eq("organization_id", organizationId)
+        .eq("connection_id", conn.id)
+        .eq("id", chatId)
+        .maybeSingle()
+    );
+  const chat = await read();
   if (!chat) throw new Error("Instagram: the chat is not in this workspace.");
   const token = await loadToken(admin, conn.id);
   if (!token || time(chat.window_ends_at) <= Date.now()) return "failed";
   const base = { organizationId, chatId, sender, sentBy };
-  const status = await deliver(admin, conn, token, chat.customer_igsid, { ...base, text, cards: null, sendKey });
+  const status = await deliver(admin, conn, token, chat.customer_igsid, { ...base, text, cards: null, sendKey, answers: input.answers, chargeable: input.chargeable });
   if (status !== "sent" || !cards.length) return status;
   try {
+    // The text can take 10 seconds. The seller's own text changes both, so a seller's cards need only the window.
+    const now = await read();
+    const taken = sender !== "seller" && (now?.ai_state !== chat.ai_state || time(now.last_seller_at) !== time(chat.last_seller_at));
+    if (!now || taken || time(now.window_ends_at) <= Date.now()) return status;
     await deliver(admin, conn, token, chat.customer_igsid, { ...base, text: null, cards, sendKey: sendKey && `${sendKey}:cards` });
   } catch (error) {
     logError("instagram.cards_not_sent", { organizationId, chatId, message: messageOf(error) });
@@ -269,12 +309,13 @@ type Chat = {
   reply_since: string | null;
   reply_lock_until: string | null;
   disclosed_at: string | null;
+  reply_discards: number;
   context: ReplyContext | null;
 };
 const CHAT_COLUMNS =
-  "id, organization_id, connection_id, username, ai_state, ai_state_at, window_ends_at, last_seller_at, reply_due_at, reply_since, reply_lock_until, disclosed_at, context";
+  "id, organization_id, connection_id, username, ai_state, ai_state_at, window_ends_at, last_seller_at, reply_due_at, reply_since, reply_lock_until, disclosed_at, reply_discards, context";
 
-type Message = HistoryMessage & { id: string; direction: "inbound" | "outbound"; send_status: SendStatus; created_at: string };
+type Message = HistoryMessage & { id: string; direction: "inbound" | "outbound"; send_status: SendStatus; answers: string[] | null; created_at: string };
 
 /** A chat this run holds. `lock` tells this run from a later one. `since` is the oldest message it has to answer. */
 type Held = { chat: Chat; lock: string; since: string; crashed: boolean };
@@ -292,7 +333,7 @@ async function readMessages(admin: SupabaseClient, chat: Chat): Promise<Message[
     "read the messages",
     await admin
       .from("instagram_messages")
-      .select("id, direction, sender, text, media, cards, send_status, created_at")
+      .select("id, direction, sender, text, media, cards, send_status, answers, created_at")
       .eq("organization_id", chat.organization_id)
       .eq("chat_id", chat.id)
       .order("created_at", { ascending: false })
@@ -360,11 +401,12 @@ async function release(admin: SupabaseClient, { chat, lock }: Held) {
 }
 
 /** Lets go, and has the same messages answered at `at`, or sooner when a new one came in. */
-async function askAgain(admin: SupabaseClient, held: Held, at: number) {
+async function askAgain(admin: SupabaseClient, held: Held, at: number, discards = held.chat.reply_discards) {
   const { chat, lock, since } = held;
   const change = (values: Partial<Chat>) =>
     admin.from("instagram_chats").update(values).eq("organization_id", chat.organization_id).eq("id", chat.id).eq("reply_lock_until", lock);
   unwrap("ask for a reply again", await change({ reply_due_at: new Date(at).toISOString(), reply_since: since }).is("reply_due_at", null));
+  if (discards !== chat.reply_discards) unwrap("count a discarded answer", await change({ reply_discards: discards }));
   // A new message has set its own time. The older ones must be answered with it.
   unwrap("keep older messages waiting", await change({ reply_since: since }).gt("reply_since", since));
   await release(admin, held);
@@ -376,29 +418,64 @@ function replyKey(chatId: string, waiting: Message[]) {
   return `${chatId}:${createHash("sha256").update(ids).digest("hex").slice(0, 32)}`;
 }
 
-const isFixedLine = (text: string | null) => Boolean(text?.endsWith(HANDOVER_LINE) || text?.endsWith(PHOTO_LINE));
+const UNCLEAR = "Check this chat: we could not confirm the AI's reply.";
+
+/** Once per chat: a send whose result nobody knows is never repeated, so only the seller can look. Never throws. */
+async function tellUnclear(admin: SupabaseClient, { id: chatId, organization_id: organizationId }: Chat) {
+  const type = "instagram.check_chat";
+  try {
+    const told = unwrap<unknown[]>(
+      "find the notice",
+      await admin.from("notifications").select("id").eq("organization_id", organizationId).eq("type", type).eq("entity_id", chatId).limit(1)
+    );
+    if (told.length) return;
+    unwrap(
+      "tell the seller",
+      await admin.from("notifications").insert({
+        organization_id: organizationId,
+        type,
+        title: "Check a chat on Instagram",
+        body: UNCLEAR,
+        entity_type: "instagram_chat",
+        entity_id: chatId,
+      })
+    );
+  } catch (error) {
+    logError("instagram.unclear_notice_failed", { organizationId, chatId, message: messageOf(error) });
+  }
+}
 
 /**
  * Finishes what an earlier run of this chat left open: charges it if its answer went out, else gives the reply
- * back. This run holds the chat, so an open reservation belongs to a run that died. True when its answer may
- * have reached the customer.
+ * back. This run holds the chat, so an open reservation or an unfinished AI send belongs to a run that died.
+ * Returns the keys that could not be settled now. One of them must not stop the chat.
  */
-async function finishEarlierRun(admin: SupabaseClient, { chat }: Held): Promise<boolean> {
+async function finishEarlierRun(admin: SupabaseClient, { chat }: Held): Promise<Set<string>> {
   const organizationId = chat.organization_id;
+  const broken = unwrap<Array<{ id: string }>>(
+    "find broken sends",
+    await admin
+      .from("instagram_messages")
+      .select("id")
+      .eq("organization_id", organizationId)
+      .eq("chat_id", chat.id)
+      .eq("sender", "ai")
+      .eq("send_status", "sending")
+  );
+  // First, so that a crash in here cannot lose it.
+  if (broken.length) await tellUnclear(admin, chat);
+  for (const { id } of broken) await finishSend(admin, organizationId, id, { failed: new InstagramError("The send broke off.", "unknown") });
   const open = unwrap<Array<{ key: string }>>(
     "find open replies",
     await admin.from("instagram_reply_usage").select("key").eq("organization_id", organizationId).eq("chat_id", chat.id).eq("state", "reserved")
   );
-  let answered = false;
+  const stuck = new Set<string>();
   for (const { key } of open) {
     const message = await findSend(admin, organizationId, key);
-    if (message?.send_status === "sending") {
-      await finishSend(admin, organizationId, message.id, { failed: new InstagramError("The send broke off.", "unknown") });
-    }
-    answered ||= message !== null;
-    await settleReply(admin, { organizationId, key, sent: message?.send_status === "sent" && !isFixedLine(message.text) });
+    if (message?.send_status === "unknown") await tellUnclear(admin, chat);
+    if (!(await settle(admin, { organizationId, key, sent: message?.send_status === "sent" && message.chargeable }))) stuck.add(key);
   }
-  return answered;
+  return stuck;
 }
 
 /** Why no automatic message may go out now, or null. */
@@ -422,7 +499,10 @@ async function checkAgain(admin: SupabaseClient, held: Held, before: Message[], 
     const old = known.get(message.id);
     return message.direction === "inbound" && (!old || hasContent(old) !== hasContent(message));
   });
-  return chat.reply_due_at || changed ? "again" : "send";
+  if (!chat.reply_due_at && !changed) return "send";
+  // Someone who writes without a pause would get no answer, and each try costs an AI call. The next pass answers the rest.
+  const left = now.some((message) => hasContent(message) && asked.some(({ id: askedId }) => askedId === message.id));
+  return chat.reply_discards >= MAX_DISCARDS && left ? "send" : "again";
 }
 
 const NOTICE: Record<HandoverReason, string> = {
@@ -435,6 +515,7 @@ const NOTICE: Record<HandoverReason, string> = {
   store_closed: "is waiting. The AI cannot answer while your Mini Store is closed or empty.",
   unsure: "is waiting. The AI's answer did not match your prices or offers, so it was not sent.",
   chat_cap: "has had 30 AI replies in a day, so the AI stopped.",
+  ai_runs: "needs a reply from you. The AI reached its limit for this chat today.",
   not_sent: "is waiting. Instagram refused the AI's reply.",
 };
 
@@ -470,12 +551,14 @@ function mustDisclose({ disclosed_at: disclosed, last_seller_at: seller }: Chat,
   return time(asked[0].created_at) - time(before?.created_at ?? disclosed) > QUIET_MS;
 }
 
-/** After a send nothing may throw: an error would look as if nothing had been sent. The minute job settles what stays open. */
-async function settle(admin: SupabaseClient, input: { organizationId: string; key: string; sent: boolean }) {
+/** Never throws: after a send an error would look as if nothing had been sent, and before one it would block the chat. The minute job settles what stays open. */
+async function settle(admin: SupabaseClient, input: { organizationId: string; key: string; sent: boolean }): Promise<boolean> {
   try {
     await settleReply(admin, input);
+    return true;
   } catch (error) {
     logError("instagram.settle_failed", { organizationId: input.organizationId, message: messageOf(error) });
+    return false;
   }
 }
 
@@ -487,15 +570,17 @@ async function answer(admin: SupabaseClient, held: Held, chatFetch?: ChatFetch):
     return result;
   };
 
-  const answeredBefore = await finishEarlierRun(admin, held);
+  const stuck = await finishEarlierRun(admin, held);
   const messages = await readMessages(admin, chat);
-  if (held.crashed && !answeredBefore) {
+  const covered = new Set(messages.flatMap(({ send_status: status, answers }) => (status === "failed" ? [] : (answers ?? []))));
+  if (held.crashed) {
     // A newer message may have moved reply_since while the dead run still had older ones to answer.
-    const last = messages.findLastIndex((message) => message.direction === "outbound" && message.send_status !== "failed");
+    const last = messages.findLastIndex((message) => covered.has(message.id) || (message.direction === "outbound" && message.send_status !== "failed" && !message.answers));
     const first = messages.slice(last + 1).find((message) => message.direction === "inbound");
     if (first) held.since = earlier(held.since, first.created_at);
   }
-  const waiting = messages.filter((message) => message.direction === "inbound" && time(message.created_at) >= time(held.since));
+  // An older message that arrives late moves reply_since back. What was answered since then stays answered.
+  const waiting = messages.filter((message) => message.direction === "inbound" && time(message.created_at) >= time(held.since) && !covered.has(message.id));
   // A story mention alone is not a question.
   const asked = waiting.filter(hasContent);
   if (!asked.some(({ text, media }) => text || media !== "story_mention")) return done("skipped");
@@ -516,17 +601,23 @@ async function answer(admin: SupabaseClient, held: Held, chatFetch?: ChatFetch):
 
   const reservation = await reserveReply(admin, { organizationId, chatId, key });
   const full = !reservation.ok && reservation.reason === "chat_cap";
-  if (!reservation.ok && !full) return done("skipped");
-  const giveBack = () => (reservation.ok ? settleReply(admin, { organizationId, key, sent: false }) : Promise.resolve());
+  // Our own reservation for these messages, which could not be given back. It still holds.
+  const reserved = reservation.ok || (reservation.reason === "duplicate" && stuck.has(key));
+  if (!reserved && !full) return done("skipped");
+  const giveBack = async () => {
+    if (reserved) await settle(admin, { organizationId, key, sent: false });
+  };
 
   const startedAt = Date.now();
   const disclose = mustDisclose(chat, messages, asked);
   let written: Written;
   let cards: Card[] = [];
   try {
-    if (full || noText) {
+    const tired = !full && !noText && !unwrap<boolean>("count an AI run", await admin.rpc("instagram_count_ai_run", { p_org: organizationId, p_chat: chatId, p_max: MAX_AI_RUNS }));
+    if (full || noText || tired) {
       const opening = disclose ? await openingLine(admin, conn) : "";
-      written = { text: `${opening}${full ? HANDOVER_LINE : PHOTO_LINE}`, cardIds: [], handover: full ? "chat_cap" : null, tokensIn: 0, tokensOut: 0, model: "" };
+      const handover = full ? "chat_cap" : tired ? "ai_runs" : null;
+      written = { text: `${opening}${handover ? HANDOVER_LINE : PHOTO_LINE}`, cardIds: [], handover, tokensIn: 0, tokensOut: 0, model: "" };
     } else {
       const background = messages.filter((message) => !waiting.includes(message) && hasContent(message) && message.send_status !== "failed");
       const history = [...background, ...asked].slice(-HISTORY);
@@ -544,7 +635,7 @@ async function answer(admin: SupabaseClient, held: Held, chatFetch?: ChatFetch):
     if (now !== "send") {
       await giveBack();
       if (now === "stop") return done("skipped");
-      await askAgain(admin, held, now === "wait" ? time((await loadConnection(admin, organizationId))?.sendAfter ?? null) : Date.now());
+      await askAgain(admin, held, now === "wait" ? time((await loadConnection(admin, organizationId))?.sendAfter ?? null) : Date.now(), chat.reply_discards + (now === "again" ? 1 : 0));
       return "not_due";
     }
     if (written.handover && !(await needsYou(admin, chat, written.handover as HandoverReason))) {
@@ -552,20 +643,23 @@ async function answer(admin: SupabaseClient, held: Held, chatFetch?: ChatFetch):
       return done("skipped");
     }
   } catch (error) {
-    // Nothing was sent. If giving back fails too, the next run or the minute job does it.
-    await giveBack().catch(() => undefined);
+    // Nothing was sent.
+    await giveBack();
     throw error;
   }
 
+  const chargeable = reserved && written.model !== "";
   let status: SendStatus;
   try {
-    status = await sendToCustomer(admin, { conn, chatId, sender: "ai", text: written.text, cards, sendKey: key });
+    status = await sendToCustomer(admin, { conn, chatId, sender: "ai", text: written.text, cards, sendKey: key, answers: waiting.map(({ id }) => id), chargeable });
   } catch (error) {
-    await giveBack().catch(() => undefined);
+    await giveBack();
     throw error;
   }
   const { tokensIn, tokensOut, model, handover } = written;
-  if (reservation.ok) await settle(admin, { organizationId, key, sent: status === "sent" && model !== "" });
+  // Before settling: after a crash in between, the open reservation leads the next run back here. After a hand-over the seller knows already.
+  if (status === "unknown" && !handover) await tellUnclear(admin, chat);
+  if (reserved) await settle(admin, { organizationId, key, sent: status === "sent" && chargeable });
   logInfo("instagram.reply_done", { organizationId, chatId, status, handover, cards: cards.length, model, tokensIn, tokensOut, ms: Date.now() - startedAt });
   try {
     return await afterSend(admin, { held, conn, status, disclosed: disclose, handover });
@@ -581,12 +675,12 @@ async function afterSend(
   { held, conn, status, disclosed, handover }: { held: Held; conn: Connection; status: SendStatus; disclosed: boolean; handover: string | null }
 ): Promise<ReplyResult> {
   const { chat } = held;
-  if (status === "sent" && disclosed) {
+  if (status === "sent" && (disclosed || chat.reply_discards)) {
     unwrap(
       "save the disclosure",
       await admin
         .from("instagram_chats")
-        .update({ disclosed_at: new Date().toISOString() })
+        .update({ reply_discards: 0, ...(disclosed ? { disclosed_at: new Date().toISOString() } : {}) })
         .eq("organization_id", chat.organization_id)
         .eq("id", chat.id)
     );

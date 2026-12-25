@@ -56,6 +56,8 @@ async function customerSays(text: string | null, { ago = 0, media = null, id = c
 }
 const sellerSays = (text: string, ago = 0) =>
   real.rpc("instagram_save_message", { p_org: ORG, p_chat: chatId, p_sender: "seller", p_status: "sent", p_at: new Date(Date.now() - ago).toISOString(), p_text: text, p_mid: `s${(mids += 1)}` });
+const UNCLEAR = "Check this chat: we could not confirm the AI's reply.";
+const unclear = async () => (await rows<{ body: string }>("select body from notifications where type = 'instagram.check_chat'")).map((row) => row.body);
 const run = (ai: ReturnType<typeof scriptedChat>, id = chatId) => runDueReply(admin, id, ai.chat);
 /** As if this much time had passed for everything that waits. */
 const later = async (ms: number) => {
@@ -344,6 +346,91 @@ describe("when something changes while the AI is thinking", () => {
     expect(await usage()).toEqual(["sent", "sent"]);
   });
 
+  it("answers a customer who writes during every AI call, and then the rest", async () => {
+    await customerSays("one", { ago: 9000 });
+    let more = 8000;
+    const busy = (answer: string) => async () => {
+      await customerSays(`more ${more}`, { ago: (more -= 1000) });
+      return answer;
+    };
+    const ai = scriptedChat(busy("A"), busy("B"), busy("C"), "D");
+    expect(await run(ai)).toBe("sent");
+    expect(texts()).toEqual([`${HELLO}C`, "D"]);
+    // The answer about the first three does not come back in the second one.
+    expect(ai.bodies[2].messages.at(-1)!.content!.split("\n")).toHaveLength(3);
+    expect(ai.bodies[3].messages.at(-1)!.content!.split("\n")).toHaveLength(1);
+    expect(await usage()).toEqual(["released", "released", "sent", "sent"]);
+    expect((await chat()).reply_due_at).toBeNull();
+  });
+
+  it("counts discards across runs, not only within one", async () => {
+    await customerSays("one", { ago: 9000 });
+    await pg.query("update instagram_chats set reply_discards = 2, disclosed_at = now()");
+    const ai = scriptedChat(async () => {
+      await customerSays("two", { ago: 8000 });
+      return "A";
+    }, "B");
+    await run(ai);
+    expect(texts()).toEqual(["A", "B"]);
+    expect(await rows("select reply_discards from instagram_chats where id = $1", [chatId])).toEqual([{ reply_discards: 0 }]);
+  });
+
+  it("still sends nothing on the third try when the seller answered", async () => {
+    await customerSays("one", { ago: 9000 });
+    await pg.query("update instagram_chats set reply_discards = 2");
+    await run(thinking(async () => {
+      await customerSays("two", { ago: 8000 });
+      await sellerSays("I am here");
+    }));
+    expect([meta.sent, await usage()]).toEqual([[], ["released"]]);
+  });
+
+  it("does not answer an unsent message on the third try either", async () => {
+    const conn = (await loadConnection(real, ORG))!;
+    await customerSays("one", { ago: 9000, mid: "one" });
+    await pg.query("update instagram_chats set reply_discards = 2");
+    await run(scriptedChat(async () => {
+      await customerSays("two", { ago: 8000 });
+      await removeMessage(real, conn, "one");
+      return "A";
+    }, "B"));
+    expect(texts()).toEqual([`${HELLO}B`]);
+  });
+
+  it("leaves what comes after 5 answers in a row to the minute job", async () => {
+    await customerSays("0", { ago: 9000 });
+    for (let n = 1; n <= 5; n += 1) meta.answers.push(() => customerSays(String(n), { ago: 9000 - n * 1000 }));
+    const ai = scriptedChat("a", "b", "c", "d", "e");
+    expect(await run(ai)).toBe("sent");
+    expect(texts()).toHaveLength(5);
+    expect((await chat()).reply_due_at).not.toBeNull();
+    expect(await run(scriptedChat("f"))).toBe("sent");
+    expect(texts()).toHaveLength(6);
+  });
+
+  it("hands over once after 60 AI runs in 24 hours, sent or not", async () => {
+    await customerSays("Hi", { ago: 9000 });
+    await pg.query("update instagram_chats set ai_runs = 59, ai_runs_since = now() - interval '1 hour'");
+    expect(await run(scriptedChat("Hello!"))).toBe("sent");
+    await customerSays("Again");
+    expect(await run(silent())).toBe("handed_over");
+    expect(texts()).toEqual([`${HELLO}Hello!`, HANDOVER_LINE]);
+    expect(await notices()).toEqual(["@asha.k needs a reply from you. The AI reached its limit for this chat today."]);
+    expect(await usage()).toEqual(["sent", "released"]);
+    await customerSays("And again");
+    expect(await run(silent())).toBe("skipped");
+    expect(await notices()).toHaveLength(1);
+  });
+
+  it("does not repeat an answer when an older message arrives late", async () => {
+    await customerSays("Price of the red one?", { ago: 5000 });
+    await run(scriptedChat("The red one is sold out."));
+    await customerSays("Hello", { ago: 9000 });
+    const ai = scriptedChat("Hi!");
+    expect(await run(ai)).toBe("sent");
+    expect(ai.bodies[0].messages.at(-1)!.content).toBe("Hello");
+  });
+
   it("leaves the chat alone when another run has taken it", async () => {
     await customerSays("Hi");
     await run(thinking(() => pg.query("update instagram_chats set reply_lock_until = now() + interval '9 minutes'")));
@@ -527,6 +614,30 @@ describe("when Instagram does not take a message", () => {
     expect(await usage()).toEqual(["released"]);
   });
 
+  it("tells the seller once per chat about a send without a clear result", async () => {
+    await customerSays("Hi", { ago: 5000 });
+    meta.answers.push("lost");
+    await run(scriptedChat("Hello!"));
+    expect(await unclear()).toEqual([UNCLEAR]);
+    expect(await chat()).toMatchObject({ ai_state: "on", reply_due_at: null });
+    await customerSays("Hello?");
+    meta.answers.push("lost");
+    await run(scriptedChat("Hello!"));
+    expect([await unclear(), meta.sent.length]).toEqual([[UNCLEAR], 2]);
+  });
+
+  it.each([
+    ["the seller replies", () => sellerSays("I am here")],
+    ["the window closes", () => pg.query("update instagram_chats set window_ends_at = now()")],
+    ["the seller pauses AI", () => setAiState(real, ORG, chatId, "paused")],
+  ])("sends no cards when %s during the text", async (_name, change) => {
+    const id = await saree();
+    await customerSays("Price?", { ago: 1000 });
+    meta.answers.push(async () => void (await change()));
+    expect(await run(scriptedChat(show(id), "The Green Saree is ₹1,499."))).toBe("sent");
+    expect([meta.sent.length, await usage()]).toEqual([1, ["sent"]]);
+  });
+
   it("marks Reconnect needed on an auth error", async () => {
     await customerSays("Hi");
     meta.answers.push({ status: 401, code: 190 });
@@ -569,6 +680,62 @@ describe("when Instagram does not take a message", () => {
     await later(5 * MINUTE);
     expect(await run(scriptedChat("Hello!"))).toBe("sent");
     expect(texts()).toHaveLength(1);
+  });
+
+  it("waits longer after every limit in a row, and 5 minutes again after a send", async () => {
+    const waits: number[] = [];
+    const limited = async () => {
+      meta.answers.push({ code: 613 });
+      await run(scriptedChat("Hello!"));
+      waits.push(Math.round((new Date((await loadConnection(real, ORG))!.sendAfter!).getTime() - Date.now()) / MINUTE));
+      await later(61 * MINUTE);
+    };
+    await customerSays("Hi", { ago: 5000 });
+    for (let n = 0; n < 6; n += 1) await limited();
+    expect(await run(scriptedChat("Hello!"))).toBe("sent");
+    await customerSays("Thanks");
+    await limited();
+    expect(waits).toEqual([5, 10, 20, 40, 60, 60, 5]);
+  });
+
+  it("counts two limits at the same time as one", async () => {
+    await customerSays("Hi", { ago: 5000 });
+    const second = await newChat(ORG, "556");
+    await customerSays("Hello", { id: second });
+    // Both are on their way before the first refusal is saved.
+    let open = () => {};
+    const both = new Promise<void>((resolve) => (open = resolve));
+    const answer = meta.fetch;
+    let asked = 0;
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof answer>) => {
+      asked += 1;
+      if (asked === 2) open();
+      await both;
+      return answer(...args);
+    });
+    meta.answers.push({ code: 613 }, { code: 613 });
+    await Promise.all([run(scriptedChat("A")), run(scriptedChat("B"), second)]);
+    expect(await rows("select slow_downs from instagram_connections where organization_id = $1", [ORG])).toEqual([{ slow_downs: 1 }]);
+  });
+
+  it("does not count a refusal that comes while the account already waits, and a send then ends no wait", async () => {
+    await pg.query("update instagram_connections set slow_downs = 2");
+    const wait = async () => void (await pg.query("update instagram_connections set send_after = now() + interval '20 minutes'"));
+    const downs = () => rows("select slow_downs from instagram_connections where organization_id = $1", [ORG]);
+    await customerSays("Hi", { ago: 5000 });
+    meta.answers.push(wait);
+    expect(await run(scriptedChat("Hello!"))).toBe("sent");
+    expect(await downs()).toEqual([{ slow_downs: 2 }]);
+    await later(21 * MINUTE);
+    await customerSays("Hey");
+    const answer = meta.fetch;
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof answer>) => {
+      await wait();
+      return answer(...args);
+    });
+    meta.answers.push({ code: 613 });
+    await run(scriptedChat("Hello!"));
+    expect(await downs()).toEqual([{ slow_downs: 2 }]);
   });
 
   it("answers once later, inside the window, after a rate limit", async () => {
@@ -718,6 +885,82 @@ describe("when the process dies", () => {
     expect([texts().length, await usage()]).toEqual([1, ["sent"]]);
   });
 
+  it("tells the seller when it died during the send", async () => {
+    await customerSays("Hi");
+    meta.answers.push(() => {
+      dead = true;
+    });
+    await run(scriptedChat("Hello!"));
+    await comeBack();
+    await run(silent());
+    expect([await unclear(), (await chat()).ai_state, texts().length]).toEqual([[UNCLEAR], "on", 1]);
+  });
+
+  it("tells the seller later when it died before saying that a send was unclear", async () => {
+    await customerSays("Hi");
+    meta.answers.push("lost");
+    dies = (step) => step === "notifications";
+    await run(scriptedChat("Hello!"));
+    expect(await unclear()).toEqual([]);
+    await comeBack();
+    await run(silent());
+    expect([await unclear(), await usage(), texts().length]).toEqual([[UNCLEAR], ["released"], 1]);
+  });
+
+  it("charges a hand-over the AI chose, also when it dies before settling", async () => {
+    await customerSays("I want a refund");
+    dies = (step) => sentAlready() && step === "instagram_reply_usage";
+    await run(scriptedChat({ tool: "hand_over", args: { reason: "refund" } }, "ok"));
+    await comeBack();
+    await run(silent());
+    expect([texts(), await usage()]).toEqual([[`${HELLO}${HANDOVER_LINE}`], ["sent"]]);
+  });
+
+  it("does not charge a hand-over without AI when it dies before settling", async () => {
+    mocks.ai = { enabled: false, apiKey: "" };
+    await customerSays("Hi");
+    dies = (step) => sentAlready() && step === "instagram_reply_usage";
+    await run(silent());
+    await comeBack();
+    await run(silent());
+    expect([texts().length, await usage()]).toEqual([1, ["released"]]);
+  });
+
+  it("answers a message that came while the dead run was sending", async () => {
+    await customerSays("Hi", { ago: 5000 });
+    await pg.query("update instagram_chats set reply_discards = 2");
+    dies = (step) => sentAlready() && step === "instagram_reply_usage";
+    await run(scriptedChat(async () => {
+      await customerSays("Do you ship to Kochi?", { ago: 4000 });
+      return "Hello!";
+    }));
+    await comeBack();
+    const ai = scriptedChat("Yes.");
+    expect(await run(ai)).toBe("sent");
+    expect(ai.bodies[0].messages.at(-1)!.content).toBe("Do you ship to Kochi?");
+    expect(texts()).toHaveLength(2);
+  });
+
+  it("finds every message left over, and nothing older, when the run after a forced answer dies", async () => {
+    await customerSays("never answered", { ago: 9000 });
+    await pg.query("update instagram_chats set reply_due_at = null");
+    await customerSays("one", { ago: 8000 });
+    await pg.query("update instagram_chats set reply_discards = 2");
+    await run(scriptedChat(async () => {
+      await customerSays("two", { ago: 7000 });
+      return "A";
+    }, () => {
+      dead = true;
+      return "lost";
+    }));
+    expect(texts()).toHaveLength(1);
+    await customerSays("three");
+    await comeBack();
+    const ai = scriptedChat("B");
+    expect(await run(ai)).toBe("sent");
+    expect(ai.bodies[0].messages.at(-1)!.content).toBe("two\nthree");
+  });
+
   it("does not send the photo line twice, and never charges it", async () => {
     await customerSays(null, { media: "photo" });
     dies = (step) => sentAlready() && step === "instagram_reply_usage";
@@ -775,6 +1018,69 @@ describe("when the database fails for a moment", () => {
     expect([texts().length, await usage()]).toEqual([1, ["sent"]]);
   });
 
+  it("tells the seller, and sends nothing, when the message was saved but the answer to that was lost", async () => {
+    await customerSays("Hi", { ago: 5000 });
+    let lost = false;
+    const saved = {
+      from: real.from.bind(real),
+      rpc: async (step: string, args: Record<string, unknown>) => {
+        const result = await real.rpc(step, args);
+        if (step !== "instagram_save_message" || lost) return result;
+        lost = true;
+        return { data: null, error: { code: "08006" } };
+      },
+    } as unknown as SupabaseClient;
+    expect(await runDueReply(saved, chatId, scriptedChat("Hello!").chat)).toBe("failed");
+    await later(2 * MINUTE);
+    expect(await run(silent())).toBe("skipped");
+    expect([meta.sent, await usage(), await unclear()]).toEqual([[], ["released"], [UNCLEAR]]);
+    expect((await outbound()).map((row) => row.send_status)).toEqual(["unknown"]);
+    // The chat goes on.
+    await customerSays("Hello?");
+    expect(await run(scriptedChat("Hello!"))).toBe("sent");
+  });
+
+  describe("when a credit can never be settled", () => {
+    const broken = () =>
+      ({
+        from: real.from.bind(real),
+        rpc: (step: string, args: Record<string, unknown>) =>
+          /^(finalize|release)_ai_credit/.test(step) ? Promise.resolve({ data: null, error: { code: "57014" } }) : real.rpc(step, args),
+      }) as unknown as SupabaseClient;
+    beforeEach(async () => {
+      await pg.query("insert into instagram_free_replies values ($1, 0)", [ORG]);
+      await pg.query("update organizations set ai_credits_balance = 9 where id = $1", [ORG]);
+    });
+
+    it("still answers new messages in that chat", async () => {
+      await customerSays("Hi", { ago: 5000 });
+      await runDueReply(broken(), chatId, scriptedChat("Hello!").chat);
+      await customerSays("Are you open?");
+      expect(await runDueReply(broken(), chatId, scriptedChat("Yes.").chat)).toBe("sent");
+      expect(texts()).toHaveLength(2);
+    });
+
+    it("still answers after an answer that had to be thrown away", async () => {
+      await customerSays("Hi", { ago: 5000 });
+      const ai = scriptedChat(async () => {
+        await customerSays("Are you open?", { ago: 1000 });
+        return "Hello!";
+      }, "Yes.");
+      expect(await runDueReply(broken(), chatId, ai.chat)).toBe("sent");
+      expect(texts()).toEqual([`${HELLO}Yes.`]);
+    });
+
+    it("uses its own open reservation when the same messages come again", async () => {
+      await customerSays("Hi", { ago: 5000 });
+      meta.answers.push({ code: 613 });
+      await runDueReply(broken(), chatId, scriptedChat("Hello!").chat);
+      expect(await usage()).toEqual(["reserved"]);
+      await later(6 * MINUTE);
+      expect(await runDueReply(broken(), chatId, scriptedChat("Hello!").chat)).toBe("sent");
+      expect(texts()).toHaveLength(2);
+    });
+  });
+
   it("does not send again when the charge fails after the send", async () => {
     await pg.query("insert into instagram_free_replies values ($1, 0)", [ORG]);
     await pg.query("update organizations set ai_credits_balance = 2 where id = $1", [ORG]);
@@ -826,8 +1132,13 @@ describe("sendToCustomer", () => {
     expect([meta.sent, await outbound()]).toEqual([[], []]);
   });
 
-  it("waits for a send of the same chat only", async () => {
-    // beginSend without a key stays as it was.
+  it("sends the seller's cards although their own text paused AI", async () => {
+    await customerSays("Hi");
+    expect(await send({ cards: [{ title: "Saree", subtitle: "₹1,499", imageUrl: null, url: "https://www.postbus.in/x" }] })).toBe("sent");
+    expect(meta.sent).toHaveLength(2);
+  });
+
+  it("starts a send without a key as before", async () => {
     expect(await beginSend(real, { organizationId: ORG, chatId, sender: "rule", text: "Hi", cards: null })).toMatch(/^[0-9a-f-]{36}$/);
   });
 });

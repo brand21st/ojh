@@ -1,5 +1,5 @@
 /**
- * Hides phones, emails and long numbers before the AI reads a chat. Customers control this text, so
+ * Hides phones, emails, long numbers and postal addresses before the AI reads a chat. Customers control this text, so
  * no pattern may slow down on long input. When a number could be personal it is hidden.
  */
 
@@ -43,7 +43,7 @@ export function maskPersonal(text: string): string {
     out += source.slice(from, start) + label;
     from = end;
   }
-  return out + source.slice(from);
+  return maskAddresses(out + source.slice(from));
 }
 
 /** Where the phones and other long numbers are. Phones come without their country code. */
@@ -166,4 +166,108 @@ function isOrdinary(source: string, groups: Group[]) {
   if (groups.some(({ digits }) => PRICE_END.test(digits)) && groups.every(({ digits }) => digits.length <= 2 || PRICE_END.test(digits))) return true;
   const steps = stepsOf(groups);
   return groups.every(({ digits }) => digits.length <= 2 || /[05]$/.test(digits)) && steps.every((step) => step > 0 && step <= 500 && step === steps[0]);
+}
+
+// ---------------------------------------------------------------- postal addresses
+
+const word = (list: string) => String.raw`(?<![\p{L}\p{M}\p{N}])(?:${list})(?![\p{L}\p{M}])`;
+const NUMBER_WORD = String.raw`(?:number|num|no|नंबर|नम्बर|नं|നമ്പർ|നമ്പര്‍)`;
+const SOLD_THINGS = String.raw`(?:plates?|stickers?|signs?|boards?|stands?|pcs|pieces?|sets?|pairs?|off|discount|mats?|bells?|locks?|keys?)`;
+/** "House No 12", "H.No. 23/4", "Flat 4B", "TC 12/345" and "ഫ്ലാറ്റ് 4B". Enough on its own. */
+const HOME = new RegExp(
+  String.raw`(?:${word(String.raw`flat|apartment|apt|door|house|villa|plot|room|shop|building|bldg|h|d|makan|ghar|gali|मकान|घर|फ्लैट|प्लॉट|गली|വീട്|വീട്ടു|ഫ്ലാറ്റ്|വില്ല|ഡോർ`)}[\s.:-]{0,3}${NUMBER_WORD}[\s.:#-]{0,3}\p{Nd}{1,5}(?:[/-]\p{Nd}{1,5})?\p{L}?(?![\p{L}\p{Nd}])|(?<![\p{L}\p{M}])വീട്ടുനമ്പർ[\s.:#-]{0,3}\p{Nd}{1,5}|${word(String.raw`flat|apartment|apt|door|फ्लैट|ഫ്ലാറ്റ്`)}[\s.:#-]{1,3}(?:\p{Nd}{1,4}-?[A-Za-z]|[A-Za-z]-?\p{Nd}{1,4}|\p{Nd}{1,4}/\p{Nd}{1,4})(?![\p{L}\p{Nd}%])|(?<![\p{L}\p{M}])tc[\s.:-]{0,2}\p{Nd}{1,3}/\p{Nd}{1,5})(?!\s{0,2}${SOLD_THINGS}(?!\p{L}))`,
+  "giu",
+);
+const PLACE_WORDS = String.raw`road|rd|street|nagar|colony|layout|lane|marg|avenue|apartments?|residency|enclave|villa|bhavan|bhawan|nivas|illam|veedu|post office|p\.? ?o\.?|(?<!(?:your|this|that|the|last|new|latest|insta|instagram|my|ur) )post|mohalla|सड़क|रोड|मार्ग|नगर|कॉलोनी|मोहल्ला|डाकघर|पोस्ट ऑफिस|റോഡ്|സ്ട്രീറ്റ്|നഗർ|വില്ല|പോസ്റ്റ് ഓഫീസ്|പി\.? ?ഒ\.?|തപാൽ|ഭവൻ|ഹൗസ്`;
+/** A named place at the end of its part, as in "MG Road" or "Rose Villa, …". "Road trip bag" goes on, so it is not one. */
+const PLACE = new RegExp(String.raw`(?<=[\p{L}\p{M}\p{N}.] )(?:${PLACE_WORDS})(?=[\s.]*(?:[-–]?\s*\p{Nd}{1,6}\p{L}?)?[\s.]*$)`, "iu");
+/** The same before a town and a PIN code: "Gandhi Nagar Pune 411001". */
+const PLACE_TOWN_PIN = new RegExp(String.raw`(?<=[\p{L}\p{M}\p{N}.] )(?:${PLACE_WORDS})(?= (?:[\p{L}\p{M}]{2,20} ){1,3}[-–]? ?[1-9]\p{Nd}{5}(?!\p{Nd}))`, "iu");
+/** Only with another sign of an address: "near me" and "opposite colours" are not addresses. */
+const LANDMARK = new RegExp(String.raw`^\s*(?:near|opp|opposite|behind|beside|next to)[\s.]+(?!me(?!\p{L})|my(?!\p{L}))[\p{L}\p{M}]|(?:ke paas|के पास|के सामने|സമീപം|എതിർവശം)\s*$`, "iu");
+/** Counts only beside a PIN code or a second sign: "Kunnath House", "Village Rampur", "Sector 12". */
+const HINT = new RegExp(
+  String.raw`(?<=[\p{L}\p{M}] )(?:house|हाउस|വീട്)\s*$|^\s*(?:village|vill|gaon|post|dist|district|tehsil|taluk|talukas?|ps|गांव|गाँव|जिला|ജില്ല)[\s.:-]+(?!theme|style|scene|office|ka |ki )[\p{L}\p{M}]+(?: [\p{L}\p{M}]+)?\s*$|^\s*(?:plot|sector|ward|phase|block|sec)[\s.:-]+\p{Nd}{1,4}\p{L}?\s*$`,
+  "iu",
+);
+const PIN = /(?<!\p{Nd})[1-9]\p{Nd}{2} ?\p{Nd}{3}(?!\p{Nd})/u;
+const NOT_IN_ADDRESS = /[?₹]|(?<!\p{L})(?:rs|price|cod|size|pcs|pieces?|colou?r|red|blue|black|white|green|deliver\w*|delivery|want|need|have|order|please|pls|send|chahiye|kitna|kab|when|how|what|which|is|are|can|will|do)(?!\p{L})/iu;
+/** What often stands before an address in the same part. */
+const LEAD_IN = /^\s*(?:.{0,60}?(?<!\p{L})(?:address|addr|deliver|send|ship|parcel|courier|पता|വിലാസം)(?!\p{L})(?: (?:is|it|this|to|at|me|us|please))*[ :-]*|(?:to|at|from|in)(?!\p{L}) *)/iu;
+/** Ends a part: a comma, a new line, or the end of a sentence. The dot in "H.No. 12" does not. */
+const PART_END = /[,;\n]|[?!।]|(?<!(?:^|[^\p{L}])(?:no|h|d|rd|st|opp|nr|apt|bldg|dr|mr|mrs|po|p\.o|പി\.ഒ|jn))\.(?=\s|$)/giu;
+
+type Part = { start: number; end: number; text: string; stop: string; home: number; place: boolean; hint: boolean; pin: boolean };
+
+/**
+ * Best effort. An address is a home with its number, or a named road, building or post office together with
+ * a number, a PIN code, a second such name or a list. A town, a PIN code or a shop question alone stays.
+ */
+function maskAddresses(source: string): string {
+  if (source.length < 6) return source;
+  const parts: Part[] = [];
+  const add = (start: number, end: number, stop: string) => {
+    const text = source.slice(start, end);
+    const home = text.search(HOME);
+    // Long parts are prose. The patterns above need only the end of one, or a short one.
+    const tail = text.slice(-120);
+    parts.push({ start, end, text, stop, home, place: PLACE.test(tail) || PLACE_TOWN_PIN.test(tail) || LANDMARK.test(tail), hint: HINT.test(tail), pin: PIN.test(tail) });
+  };
+  let from = 0;
+  for (const { index, 0: stop } of source.matchAll(PART_END)) {
+    add(from, index, stop);
+    from = index + stop.length;
+  }
+  add(from, source.length, "");
+
+  let out = "";
+  let kept = 0;
+  for (let first = 0; first < parts.length; first += 1) {
+    if (!isSign(parts[first])) continue;
+    let last = first;
+    while (last + 1 < parts.length && /[,;\n]/.test(parts[last].stop) && belongs(parts[last + 1])) last += 1;
+    let begin = first;
+    const joins = (index: number) => index >= 0 && parts[index].start >= kept && /[,;\n]/.test(parts[index].stop) && /\p{Nd}/u.test(parts[index].text) && belongs(parts[index]);
+    while (joins(begin - 1)) begin -= 1;
+    const found = parts.slice(begin, last + 1);
+    if (isAddress(found)) {
+      const start = parts[begin].start + leadIn(parts[begin]);
+      out += source.slice(kept, start) + "[address]";
+      kept = parts[last].start + lengthOf(parts[last]);
+    }
+    first = last;
+  }
+  return out + source.slice(kept);
+}
+
+const isSign = (part: Part) => part.home >= 0 || part.place || part.hint;
+
+/** Short, and not a question or an order line. An empty part is a second comma or an empty line. */
+const belongs = (part: Part) => isSign(part) || (part.text.length <= 60 && part.text.trim().split(/\s+/).length <= 5 && !NOT_IN_ADDRESS.test(`${part.text}${part.stop === "?" ? "?" : ""}`));
+
+function isAddress(parts: Part[]) {
+  const filled = parts.filter(({ text }) => text.trim());
+  if (filled.some(({ home }) => home >= 0)) return true;
+  const places = filled.filter(({ place }) => place);
+  const hints = filled.filter(({ hint, place }) => hint && !place).length;
+  if (places.length + hints > 1 || (hints && filled.some(({ pin }) => pin))) return true;
+  if (!places.length) return false;
+  return filled.length > 2 || filled.some(({ pin }) => pin) || places.some(({ text }) => /\p{Nd}/u.test(text));
+}
+
+/** Without spaces at the end, and without a question written straight after the PIN code. */
+function lengthOf({ text }: Part) {
+  const pin = PIN.exec(text);
+  const afterPin = pin ? pin.index + pin[0].length : text.length;
+  return NOT_IN_ADDRESS.test(text.slice(afterPin)) ? afterPin : text.trimEnd().length;
+}
+
+/** Where the address starts inside its first part. Without a clear start the whole part is hidden. */
+function leadIn({ text, home }: Part) {
+  if (home >= 0) {
+    const before = text.slice(0, home);
+    // "12 Rose House No 4": what stands before the home may belong to it.
+    return LEAD_IN.test(before) || !/\p{Nd}/u.test(before) ? home : /^\s*/.exec(text)![0].length;
+  }
+  return LEAD_IN.exec(text)?.[0].length || /^\s*/.exec(text)![0].length;
 }

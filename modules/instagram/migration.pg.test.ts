@@ -19,7 +19,8 @@ const TABLES = [
 const FUNCTIONS = [
   "instagram_claim_reply(uuid,int)",
   "instagram_claim_events(int,uuid)",
-  "instagram_save_message(uuid,uuid,text,text,timestamptz,text,text,jsonb,text,uuid,int,text)",
+  "instagram_save_message(uuid,uuid,text,text,timestamptz,text,text,jsonb,text,uuid,int,text,uuid[],boolean)",
+  "instagram_count_ai_run(uuid,uuid,int)",
   "instagram_claim_rule_send(uuid,text,text,text,int)",
   "instagram_reserve_reply(uuid,uuid,text,int,int,timestamptz)",
 ];
@@ -139,6 +140,23 @@ describe("Instagram tables", () => {
       expect(await claim(chat)).toBe(false);
       await db.query("update instagram_chats set reply_lock_until = now() - interval '1 second' where id = $1", [chat]);
       expect(await claim(chat)).toBe(true);
+    });
+  });
+
+  describe("counting AI runs", () => {
+    const count = (max: number, org = ORG) => one<boolean>("select instagram_count_ai_run($1, $2, $3) as value", [org, chat, max]);
+
+    it("stops at the limit and starts again after 24 hours", async () => {
+      expect([await count(2), await count(2), await count(2), await count(2)]).toEqual([true, true, false, false]);
+      await db.exec("update instagram_chats set ai_runs_since = now() - interval '23 hours'");
+      expect(await count(2)).toBe(false);
+      await db.exec("update instagram_chats set ai_runs_since = now() - interval '24 hours 1 second'");
+      expect([await count(2), await count(2), await count(2)]).toEqual([true, true, false]);
+    });
+
+    it("counts nothing for another workspace", async () => {
+      expect(await count(2, OTHER_ORG)).toBe(false);
+      expect(await one("select ai_runs as value from instagram_chats")).toBe(0);
     });
   });
 

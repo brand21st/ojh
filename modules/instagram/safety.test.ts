@@ -404,3 +404,44 @@ describe("fitBytes", () => {
 
   it("leaves short text alone", () => expect(fitBytes("  Hi. ")).toBe("  Hi. "));
 });
+
+describe("postal addresses", () => {
+  it.each([
+    ["Send it to Asha, Flat 4B, Rose Villa, MG Road, Kochi 682001", "Send it to Asha, [address]"],
+    ["My address is House No 12, Gandhi Nagar, Pune 411001. When will it come?", "My address is [address]. When will it come?"],
+    ["H.No. 23/4, Shastri Colony, Delhi", "[address]"],
+    ["Flat no. 7", "[address]"],
+    ["12 MG Road, Kochi", "[address]"],
+    ["MG Road, Kakkanad, Kochi", "[address]"],
+    ["Rose Villa, Kakkanad P.O, Kochi 682030, Kerala", "[address]"],
+    ["TC 12/345, Rose Villa, Near SBI Bank, Trivandrum", "[address]"],
+    ["Asha\nDoor No 5\nTemple Road\nThrissur\n680001", "Asha\n[address]"],
+    ["Gandhi Nagar Pune 411001", "[address]"],
+    ["Is COD ok? Flat 4B, Rose Villa, Kochi", "Is COD ok? [address]"],
+    ["makan no 14, gali no 3, Lajpat Nagar, Delhi 110024", "[address]"],
+    ["मकान नंबर 12, गांधी नगर, दिल्ली 110001", "[address]"],
+    ["फ्लैट 4B, एमजी रोड, पुणे", "[address]"],
+    ["വീട്ടുനമ്പർ 12, എംജി റോഡ്, കൊച്ചി 682001", "[address]"],
+    ["Flat 4B Rose Villa MG Road Kochi 682001 how many days?", "[address] how many days?"],
+    ["Asha, Kunnath House, Ayyanthole, Thrissur 680003", "Asha, [address]"],
+    ["Village Rampur, Post Bahadurpur, Dist Patna, Bihar 800001", "[address]"],
+    ["Plot 45, Sector 12, Noida", "[address]"],
+    ["റോസ് വില്ല, കാക്കനാട് പി.ഒ, കൊച്ചി 682030", "[address]"],
+  ])("hides %j", (text, expected) => expect(maskPersonal(text)).toBe(expected));
+
+  it.each([
+    "do you deliver to Kochi 682001?", "682001", "PIN 682001", "Kochi", "Kochi, Kerala, India", "do you have a road trip bag?", "2 road trip bags, blue",
+    "house number plate", "house number plate, 2 pieces, black", "flat 50% off", "flat 499?", "flat sandals, size 7, black", "street style kurta, size M, blue",
+    "doll house, 2 pieces", "doll house, village theme, 2 pieces", "Village Rampur", "home decor", "I live near Kochi", "building blocks 100 pieces", "is the one in your last post, blue, 2 pieces, for 682001?",
+    "saree, blouse, 2 pieces", "S, M, L", "village theme frame 12x18", "do you deliver to MG Road?", "room freshener 2, soap 3", "घर के लिए 2 चादर", "വീട്ടിലേക്ക് 2 ഷീറ്റ്",
+    "villa painting 2 pcs, 1499", "door mat 2 pcs", "house number 12 plate",
+  ])("keeps %j", (text) => expect(maskPersonal(text)).toBe(text));
+
+  it("stays quick on long hostile text", () => {
+    for (const part of ["road ", "road, ", "flat ", "flat 1 ", "no ", "near a, ", "682001 ", "nagar 682001 ", ", ", "house no 1 ", "a, 12, ", "H.No. ", "to ", "റോഡ് "]) {
+      const started = performance.now();
+      maskPersonal(part.repeat(Math.ceil(100_000 / part.length)));
+      expect(performance.now() - started, JSON.stringify(part)).toBeLessThan(1_500);
+    }
+  }, 30_000);
+});

@@ -236,6 +236,69 @@ describe("codes and links in an answer", () => {
     (text) => expect(check(text)).toEqual({ ok: false, found: "coupon" })
   );
 
+  describe("codes without the word code", () => {
+    const known = ["Kasavu KS204 Saree", "Diwali Gift Box", "Size: XL, Colour: Red"];
+    const after = (asked: string[], text: string) => checkCodesAndLinks(text, { offers: [{ code: "DIWALI10", text: "" }], known, asked });
+    const refused = { ok: false, found: "coupon" };
+
+    it.each([
+      "Yes, you can use WELCOME10 at checkout.",
+      "Enter DIWALI when you pay.",
+      "Yes, WELCOME10 is active.",
+      "WELCOME10 lagao checkout par",
+      "DIWALI lagao checkout par",
+      "WELCOME10 ഉപയോഗിക്കാം.",
+      "പണമടയ്ക്കുമ്പോൾ DIWALI നൽകൂ.",
+      "അതെ, WELCOME10 ആക്ടീവ് ആണ്.",
+      "ചെക്കൗട്ടിൽ WELCOME10 ഉപയോഗിക്കൂ",
+      "चेकआउट पर DIWALI लगाएं",
+      "Try SAVE-20 today",
+      "WELCOME 10 works at checkout.",
+      "Yes, **WELCOME10** is fine.",
+      "DIWALI10 and DIWALI20 both work.",
+    ])("refuses %s", (text) => expect(after(["can I use WELCOME10?"], text)).toEqual(refused));
+
+    it.each([
+      ["welcome10 chalega?", "Haan, welcome10 chalega."],
+      ["is welcome10 ok", "Yes, Welcome10 is fine."],
+      ["can I use FLASH now?", "Yes, flash works at checkout."],
+    ])("refuses the customer's own code: %s", (question, text) => expect(after([question], text)).toEqual(refused));
+
+    it.each([
+      "It comes in XL and 3XL.",
+      "Size M is active in our store.",
+      "The KS204 is in stock.",
+      "Use COD, UPI or GPAY at checkout. Your PIN comes by SMS.",
+      "Yes, you can use DIWALI10 at checkout.",
+      "Tap Buy now and pay with VISA at checkout.",
+      "Use LED bulbs, it works with USB and AC power.",
+      "The bottle holds 500ML and weighs 200GSM.",
+      "Your order PB12345 can be tracked at the link.",
+      "The OTP is asked at checkout. EMI and PAN are not needed.",
+      "WELCOME10 is not a valid code.",
+      "Sorry, WELCOME10 is not active.",
+      "Sorry, we don't have a WELCOME10 code.",
+      "WELCOME10 valid nahi hai.",
+      "WELCOME10 सही कोड नहीं है।",
+      "ക്ഷമിക്കണം, WELCOME10 സാധുവല്ല.",
+    ])("allows %s", (text) => expect(after(["can I use WELCOME10? order PB12345"], text)).toEqual({ ok: true }));
+
+    it.each([
+      "WELCOME10 is not a problem, use it at checkout.",
+      "WELCOME10 is not valid today, but works from tomorrow.",
+      "Don't worry, WELCOME10 works.",
+      "WELCOME10 is not valid without a login.",
+      "WELCOME10 use karne mein koi problem nahi.",
+      "Not active? WELCOME10 is fine.",
+      "WELCOME10 is not active. Use it anyway.",
+    ])("does not take %s for a refusal", (text) => expect(after(["can I use WELCOME10?"], text)).toEqual(refused));
+
+    it("does not refuse a customer's ordinary words", () => {
+      expect(after(["I WANT A COTTON SAREE"], "We have a cotton saree. Tap Buy now to pay at checkout.")).toEqual({ ok: true });
+      expect(after(["do you have COTTON one"], "Yes, cotton is in stock.")).toEqual({ ok: true });
+    });
+  });
+
   it.each(["Pay at https://evil.example/pay", "Visit www.evil.com", "Go to cheap-sarees.shop/now", "https://www.postbus.in/store/other"])(
     "refuses the link in %s",
     (text) => expect(check(text)).toEqual({ ok: false, found: "link" })
@@ -243,6 +306,17 @@ describe("codes and links in an answer", () => {
 });
 
 describe("prompt", () => {
+  it("says that addresses belong in the checkout", () => {
+    const text = replySystemPrompt({ storeName: "Demo", tone: "friendly", shopFacts: "", offers: [] });
+    expect(text).toContain("Addresses are entered at checkout, never in the chat.");
+    expect(text).toContain("[address]");
+  });
+
+  it("hides an address spread over several messages", () => {
+    const [message] = chatMessages(["Asha", "Flat 4B", "Rose Villa", "MG Road", "Kochi 682001"].map((text) => ({ sender: "customer" as const, text })));
+    expect(message.content).toBe("Asha\n[address]");
+  });
+
   it("hides personal details in every message, also when split over two", () => {
     const messages = chatMessages([
       { sender: "customer", text: "I am at 98765" },

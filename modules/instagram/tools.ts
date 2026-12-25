@@ -33,6 +33,8 @@ export type ReplyCtx = {
   facts: AllowedFacts;
   /** The seller's own words and our links. A link in the answer must be in here. */
   known: string[];
+  /** The customer's messages. A word in them that looks like a coupon does not become one. */
+  asked?: string[];
   cardIds: string[];
   handover: { reason: string } | null;
 };
@@ -364,20 +366,84 @@ const CODE_WORD = String.raw`(?:coupon|promo|voucher|discount|code|कूपन|
 const CODE_AFTER = new RegExp(String.raw`${CODE_WORD}s?(?:\s+(?:is|code)){0,2}[\s:"'“‘*]{1,4}([\p{L}\p{N}_-]{3,32})`, "giu");
 const CODE_BEFORE = new RegExp(String.raw`([\p{L}\p{N}_-]{3,32})["'”’*]?\s+(?:${CODE_WORD})(?![\p{L}])`, "giu");
 const APPLY_CODE = /\b(?:use|apply|enter|try|add)\s+(?:the\s+|our\s+|this\s+|my\s+)?(?:(?:coupon|promo|voucher|discount)\s+)?code\s+["'“‘*]?([\p{L}\p{N}_-]{3,32})/giu;
-const NOT_A_CODE = /^(?:at|and|for|when|while|with|the|this|that|during|before|here|now|from|you|on|in|to|or|if|is|pin|cod|upi|gst|hsn|mrp|inr|sms|otp|no|any)$/i;
 /** Capitals with a digit, as in SAVE10, or all capitals. */
 const looksLikeCode = (word: string) => /^(?=.*[A-Z])[A-Z0-9_-]+$/.test(word) || /^(?=.*\p{L})(?=.*\d)/u.test(word);
+/** Words in capitals, and short forms, that are never a coupon. */
+const NOT_A_CODE = new RegExp(
+  `^(?:${[
+    "at and for when while with the this that during before here now from you your on in to or if is are it we our no not any all yes okay new only also please pls thanks thank",
+    "buy get use apply enter add try pay tap free off sale offer stock size order orders price total store shop cart checkout coupon coupons code codes promo voucher discount active valid",
+    "pin cod upi gst hsn mrp inr usd sms otp emi pan cvv kyc faq dm pm am ist gpay paytm phonepe bhim visa rupay mastercard amex neft imps rtgs netbanking razorpay cashfree whatsapp instagram awb url app",
+    "xs xl xxl xxxl xxs small medium large india",
+  ].join(" ").replaceAll(" ", "|")})$`,
+  "i"
+);
+/** 3XL, 500ML, 10am, 2nd, 24x7, Rs1499 and size42. */
+const NOT_A_MIXED_CODE =
+  /^(?:\d+(?:x{0,4}[sl]|m|g|gm|gms|kg|mg|ml|l|ltr|cm|mm|in|inch|ft|mtr|pc|pcs|w|v|gb|tb|mah|gsm|am|pm|d|k|h|hr|hrs|min|mins|yr|yrs|st|nd|rd|th|x\d+)|(?:rs|inr|no|size|pin|cod|upi)[_-]?\d+)$/i;
+const isMixed = (word: string) => word.length >= 4 && /[A-Z]/i.test(word) && /\d/.test(word) && !NOT_A_MIXED_CODE.test(word);
+const isCapitals = (word: string) => /^[A-Z][A-Z_-]{2,}$/.test(word);
+/** Coupons are saved in these letters. Scripts without spaces before an ending still split here. */
+const WORD = /[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*/g;
+/** The sentence is about using something at the checkout. */
+const CODE_CUE =
+  /(?<![\p{L}\p{M}])(?:use|using|apply|applied|enter|type|try|redeem|checkout|check out|active|valid|works?|working|lag(?:a|ao|aye|ega|ana)|daal\w*|dal(?:o|ein|na)|istemal|chal(?:ega|ta|egi)|upayog\w*|nalk\w*|when you pay|while paying)(?!\p{L})|कूपन|कोड|लगा|डाल|इस्तेमाल|उपयोग|चलेगा|चेकआउट|एक्टिव|ഉപയോഗ|നൽക|നല്‍ക|ചേർക്ക|ടൈപ്പ്|അടിക്ക|ചെക്കൗട്ട|ചെക്ക്ഔട്ട|ആക്ടീവ്|കൂപ്പ|കോഡ|പ്രവർത്തിക്ക/iu;
+/** Said of one thing in one breath. "Not a problem" and "don't worry" are not here on purpose. */
+const DENIED =
+  /(?<!\p{L})(?:(?:is|are|was)(?: not|n't)(?: (?:a|an|our|one of our|currently|now))* (?:valid|active|working|available|applicable|accepted|coupons?|codes?)|(?:does not|doesn't|will not|won't|did not|didn't) work|(?:cannot|can't|can not) (?:use|apply|accept)|(?:do not|don't) have|no longer (?:valid|active|works|available)|(?:is|has) (?:invalid|expired)|(?:valid|active|available|sahi|kaam|chal\w*)(?: (?:code|coupon|hi|kar\w*))? (?:nahi|nahin|nhi)|nahi chal\w*)(?!\p{L})|(?:मान्य|वैध|एक्टिव|सही|उपलब्ध|काम|लागू)(?: (?:कोड|कूपन|कर\S*))? नहीं|नहीं चल|സാധുവല്ല|സാധുതയില്ല|സാധുവായ (?:കോഡ|കൂപ്പൺ)\S*ല്ല|നിലവിലില്ല|ലഭ്യമല്ല|പ്രവർത്തിക്കില്ല|പ്രവർത്തിക്കുന്നില്ല|(?:valid|active|ആക്ടീവ്) (?:alla|illa|അല്ല)/iu;
+/** A refusal with a way round it is an offer. */
+const BUT = /(?<!\p{L})(?:but|until|till|before|after|unless|except|only|without|if|however|still|yet|from|instead|once|lekin|magar|par|pakshe|and)(?!\p{L})|लेकिन|मगर|पर(?!\p{L})|പക്ഷേ|പക്ഷെ|എന്നാൽ/iu;
+const USE_IT = /(?<!\p{L})(?:use|apply|enter|try|type) (?:it|this|that)(?!\p{L})/iu;
+const SENTENCE_END = /[!?।\n]|\.(?=\s|$)/;
+
 /** The ending is in small letters, so "It is blue.In stock" is not read as a link. */
 const LINK = /(?:[Hh][Tt][Tt][Pp][Ss]?:\/\/|[Ww]{3}\.)[^\s<>"')\]]+|(?<![@\p{L}\p{N}.-])(?:[A-Za-z0-9-]+\.)+(?:com|in|net|org|shop|store|co|me|link|app|io|ly|xyz|site|online)(?![\p{L}\p{N}])[^\s<>"')\]]*/gu;
 
-/** `checkReply` reads amounts only. This refuses a coupon code or a link the shop did not give. */
-export function checkCodesAndLinks(text: string, ctx: Pick<ReplyCtx, "offers" | "known">): { ok: true } | { ok: false; found: "coupon" | "link" } {
-  const codes = new Set(ctx.offers.map(({ code }) => code.toUpperCase()));
-  const refused = (word: string) => !NOT_A_CODE.test(word) && !codes.has(word.toUpperCase());
-  for (const [, word] of text.matchAll(APPLY_CODE)) if (refused(word)) return { ok: false, found: "coupon" };
-  for (const pattern of [CODE_AFTER, CODE_BEFORE]) {
-    for (const [, word] of text.matchAll(pattern)) if (looksLikeCode(word) && refused(word)) return { ok: false, found: "coupon" };
+/** Words of the customer that may be a coupon. In a message all in capitals, capitals mean nothing. */
+function customerCodes(asked: string[]) {
+  return new Set(
+    asked.flatMap((text) => (text.match(WORD) ?? []).filter((word) => isMixed(word) || (isCapitals(word) && /[a-z]{2}/.test(text)))).map((word) => word.toUpperCase())
+  );
+}
+
+function hasUnknownCode(text: string, { offers, known, asked = [] }: CodeFacts): boolean {
+  const picked = new Set(offers.map(({ code }) => code.toUpperCase()));
+  const names = new Set(known.flatMap((name) => name.match(WORD) ?? []));
+  const mixedNames = new Set([...names].filter((name) => /\d/.test(name)).map((name) => name.toUpperCase()));
+  const theirs = customerCodes(asked);
+  // Bold marks and curly quotes may stand between a verb and its code.
+  const plain = text.normalize("NFKC").replace(/[*`’‘]/g, (mark) => (mark === "*" || mark === "`" ? "" : "'")).replace(LINK, " ");
+  const denyingText = !USE_IT.test(plain);
+  for (const sentence of plain.split(SENTENCE_END)) {
+    const denied = denyingText && DENIED.test(sentence) && !BUT.test(sentence);
+    const isPicked = (word: string) => picked.has(word.toUpperCase());
+    // Wordings with "code" or "coupon" in them count for any word, also one in small letters.
+    const named = [
+      ...[...sentence.matchAll(APPLY_CODE)].map(([, word]) => word),
+      ...[CODE_AFTER, CODE_BEFORE].flatMap((pattern) => [...sentence.matchAll(pattern)].map(([, word]) => word).filter(looksLikeCode)),
+    ];
+    if (!denied && named.some((word) => !NOT_A_CODE.test(word) && !isPicked(word))) return true;
+    const cue = CODE_CUE.test(sentence);
+    for (const match of sentence.matchAll(WORD)) {
+      const [word] = match;
+      if (isPicked(word) || NOT_A_CODE.test(word) || names.has(word) || mixedNames.has(word.toUpperCase())) continue;
+      const mixed = isMixed(word);
+      const suspect = mixed
+        ? cue || word === word.toUpperCase() || theirs.has(word.toUpperCase())
+        : cue && ((isCapitals(word) && word.length >= 4) || (theirs.has(word.toUpperCase()) && word.length >= 4));
+      if (!suspect || denied) continue;
+      if (mixed && !cue && /(?:order|parcel|tracking|awb)(?: (?:number|no\.?|id))?[ :#-]*$/i.test(sentence.slice(Math.max(0, match.index - 30), match.index))) continue;
+      return true;
+    }
   }
+  return false;
+}
+
+type CodeFacts = Pick<ReplyCtx, "offers" | "known" | "asked">;
+
+/** `checkReply` reads amounts only. This refuses a coupon code or a link the shop did not give. */
+export function checkCodesAndLinks(text: string, ctx: CodeFacts): { ok: true } | { ok: false; found: "coupon" | "link" } {
+  if (hasUnknownCode(text, ctx)) return { ok: false, found: "coupon" };
   const known = ctx.known.join("\n").toLowerCase();
   for (const [found] of text.matchAll(LINK)) {
     if (!known.includes(found.replace(/[.,!?;:।]+$/, "").toLowerCase())) return { ok: false, found: "link" };

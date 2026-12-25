@@ -21,6 +21,8 @@ create table if not exists public.instagram_connections (
   pause_reason text check (pause_reason in ('credits', 'daily_cap', 'plan')),
   -- Set when Meta slows this account down: send nothing before this time.
   send_after timestamptz,
+  -- Slow-downs in a row. Each one makes the next wait longer.
+  slow_downs int not null default 0,
   -- Month ('YYYY-MM', India) in which the owner was told the free replies ran out.
   free_notice_month text,
   connected_by uuid references public.profiles(id) on delete set null,
@@ -52,6 +54,11 @@ create table if not exists public.instagram_chats (
   reply_since timestamptz,
   reply_lock_until timestamptz,
   disclosed_at timestamptz,
+  -- Answers thrown away in a row, because the customer wrote on while the AI was thinking.
+  reply_discards int not null default 0,
+  -- AI runs since ai_runs_since, also those whose answer was not sent.
+  ai_runs int not null default 0,
+  ai_runs_since timestamptz,
   context jsonb not null default '{}'::jsonb,
   unique (connection_id, customer_igsid)
 );
@@ -76,6 +83,9 @@ create table if not exists public.instagram_messages (
   sent_by uuid references public.profiles(id) on delete set null,
   -- Names the one answer this message belongs to. See the index below.
   send_key text,
+  -- For an AI answer: the customer messages it covers, and whether it is charged once it is sent.
+  answers uuid[],
+  chargeable boolean not null default false,
   created_at timestamptz not null default now(),
   unique (organization_id, ig_message_id)
 );
@@ -176,6 +186,23 @@ begin
 end;
 $$;
 
+-- True while this chat may use the AI again. Counts every run, sent or not, for 24 hours from the first one.
+create or replace function public.instagram_count_ai_run(p_org uuid, p_chat uuid, p_max int)
+returns boolean
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  update public.instagram_chats
+     set ai_runs = case when ai_runs_since > now() - interval '24 hours' then ai_runs + 1 else 1 end,
+         ai_runs_since = case when ai_runs_since > now() - interval '24 hours' then ai_runs_since else now() end
+   where id = p_chat and organization_id = p_org
+     and (ai_runs < p_max or ai_runs_since is null or ai_runs_since <= now() - interval '24 hours');
+  return found;
+end;
+$$;
+
 -- Takes due events, including ones stuck in 'working' for 2 minutes. After 5 attempts an event is marked failed.
 -- p_id limits it to one event. The new run_after tells one claim from the next.
 create or replace function public.instagram_claim_events(p_limit int, p_id uuid default null)
@@ -209,7 +236,7 @@ $$;
 create or replace function public.instagram_save_message(
   p_org uuid, p_chat uuid, p_sender text, p_status text, p_at timestamptz, p_text text,
   p_media text default null, p_cards jsonb default null, p_mid text default null, p_sent_by uuid default null,
-  p_wait_seconds int default 0, p_send_key text default null
+  p_wait_seconds int default 0, p_send_key text default null, p_answers uuid[] default null, p_chargeable boolean default false
 )
 returns uuid
 language plpgsql
@@ -225,10 +252,10 @@ begin
   end if;
 
   insert into public.instagram_messages
-    (organization_id, chat_id, direction, sender, text, media, cards, ig_message_id, send_status, sent_by, send_key, created_at)
+    (organization_id, chat_id, direction, sender, text, media, cards, ig_message_id, send_status, sent_by, send_key, answers, chargeable, created_at)
   values
     (p_org, p_chat, case when p_sender = 'customer' then 'inbound' else 'outbound' end, p_sender, p_text, p_media,
-     p_cards, p_mid, p_status, p_sent_by, p_send_key, p_at)
+     p_cards, p_mid, p_status, p_sent_by, p_send_key, p_answers, p_chargeable, p_at)
   on conflict do nothing
   returning id into v_id;
   if v_id is null then
@@ -373,12 +400,14 @@ grant all on public.instagram_connections, public.instagram_chats, public.instag
   public.instagram_clicks to service_role;
 
 revoke all on function public.instagram_claim_reply(uuid, int) from public, anon, authenticated;
+revoke all on function public.instagram_count_ai_run(uuid, uuid, int) from public, anon, authenticated;
 revoke all on function public.instagram_claim_events(int, uuid) from public, anon, authenticated;
-revoke all on function public.instagram_save_message(uuid, uuid, text, text, timestamptz, text, text, jsonb, text, uuid, int, text) from public, anon, authenticated;
+revoke all on function public.instagram_save_message(uuid, uuid, text, text, timestamptz, text, text, jsonb, text, uuid, int, text, uuid[], boolean) from public, anon, authenticated;
 revoke all on function public.instagram_claim_rule_send(uuid, text, text, text, int) from public, anon, authenticated;
 revoke all on function public.instagram_reserve_reply(uuid, uuid, text, int, int, timestamptz) from public, anon, authenticated;
 grant execute on function public.instagram_claim_reply(uuid, int) to service_role;
+grant execute on function public.instagram_count_ai_run(uuid, uuid, int) to service_role;
 grant execute on function public.instagram_claim_events(int, uuid) to service_role;
-grant execute on function public.instagram_save_message(uuid, uuid, text, text, timestamptz, text, text, jsonb, text, uuid, int, text) to service_role;
+grant execute on function public.instagram_save_message(uuid, uuid, text, text, timestamptz, text, text, jsonb, text, uuid, int, text, uuid[], boolean) to service_role;
 grant execute on function public.instagram_claim_rule_send(uuid, text, text, text, int) to service_role;
 grant execute on function public.instagram_reserve_reply(uuid, uuid, text, int, int, timestamptz) to service_role;

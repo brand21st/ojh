@@ -27,6 +27,8 @@ type NewMessage = {
   mid?: string;
   sentBy?: string | null;
   sendKey?: string;
+  answers?: string[];
+  chargeable?: boolean;
 };
 
 /** Null when Instagram's message id or the send key was saved before; then nothing changes. */
@@ -46,6 +48,8 @@ async function saveMessage(admin: SupabaseClient, organizationId: string, messag
       p_sent_by: message.sentBy ?? null,
       p_wait_seconds: REPLY_WAIT_SECONDS,
       p_send_key: message.sendKey ?? null,
+      p_answers: message.answers ?? null,
+      p_chargeable: message.chargeable ?? false,
     })
   );
 }
@@ -236,7 +240,7 @@ export async function removeMessage(admin: SupabaseClient, conn: Connection, mid
 type NewSend = { organizationId: string; chatId: string; sender: Sender; text: string | null; cards: Card[] | null; sentBy?: string | null };
 
 /** Like `beginSend`, but null when a message with this key was sent, or may have been. Then do not send. */
-export function beginSendOnce(admin: SupabaseClient, input: NewSend & { sendKey: string }): Promise<string | null> {
+export function beginSendOnce(admin: SupabaseClient, input: NewSend & { sendKey: string; answers?: string[]; chargeable?: boolean }): Promise<string | null> {
   return saveMessage(admin, input.organizationId, { ...input, status: "sending", at: new Date() });
 }
 
