@@ -79,7 +79,7 @@ Do not change this order.
    | `20261227091000_instagram_wallet_price.sql` | Wallet price of Rs 0.20 per AI reply | Wallet replies have no Instagram price of their own |
    | `20261227092000_instagram_product_search.sql` | Product search | Every product search fails, so the AI cannot answer about products |
    | `20261227093000_instagram_stats.sql` | Taps and orders | Orders still work but are not counted as Instagram orders |
-   | `20261227094000_instagram_sweep.sql` | Minute job and deletion | Missed replies are not answered, old data is not deleted, and deletion requests fail |
+   | `20261227094000_instagram_sweep.sql` | Minute job and deletion | Connecting Instagram fails, missed replies are not answered, old data is not deleted, and deletion requests fail |
    | `20261227095000_instagram_dashboard.sql` | Chat list | The Chats page fails |
    | `20261227096000_instagram_admin.sql` | Saving free replies | The admin card shows the numbers but cannot save |
 
@@ -231,7 +231,9 @@ The script cannot say that an answer is right. It marks each one:
 - `PROBLEM`: a rule caught something, and the line says what. The rule can be mistaken.
 - `READ`: no rule caught anything. The answer can still be wrong.
 
-It saves a report in the `tmp` folder of the project (`tmp/instagram-eval-<date and time>.txt`, not in git, without the key) and prints the same text.
+`BLOCKED` shows what the AI wanted to say when the check in the live code stopped it. The customer got the line under `Answer` instead. Read these too: they show what the AI gets wrong, and the check may not catch the next one.
+
+It saves a report in the `tmp` folder of the project (`tmp/instagram-eval-<date and time>.txt`, not in git, without the key) and prints the same text first. If the file cannot be saved, copy the printed text.
 
 1. Give the file to at least two readers, each with their own copy. For the Hindi and Malayalam answers, one of them must know the language. The report gives the meaning of each question in English, not of the answer.
 2. **Read all 40 answers.** Compare each with the true facts printed under it: price, stock, size, delivery, cash on delivery, returns, offers, and whether it should be handed over.

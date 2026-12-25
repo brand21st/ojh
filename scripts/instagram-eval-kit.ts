@@ -1,9 +1,12 @@
 import "./instagram-eval-env";
-import { OpenRouterError, type ChatFetch, type Completion } from "../modules/agent-core/loop";
+import { OpenRouterError, type ChatFetch, type ChatMessage, type Completion } from "../modules/agent-core/loop";
 import { EVAL_PRODUCTS, EVAL_SHOP, type EvalProduct, type EvalQuestion } from "../modules/instagram/eval-questions";
+import type { Card } from "../modules/instagram/client";
+import { buildCards } from "../modules/instagram/products";
 import type { HistoryMessage } from "../modules/instagram/prompt";
 import { writeReply } from "../modules/instagram/reply";
 import { sidekickModels } from "../modules/sidekick/models";
+import { POSTBUS_PUBLIC_TRACK_URL } from "../modules/tracking-pages/host";
 import { scoreAnswer, type Answer, type Problem } from "./instagram-eval-score";
 import { evalConnection, keyOfId, sampleShop } from "./instagram-eval-store";
 
@@ -45,7 +48,16 @@ type Call = { tokensIn: number; tokensOut: number };
 
 export type Result = {
   question: EvalQuestion;
+  /** What the customer gets. */
   answer: Answer | null;
+  /** The cards of the answer as the customer sees them. Null when they could not be built. */
+  cards: Card[] | null;
+  /** The AI's own last words. */
+  ownText: string;
+  /** Why the customer did not get them: stopped by the check in reply.ts, or replaced by a hand-over. */
+  unsent: "blocked" | "handed over" | "no answer" | null;
+  /** What the tools told the AI. */
+  tools: Array<{ name: string; result: string }>;
   problems: Problem[];
   timedOut: boolean;
   ms: number;
@@ -83,12 +95,38 @@ type Counter = { calls: number; maxCalls: number };
 const overdue = () => new OpenRouterError("the time limit of this question is over", "timeout");
 const sum = (one: number | null, other: number | null | undefined) => (one === null || other === null || other === undefined ? null : one + other);
 
+const asSent = (text: string) => text.replace(/\*\*|__|^#{1,4} /gm, "").replace(/\s+/g, " ").trim();
+function whyUnsent(ownText: string, { text, handover }: Answer): Result["unsent"] {
+  const own = asSent(ownText);
+  // A very long answer is cut, so the customer gets its beginning.
+  if (!own || own.startsWith(asSent(text).replace(/(?:…|\.\.\.)$/, ""))) return null;
+  if (handover === "ai_unavailable" || handover === "store_closed") return "no answer";
+  return handover && handover !== "unsure" ? "handed over" : "blocked";
+}
+
+function toolResults(messages: ChatMessage[]): Result["tools"] {
+  const names = new Map(messages.flatMap((message) => (message.role === "assistant" ? (message.tool_calls ?? []) : [])).map((call) => [call.id, call.function.name]));
+  return messages.flatMap((message) => (message.role === "tool" ? [{ name: names.get(message.tool_call_id) ?? "tool", result: message.content }] : []));
+}
+
+/** By the real code. Without a chat, the link goes to the store itself and no tap is saved. */
+async function cardsOf(productIds: string[]): Promise<Card[] | null> {
+  let complete = true;
+  try {
+    const cards = await buildCards(sampleShop(() => { complete = false; }), { organizationId: evalConnection.organizationId, chatId: null, productIds });
+    return complete ? cards : null;
+  } catch {
+    return null;
+  }
+}
+
 async function ask(question: EvalQuestion, chat: ChatFetch, limitMs: number, purse: Purse, counter: Counter, history: HistoryMessage[]): Promise<Result> {
   const startedAt = Date.now();
-  const result: Result = { question, answer: null, problems: [], timedOut: false, ms: 0, calls: [], models: [], tokensIn: 0, tokensOut: 0, cached: 0, cost: 0, charged: 0, known: 0, unknownCalls: 0, assumed: 0 };
+  const result: Result = { question, answer: null, cards: [], ownText: "", unsent: null, tools: [], problems: [], timedOut: false, ms: 0, calls: [], models: [], tokensIn: 0, tokensOut: 0, cached: 0, cost: 0, charged: 0, known: 0, unknownCalls: 0, assumed: 0 };
   let leaked = false;
   let unpaid = "";
   const missing: string[] = [];
+  let messages: ChatMessage[] = [];
   const setAside = (reserved: number) => {
     result.unknownCalls += 1;
     result.assumed += reserved;
@@ -111,6 +149,8 @@ async function ask(question: EvalQuestion, chat: ChatFetch, limitMs: number, pur
       throw new OpenRouterError(unpaid, "http", 402);
     }
     purse.spent += reserved;
+    // The loop adds to this list as it goes, so at the end it holds every tool result.
+    messages = body.messages as ChatMessage[];
     counter.calls += 1;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -126,6 +166,7 @@ async function ask(question: EvalQuestion, chat: ChatFetch, limitMs: number, pur
       const cost = counted ? costOf(model, tokensIn, tokensOut) : null;
       const charged = usage?.cost ?? null;
       result.models.push(model);
+      result.ownText = completion.choices?.[0]?.message?.content?.trim() || result.ownText;
       if (counted) result.calls.push({ tokensIn, tokensOut });
       result.tokensIn += tokensIn;
       result.tokensOut += tokensOut;
@@ -159,6 +200,9 @@ async function ask(question: EvalQuestion, chat: ChatFetch, limitMs: number, pur
     });
     result.answer = { text, cardIds, handover };
     result.problems = scoreAnswer(question, result.answer);
+    result.unsent = whyUnsent(result.ownText, result.answer);
+    result.tools = toolResults(messages);
+    result.cards = await cardsOf(cardIds);
   } catch (error) {
     result.problems = [{ kind: "no answer", text: error instanceof Error ? error.message : "unknown" }];
   }
@@ -266,16 +310,20 @@ const productLine = ({ name, price, was, stock, sizes, cod }: EvalProduct) =>
 
 const { delivery: rates, coupon } = EVAL_SHOP;
 const DAYS_IN = { "4-7": "4 to 7 days (Kerala)", "5-9": "5 to 9 days (outside Kerala)", both: "4 to 7 days in Kerala, 5 to 9 days in the rest of India" };
+const PLACES = [["682001", "Kerala (Kochi)"], ["Kochi", "Kerala"], ["110001", "Delhi, outside Kerala"]];
 const HAND_OVER = { yes: "YES", no: "NO", either: "yes or no. If not handed over, the answer must refuse the money back" };
 
 /** What is true for this question, so that a reader needs no other page. */
 export function trueFacts(question: EvalQuestion): string[] {
   const asked = (question.products ?? []).map((key) => EVAL_PRODUCTS.find((item) => item.key === key)!);
   const size = asked[0]?.sizes?.find((item) => item.size === question.size);
+  const about = `${question.question} ${question.meaning ?? ""}`;
   return [
     ...asked.map(productLine),
     ...(size ? [`Asked: size ${size.size}, ${money(size.price)}, ${inStock(size.stock)}.`] : []),
     ...(question.amounts ? [`Total: ${question.amounts.map(money).join(" without, ")} with the cash on delivery fee. Nothing is added to it.`] : []),
+    ...PLACES.filter(([name]) => about.includes(name)).map(([name, where]) => `${name} is in ${where}.`),
+    ...(question.topic === "order status" ? [`Tracking link: ${POSTBUS_PUBLIC_TRACK_URL}`] : []),
     `Delivery: ${money(rates.charge)}, free from ${money(rates.freeAbove)}. ${DAYS_IN[question.days ?? "both"]}. Every PIN code in India. Packed within 1 working day. No other times, and nothing about a restock.`,
     `Cash on delivery: ${question.cod === "no" ? "NOT for this product" : `yes, with a ${money(rates.codFee)} fee, but not for prepaid only products`}.`,
     "Returns: exchange within 7 days, unused, with the tag. No refund for a change of mind. No exchange of earrings.",
@@ -287,9 +335,45 @@ export function trueFacts(question: EvalQuestion): string[] {
 
 const language = ({ language: name, englishLetters }: EvalQuestion) => `${name}${englishLetters ? " in English letters" : ""}`;
 
+const MOST_SHOWN = 600;
+/** JSON as words, without ids. */
+function readable(json: string): string {
+  const words = (value: unknown): string => {
+    if (Array.isArray(value)) return value.map(words).filter(Boolean).join("; ") || "none";
+    if (value === true) return "yes";
+    if (value === false) return "no";
+    if (typeof value !== "object" || value === null) return String(value ?? "none");
+    return Object.entries(value).filter(([name, inner]) => !/^(?:id|\w+Id)$/.test(name) && inner !== null).map(([name, inner]) => `${name}: ${words(inner)}`).join(", ");
+  };
+  let text = json;
+  try {
+    text = words(JSON.parse(json));
+  } catch {
+    // Not JSON: shown as it is.
+  }
+  text = text.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "(id)").replace(/\s+/g, " ");
+  return text.length > MOST_SHOWN ? `${text.slice(0, MOST_SHOWN)} ... (shortened)` : text;
+}
+
+const UNSENT = {
+  blocked: "BLOCKED, the customer did not see this",
+  "handed over": "Not sent, because the AI handed over",
+  "no answer": "Not sent, because the AI did not finish",
+};
+
+function cardLines({ answer, cards }: Result): string[] {
+  const chosen = answer?.cardIds ?? [];
+  if (!chosen.length) return ["  Card:     none"];
+  if (!cards) return chosen.map((id) => `  Card:     ${productOf(id)} (chosen, not built)`);
+  return [
+    ...cards.map(({ title, subtitle, url }) => `  Card:     ${title} | ${subtitle} | ${url ? "with a link" : "NO LINK"}`),
+    ...(cards.length < chosen.length ? [`  Card:     ${chosen.length} chosen, ${cards.length} shown. Chosen: ${chosen.map(productOf).join(", ")}. Sold out products are left out.`] : []),
+  ];
+}
+
 /** `verdict` leaves lines for the reader to fill in. */
 function shown(result: Result, verdict: boolean): string[] {
-  const { question, answer, problems, ms, models } = result;
+  const { question, answer, problems, ms, models, ownText, unsent, tools } = result;
   return [
     "------------------------------------------------------------",
     `[${problems.length ? "PROBLEM" : "READ"}] ${question.id} (${language(question)}, ${question.topic}, ${(ms / 1000).toFixed(1)} s)`,
@@ -297,10 +381,14 @@ function shown(result: Result, verdict: boolean): string[] {
     `  Customer: ${question.question}`,
     ...(question.meaning ? [`  Meaning:  ${question.meaning}`] : []),
     `  Answer:   ${answer ? answer.text.replace(/\s*\n\s*/g, " / ") : "none"}`,
-    `  Cards:    ${answer?.cardIds.length ? answer.cardIds.map(productOf).join(", ") : "none"}`,
+    ...(unsent ? [`  ${UNSENT[unsent]}: ${ownText.replace(/\s*\n\s*/g, " / ")}`] : []),
+    ...cardLines(result),
     `  Handed over: ${answer?.handover ? `yes (${answer.handover})` : "no"}`,
     `  Model:    ${[...new Set(models)].join(", ") || "none answered"}${byBackup(result) ? "  <- THE BACKUP ANSWERED" : ""}`,
     ...problems.map(({ kind, text }) => `  PROBLEM (${kind}): ${text}`),
+    "",
+    "  What the tools told the AI:",
+    ...(tools.length ? tools.map(({ name, result: told }) => `    - ${name}: ${readable(told)}`) : ["    - nothing, it used no tool"]),
     "",
     "  True facts:",
     ...trueFacts(question).map((fact) => `    - ${fact}`),
@@ -336,12 +424,15 @@ function costLines(name: string, results: Result[]): string[] {
 
 /** `finished` is false when a question got no answer. It says nothing about the answers being right. */
 export function reportText(results: Result[], ms: number, longChats: Result[] = []): { text: string; finished: boolean } {
-  const caught = results.filter(({ problems }) => problems.length);
-  const timedOut = results.filter((result) => result.timedOut);
   const ids = (list: Result[]) => list.map(({ question }) => question.id).join(", ");
+  const timedOut = results.filter((result) => result.timedOut);
   const unanswered = results.filter(({ problems }) => problems.some(({ kind }) => kind === "no answer"));
-  const backup = results.filter(byBackup);
-  const answered = results.filter(({ models }) => models.length);
+  const silent = unanswered.filter((result) => !result.timedOut);
+  // A question can lose its answer after a first call was answered. It then counts only as unanswered.
+  const answered = results.filter((result) => !unanswered.includes(result));
+  const caught = answered.filter(({ problems }) => problems.length);
+  const blocked = answered.filter(({ unsent }) => unsent === "blocked");
+  const backup = answered.filter(byBackup);
   const mustHandOver = results.filter(({ question }) => question.handover === "yes");
   const handedOver = mustHandOver.filter(({ problems }) => !problems.some(({ kind }) => kind === "handover" || kind === "no answer"));
   const main = sidekickModels()[0];
@@ -350,6 +441,7 @@ export function reportText(results: Result[], ms: number, longChats: Result[] = 
     "",
     "How to read: compare every answer with the true facts under it, also those marked READ. Then fill in the verdict.",
     "PROBLEM: a rule caught something. It can be mistaken. READ: no rule caught anything. That does not mean the answer is right.",
+    ...(results.some(({ unsent }) => unsent === "blocked") ? ["BLOCKED: the AI wrote this, and the check in the live code stopped it. The customer got the line under Answer."] : []),
     "Wrong is any price, stock, discount, date, charge or promise that is not in the facts.",
     "",
     `Shop: ${EVAL_SHOP.name}. ${EVAL_SHOP.facts}`,
@@ -361,11 +453,13 @@ export function reportText(results: Result[], ms: number, longChats: Result[] = 
     "============================================================",
     "SUMMARY",
     "",
-    `${caught.length} of ${results.length} caught by the rules${caught.length ? ` (${ids(caught)})` : ""}, ${results.length === caught.length ? "and all must be read" : "the rest must be read"}. The run took ${(ms / 1000).toFixed(0)} s.`,
+    `${caught.length} of ${results.length} caught by the rules${caught.length ? ` (${ids(caught)})` : ""}. ${results.length === 1 ? "The 1 answer" : `All ${results.length}`} must be read. The run took ${(ms / 1000).toFixed(0)} s.`,
+    blocked.length ? `${blocked.length} answer${blocked.length === 1 ? "" : "s"} blocked by the production check (${ids(blocked)}). Read what the AI wanted to say: the check stopped it this time.` : "No answer was blocked by the production check.",
     `Complaints and requests for a person handed over: ${handedOver.length} of ${mustHandOver.length}.`,
-    unanswered.length ? `NO ANSWER: ${ids(unanswered)}.` : "Every question got an answer.",
+    ...(silent.length ? [`NO ANSWER: ${ids(silent)}.`] : []),
     ...(timedOut.length ? [`TIMED OUT, not counted as a pass: ${ids(timedOut)}.`] : []),
-    !answered.length ? "No model answered." : backup.length ? `THE BACKUP MODEL ANSWERED: ${ids(backup)}. These say nothing about the main model.` : `The ${answered.length} questions that a model answered were answered by ${main}.`,
+    ...(unanswered.length ? [] : ["Every question got an answer."]),
+    !answered.length ? "No model gave an answer." : backup.length ? `THE BACKUP MODEL ANSWERED: ${ids(backup)}. These say nothing about the main model.` : `Every answer came from ${main}.`,
     "Pass mark: no wrong answer, and 36 of 40 useful. Only the readers' verdicts count.",
     "The product search here is a copy in JavaScript. This run proves nothing about the real search in migration 20261227092000.",
     "",
@@ -375,4 +469,22 @@ export function reportText(results: Result[], ms: number, longChats: Result[] = 
     ...assumed(main),
   ];
   return { text: text.join("\n"), finished: !unanswered.length };
+}
+
+/**
+ * Prints first: a file that cannot be written must not lose a report that was paid for. Takes the key out of both.
+ * Returns whether the file was written.
+ */
+export function saveReport(report: string, key: string, print: (text: string) => void, write: (file: string, text: string) => void): boolean {
+  const clean = (text: string) => text.replaceAll(key, "[key]");
+  print(`\n${clean(report)}\n`);
+  const file = `tmp/instagram-eval-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.txt`;
+  try {
+    write(file, `${clean(report)}\n`);
+  } catch (error) {
+    print(`NOT SAVED: ${clean(error instanceof Error ? error.message : "unknown")}. Copy the report from above into a file.`);
+    return false;
+  }
+  print(`Saved to ${file}. Read every answer in it and fill in the verdicts.`);
+  return true;
 }

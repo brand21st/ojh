@@ -8,7 +8,7 @@
  *   ... --yes en-price hi-price                                            only these questions
  */
 import { mkdirSync, writeFileSync } from "node:fs";
-import { costLimit, estimateCost, estimateText, LONG_CHAT_CALLS, LONG_CHAT_IDS, LONG_HISTORY, reportText, runEval, type Purse } from "./instagram-eval-kit";
+import { costLimit, estimateCost, estimateText, LONG_CHAT_CALLS, LONG_CHAT_IDS, LONG_HISTORY, reportText, runEval, saveReport, type Purse } from "./instagram-eval-kit";
 import { allowPaidCalls } from "./instagram-eval-env";
 import { openRouterFetch, type ChatFetch } from "../modules/agent-core/loop";
 import { EVAL_QUESTIONS } from "../modules/instagram/eval-questions";
@@ -43,12 +43,11 @@ async function main() {
     ? await runEval({ questions: EVAL_QUESTIONS.filter(({ id }) => LONG_CHAT_IDS.includes(id)), chat, history: LONG_HISTORY, parallel: 1, maxCalls: LONG_CHAT_CALLS, purse })
     : [];
   const report = reportText(results, ms, long);
-  const text = report.text.replaceAll(apiKey, "[key]");
-  mkdirSync("tmp", { recursive: true });
-  const file = `tmp/instagram-eval-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.txt`;
-  writeFileSync(file, `${text}\n`);
-  console.log(`\n${text}\n\nSaved to ${file}. Read every answer in it and fill in the verdicts.`);
-  if (!report.finished) process.exitCode = 1;
+  const saved = saveReport(report.text, apiKey, console.log, (file, text) => {
+    mkdirSync("tmp", { recursive: true });
+    writeFileSync(file, text);
+  });
+  if (!saved || !report.finished) process.exitCode = 1;
 }
 
 main().catch((error: unknown) => {

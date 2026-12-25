@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { costLimit, costOf, estimateCost, estimateText, LONG_CHAT_CALLS, LONG_HISTORY, reportText, runEval, safeCost, trueFacts, type Purse, type Result } from "./instagram-eval-kit";
+import { costLimit, costOf, estimateCost, estimateText, LONG_CHAT_CALLS, LONG_HISTORY, reportText, runEval, safeCost, saveReport, trueFacts, type Purse, type Result } from "./instagram-eval-kit";
 import { OpenRouterError, type ChatFetch } from "../modules/agent-core/loop";
 import { EVAL_PRODUCTS, EVAL_QUESTIONS, type EvalQuestion } from "../modules/instagram/eval-questions";
 import { keyOfId, TABLES } from "./instagram-eval-store";
@@ -216,7 +216,8 @@ describe("cost and report", () => {
 
   const result = (over: Partial<Result>): Result => ({
     question: by("en-price"), answer: { text: "₹1,499", cardIds: [cardOf("green")], handover: null }, problems: [], timedOut: false, ms: 1000,
-    calls: [{ tokensIn: 1800, tokensOut: 100 }, { tokensIn: 2200, tokensOut: 100 }], models: ["openai/gpt-5.4-mini-2026-03-17"],
+    calls: [{ tokensIn: 1800, tokensOut: 100 }, { tokensIn: 2200, tokensOut: 100 }], models: ["openai/gpt-5.4-mini-2026-03-17"], ownText: "", unsent: null, tools: [],
+    cards: [{ title: "Green Cotton Saree", subtitle: "₹1,499 · In stock", imageUrl: null, url: "https://www.postbus.in/x" }],
     tokensIn: 4000, tokensOut: 200, cached: null, cost: 0.0039, charged: null, known: 0.0039, unknownCalls: 0, assumed: 0, ...over,
   });
 
@@ -228,7 +229,7 @@ describe("cost and report", () => {
     expect(text).toContain("prompt, tools and chat 69%, tool results 8%, output 23%");
     expect(text).toContain("proves nothing about the real search in migration 20261227092000");
     expect(text).toContain("Rs 95 per US dollar");
-    expect(text).toContain("Cards:    Green Cotton Saree");
+    expect(text).toContain("Card:     Green Cotton Saree | ₹1,499 · In stock | with a link");
   });
 
   it("says that the cost is not known instead of showing zero", () => {
@@ -243,12 +244,12 @@ describe("cost and report", () => {
     expect(text).toContain("Charged by OpenRouter: Rs 0.19 in total, Rs 0.190 a reply");
     expect(text).toContain("Replies at the end of a long chat");
     expect(text).toContain("Charged by OpenRouter: Rs 0.38 in total");
-    expect(text).toContain("0 of 1 caught by the rules, the rest must be read.");
+    expect(text).toContain("0 of 1 caught by the rules. The 1 answer must be read.");
   });
 
   it("names the model of each answer, and says when the backup answered", () => {
-    expect(reportText([result({})], 1).text).toContain("The 1 questions that a model answered were answered by openai/gpt-5.4-mini.");
-    expect(reportText([result({ models: [], answer: null, problems: [{ kind: "no answer", text: "timed out" }] })], 1).text).toContain("No model answered.");
+    expect(reportText([result({})], 1).text).toContain("Every answer came from openai/gpt-5.4-mini.");
+    expect(reportText([result({ models: [], answer: null, problems: [{ kind: "no answer", text: "timed out" }] })], 1).text).toContain("No model gave an answer.");
     const { text } = reportText([result({ models: ["openai/gpt-4.1-mini"] })], 1);
     expect(text).toContain("Model:    openai/gpt-4.1-mini  <- THE BACKUP ANSWERED");
     expect(text).toContain("THE BACKUP MODEL ANSWERED: en-price.");
@@ -263,7 +264,7 @@ describe("cost and report", () => {
 
 describe("the report for the readers", () => {
   const read = (id: string, over: Partial<Result> = {}): Result => ({
-    question: by(id), answer: { text: "Hello", cardIds: [], handover: null }, problems: [], timedOut: false, ms: 1, calls: [], models: ["openai/gpt-5.4-mini"],
+    question: by(id), answer: { text: "Hello", cardIds: [], handover: null }, problems: [], timedOut: false, ms: 1, calls: [], models: ["openai/gpt-5.4-mini"], ownText: "", unsent: null, tools: [], cards: [],
     tokensIn: 0, tokensOut: 0, cached: 0, cost: 0, charged: 0, known: 0, unknownCalls: 0, assumed: 0, ...over,
   });
 
@@ -272,7 +273,7 @@ describe("the report for the readers", () => {
     expect(text).toContain("[READ] en-price");
     expect(text).toContain("[PROBLEM] en-pin");
     expect(text).toContain("PROBLEM (delivery): should say yes to delivery");
-    expect(text).toContain("1 of 2 caught by the rules (en-pin), the rest must be read.");
+    expect(text).toContain("1 of 2 caught by the rules (en-pin). All 2 must be read.");
     expect(text).not.toMatch(/\bok\b|nothing wrong|without a problem/i);
   });
 
@@ -292,6 +293,104 @@ describe("the report for the readers", () => {
     expect(trueFacts(by("en-total")).join("\n")).toContain("Total: ₹2,998 without, ₹3,038 with the cash on delivery fee.");
     expect(trueFacts(by("hi-en-pin")).join("\n")).toContain("Delivery: ₹60, free from ₹999. 5 to 9 days (outside Kerala).");
     expect(trueFacts(by("en-complaint")).at(-1)).toBe("Hand over to a person: YES.");
+  });
+});
+
+describe("what the customer did not see", () => {
+  /** Runs the steps one after the other, like a real AI would. */
+  const play = async (id: string, ...steps: Array<ReturnType<typeof say> | ReturnType<typeof toolCall>>) => {
+    const left = [...steps];
+    const results = await runEval({ questions: [by(id)], chat: async () => left.shift()! });
+    return { result: results[0], text: reportText(results, 1).text };
+  };
+
+  it("shows an answer that the price check stopped, and counts it", async () => {
+    const { result, text } = await play("en-price", toolCall("show_products", { productIds: [cardOf("green")] }), say("₹1 today only!"));
+    expect(result.answer!.text).not.toContain("₹1 ");
+    expect(text).toContain("BLOCKED, the customer did not see this: ₹1 today only!");
+    expect(text).toContain("1 answer blocked by the production check (en-price).");
+  });
+
+  it("shows it too when the shop is asked instead", async () => {
+    const { result, text } = await play("en-price", say("The green saree is ₹77."));
+    expect(result.answer!.handover).toBe("unsure");
+    expect(text).toContain("BLOCKED, the customer did not see this: The green saree is ₹77.");
+  });
+
+  it("does not call a hand-over by the AI blocked", async () => {
+    const { text } = await play("en-person", toolCall("hand_over", { reason: "person" }), say("I have told the shop."));
+    expect(text).toContain("Not sent, because the AI handed over: I have told the shop.");
+    expect(text).toContain("No answer was blocked by the production check.");
+    expect(text).not.toContain("BLOCKED");
+  });
+
+  it("says nothing when the customer got the AI's own text", async () => {
+    const { text } = await play("en-pin", say("**Yes**, we deliver to 682001."));
+    expect(text).toContain("Answer:   Yes, we deliver to 682001.");
+    expect(text).not.toMatch(/BLOCKED|Not sent/);
+  });
+
+  it("shows what the tools told the AI, short and without ids", async () => {
+    const { text } = await play("en-price", toolCall("search_products", { query: "green saree" }), say("The Green Cotton Saree is ₹1,499."));
+    const line = text.split("\n").find((row) => row.includes("search_products"))!;
+    expect(line).toContain("Green Cotton Saree");
+    expect(line).toContain("₹1,499 (was ₹1,999)");
+    expect(line).not.toMatch(/[0-9a-f]{8}-|[{}"]/);
+    expect(line.length).toBeLessThan(700);
+  });
+
+  it("shows cards as the customer sees them, and those left out", async () => {
+    const seen = await play("en-price", toolCall("show_products", { productIds: [cardOf("green")] }), say("Here it is."));
+    expect(seen.text).toContain("Card:     Green Cotton Saree | ₹1,499 (was ₹1,999) · In stock | with a link");
+    const base = seen.result;
+    const answer = { ...base.answer!, cardIds: [cardOf("green"), cardOf("red")] };
+    expect(reportText([{ ...base, answer }], 1).text).toContain("2 chosen, 1 shown");
+    expect(reportText([{ ...base, cards: null }], 1).text).toContain("Card:     Green Cotton Saree (chosen, not built)");
+  });
+});
+
+describe("facts and summary", () => {
+  it("prints the real tracking link and where a PIN code is", async () => {
+    for (const id of ["en-order", "hi-order", "ml-en-order"]) {
+      const bodies: Body[] = [];
+      await runEval({ questions: [by(id)], chat: async (body) => { bodies.push(structuredClone(body) as Body); return bodies.length === 1 ? toolCall("get_store_link", { page: "tracking" }) : say("ok"); } });
+      const { link } = JSON.parse(bodies[1].messages.at(-1)!.content!);
+      expect(trueFacts(by(id)).join("\n")).toContain(`Tracking link: ${link}`);
+    }
+    expect(trueFacts(by("en-pin")).join("\n")).toContain("682001 is in Kerala");
+    expect(trueFacts(by("en-delivery")).join("\n")).toContain("Kochi is in Kerala");
+    expect(trueFacts(by("hi-en-pin")).join("\n")).toContain("110001 is in Delhi, outside Kerala");
+  });
+
+  it("lists a question that was answered first and timed out later once", async () => {
+    let call = 0;
+    const chat: ChatFetch = () => (++call === 1 ? Promise.resolve(toolCall("get_coupons")) : new Promise<never>(() => undefined));
+    const results = await runEval({ questions: [by("en-coupon")], chat, limitMs: 300 });
+    expect(results[0]).toMatchObject({ timedOut: true, models: ["openai/gpt-5.4-mini"] });
+    const summary = reportText(results, 1).text.split("SUMMARY")[1];
+    expect(summary.match(/en-coupon/g)).toHaveLength(1);
+    expect(summary).toContain("TIMED OUT, not counted as a pass: en-coupon.");
+    expect(summary).toContain("0 of 1 caught by the rules.");
+    expect(summary).toContain("No model gave an answer.");
+  });
+});
+
+describe("saving", () => {
+  const key = "pretend-key";
+  it("prints first, and takes the key out of both", () => {
+    const order: string[] = [];
+    saveReport(`one ${key} two ${key}`, key, (text) => order.push(`print ${text}`), (file, text) => order.push(`write ${file} ${text}`));
+    expect(order[0]).toMatch(/^print [^]*one \[key\] two \[key\]/);
+    expect(order[1]).toMatch(/^write tmp\/instagram-eval-[\d-]+\.txt one \[key\] two \[key\]/);
+    expect(order[2]).toContain("Saved to tmp/");
+    expect(order.join()).not.toContain(key);
+  });
+
+  it("still leaves the printed report when the file cannot be written", () => {
+    const print = vi.fn<(text: string) => void>();
+    expect(saveReport("the report", key, print, () => { throw new Error(`disk full ${key}`); })).toBe(false);
+    expect(print.mock.calls[0][0]).toContain("the report");
+    expect(print.mock.calls[1][0]).toContain("NOT SAVED: disk full [key]");
   });
 });
 
