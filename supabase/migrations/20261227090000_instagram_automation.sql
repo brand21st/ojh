@@ -51,6 +51,7 @@ create table if not exists public.instagram_chats (
   unique (connection_id, customer_igsid)
 );
 create index if not exists instagram_chats_recent_idx on public.instagram_chats (connection_id, last_message_at desc);
+create index if not exists instagram_chats_org_idx on public.instagram_chats (organization_id);
 create index if not exists instagram_chats_due_idx on public.instagram_chats (reply_due_at) where reply_due_at is not null;
 
 create table if not exists public.instagram_messages (
@@ -83,6 +84,8 @@ create table if not exists public.instagram_events (
   created_at timestamptz not null default now()
 );
 create index if not exists instagram_events_due_idx on public.instagram_events (status, run_after);
+create index if not exists instagram_events_org_idx on public.instagram_events (organization_id);
+create index if not exists instagram_events_connection_idx on public.instagram_events (connection_id);
 
 create table if not exists public.instagram_rules (
   id uuid primary key default gen_random_uuid(),
@@ -262,7 +265,12 @@ begin
   values (p_key, p_org, p_chat, v_month, v_day, v_kind, 'reserved', p_now)
   on conflict (key) do update
      set chat_id = excluded.chat_id, month = excluded.month, day = excluded.day,
-         kind = excluded.kind, state = 'reserved', created_at = excluded.created_at;
+         kind = excluded.kind, state = 'reserved', created_at = excluded.created_at
+   -- The lock is per workspace, so another workspace may have saved this key since the check above.
+   where instagram_reply_usage.organization_id = p_org and instagram_reply_usage.state = 'released';
+  if not found then
+    return 'DUPLICATE';
+  end if;
 
   return upper(v_kind);
 end;

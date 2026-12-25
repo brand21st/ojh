@@ -108,6 +108,8 @@ describe("Instagram tables", () => {
 
     it("allows one live account per workspace", async () => {
       await expect(connect(ORG, "another-account")).rejects.toThrow(/duplicate/);
+      await db.query("update instagram_connections set status = 'DISCONNECTED' where id = $1", [connection]);
+      await expect(connect(ORG, "another-account")).resolves.toBeTruthy();
     });
 
     it("starts with every switch off", async () => {
@@ -245,6 +247,16 @@ describe("Instagram tables", () => {
       expect(await reserve("a")).toBe("DUPLICATE");
       await setState("a", "sent");
       expect(await reserve("a")).toBe("DUPLICATE");
+    });
+
+    it("refuses a key released by another workspace and leaves its row alone", async () => {
+      const otherConnection = await connect(OTHER_ORG, "other-account");
+      const otherChat = await newChat("customer-1", OTHER_ORG, otherConnection);
+      expect(await reserve("a")).toBe("FREE");
+      await setState("a", "released");
+      expect(await reserve("a", { org: OTHER_ORG, chat: otherChat })).toBe("DUPLICATE");
+      const { rows } = await db.query("select organization_id, chat_id, state from instagram_reply_usage");
+      expect(rows).toEqual([{ organization_id: ORG, chat_id: chat, state: "released" }]);
     });
 
     it("ignores a reservation older than 10 minutes unless it was sent", async () => {
