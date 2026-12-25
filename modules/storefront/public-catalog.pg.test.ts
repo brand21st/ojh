@@ -5,7 +5,14 @@ import { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { orIlike } from "@/lib/api/filters";
-import { makeSection, normalizeStoreLayout, type StoreLayout } from "@/modules/storefront/layout/schema";
+import { logError } from "@/lib/logger";
+import { mapProductImageUrls } from "@/modules/products/images";
+import type { PageContent } from "@/modules/storefront/pages/content";
+import { DEFAULT_FOOTER_CONFIG } from "@/modules/storefront/footer";
+import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
+import { makeSection, normalizeStoreLayout, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
+import { buildStorefrontPreview } from "@/modules/storefront/preview";
+import type { ProductRecord } from "@/types/api";
 import {
   getPublicProduct,
   getPublicProductBySlug,
@@ -84,35 +91,57 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   private max = 1000;
   private params: unknown[] = [];
   private single = false;
+  /** Filters, order and limit of the category members read with each category. */
+  private members = { where: ["m.category_id = t.id"], sort: [] as string[], max: 1000 };
   private fields: Selection = { names: [], embeds: [] };
   constructor(private table: string) {}
   select(text: string) { this.fields = parseSelect(this.table, text); return this; }
   private test(column: string, sql: (name: string, value: string) => string, value: unknown) {
     this.params.push(value);
+    const member = /^product_category_members\.(products\.)?(\w+)$/.exec(column);
+    if (member) {
+      this.members.where.push(sql(`${member[1] ? "p" : "m"}.${member[2]}`, `$${this.params.length}`));
+      return this;
+    }
     const nested = column.startsWith("products.");
     (nested ? this.inner : this.where).push(sql(nested ? `p.${column.slice(9)}` : `t.${column}`, `$${this.params.length}`));
     return this;
   }
   eq(column: string, value: unknown) { return this.test(column, (name, at) => `${name} = ${at}`, value); }
   in(column: string, values: unknown[]) { return this.test(column, (name, at) => `${name} = any (${at})`, values); }
+  neq(column: string, value: unknown) { return this.test(column, (name, at) => `${name} <> ${at}`, value); }
   not(column: string) { this.where.push(`t.${column} is not null`); return this; }
   order(column: string, options: { ascending?: boolean; referencedTable?: string } = {}) {
+    if (options.referencedTable === "product_category_members") {
+      const related = /^products\((\w+)\)$/.exec(column);
+      this.members.sort.push(`${related ? `p.${related[1]}` : `m.${column}`} ${options.ascending === false ? "desc" : "asc"}`);
+      return this;
+    }
     const by = `${options.referencedTable ? "p" : "t"}.${column} ${options.ascending === false ? "desc" : "asc"}`;
     (options.referencedTable ? this.innerSort : this.sort).push(by);
     return this;
   }
-  limit(count: number) { this.max = Math.min(count, 1000); return this; }
+  limit(count: number, options: { referencedTable?: string } = {}) {
+    if (options.referencedTable) this.members.max = count;
+    else this.max = Math.min(count, 1000);
+    return this;
+  }
   maybeSingle() { this.single = true; return this; }
   private embed() {
     if (this.table === "products") return `|| ${BALANCE.replace("p.id", "t.id")} || jsonb_build_object('product_groups', (select to_jsonb(g) from public.product_groups g where g.id = t.group_id))`;
     if (this.table === "product_category_members") return "|| jsonb_build_object('products', (select to_jsonb(p) from public.products p where p.id = t.product_id))";
+    if (this.readsPhotos()) return `|| jsonb_build_object('product_category_members', (select coalesce(jsonb_agg(r.row), '[]') from (
+      select to_jsonb(m) || jsonb_build_object('products', to_jsonb(p)) as row from public.product_category_members m join public.products p on p.id = m.product_id
+      where ${this.members.where.join(" and ")} order by ${this.members.sort.join(", ")} limit ${this.members.max}) r))`;
     if (this.table !== "product_groups") return "";
     return `|| jsonb_build_object('products', (select coalesce(jsonb_agg(to_jsonb(p) || ${BALANCE} order by ${this.innerSort.join(", ")}), '[]') from public.products p
       where ${["p.group_id = t.id", ...this.inner].join(" and ")}))`;
   }
+  private readsPhotos() { return this.table === "product_categories" && this.fields.embeds.length > 0; }
   private async run() {
-    reads.push(this.table);
-    if (failing === this.table) return { data: null, error: { message: "boom" } };
+    const name = this.readsPhotos() ? "category_photos" : this.table;
+    reads.push(name);
+    if (failing === name) return { data: null, error: { message: "boom" } };
     const sql = `select to_jsonb(t) ${this.embed()} as row from public.${this.table} t where ${this.where.join(" and ") || "true"}
       ${this.sort.length ? `order by ${this.sort.join(", ")}` : ""} limit ${this.max}`;
     const rows = (await query<{ row: Row }>(sql, this.params)).map(({ row }) => pick(row, this.fields));
@@ -607,5 +636,155 @@ describe("a store with groups", () => {
     ]);
     await hide(S);
     expect((await products()).map((entry) => entry.url.split("/products/")[1])).toEqual(["slug-tee-m", "slug-mug"]);
+  });
+});
+
+describe("products and photos for the premium sections", () => {
+  const PHOTO = ["org/a.jpg"];
+  const deactivate = (id: string) => query("update public.products set active = false where id = $1", [id]);
+  const pageOf = (sections: LayoutSection[]) => ({
+    kind: "custom" as const, slug: "sale", content: { title: "Sale", sections, seoTitle: "", seoDescription: "", showInFooter: false, noindex: false } satisfies PageContent,
+  });
+
+  /** Every product of the store, newest first, as the dashboard holds them. */
+  async function records(): Promise<ProductRecord[]> {
+    const rows = await query<Row & { id: string; category_ids: string[] }>(`
+      select p.*, b.on_hand, g.name as group_name, g.options as group_options,
+        array(select m.category_id::text from public.product_category_members m where m.product_id = p.id) as category_ids
+      from public.products p left join public.inventory_balances b on b.product_id = p.id left join public.product_groups g on g.id = p.group_id
+      where p.organization_id = $1 order by p.created_at desc, p.id`, [ORG]);
+    return rows.map((row) => ({
+      id: row.id, name: String(row.name), sku: String(row.sku), price: Number(row.price), weightGrams: 200, active: row.active as boolean, storeVisible: row.store_visible as boolean,
+      prepaidEnabled: true, codEnabled: true, codAdvancePercent: 0, onHand: Number(row.on_hand), reserved: 0, imageUrls: mapProductImageUrls(row.image_urls).imageUrls,
+      optionValues: row.option_values as Record<string, string>, variantPosition: Number(row.variant_position), categoryIds: row.category_ids,
+      group: row.group_id ? { id: String(row.group_id), name: String(row.group_name), options: row.group_options as Array<{ name: string; values: string[] }> } : undefined,
+    }));
+  }
+
+  /** What both sides show for the same store and design, after checking that they agree. */
+  async function both(sections: LayoutSection[], options: { featured?: string[]; page?: boolean } = {}) {
+    const layout = normalizeStoreLayout({ sections })!;
+    const page = options.page ? pageOf(sections) : null;
+    state.settings.publishedLayout = options.page ? null : layout;
+    state.settings.featuredProductIds = options.featured ?? [];
+    const live = await loadPublicStorefront(client, { kind: "path", workspace: "demo" }, page);
+    const preview = buildStorefrontPreview({
+      settings: { storeName: "Demo", logoUrl: null, accentColor: "#E11D48", seoTitle: null, seoDescription: null, featuredProductIds: options.featured ?? [], slides: [], workspace: "demo", footer: DEFAULT_FOOTER_CONFIG },
+      products: await records(),
+      categories: live.categories.map(({ id, name, slug, imageUrl }) => ({ id, name, slug, imageUrl, active: true })),
+      bundles: [],
+      drafts: { layout: options.page ? null : layout, page },
+    });
+    const shape = (store: { sectionProducts?: typeof preview.sectionProducts; categories: typeof preview.categories }) => ({
+      products: Object.fromEntries(Object.entries(store.sectionProducts ?? {}).map(([key, items]) => [key, items.map(({ id, imageUrls, inStock }) => ({ id, imageUrls, inStock }))])),
+      photos: Object.fromEntries(store.categories.map((item) => [item.id, "photoUrl" in item ? item.photoUrl : "none"])),
+    });
+    expect(shape(preview)).toEqual(shape(live));
+    return {
+      products: Object.fromEntries(Object.entries(shape(live).products).map(([key, items]) => [key, items.map((item) => item.id)])),
+      photos: shape(live).photos,
+    };
+  }
+  const strip = () => makeSection("photo_strip", "strip");
+
+  it("automatic products are the pictured ones among the 12 newest cards", async () => {
+    const old = await product({ name: "Old", photos: PHOTO });
+    const made: string[] = [];
+    for (let i = 0; i < 11; i += 1) made.push(await product({ name: `P${i}`, photos: i % 2 ? [] : PHOTO }));
+    const { S, M, L } = await tee({ S: 0, M: 5, L: 5 });
+    const hidden = await product({ name: "Hidden", photos: PHOTO });
+    await hide(hidden);
+    await deactivate(await product({ name: "Inactive", photos: PHOTO }));
+    await product({ org: OTHER_ORG, name: "Theirs", photos: PHOTO });
+    const auto = (await both([strip()])).products[AUTO_PRODUCTS];
+    // The group is one card, shown by its first size in stock with the photo of another size.
+    expect(auto).toEqual([M, made[10], made[8], made[6], made[4], made[2], made[0]]);
+    expect(auto).not.toContain(old);
+    expect([S, L].some((id) => auto.includes(id))).toBe(false);
+  });
+
+  it("stops at 10 automatic products", async () => {
+    for (let i = 0; i < 12; i += 1) await product({ name: `P${i}`, photos: PHOTO });
+    expect((await both([strip()])).products[AUTO_PRODUCTS]).toHaveLength(10);
+  });
+
+  it("a page gets them too, from the cards already loaded", async () => {
+    const mug = await product({ name: "Mug", photos: PHOTO });
+    expect((await both([strip()], { page: true })).products).toEqual({ [AUTO_PRODUCTS]: [mug] });
+    const catalogReads = () => reads.filter((name) => name === "public_store_catalog_page" || name === "products");
+    reads = [];
+    await loadPublicStorefront(client, { kind: "path", workspace: "demo" }, pageOf([strip()]));
+    const withStrip = catalogReads();
+    reads = [];
+    await loadPublicStorefront(client, { kind: "path", workspace: "demo" }, pageOf([]));
+    expect(withStrip).toEqual(catalogReads());
+  });
+
+  it("featured products fill themselves only when none of the picks can be shown", async () => {
+    const mug = await product({ name: "Mug", photos: PHOTO });
+    const gone = await product({ name: "Gone", photos: PHOTO });
+    await hide(gone);
+    const fill = (productIds: string[] = []) => [makeSection("featured_products", "picks", { autoFill: true, productIds })];
+    expect((await both(fill(), { featured: [mug] })).products).toEqual({});
+    expect((await both(fill(), { featured: [gone] })).products).toEqual({ [AUTO_PRODUCTS]: [mug] });
+    // A page looks at its own list, not the store-wide one.
+    expect((await both(fill([mug]), { page: true })).products).toEqual({ picks: [mug] });
+    expect((await both(fill([gone]), { page: true, featured: [mug] })).products).toEqual({ picks: [], [AUTO_PRODUCTS]: [mug] });
+    expect((await both([makeSection("featured_products", "picks")])).products).toEqual({});
+  });
+
+  it("gives spotlight and look sections their own products, without the ones shoppers can't see", async () => {
+    const { S, M } = await tee({ S: 0, M: 5, L: 5 });
+    const mug = await product({ name: "Mug" });
+    const hidden = await product({ name: "Hidden" });
+    await hide(hidden);
+    const inactive = await product({ name: "Inactive" });
+    await deactivate(inactive);
+    const theirs = await product({ org: OTHER_ORG, name: "Theirs" });
+    const look = (...ids: Array<string | null>) => makeSection("shop_look", "look", { points: ids.map((productId, i) => ({ id: `${i}`, x: 10, y: 10, productId })) });
+    const spot = (id: string, productId: string) => makeSection("product_spotlight", id, { productId });
+    for (const page of [false, true]) {
+      const { products } = await both([spot("one", S), spot("two", hidden), { ...spot("off", mug), visible: false }, look(M, null, inactive, S, M, theirs)], { page });
+      // The chosen size stays, even sold out. A point finds its own product by id.
+      expect(products).toEqual({ one: [S], two: [], look: [M, S] });
+    }
+  });
+
+  it("a category without an image gets a photo of its newest visible product that has one", async () => {
+    const [older, newer, bare] = [await product({ name: "Older", photos: ["org/older.jpg"] }), await product({ name: "Newer", photos: ["org/newer.jpg", "org/second.jpg"] }), await product({ name: "Bare" })];
+    const hidden = await product({ name: "Hidden", photos: ["org/hidden.jpg"] });
+    await hide(hidden);
+    const inactive = await product({ name: "Inactive", photos: ["org/inactive.jpg"] });
+    await deactivate(inactive);
+    const theirs = await product({ org: OTHER_ORG, name: "Theirs", photos: ["org/theirs.jpg"] });
+    const all = [older, newer, bare, hidden, inactive];
+    const [lamps, pictured, plain] = [await category("Lamps", [...all, theirs]), await category("Pictured", all), await category("Plain", [bare, hidden])];
+    await query("update public.product_categories set image_path = 'https://cdn.example/own.jpg' where id = $1", [pictured]);
+    // More products than one read returns, all newer than those with photos.
+    await query(`with made as (insert into public.products (organization_id, name, sku, price, weight_grams) select $1, 'Bulk ' || n, 'B-' || n, 100, 100 from generate_series(1, 1100) n returning id)
+      insert into public.product_category_members (product_id, category_id, organization_id) select id, $2, $1 from made`, [ORG, lamps]);
+    const { photos } = await both([]);
+    expect(photos).toEqual({ [lamps]: expect.stringContaining("org/newer.jpg"), [pictured]: "none", [plain]: "none" });
+    reads = [];
+    await loadPublicStorefront(client, { kind: "path", workspace: "demo" });
+    expect(reads.filter((name) => name === "category_photos")).toHaveLength(1);
+  });
+
+  it("asks for no category photos when every category has an image, or there are none", async () => {
+    await loadPublicStorefront(client, { kind: "path", workspace: "demo" });
+    await query("update public.product_categories set image_path = 'https://cdn.example/own.jpg' where id = $1", [await category("Lamps", [await product({ name: "Lamp", photos: PHOTO })])]);
+    await loadPublicStorefront(client, { kind: "path", workspace: "demo" });
+    expect(reads).not.toContain("category_photos");
+  });
+
+  it("logs a failed read of category photos and loads the store without them", async () => {
+    const lamp = await product({ name: "Lamp", photos: PHOTO });
+    await category("Lamps", [lamp]);
+    failing = "category_photos";
+    const store = await loadPublicStorefront(client, { kind: "path", workspace: "demo" });
+    expect(ids(store.products.items)).toEqual([lamp]);
+    expect(store.categories).toEqual([expect.objectContaining({ name: "Lamps" })]);
+    expect(store.categories[0]).not.toHaveProperty("photoUrl");
+    expect(logError).toHaveBeenCalledWith("storefront.categories.photos_failed", { organizationId: ORG, message: "boom" });
   });
 });

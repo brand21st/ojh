@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { completeSteps, completeTestimonials, completeTiles, FESTIVE_TEXT, isSampleReview } from "./premium";
+import { completeSteps, completeTestimonials, completeTiles, FESTIVE_TEXT, isSampleReview, needsAutoProducts, pickAutoProducts } from "./premium";
 import { makeSection, normalizeSections, normalizeStoreLayout, SECTION_LABELS, SINGLETON_SECTIONS, storeLayoutSchema, type LayoutSection, type SectionType } from "./schema";
 
 const uuid = "00000000-0000-4000-8000-000000000001";
@@ -147,5 +147,37 @@ describe("what counts as finished", () => {
 
   it("has neutral festive words", () => {
     expect(FESTIVE_TEXT).toEqual({ title: "Festive picks are here", ctaLabel: "Shop now" });
+  });
+});
+
+describe("automatic products", () => {
+  const tile = { imageUrl: photo, imageAlt: "", label: "Lamps", href: "" };
+  it.each([
+    ["a moving hero", makeSection("hero", "a", { style: "moving" }), true],
+    ["a two-photo hero", makeSection("hero", "a", { style: "duo" }), true],
+    ["another hero", makeSection("hero", "a", { style: "split" }), false],
+    ["an empty photo strip", makeSection("photo_strip", "a"), true],
+    ["a photo strip with only empty rows", makeSection("photo_strip", "a", { photos: [{ url: "", alt: "Lamp", href: "" }] }), true],
+    ["a photo strip with photos", makeSection("photo_strip", "a", { photos: [{ url: photo, alt: "", href: "" }] }), false],
+    ["a spotlight without a product", makeSection("product_spotlight", "a"), true],
+    ["a spotlight with a product", makeSection("product_spotlight", "a", { productId: uuid }), false],
+    ["a mosaic of unfinished tiles", makeSection("tile_mosaic", "a", { tiles: [{ ...tile, label: "" }] }), true],
+    ["a mosaic with a finished tile", makeSection("tile_mosaic", "a", { tiles: [tile, { ...tile, imageUrl: "" }] }), false],
+    ["featured products that fill themselves", makeSection("featured_products", "a", { autoFill: true }), true],
+    ["featured products", makeSection("featured_products", "a"), false],
+    ["a section that never falls back", makeSection("shop_look", "a"), false],
+  ])("%s", (_, section, needed) => {
+    expect(needsAutoProducts([section], 0)).toBe(needed);
+    expect(needsAutoProducts([{ ...section, visible: false }], 0)).toBe(false);
+  });
+
+  it("featured picks stop the filling", () => {
+    expect(needsAutoProducts([makeSection("featured_products", "a", { autoFill: true })], 1)).toBe(false);
+  });
+
+  it("takes products with a photo, in order, up to the limit", () => {
+    const items = [1, 2, 3, 4].map((id) => ({ id, imageUrls: id === 2 ? [] : [photo] }));
+    expect(pickAutoProducts(items).map((item) => item.id)).toEqual([1, 3, 4]);
+    expect(pickAutoProducts(items, 2).map((item) => item.id)).toEqual([1, 3]);
   });
 });

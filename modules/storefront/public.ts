@@ -20,7 +20,8 @@ import { listStoreBundles } from "./bundles";
 import { allocateBundlePrices } from "./bundle-pricing";
 import { storefrontOnlinePaymentProvider } from "@/modules/merchant-payments/checkout";
 import { cardIds, cartProduct, catalogCard, collapseGroups, inStockCard, storeGroup, summaryCard, withGroup } from "./variants";
-import { layoutCategoryRowIds, layoutCollectionCategoryIds, layoutProductIds, type LayoutSection, type StoreLayout } from "./layout/schema";
+import { categoriesWithoutImage, NEWEST_CARDS, withAutoProducts, withCategoryPhotos } from "./layout/premium";
+import { layoutCategoryRowIds, layoutCollectionCategoryIds, layoutProductIds, linkedSectionProducts, type LayoutSection, type StoreLayout } from "./layout/schema";
 import { loadSectionFacts } from "./pages/load-facts";
 
 export function publicStoreClient() {
@@ -207,6 +208,34 @@ function toDetail(row: Row, groups: Map<string, StoreGroup>) {
   return withGroup(mapPublicProduct(group ? row : { ...row, name: catalogTitle(row) }), group);
 }
 
+/** The newest visible product with a photo in each of these categories. One row per category comes back, however many products it has. */
+async function readCategoryPhotos(supabase: SupabaseClient, organizationId: string, categoryIds: string[]) {
+  const photos = new Map<string, Array<{ imageUrls: string[] }>>();
+  if (!categoryIds.length) return photos;
+  const members = { referencedTable: "product_category_members" };
+  const { data, error } = await supabase
+    .from("product_categories")
+    .select("id, product_category_members(products!inner(image_urls))")
+    .eq("organization_id", organizationId)
+    .in("id", categoryIds)
+    // Also lets the member lookup use its index, which starts with the workspace.
+    .eq("product_category_members.organization_id", organizationId)
+    .eq("product_category_members.products.organization_id", organizationId)
+    .eq("product_category_members.products.active", true)
+    .eq("product_category_members.products.store_visible", true)
+    .neq("product_category_members.products.image_urls", "{}")
+    .order("products(created_at)", { ...members, ascending: false })
+    .order("product_id", members)
+    .limit(1, members);
+  // The store still renders without these photos.
+  if (error) logError("storefront.categories.photos_failed", { organizationId, message: error.message });
+  for (const row of (data ?? []) as Row[]) {
+    const rows = (row.product_category_members ?? []) as Array<{ products: Row }>;
+    photos.set(String(row.id), rows.map(({ products }) => mapProductImageUrls(products.image_urls)));
+  }
+  return photos;
+}
+
 /** The store as shoppers get it. With `page`, section products and facts are those of the page instead of the home page. */
 export async function loadPublicStorefront(supabase: SupabaseClient, ref: PublicLinkRef, page: StorePayload["page"] = null) {
   const organizationId = await organizationFromLink(supabase, ref);
@@ -227,20 +256,23 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
     .order("sort_order", { ascending: true });
 
   const catalog = settings.published
-    ? await listPublicProducts(supabase, organizationId, { page: 1, pageSize: 12 })
-    : { items: [], page: 1, pageSize: 12, total: 0 };
+    ? await listPublicProducts(supabase, organizationId, { page: 1, pageSize: NEWEST_CARDS, sort: "newest" })
+    : { items: [], page: 1, pageSize: NEWEST_CARDS, total: 0 };
   const featured = settings.published
     ? await loadPublicProductCards(supabase, organizationId, settings.featuredProductIds)
     : [];
   const layout = settings.published ? settings.publishedLayout : null;
   const marketplace = env.storefrontMarketplaceEnabled || Boolean(layout ?? page);
   const shown = settings.published ? page?.content ?? layout : null;
-  const [sectionProducts, facts] = shown
-    ? await Promise.all([
-        loadLayoutSectionProducts(supabase, organizationId, shown, (categories ?? []).map((row) => String(row.id)), { pageFeatured: Boolean(page) }),
-        loadSectionFacts(supabase, organizationId, shown.sections),
-      ])
-    : [{}, null];
+  const storeCategories = settings.published ? (categories ?? []).map((row) => mapCategory(row as Record<string, unknown>)) : [];
+  const [ownProducts, facts, categoryPhotos] = await Promise.all([
+    shown ? loadLayoutSectionProducts(supabase, organizationId, shown, storeCategories.map((category) => category.id), { pageFeatured: Boolean(page) }) : {},
+    shown ? loadSectionFacts(supabase, organizationId, shown.sections) : null,
+    readCategoryPhotos(supabase, organizationId, categoriesWithoutImage(storeCategories)),
+  ]);
+  const sectionProducts = shown
+    ? withAutoProducts<PublicProduct>(ownProducts, { sections: shown.sections, isPage: Boolean(page), featured, newest: catalog.items })
+    : ownProducts;
   const autoCoupon = settings.published ? await findAutoApplyCoupon(supabase, organizationId) : null;
   const bundleRows = settings.published && marketplace ? await listStoreBundles(supabase, organizationId, true) : [];
   const bundleProducts = await loadPublicProductsByIds(supabase, organizationId, bundleRows.flatMap((bundle) => bundle.items.map((item) => item.productId)), 800);
@@ -274,9 +306,7 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
       ? eligibleCovers(settings.slides.filter((slide) => slide.status !== "ARCHIVED"))
       : [],
     coverAutoplay: settings.coverAutoplay === true,
-    categories: settings.published
-      ? (categories ?? []).map((row) => mapCategory(row as Record<string, unknown>))
-      : [],
+    categories: withCategoryPhotos(storeCategories, (id) => categoryPhotos.get(id) ?? []),
     // A featured variant can be shown by another one of its group; the store finds the card by the id it shows.
     featuredProductIds: settings.published
       ? [...new Set(settings.featuredProductIds.map((id) => featured.find((card) => cardIds(card).includes(id))?.id ?? id))]
@@ -297,7 +327,7 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
 const MEMBER_READ = 600;
 
 /**
- * Products for collection and video sections, keyed by section id, in one round trip per kind. With `pageFeatured`,
+ * Products for the sections that show their own, keyed by section id, in one round trip per kind. With `pageFeatured`,
  * featured sections also get the products of their own list. The home page shows the store-wide list instead.
  */
 export async function loadLayoutSectionProducts(
@@ -383,13 +413,11 @@ export async function loadLayoutSectionProducts(
       result[`${sectionId}:${categoryId}`] = categoryCards(categoryId).sort((a, b) => Number(b.inStock) - Number(a.inStock)).slice(0, 8);
     }
   }
-  for (const section of layout.sections) {
-    if (!section.visible || section.type !== "video_shopping") continue;
-    const ids = (section as LayoutSection<"video_shopping">).settings.videos.flatMap((video) => video.productIds);
-    // Each video finds its own products in here by id, so variants stay; the page shows one card per group for a video.
-    result[section.id] = [...new Set(ids)].flatMap((id) => byId.get(id) ?? []).map((card): PublicProduct => summaryCard(card));
-  }
-  return result;
+  const linked = linkedSectionProducts(layout, (id): PublicProduct | undefined => {
+    const product = byId.get(id);
+    return product && summaryCard(product);
+  });
+  return { ...result, ...linked };
 }
 
 export async function listPublicProducts(

@@ -7,7 +7,8 @@ import { assembleStoreFooter, DEFAULT_FOOTER_CONFIG, type StoreFooterSources, ty
 import { cardIds, cartProduct, catalogCard, collapseGroups, inStockCard, storeGroup, withGroup } from "@/modules/storefront/variants";
 import { itemTitle } from "@/modules/products/variant-options";
 import type { ProductRecord } from "@/types/api";
-import { layoutCategoryRowIds, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
+import { withAutoProducts, withCategoryPhotos } from "@/modules/storefront/layout/premium";
+import { layoutCategoryRowIds, linkedSectionProducts, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
 import type { StorePageLink } from "@/modules/storefront/pages/content";
 import { factsForSections, type StoreFacts } from "@/modules/storefront/pages/facts";
 
@@ -159,15 +160,12 @@ function previewSectionProducts(layout: Pick<StoreLayout, "sections">, items: St
     if (section.type === "collection") {
       const { categoryId, limit } = (section as LayoutSection<"collection">).settings;
       result[section.id] = categoryId ? inCategory(categoryId, limit) : [];
-    } else if (section.type === "video_shopping") {
-      const ids = (section as LayoutSection<"video_shopping">).settings.videos.flatMap((video) => video.productIds);
-      result[section.id] = [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
     } else if (section.type === "featured_products" && pageFeatured) {
       const ids = (section as LayoutSection<"featured_products">).settings.productIds;
       result[section.id] = collapseGroups([...new Set(ids)].flatMap((id) => byId.get(id) ?? [])).map(inStockCard);
     }
   }
-  return result;
+  return { ...result, ...linkedSectionProducts(layout, (id) => byId.get(id)) };
 }
 
 /**
@@ -176,6 +174,7 @@ function previewSectionProducts(layout: Pick<StoreLayout, "sections">, items: St
  */
 export function buildStorefrontPreview(input: {
   settings: StorefrontPreviewSettings;
+  /** Newest first. */
   products: ProductRecord[];
   productTotal?: number;
   categories: PreviewCategory[];
@@ -186,11 +185,12 @@ export function buildStorefrontPreview(input: {
   now?: Date;
 }): StorePayload {
   const { settings, drafts = {} } = input;
-  const products = input.products.map(previewProduct);
-  const groups = previewGroups(input.products);
+  const records = input.products.filter((product) => product.active !== false && product.storeVisible !== false);
+  const products = records.map(previewProduct);
+  const groups = previewGroups(records);
   const variants = products.map((item, index) => {
-    const group = groups.get(input.products[index].group?.id ?? "");
-    return withGroup(group ? item : { ...item, name: itemTitle(input.products[index]) }, group);
+    const group = groups.get(records[index].group?.id ?? "");
+    return withGroup(group ? item : { ...item, name: itemTitle(records[index]) }, group);
   });
   const byId = new Map(variants.map((item) => [item.id, item]));
   const isBestSeller = (item: StoreProduct) => cardIds(item).some((id) => byId.get(id)?.bestSeller);
@@ -199,14 +199,22 @@ export function buildStorefrontPreview(input: {
   const featured = collapseGroups(pickedIds.flatMap((id) => byId.get(id) ?? [])).map(inStockCard);
   const featuredIds = [...new Set(pickedIds.map((id) => featured.find((item) => cardIds(item).includes(id))?.id ?? id))];
   const featuredSet = new Set(featured.flatMap(cardIds));
-  const categories = input.categories
-    .filter((category) => category.active)
-    .map(({ id, name, slug, imageUrl, description }) => ({ id, name, slug, imageUrl, description }));
+  const categories = withCategoryPhotos(
+    input.categories
+      .filter((category) => category.active)
+      .map(({ id, name, slug, imageUrl, description }) => ({ id, name, slug, imageUrl, description })),
+    (id) => products.filter((product) => product.categoryIds?.includes(id))
+  );
   const storeName = drafts.storeName?.trim() || settings.storeName;
   const layout = drafts.layout ?? null;
   const page = drafts.page ?? null;
   const shown = page?.content ?? layout;
   const pageLinks = settings.pageLinks ?? [];
+  const sectionProducts = shown
+    ? withAutoProducts(previewSectionProducts(shown, variants, categories.map((c) => c.id), Boolean(page)), {
+        sections: shown.sections, isPage: Boolean(page), featured, newest: items,
+      })
+    : undefined;
   const accentColor = layout?.tokens.accent || drafts.accentColor || settings.accentColor;
   const footerSources = settings.footerSources;
   return {
@@ -215,7 +223,7 @@ export function buildStorefrontPreview(input: {
     page,
     pageSlugs: pageLinks.map((link) => link.slug),
     facts: shown && input.facts ? factsForSections(shown.sections, input.facts) : null,
-    sectionProducts: shown ? previewSectionProducts(shown, variants, categories.map((c) => c.id), Boolean(page)) : undefined,
+    sectionProducts,
     whatsappPhone: layout?.whatsappButton.enabled ? settings.whatsappPhone ?? null : null,
     published: true,
     theme: drafts.theme ?? settings.theme ?? DEFAULT_STORE_THEME,
@@ -238,7 +246,7 @@ export function buildStorefrontPreview(input: {
       bestSellers: items.filter((item) => item.bestSeller && (page || !featuredSet.has(item.id))),
       page: 1,
       pageSize: STORE_PREVIEW_PAGE_SIZE,
-      total: input.productTotal === undefined ? items.length : input.productTotal - (products.length - items.length),
+      total: input.productTotal === undefined ? items.length : input.productTotal - (input.products.length - items.length),
     },
     workspace: settings.workspace,
     footer: assembleStoreFooter(drafts.footer ?? settings.footer ?? DEFAULT_FOOTER_CONFIG, {

@@ -441,6 +441,18 @@ export function layoutProductIds(layout: Pick<StoreLayout, "sections"> | null | 
   return [...ids];
 }
 
+const LINKED_PRODUCT_SECTIONS: SectionType[] = ["video_shopping", "product_spotlight", "shop_look"];
+
+/** The products each section points at, keyed by section id. `find` returns nothing for a product shoppers can't see. */
+export function linkedSectionProducts<T>(layout: Pick<StoreLayout, "sections">, find: (id: string) => T | undefined): Record<string, T[]> {
+  return Object.fromEntries(
+    layout.sections
+      .filter((section) => section.visible && LINKED_PRODUCT_SECTIONS.includes(section.type))
+      // Sections look up their own products by id, so variants stay instead of one card per group.
+      .map((section) => [section.id, layoutProductIds({ sections: [section] }).flatMap((id) => find(id) ?? [])])
+  );
+}
+
 /** The photos of the premium sections and of the hero's photo styles. Only these must be the store's own. */
 export function sectionPhotoUrls(section: LayoutSection): string[] {
   const urls = () => {
