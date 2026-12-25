@@ -22,6 +22,8 @@ let org: string;
 let chatId: string;
 /** Makes a database function fail: before it runs, or after it has run and only its answer is lost. */
 let broken: Record<string, "before" | "after">;
+/** Makes every read of the subscriptions table fail, or only the first. */
+let planReads: "ok" | "fail" | "fail once";
 let logs: string[];
 
 const db = () => mocks.db as SupabaseClient;
@@ -49,7 +51,9 @@ const alreadySent = (count: number, kind = "free") =>
     [org, count, kind, NOW.toISOString()]
   );
 const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
-const useWallet = async (creditsMoved: number) => {
+const useWallet = async (creditsMoved: number, first?: () => Promise<void>) => {
+  // A reserved credit blocks the move.
+  await first?.();
   vi.stubEnv("WALLET_ENABLED", "true");
   await setCredits(creditsMoved);
   await rows("select wallet_migrate_ai_credits($1)", [org]);
@@ -119,7 +123,9 @@ beforeAll(async () => {
       if (table === "subscriptions") {
         // The test client does not know joins. The plan's own row does not matter here.
         const select = query.select.bind(query);
-        query.select = () => select("*");
+        const fails = planReads !== "ok";
+        if (planReads === "fail once") planReads = "ok";
+        query.select = () => (fails ? select("no_such_column") : select("*"));
       }
       return query;
     },
@@ -134,6 +140,7 @@ afterAll(() => pg.close());
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   broken = {};
+  planReads = "ok";
   logs = [];
   for (const level of ["log", "info", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation((...args) => void logs.push(JSON.stringify(args)));
   // A key is unique across workspaces.
@@ -243,6 +250,20 @@ describe("free replies and credits", () => {
 
 describe("a process that stops half way", () => {
   beforeEach(() => alreadySent(100));
+
+  it("logs a sent reply whose credit was already given back, and does not charge it", async () => {
+    await reserve("a");
+    await settle("a", false);
+    await pg.query("update instagram_reply_usage set state = 'reserved' where key = 'a'");
+    await settle("a", true);
+    expect((await usage("a")).state).toBe("sent");
+    expect(await credits()).toEqual({ balance: 5, used: 0 });
+    await reserve("b");
+    await settle("b", false);
+    await settle("b", true);
+    expect((await usage("b")).state).toBe("released");
+    expect(logs.filter((line) => line.includes("instagram.reply_not_charged"))).toHaveLength(2);
+  });
 
   it("frees the reply when the credit cannot be reserved", async () => {
     for (const when of ["before", "after"] as const) {
@@ -373,11 +394,36 @@ describe("pauses and notices", () => {
     expect(await pause()).toBeNull();
   });
 
-  it("does not tell the owner the plan ended when no plan could be read", async () => {
+  it("refuses a workspace that has no plan at all", async () => {
     await pg.query("delete from subscriptions where organization_id = $1", [org]);
     expect(await reserve("a")).toEqual({ ok: false, reason: "plan" });
+    expect(await pause()).toBe("plan");
+  });
+
+  it("fails when the plan cannot be read, and never takes that for an ended plan", async () => {
+    // The newest row is an unpaid checkout, so reading only that one would look like an ended plan.
+    await pg.query("insert into subscriptions (organization_id, status, current_period_end, created_at) values ($1, 'EXPIRED', '2027-01-01', now() + interval '1 day')", [org]);
+    for (const reads of ["fail", "fail once"] as const) {
+      planReads = reads;
+      await expect(reserve("a")).rejects.toThrow("subscription");
+    }
+    planReads = "ok";
+    expect(await usage("a")).toBeUndefined();
     expect(await pause()).toBeNull();
     expect(await notices()).toEqual([]);
+    expect(await reserve("a")).toEqual({ ok: true, kind: "free" });
+  });
+
+  it("never tells a workspace without free replies that they are used up", async () => {
+    await pg.query("insert into instagram_free_replies values ($1, 0)", [org]);
+    expect(await reserve("a")).toEqual({ ok: true, kind: "credit" });
+    await useWallet(1, async () => settle("a", false));
+    expect(await reserve("b")).toEqual({ ok: true, kind: "credit" });
+    expect(await notices()).toEqual([]);
+    expect(await reserve("c")).toEqual({ ok: false, reason: "credits" });
+    const [notice] = await rows<{ title: string; body: string }>("select title, body from notifications where organization_id = $1", [org]);
+    expect(notice.title).toBe("Instagram replies are paused");
+    expect(notice.body).not.toMatch(/free/i);
   });
 
   it("clears a pause by hand, in one workspace only", async () => {
@@ -439,13 +485,66 @@ describe("a workspace that pays from its wallet", () => {
     expect((await usage("a")).state).toBe("released");
   });
 
+  it("reserves nothing when the wallet cannot be asked", async () => {
+    await useWallet(5);
+    broken = { wallet_ai_mode: "before" };
+    await expect(reserve("a")).rejects.toThrow("wallet");
+    expect((await usage("a")).state).toBe("released");
+    expect(await pause()).toBeNull();
+    expect(await notices()).toEqual([]);
+    broken = {};
+    expect(await wallet()).toEqual({ balance: 1_000_000, held: 0 });
+    later(1000);
+    expect(await reserve("a")).toEqual({ ok: true, kind: "credit" });
+  });
+
+  it("keeps a held reply open until the wallet can be asked, then gives it back", async () => {
+    await useWallet(5);
+    await reserve("a");
+    broken = { wallet_ai_mode: "before" };
+    await expect(settle("a", false)).rejects.toThrow("wallet");
+    expect((await usage("a")).state).toBe("reserved");
+    broken = {};
+    await settle("a", false);
+    expect((await usage("a")).state).toBe("released");
+    expect(await wallet()).toEqual({ balance: 1_000_000, held: 0 });
+  });
+
+  it("keeps a charged reply open until the wallet can be asked, then counts it as sent", async () => {
+    await useWallet(5);
+    await reserve("a");
+    broken = { wallet_ai_settle: "after" };
+    await expect(settle("a", true)).rejects.toThrow("settle a credit");
+    expect(await wallet()).toEqual({ balance: 800_000, held: 0 });
+    broken = { wallet_ai_mode: "before" };
+    await expect(settle("a", false)).rejects.toThrow("wallet");
+    expect((await usage("a")).state).toBe("reserved");
+    broken = {};
+    await settle("a", false);
+    expect((await usage("a")).state).toBe("sent");
+    expect(await wallet()).toEqual({ balance: 800_000, held: 0 });
+  });
+
+  it("logs a sent reply whose hold was lost, and does not charge it", async () => {
+    await useWallet(5);
+    await reserve("a");
+    await pg.query("update wallet_reservations set expires_at = now() - interval '1 minute' where organization_id = $1", [org]);
+    await rows("select wallet_expire_reservations(10)");
+    await settle("a", true);
+    expect((await usage("a")).state).toBe("sent");
+    expect(await wallet()).toEqual({ balance: 1_000_000, held: 0 });
+    expect(logs.filter((line) => line.includes("instagram.reply_not_charged"))).toHaveLength(1);
+    expect(logs.join()).toContain("HOLD_LOST");
+  });
+
   it("does not lose a charge when the wallet cannot be asked", async () => {
     await useWallet(5);
     await reserve("a");
     broken = { wallet_ai_mode: "before" };
-    await expect(settle("a", true)).rejects.toThrow("settle a credit");
+    await expect(settle("a", true)).rejects.toThrow("wallet");
     broken = {};
     await settle("a", true);
+    expect(logs.join()).not.toContain("instagram.reply_not_charged");
     expect(await wallet()).toEqual({ balance: 800_000, held: 0 });
   });
 });

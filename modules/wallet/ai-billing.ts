@@ -43,8 +43,14 @@ function tokens(value: number | null | undefined) {
   return Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : 0;
 }
 
-/** True when this organization pays for AI from its wallet. */
-export async function walletBillsAi(organizationId: string) {
+/** The database could not say whether an organization pays from its wallet. Nothing was reserved or settled. */
+export class WalletLookupError extends Error {}
+
+/**
+ * True when this organization pays for AI from its wallet. When the database fails the answer is false,
+ * or with `strict` a WalletLookupError.
+ */
+export async function walletBillsAi(organizationId: string, options: { strict?: boolean } = {}) {
   const db = walletDb();
   if (!db) return false;
   const { data, error } = await db.rpc("wallet_ai_mode", { p_org: organizationId });
@@ -52,6 +58,7 @@ export async function walletBillsAi(organizationId: string) {
     // Before the wallet migrations are applied, everyone stays on credits.
     if (error.code !== "PGRST202" && error.code !== "42883") {
       logError("wallet.ai_mode_failed", { organizationId, message: error.message });
+      if (options.strict) throw new WalletLookupError("Could not check whether AI is paid from the wallet.");
     }
     return false;
   }

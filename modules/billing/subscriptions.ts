@@ -122,8 +122,9 @@ export async function listActivePlans(supabase: SupabaseClient) {
   return (data as PlanRow[]).map(mapPlan);
 }
 
-export async function getLiveSubscription(supabase: SupabaseClient, organizationId: string) {
-  const { data } = await supabase
+/** A failed read gives null, as if there were none, or with `strict` an error. */
+export async function getLiveSubscription(supabase: SupabaseClient, organizationId: string, options: { strict?: boolean } = {}) {
+  const { data, error } = await supabase
     .from("subscriptions")
     .select(SUBSCRIPTION_WITH_PLAN)
     .eq("organization_id", organizationId)
@@ -131,6 +132,7 @@ export async function getLiveSubscription(supabase: SupabaseClient, organization
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
+  if (error && options.strict) throw new Error(`Could not read the subscription (${error.code ?? "no code"}).`);
   return data as SubscriptionRow | null;
 }
 

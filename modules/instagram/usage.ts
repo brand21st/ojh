@@ -4,6 +4,7 @@ import { AI_CREDIT_REASON_INSTAGRAM } from "@/modules/ai-credits/constants";
 import { finalizeAiCreditReservation, releaseAiCreditReservation, reserveAiCredits } from "@/modules/ai-credits/service";
 import { getOrganizationEntitlements } from "@/modules/billing/entitlements";
 import { unwrap } from "@/modules/instagram/db";
+import { WalletLookupError } from "@/modules/wallet/ai-billing";
 
 const DAY_CAP = 1000;
 const CHAT_CAP = 30;
@@ -23,8 +24,11 @@ const PAUSE_TEXT: Record<PauseReason, string> = {
   credits:
     "This month's free AI replies and your AI balance are both used up, so PostBus has stopped answering on Instagram. Add AI credits or recharge your wallet, and new messages are answered again.",
   daily_cap: `PostBus has sent ${DAY_CAP.toLocaleString("en-IN")} AI replies on Instagram today, which is the daily limit. New messages are answered again from tomorrow.`,
-  plan: "Your PostBus plan has ended, so PostBus has stopped answering on Instagram. Choose a plan, and new messages are answered again.",
+  plan: "This workspace has no active PostBus plan, so PostBus has stopped answering on Instagram. Choose a plan, and new messages are answered again.",
 };
+
+const NO_FREE_CREDITS_TEXT =
+  "Your AI balance is used up, so PostBus has stopped answering on Instagram. Add AI credits or recharge your wallet, and new messages are answered again.";
 
 const indiaMonth = (time: number) => new Date(time + INDIA_MS).toISOString().slice(0, 7);
 
@@ -76,17 +80,29 @@ async function tellOwner(admin: SupabaseClient, organizationId: string, conn: Co
   unwrap("tell the owner", saved);
 }
 
+/** Free replies a month: the workspace's own amount, otherwise the one for everyone. */
+async function freeTotal(admin: SupabaseClient, organizationId: string): Promise<number> {
+  const amount = () => admin.from("instagram_free_replies").select("monthly_replies");
+  const [own, everyone] = await Promise.all([
+    amount().eq("organization_id", organizationId).maybeSingle(),
+    amount().is("organization_id", null).maybeSingle(),
+  ]);
+  for (const result of [own, everyone]) unwrap("read the free amount", result);
+  return Number((own.data ?? everyone.data)?.monthly_replies ?? 0);
+}
+
 async function pause(admin: SupabaseClient, organizationId: string, conn: Connection, reason: PauseReason, month: string) {
   if (conn.pause_reason === reason) return;
   const values: Partial<Connection> = { pause_reason: reason };
   // This notice also says that the free replies are used up.
   if (reason === "credits") values.free_notice_month = month;
+  const text = reason === "credits" && (await freeTotal(admin, organizationId)) === 0 ? NO_FREE_CREDITS_TEXT : PAUSE_TEXT[reason];
   if (!(await change(admin, organizationId, conn, "pause_reason", values))) return;
-  await tellOwner(admin, organizationId, conn, "instagram.paused", PAUSED, PAUSE_TEXT[reason]);
+  await tellOwner(admin, organizationId, conn, "instagram.paused", PAUSED, text);
 }
 
 async function creditsTakeOver(admin: SupabaseClient, organizationId: string, conn: Connection, month: string) {
-  if (conn.free_notice_month === month) return;
+  if (conn.free_notice_month === month || (await freeTotal(admin, organizationId)) === 0) return;
   if (!(await change(admin, organizationId, conn, "free_notice_month", { free_notice_month: month }))) return;
   await tellOwner(
     admin,
@@ -123,9 +139,24 @@ async function reserveCredit(admin: SupabaseClient, organizationId: string, key:
     reason: AI_CREDIT_REASON_INSTAGRAM,
     feature: "instagram_reply",
     idempotencyKey: creditKey(key, reservedAt),
+    strictWallet: true,
   });
   if (!reserved && status !== "INSUFFICIENT") throw new Error(`Instagram: could not reserve a credit (${status}).`);
   return reserved;
+}
+
+/** Only the reservation made at `reservedAt`: the key may have been reserved again since. */
+async function closeRow(admin: SupabaseClient, organizationId: string, key: string, reservedAt: string, state: "sent" | "released") {
+  unwrap(
+    "settle a reply",
+    await admin
+      .from("instagram_reply_usage")
+      .update({ state })
+      .eq("organization_id", organizationId)
+      .eq("key", key)
+      .eq("state", "reserved")
+      .eq("created_at", reservedAt)
+  );
 }
 
 async function reserve(admin: SupabaseClient, input: { organizationId: string; chatId: string; key: string }, at: string): Promise<Reservation> {
@@ -143,14 +174,16 @@ async function reserve(admin: SupabaseClient, input: { organizationId: string; c
   );
   if (answer === "FREE") return { ok: true, kind: "free" };
   if (answer !== "CREDIT") return { ok: false, reason: answer.toLowerCase() as RefuseReason };
-  let paid = false;
   try {
-    paid = await reserveCredit(admin, organizationId, key, at);
-  } finally {
-    // Also after an error, because the credit may be reserved although the answer was lost.
-    if (!paid) await settleReply(admin, { organizationId, key, sent: false });
+    if (await reserveCredit(admin, organizationId, key, at)) return { ok: true, kind: "credit" };
+  } catch (error) {
+    // The credit may be reserved although the answer was lost, except when it was never asked for.
+    if (error instanceof WalletLookupError) await closeRow(admin, organizationId, key, at, "released");
+    else await settleReply(admin, { organizationId, key, sent: false });
+    throw error;
   }
-  return paid ? { ok: true, kind: "credit" } : { ok: false, reason: "credits" };
+  await closeRow(admin, organizationId, key, at, "released");
+  return { ok: false, reason: "credits" };
 }
 
 /**
@@ -163,22 +196,26 @@ export async function reserveReply(
 ): Promise<Reservation> {
   const { organizationId } = input;
   const conn = await loadConnection(admin, organizationId);
-  const plan = await getOrganizationEntitlements(admin, organizationId);
+  const plan = await getOrganizationEntitlements(admin, organizationId, { strict: true });
   const now = Date.now();
   const answer: Reservation = plan.coverageEnded ? { ok: false, reason: "plan" } : await reserve(admin, input, new Date(now).toISOString());
-  // Without a status no plan was found, which a database error also gives. Then nothing is reserved and nobody is told.
-  if (plan.status !== null) await afterAnswer(admin, organizationId, conn, answer, indiaMonth(now));
+  await afterAnswer(admin, organizationId, conn, answer, indiaMonth(now));
   return answer;
 }
 
 /** Charges the credit or gives it back. Returns whether the reply counts as sent. */
 async function settleCredit(admin: SupabaseClient, organizationId: string, key: string, sent: boolean): Promise<boolean> {
-  const finish = sent ? finalizeAiCreditReservation : releaseAiCreditReservation;
-  const result: Record<string, unknown> | null = await finish(admin, organizationId, key);
+  const strict = { strictWallet: true };
+  const result: Record<string, unknown> | null = sent
+    ? await finalizeAiCreditReservation(admin, organizationId, key, undefined, strict)
+    : await releaseAiCreditReservation(admin, organizationId, key, strict);
   // On a repeated call the wallet gives the first result as recordStatus.
   const status = result?.recordStatus ?? result?.status ?? "ERROR";
   if (status === "ERROR" || (sent && status === "MISSING")) throw new Error(`Instagram: could not settle a credit (${status}).`);
-  return sent || status === "POSTED" || status === "CHARGED";
+  const charged = status === "POSTED" || status === "CHARGED";
+  // FREE: the wallet price was set to zero.
+  if (sent && !charged && status !== "FREE") logError("instagram.reply_not_charged", { organizationId, key, status });
+  return sent || charged;
 }
 
 /**
@@ -197,18 +234,10 @@ export async function settleReply(admin: SupabaseClient, input: { organizationId
       .eq("key", key)
       .maybeSingle()
   );
+  if (row?.state === "released" && input.sent) logError("instagram.reply_not_charged", { organizationId, key, status: "ROW_RELEASED" });
   if (row?.state !== "reserved") return;
   const sent = row.kind === "credit" ? await settleCredit(admin, organizationId, creditKey(key, row.created_at), input.sent) : input.sent;
-  unwrap(
-    "settle a reply",
-    await admin
-      .from("instagram_reply_usage")
-      .update({ state: sent ? "sent" : "released" })
-      .eq("organization_id", organizationId)
-      .eq("key", key)
-      .eq("state", "reserved")
-      .eq("created_at", row.created_at)
-  );
+  await closeRow(admin, organizationId, key, row.created_at, sent ? "sent" : "released");
 }
 
 export async function freeRepliesLeft(admin: SupabaseClient, organizationId: string): Promise<{ left: number; total: number }> {
@@ -220,15 +249,12 @@ export async function freeRepliesLeft(admin: SupabaseClient, organizationId: str
       .eq("organization_id", organizationId)
       .eq("month", indiaMonth(now))
       .eq("kind", "free");
-  const amount = () => admin.from("instagram_free_replies").select("monthly_replies");
-  const [own, everyone, sent, waiting] = await Promise.all([
-    amount().eq("organization_id", organizationId).maybeSingle(),
-    amount().is("organization_id", null).maybeSingle(),
+  const [total, sent, waiting] = await Promise.all([
+    freeTotal(admin, organizationId),
     used().eq("state", "sent"),
     used().eq("state", "reserved").gt("created_at", new Date(now - STALE_MS).toISOString()),
   ]);
-  for (const result of [own, everyone, sent, waiting]) unwrap("count free replies", result);
-  const total = Number((own.data ?? everyone.data)?.monthly_replies ?? 0);
+  for (const result of [sent, waiting]) unwrap("count free replies", result);
   return { left: Math.max(0, total - (sent.count ?? 0) - (waiting.count ?? 0)), total };
 }
 

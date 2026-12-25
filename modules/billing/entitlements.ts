@@ -221,24 +221,27 @@ export type PlanEntitlements = {
   coverageEnded: boolean;
 };
 
-async function loadEntitlementSubscription(supabase: SupabaseClient, organizationId: string) {
-  const live = await getLiveSubscription(supabase, organizationId);
+async function loadEntitlementSubscription(supabase: SupabaseClient, organizationId: string, options: { strict?: boolean }) {
+  const live = await getLiveSubscription(supabase, organizationId, options);
   if (live) return live;
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("subscriptions")
     .select("*, plans!plan_id(*)")
     .eq("organization_id", organizationId)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
+  if (error && options.strict) throw new Error(`Could not read the subscription (${error.code ?? "no code"}).`);
   return (data as SubscriptionRow | null) ?? null;
 }
 
+/** A failed read looks like an ended plan, or with `strict` is an error. */
 export async function getOrganizationEntitlements(
   supabase: SupabaseClient,
-  organizationId: string
+  organizationId: string,
+  options: { strict?: boolean } = {}
 ): Promise<PlanEntitlements> {
-  const live = await loadEntitlementSubscription(supabase, organizationId);
+  const live = await loadEntitlementSubscription(supabase, organizationId, options);
   const plan = asPlan(live?.plans);
   const mapped = plan ? mapPlan(plan) : null;
   const trial = live ? trialIsLive(live) : false;

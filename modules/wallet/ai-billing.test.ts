@@ -10,8 +10,14 @@ vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => admin,
 }));
 
-import { consumeAiCredit, getAiCreditsRemaining, reserveAiCredits, finalizeAiCreditReservation } from "@/modules/ai-credits/service";
-import { featureForReason, openRouterUsage } from "@/modules/wallet/ai-billing";
+import {
+  consumeAiCredit,
+  finalizeAiCreditReservation,
+  getAiCreditsRemaining,
+  releaseAiCreditReservation,
+  reserveAiCredits,
+} from "@/modules/ai-credits/service";
+import { WalletLookupError, featureForReason, openRouterUsage, walletBillsAi } from "@/modules/wallet/ai-billing";
 
 const ORG = "30000000-0000-4000-8000-000000000001";
 
@@ -118,6 +124,34 @@ describe("AI credit functions for a wallet-billed organization", () => {
     expect(admin.rpc).toHaveBeenCalledWith("wallet_ai_reserve", expect.objectContaining({ p_units: 3, p_feature: "image_studio" }));
     expect(await finalizeAiCreditReservation(user as never, ORG, "job-1")).toEqual({ ok: true, status: "CHARGED" });
     expect(user.rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe("when the database cannot say who pays", () => {
+  const hold = { qty: 1, reason: "AI_IMAGE_STUDIO", idempotencyKey: "job-1" };
+
+  it("uses the old credits, as before, unless the caller is strict", async () => {
+    admin.rpc.mockResolvedValue({ data: null, error: { code: "57014", message: "timeout" } });
+    const user = userClient();
+    expect(await consumeAiCredit(user as never, ORG, { reason: "AI_PRODUCT_COPY" })).toBe(7);
+    await reserveAiCredits(user as never, ORG, hold);
+    await finalizeAiCreditReservation(user as never, ORG, "job-1");
+    await releaseAiCreditReservation(user as never, ORG, "job-1");
+    const used = ["consume_ai_credit", "reserve_ai_credits", "finalize_ai_credit_reservation", "release_ai_credit_reservation"];
+    expect(user.rpc.mock.calls.map((call: unknown[]) => call[0])).toEqual(used);
+
+    const strict = { strictWallet: true };
+    await expect(reserveAiCredits(user as never, ORG, { ...hold, ...strict })).rejects.toThrow(WalletLookupError);
+    await expect(finalizeAiCreditReservation(user as never, ORG, "job-1", undefined, strict)).rejects.toThrow(WalletLookupError);
+    await expect(releaseAiCreditReservation(user as never, ORG, "job-1", strict)).rejects.toThrow(WalletLookupError);
+    expect(user.rpc).toHaveBeenCalledTimes(4);
+  });
+
+  it("takes a wallet that is not installed for a normal no, also when strict", async () => {
+    for (const code of ["PGRST202", "42883"]) {
+      admin.rpc.mockResolvedValue({ data: null, error: { code, message: "no such function" } });
+      expect(await walletBillsAi(ORG, { strict: true })).toBe(false);
+    }
   });
 });
 

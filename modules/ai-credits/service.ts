@@ -245,12 +245,22 @@ export type CreditReservationResult = {
   status: string;
 };
 
+/** strictWallet: throw a WalletLookupError when it is unclear who pays, instead of using the old credits. */
+type StrictOption = { strictWallet?: boolean };
+
 export async function reserveAiCredits(
   supabase: AiCreditsDb,
   organizationId: string,
-  input: { qty: number; reason: string; idempotencyKey: string; feature?: AiFeature; model?: string | null; units?: number }
+  input: {
+    qty: number;
+    reason: string;
+    idempotencyKey: string;
+    feature?: AiFeature;
+    model?: string | null;
+    units?: number;
+  } & StrictOption
 ): Promise<CreditReservationResult> {
-  if (await walletBillsAi(organizationId)) {
+  if (await walletBillsAi(organizationId, { strict: input.strictWallet })) {
     const held = await reserveWalletAi({
       organizationId,
       feature: featureForReason(input.reason, input.feature),
@@ -289,9 +299,10 @@ export async function finalizeAiCreditReservation(
   supabase: AiCreditsDb,
   organizationId: string,
   idempotencyKey: string,
-  usage?: AiUsage
+  usage?: AiUsage,
+  options: StrictOption = {}
 ) {
-  if (await walletBillsAi(organizationId)) {
+  if (await walletBillsAi(organizationId, { strict: options.strictWallet })) {
     const settled = await settleWalletAi({ organizationId, idempotencyKey, success: true, usage });
     // NOT_FOUND: the job was held on legacy credits before this organization moved.
     if (settled.status !== "NOT_FOUND") return { ok: settled.status !== "ERROR", ...settled };
@@ -310,9 +321,10 @@ export async function finalizeAiCreditReservation(
 export async function releaseAiCreditReservation(
   supabase: AiCreditsDb,
   organizationId: string,
-  idempotencyKey: string
+  idempotencyKey: string,
+  options: StrictOption = {}
 ) {
-  if (await walletBillsAi(organizationId)) {
+  if (await walletBillsAi(organizationId, { strict: options.strictWallet })) {
     const settled = await settleWalletAi({ organizationId, idempotencyKey, success: false, reason: "job_failed" });
     if (settled.status !== "NOT_FOUND") return { ok: settled.status !== "ERROR", ...settled };
   }
