@@ -5,6 +5,7 @@ import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
 import { fetchAll, fetchAllIn } from "@/lib/supabase/fetch-all";
 import { writeAccountingAudit } from "@/modules/ai-accountant/audit";
+import { queueUpdateAfterSave } from "@/modules/ai-accountant/ledger/update-job";
 import { addDays, istDate } from "@/modules/ai-accountant/period";
 
 /** An item's first cost starts here, so it covers every past order. */
@@ -262,5 +263,6 @@ export async function saveItems(supabase: SupabaseClient, organizationId: string
     targetType: "item",
     metadata: { items: items.length, costs: items.filter((item) => item.unitCostPaise !== undefined).length, appliesFrom },
   });
+  await queueUpdateAfterSave(supabase, organizationId, userId);
   return { saved: items.length };
 }

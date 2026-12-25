@@ -1,51 +1,62 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logError } from "@/lib/logger";
+import { fetchAll, fetchAllIn } from "@/lib/supabase/fetch-all";
 import { AI_ACCOUNTANT_SLUG } from "@/modules/addons/constants";
 import { accessModeForAddonStatus } from "@/modules/addons/entitlements";
+import { booksStart, createUpdateJob, UPDATE_JOB_TYPE } from "@/modules/ai-accountant/ledger/update-job";
 import { addDays, istDate } from "@/modules/ai-accountant/period";
-import { createBackgroundJob } from "@/modules/jobs/service";
 
 const RESYNC_AFTER_MS = 20 * 60 * 60 * 1000;
 const LOOKBACK_DAYS = 35;
 
 /**
- * Queues one accounting-rebuild job per org with a live AI Accountant add-on whose
- * ledger has not synced in 20 hours. Re-syncing 35 days catches late RTOs and COD remittances.
+ * Queues one update per org with a live AI Accountant add-on whose books were not updated in
+ * 20 hours. Going back 35 days catches late RTOs and COD remittances; an org that never
+ * finished an update gets the full range. After a failed update it waits 20 hours.
  */
 export async function enqueueDueLedgerSyncJobs(supabase: SupabaseClient, now = new Date()) {
-  const { data: entitlements } = await supabase
-    .from("organization_entitlements")
-    .select("organization_id, status, current_period_end")
-    .eq("addon_slug", AI_ACCOUNTANT_SLUG)
-    .limit(5000);
-  const live = (entitlements ?? [])
+  const entitlements = await fetchAll<{ organization_id: string; status: string; current_period_end: string | null }>((from, to) =>
+    supabase
+      .from("organization_entitlements")
+      .select("organization_id, status, current_period_end")
+      .eq("addon_slug", AI_ACCOUNTANT_SLUG)
+      .order("organization_id")
+      .order("id")
+      .range(from, to)
+  );
+  const live = entitlements
     .filter((row) => accessModeForAddonStatus({ status: row.status, currentPeriodEnd: row.current_period_end, now }) === "FULL")
-    .map((row) => row.organization_id as string);
+    .map((row) => row.organization_id);
   if (!live.length) return { queued: 0 };
 
-  const [{ data: settings }, { data: pending }] = await Promise.all([
-    supabase.from("accounting_settings").select("organization_id, last_synced_at").in("organization_id", live),
-    supabase
-      .from("background_jobs")
-      .select("organization_id")
-      .eq("job_type", "accounting-rebuild")
-      .in("status", ["PENDING", "QUEUED", "RUNNING", "RETRYING"])
-      .in("organization_id", live),
+  const recently = new Date(now.getTime() - RESYNC_AFTER_MS).toISOString();
+  const jobs = () => supabase.from("background_jobs").select("organization_id, status").eq("job_type", UPDATE_JOB_TYPE);
+  type JobRow = { organization_id: string; status: string };
+  const [settings, active, recent] = await Promise.all([
+    fetchAllIn<{ organization_id: string; last_synced_at: string | null; books_start_date: string | null }>(live, (ids, from, to) =>
+      supabase.from("accounting_settings").select("organization_id, last_synced_at, books_start_date").in("organization_id", ids).order("organization_id").range(from, to)
+    ),
+    fetchAllIn<JobRow>(live, (ids, from, to) =>
+      jobs().in("status", ["PENDING", "QUEUED", "RUNNING", "RETRYING"]).in("organization_id", ids).order("id").range(from, to)
+    ),
+    // A failed job's last change is its failure.
+    fetchAllIn<JobRow>(live, (ids, from, to) =>
+      jobs().gte("updated_at", recently).in("organization_id", ids).order("created_at").order("id").range(from, to)
+    ),
   ]);
-  const lastSync = new Map((settings ?? []).map((row) => [row.organization_id as string, row.last_synced_at as string | null]));
-  const busy = new Set((pending ?? []).map((row) => row.organization_id as string));
+  const books = new Map(settings.map((row) => [row.organization_id, row]));
+  const busy = new Set(active.map((row) => row.organization_id));
+  // Oldest first, so the last one in is the latest.
+  const latestStatus = new Map(recent.map((row) => [row.organization_id, row.status]));
   const today = istDate(now);
   let queued = 0;
-  for (const organizationId of live) {
-    if (busy.has(organizationId)) continue;
-    const last = lastSync.get(organizationId);
-    if (last && now.getTime() - new Date(last).getTime() < RESYNC_AFTER_MS) continue;
+  for (const organizationId of new Set(live)) {
+    if (busy.has(organizationId) || latestStatus.get(organizationId) === "FAILED") continue;
+    const own = books.get(organizationId);
+    if (own?.last_synced_at && now.getTime() - new Date(own.last_synced_at).getTime() < RESYNC_AFTER_MS) continue;
+    const from = own?.last_synced_at ? addDays(today, -LOOKBACK_DAYS) : booksStart(own?.books_start_date, today);
     try {
-      await createBackgroundJob(supabase, {
-        organizationId,
-        jobType: "accounting-rebuild",
-        progress: { from: addDays(today, -LOOKBACK_DAYS), to: today },
-      });
+      await createUpdateJob(supabase, { organizationId, from, to: today });
       queued += 1;
     } catch (error) {
       logError("ai_accountant.ledger_enqueue_failed", { organizationId, message: error instanceof Error ? error.message : "unknown" });

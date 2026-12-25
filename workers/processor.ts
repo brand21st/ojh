@@ -202,15 +202,26 @@ export async function processJob(queue: string, payload: JobPayload) {
       });
     }
     else if (queue === "accounting-rebuild") {
-      const { data: job } = await supabase.from("background_jobs").select("progress").eq("id", jobId).maybeSingle();
-      const progress = (job?.progress ?? {}) as { from?: string; to?: string };
-      const { syncLedger } = await import("@/modules/ai-accountant/ledger/post");
-      const { fiscalYearPeriod, istDate, isIsoDate } = await import("@/modules/ai-accountant/period");
-      const today = istDate();
-      await syncLedger(supabase, payload.organizationId, {
-        from: isIsoDate(progress.from) ? progress.from : fiscalYearPeriod(today).from,
-        to: isIsoDate(progress.to) ? progress.to : today,
+      const { data: job, error: jobError } = await supabase
+        .from("background_jobs")
+        .select("progress")
+        .eq("organization_id", payload.organizationId)
+        .eq("id", jobId)
+        .maybeSingle();
+      if (jobError || !job) {
+        throw Object.assign(new Error("Could not read the update job."), { code: "TEMPORARY_PROVIDER_FAILURE" });
+      }
+      const { readUpdateProgress, runLedgerUpdate } = await import("@/modules/ai-accountant/ledger/update-job");
+      const { steppedAside } = await runLedgerUpdate(supabase, {
+        ...readUpdateProgress(job.progress),
+        id: jobId,
+        organizationId: payload.organizationId,
       });
+      if (steppedAside) {
+        // The job is waiting again, so it is neither done nor failed.
+        logInfo("job.stepped_aside", { ...timing, durationMs: Date.now() - started });
+        return;
+      }
     }
     else if (queue === "cod-report-extract") {
       // COD ingest currently runs inline; this lane keeps PDF extraction off the booking worker.

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getAddonEntitlement } from "@/modules/addons/entitlements";
 import { remainingAssistantQuota } from "@/modules/ai-accountant/assistant/run";
+import { parseUpdateState } from "@/modules/ai-accountant/ledger/update-job";
 import { loadAccountingWorkspace } from "@/modules/ai-accountant/settings";
 
 export type SetupStepKey = "gst" | "tax_rates" | "costs" | "sync" | "cod";
@@ -65,6 +66,7 @@ export async function loadAccountantStatus(supabase: SupabaseClient, organizatio
     quota,
     gst: { registered: settings?.gst_registered ?? null, gstin: workspace.registration?.gstin ?? null },
     lastSyncedAt: settings?.last_synced_at ?? null,
+    update: parseUpdateState(settings?.update_state),
     counts: {
       activeProducts: active.length,
       productsMissingRate,

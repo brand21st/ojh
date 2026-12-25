@@ -65,9 +65,9 @@ export default function AiAccountantOverviewPage() {
     queryFn: () => api<Pnl>(`/api/v1/ai-accountant/reports/pnl${qs({ from: fy.from, to: fy.to })}`),
   });
   const sync = useMutation({
-    mutationFn: () => api<{ posted: number; failed: number }>("/api/v1/ai-accountant/ledger/sync", { method: "POST", body: "{}" }),
+    mutationFn: () => api<{ queued: boolean }>("/api/v1/ai-accountant/ledger/sync", { method: "POST", body: "{}" }),
     onSuccess: (data) => {
-      toast.success(`Ledger updated: ${data.posted} new entries${data.failed ? `, ${data.failed} need attention` : ""}.`);
+      toast.success(data.queued ? "Updating your books. New figures appear in a few minutes." : "An update is already waiting to start.");
       client.invalidateQueries({ queryKey: ["ai-accountant"] });
     },
     onError: (error: Error) => toast.error(error.message),

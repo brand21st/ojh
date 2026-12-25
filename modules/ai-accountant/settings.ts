@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { gstinStateCode } from "@/modules/ai-accountant/gst";
+import { queueUpdateAfterSave } from "@/modules/ai-accountant/ledger/update-job";
 
 export const settingsSchema = z.object({
   taxInclusive: z.boolean().optional(),
@@ -78,6 +79,7 @@ export async function saveAccountingSettings(
     }
   }
 
+  await queueUpdateAfterSave(supabase, organizationId);
   return loadAccountingWorkspace(supabase, organizationId);
 }
 

@@ -162,11 +162,12 @@ export async function updateExpense(
 export async function deleteExpense(supabase: SupabaseClient, organizationId: string, id: string, userId: string) {
   await loadExpense(supabase, organizationId, id);
   await reverseSourceEntries(supabase, organizationId, "expense", id, userId);
-  await supabase
+  const { error } = await supabase
     .from("expenses")
     .update({ deleted_at: new Date().toISOString() })
     .eq("organization_id", organizationId)
     .eq("id", id);
+  if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not delete the expense. Please try again.");
   await writeAccountingAudit(supabase, { organizationId, actorId: userId, action: "expense.deleted", targetType: "expense", targetId: id });
   return { id, deleted: true };
 }

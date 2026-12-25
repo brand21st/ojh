@@ -3,7 +3,7 @@ import { expect } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type Row = Record<string, unknown>;
-export type Write = { table: string; kind: "upsert" | "insert" | "delete" };
+export type Write = { table: string; kind: "upsert" | "insert" | "update" | "delete" };
 
 const PRIMARY_KEYS: Record<string, string[]> = {
   accounting_items: ["organization_id", "item_key"],
@@ -23,6 +23,7 @@ export function fakeDb(
 ) {
   const writes: Write[] = [];
   const rpcs: Array<{ name: string; args: Row }> = [];
+  let lastId = 0;
   const failure = { data: null, error: { message: "database is down" } };
 
   function read(table: string, source: Row[]) {
@@ -30,13 +31,19 @@ export function fakeDb(
     const orders: Array<{ column: string; up: boolean }> = [];
     let range = [0, 999];
     let deleting = false;
+    let patch: Row | null = null;
     const run = () => {
-      const kind = deleting ? ("delete" as const) : ("read" as const);
+      const kind = deleting ? ("delete" as const) : patch ? ("update" as const) : ("read" as const);
       if (options.fail?.({ table, kind })) return failure;
       const hits = source.filter((row) => filters.every((test) => test(row)));
       if (deleting) {
         writes.push({ table, kind: "delete" });
         tables[table] = source.filter((row) => !hits.includes(row));
+        return { data: null, error: null };
+      }
+      if (patch) {
+        writes.push({ table, kind: "update" });
+        for (const row of hits) Object.assign(row, patch);
         return { data: null, error: null };
       }
       hits.sort((a, b) => {
@@ -51,6 +58,7 @@ export function fakeDb(
     const query = {
       select: () => query,
       delete: () => ((deleting = true), query),
+      update: (values: Row) => ((patch = values), query),
       eq: (column: string, value: unknown) => (filters.push((row) => row[column] === value), query),
       neq: (column: string, value: unknown) => (filters.push((row) => row[column] !== value), query),
       in: (column: string, values: unknown[]) => (filters.push((row) => values.includes(row[column])), query),
@@ -64,6 +72,7 @@ export function fakeDb(
         const result = run();
         return result.error ? result : { data: result.data?.[0] ?? null, error: null };
       },
+      single: () => query.maybeSingle(),
       then: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) => Promise.resolve(run()).then(resolve, reject),
     };
     return query;
@@ -72,10 +81,17 @@ export function fakeDb(
   const client = {
     from: (table: string) => ({
       ...read(table, (tables[table] ??= [])),
-      insert: async (row: Row) => {
-        writes.push({ table, kind: "insert" });
-        tables[table]!.push(row);
-        return { error: null };
+      insert: (row: Row) => {
+        const failed = options.fail?.({ table, kind: "insert" });
+        const stored = { id: `${table}-${(lastId += 1)}`, ...row };
+        if (!failed) {
+          writes.push({ table, kind: "insert" });
+          tables[table]!.push(stored);
+        }
+        return {
+          select: () => ({ single: async () => (failed ? failure : { data: { ...stored }, error: null }) }),
+          then: (resolve: (value: unknown) => unknown) => Promise.resolve(failed ? failure : { data: null, error: null }).then(resolve),
+        };
       },
       upsert: async (input: Row | Row[]) => {
         const rows = Array.isArray(input) ? input : [input];

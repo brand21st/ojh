@@ -1,0 +1,326 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeDb, type Row, type Write } from "@/modules/ai-accountant/fake-db.testkit";
+
+const syncLedger = vi.hoisted(() => vi.fn());
+const computeGstReturn = vi.hoisted(() => vi.fn());
+vi.mock("@/modules/ai-accountant/ledger/post", () => ({ syncLedger }));
+vi.mock("@/modules/ai-accountant/gst-service", () => ({ computeGstReturn }));
+
+import { saveItems } from "@/modules/ai-accountant/items";
+import { enqueueDueLedgerSyncJobs } from "@/modules/ai-accountant/ledger/schedule";
+import { parseUpdateState, queueLedgerUpdate, readUpdateProgress, runLedgerUpdate } from "@/modules/ai-accountant/ledger/update-job";
+import { saveAccountingSettings } from "@/modules/ai-accountant/settings";
+
+const ORG = "org-1";
+const OTHER = "org-2";
+const NOW = Date.parse("2026-12-25T06:30:00Z");
+const TODAY = "2026-12-25";
+const OLD = "2026-12-20T00:00:00Z";
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const ago = (ms: number) => new Date(NOW - ms).toISOString();
+
+const jobRow = (id: string, extra: Row = {}): Row => ({
+  id, organization_id: ORG, job_type: "accounting-rebuild", status: "RUNNING", attempt_count: 0, locked_at: ago(0), created_at: ago(0), updated_at: ago(0), progress: {}, ...extra,
+});
+const settingsRow = (extra: Row = {}): Row => ({ organization_id: ORG, books_start_date: null, last_synced_at: OLD, update_state: {}, ...extra });
+
+let clock = NOW;
+let errorLog: ReturnType<typeof vi.spyOn>;
+/** What each month costs in time. */
+let monthMs = 0;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  clock = NOW;
+  monthMs = 0;
+  syncLedger.mockReset().mockImplementation(async () => {
+    clock += monthMs;
+    return { posted: 10, skipped: 1, failed: 1, bySource: {} };
+  });
+  computeGstReturn.mockReset().mockResolvedValue({ payload: { type: "GSTR3B", status: "NEEDS_REVIEW", missing: { tax_rate: 3, place_of_supply: 1 }, totalCashPaise: 4200 } });
+  errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function workspace(jobs: Row[], input: { settings?: Row; fail?: (write: Write | { table: string; kind: "read" }) => boolean } = {}) {
+  const db = fakeDb({ background_jobs: jobs, accounting_settings: [settingsRow(input.settings)] }, { fail: input.fail });
+  const job = (id: string) => db.tables.background_jobs!.find((row) => row.id === id)!;
+  const run = (id: string) => runLedgerUpdate(db.supabase, { id, organizationId: ORG, ...readUpdateProgress(job(id).progress, TODAY) }, () => clock);
+  const settings = () => db.tables.accounting_settings!.find((row) => row.organization_id === ORG)!;
+  const withStatus = (status: string) => db.tables.background_jobs!.filter((row) => row.status === status);
+  return { ...db, job, run, settings, withStatus };
+}
+const months = () => syncLedger.mock.calls.map((call) => [call[1], call[2].from, call[2].to]);
+
+describe("runLedgerUpdate", () => {
+  it("works month by month, clipped to the job's dates, and stamps the time at the end", async () => {
+    const w = workspace([jobRow("a", { progress: { from: "2026-10-15", to: TODAY } })]);
+    expect(await w.run("a")).toEqual({ next: null, steppedAside: false });
+    expect(months()).toEqual([[ORG, "2026-10-15", "2026-10-31"], [ORG, "2026-11-01", "2026-11-30"], [ORG, "2026-12-01", TODAY]]);
+    expect(w.settings()).toMatchObject({
+      last_synced_at: ago(0),
+      update_state: { state: "idle", startedAt: ago(0), through: "2026-12", posted: 30, failed: 3, gst: { month: "2026-12", payablePaise: 4200, ordersMissingRate: 3 } },
+    });
+    expect(computeGstReturn).toHaveBeenCalledWith(w.supabase, ORG, { type: "GSTR3B", month: 12, year: 2026 });
+  });
+
+  it("a full year continues in a second job when time runs out", async () => {
+    monthMs = 60_000;
+    const w = workspace([jobRow("a", { progress: { from: "2026-04-01", to: TODAY } })]);
+    expect(await w.run("a")).toEqual({ next: { from: "2026-08-01", to: TODAY }, steppedAside: false });
+    expect(syncLedger).toHaveBeenCalledTimes(4);
+    expect(w.settings()).toMatchObject({ last_synced_at: OLD, update_state: { state: "running", through: "2026-07" } });
+    expect(computeGstReturn).not.toHaveBeenCalled();
+
+    const next = w.withStatus("QUEUED");
+    expect(next).toMatchObject([{ organization_id: ORG, job_type: "accounting-rebuild", progress: { from: "2026-08-01", to: TODAY, posted: 40, failed: 4 } }]);
+    w.job("a").status = "SUCCEEDED";
+    monthMs = 1000;
+    Object.assign(next[0]!, { status: "RUNNING", locked_at: new Date(clock).toISOString() });
+    expect(await w.run(next[0]!.id as string)).toEqual({ next: null, steppedAside: false });
+    expect(syncLedger).toHaveBeenCalledTimes(9);
+    expect(w.settings()).toMatchObject({
+      last_synced_at: new Date(clock).toISOString(),
+      update_state: { state: "idle", startedAt: ago(0), posted: 90, failed: 9 },
+    });
+  });
+
+  it("finishes in the same job when the time runs out in the last month", async () => {
+    monthMs = 250_000;
+    const w = workspace([jobRow("a", { progress: { from: "2026-12-01", to: TODAY } })]);
+    expect(await w.run("a")).toMatchObject({ next: null });
+    expect(w.tables.background_jobs).toHaveLength(1);
+    expect(w.settings().update_state).toMatchObject({ state: "idle" });
+  });
+
+  it("a failure keeps the old updated time", async () => {
+    const gst = { month: "2026-11", payablePaise: 7, ordersMissingRate: 0 };
+    const w = workspace([jobRow("a", { progress: { from: "2026-11-01", to: TODAY } })], { settings: { update_state: { state: "idle", gst } } });
+    syncLedger.mockRejectedValueOnce(new Error("relation orders: Asha 98470 failed"));
+    await expect(w.run("a")).rejects.toMatchObject({ message: "relation orders: Asha 98470 failed", code: "TEMPORARY_PROVIDER_FAILURE" });
+    expect(w.settings()).toMatchObject({ last_synced_at: OLD, update_state: { state: "failed", gst } });
+    expect(JSON.stringify(w.settings())).not.toContain("Asha");
+  });
+
+  it("a failed GST estimate fails the update without redoing the months", async () => {
+    const w = workspace([jobRow("a", { progress: { from: "2026-12-01", to: TODAY } })]);
+    computeGstReturn.mockRejectedValueOnce(new Error("down"));
+    await expect(w.run("a")).rejects.toThrow("down");
+    expect(w.settings()).toMatchObject({ last_synced_at: OLD, update_state: { state: "failed" } });
+    await w.run("a");
+    expect(syncLedger).toHaveBeenCalledTimes(1);
+    expect(w.settings()).toMatchObject({ last_synced_at: ago(0), update_state: { state: "idle", posted: 10, failed: 1 } });
+  });
+
+  it("resumes after the last finished month when the process was killed", async () => {
+    const w = workspace([jobRow("a", { progress: { from: "2026-10-01", to: TODAY } })]);
+    // The third month never answers: the process died there.
+    syncLedger.mockImplementationOnce(async () => ({ posted: 1, failed: 0 })).mockImplementationOnce(async () => ({ posted: 2, failed: 5 })).mockImplementationOnce(() => new Promise(() => {}));
+    void w.run("a");
+    await vi.waitFor(() => expect(syncLedger).toHaveBeenCalledTimes(3));
+    expect(w.job("a")).toMatchObject({ status: "RUNNING", progress: { from: "2026-12-01", to: TODAY, posted: 3, failed: 5 } });
+
+    syncLedger.mockClear();
+    clock += 16 * MINUTE;
+    w.job("a").locked_at = new Date(clock).toISOString();
+    await w.run("a");
+    expect(months()).toEqual([[ORG, "2026-12-01", TODAY]]);
+    expect(w.settings().update_state).toMatchObject({ state: "idle", startedAt: ago(0), posted: 13, failed: 6 });
+  });
+
+  it("shows no GST estimate for a workspace that is not registered", async () => {
+    computeGstReturn.mockResolvedValue({ payload: { status: "INCOMPLETE", reason: "gst_registration_required" } });
+    const w = workspace([jobRow("a", { progress: { from: "2026-12-01", to: TODAY } })]);
+    await w.run("a");
+    expect(w.settings().update_state).toMatchObject({ state: "idle", gst: null });
+  });
+});
+
+describe("one update per workspace at a time", () => {
+  const progress = { from: "2026-12-01", to: TODAY };
+
+  it.each([
+    ["the one claimed first", { a: ago(2000), b: ago(1000) }],
+    ["the smaller id when both were claimed together", { a: ago(1000), b: ago(1000) }],
+  ])("of two running jobs only %s goes ahead", async (_name, locked) => {
+    const w = workspace([jobRow("b", { locked_at: locked.b, progress }), jobRow("a", { locked_at: locked.a, progress })]);
+    // b looks before a has started, and again while a is halfway.
+    expect(await w.run("b")).toEqual({ next: null, steppedAside: true });
+    expect(syncLedger).not.toHaveBeenCalled();
+    let finishMonth = () => {};
+    syncLedger.mockImplementationOnce(() => new Promise((resolve) => (finishMonth = () => resolve({ posted: 1, failed: 0 }))));
+    const a = w.run("a");
+    await vi.waitFor(() => expect(syncLedger).toHaveBeenCalledTimes(1));
+    Object.assign(w.job("b"), { status: "RUNNING", locked_at: locked.b });
+    expect(await w.run("b")).toEqual({ next: null, steppedAside: true });
+    finishMonth();
+    expect(await a).toEqual({ next: null, steppedAside: false });
+    expect(syncLedger).toHaveBeenCalledTimes(1);
+    expect(w.job("b")).toMatchObject({ status: "RETRYING", attempt_count: 0, next_attempt_at: new Date(NOW + MINUTE).toISOString(), progress });
+    expect(w.settings().update_state).toMatchObject({ state: "idle" });
+  });
+
+  it.each([
+    ["a run that died over 15 minutes ago", { locked_at: ago(15 * MINUTE + 1000) }],
+    ["another workspace", { organization_id: OTHER, locked_at: ago(1000) }],
+    ["another kind of job", { job_type: "gst-draft", locked_at: ago(1000) }],
+    ["a waiting job", { status: "RETRYING", locked_at: ago(1000) }],
+  ])("does not wait for %s", async (_name, other) => {
+    const w = workspace([jobRow("a", other), jobRow("b", { progress })]);
+    expect(await w.run("b")).toMatchObject({ steppedAside: false });
+    expect(syncLedger).toHaveBeenCalledTimes(1);
+  });
+
+  it("looks again before every month", async () => {
+    const w = workspace([jobRow("b", { progress: { from: "2026-11-01", to: TODAY } })]);
+    syncLedger.mockImplementationOnce(async () => {
+      w.tables.background_jobs!.push(jobRow("a", { locked_at: ago(1000) }));
+      return { posted: 4, failed: 0 };
+    });
+    expect(await w.run("b")).toMatchObject({ steppedAside: true });
+    expect(w.job("b")).toMatchObject({ status: "RETRYING", progress: { from: "2026-12-01", posted: 4 } });
+  });
+
+  it("does not go ahead when the other jobs cannot be read", async () => {
+    const w = workspace([jobRow("a", { progress })], { fail: ({ table, kind }) => table === "background_jobs" && kind === "read" });
+    await expect(w.run("a")).rejects.toThrow("database is down");
+    expect(syncLedger).not.toHaveBeenCalled();
+  });
+});
+
+describe("queueLedgerUpdate", () => {
+  it("pressing update twice queues one job", async () => {
+    const w = workspace([]);
+    expect(await queueLedgerUpdate(w.supabase, ORG, { userId: "user-1" })).toEqual({ queued: true });
+    expect(await queueLedgerUpdate(w.supabase, ORG, { userId: "user-1" })).toEqual({ queued: false });
+    expect(w.tables.background_jobs).toMatchObject([{ status: "QUEUED", created_by: "user-1", progress: { from: "2026-04-01", to: TODAY } }]);
+    expect(w.settings().update_state).toMatchObject({ state: "queued" });
+  });
+
+  it("starts from the day the books start", async () => {
+    const w = workspace([], { settings: { books_start_date: "2026-07-01" } });
+    await queueLedgerUpdate(w.supabase, ORG);
+    expect(w.tables.background_jobs).toMatchObject([{ progress: { from: "2026-07-01" } }]);
+  });
+
+  it.each([
+    ["is running", { status: "RUNNING", progress: { from: "2026-04-01", to: TODAY } }],
+    ["has already finished the first months", { status: "RETRYING", progress: { from: "2026-09-01", to: TODAY } }],
+    ["belongs to another workspace", { status: "QUEUED", organization_id: OTHER, progress: { from: "2026-04-01", to: TODAY } }],
+  ])("queues when the other update %s", async (_name, other) => {
+    const w = workspace([jobRow("a", other)]);
+    expect(await queueLedgerUpdate(w.supabase, ORG)).toEqual({ queued: true });
+    expect(w.tables.background_jobs).toHaveLength(2);
+  });
+
+  it("does not queue behind a waiting job with an earlier start", async () => {
+    const w = workspace([jobRow("a", { status: "PENDING", progress: { from: "2026-04-01", to: TODAY } })]);
+    expect(await queueLedgerUpdate(w.supabase, ORG, { from: "2026-11-20" })).toEqual({ queued: false });
+  });
+
+  it("throws when the waiting jobs cannot be read", async () => {
+    const w = workspace([], { fail: ({ table, kind }) => table === "background_jobs" && kind === "read" });
+    await expect(queueLedgerUpdate(w.supabase, ORG)).rejects.toThrow();
+    expect(w.tables.background_jobs).toEqual([]);
+  });
+});
+
+describe("saving", () => {
+  const items = { items: [{ itemKey: "s:tee", title: "Tee", unitCostPaise: 5000 }], appliesFrom: "start" };
+
+  it("saving costs queues an update, even while one is running", async () => {
+    const w = workspace([jobRow("a", { progress: { from: "2026-04-01", to: TODAY } })]);
+    await saveItems(w.supabase, ORG, items, "user-1");
+    expect(w.withStatus("QUEUED")).toMatchObject([{ progress: { from: "2026-04-01", to: TODAY } }]);
+  });
+
+  it("saving settings queues an update from the new start", async () => {
+    const w = workspace([]);
+    await saveAccountingSettings(w.supabase, ORG, { booksStartDate: "2026-06-01" });
+    expect(w.withStatus("QUEUED")).toMatchObject([{ progress: { from: "2026-06-01", to: TODAY } }]);
+  });
+
+  it("a save still succeeds when the update cannot be queued", async () => {
+    const w = workspace([], { fail: ({ table, kind }) => table === "background_jobs" && kind === "insert" });
+    expect(await saveItems(w.supabase, ORG, items, "user-1")).toEqual({ saved: 1 });
+    expect(await saveAccountingSettings(w.supabase, ORG, { taxInclusive: true })).toMatchObject({ settings: { tax_inclusive: true } });
+    expect(w.tables.accounting_item_costs).toHaveLength(1);
+    expect(errorLog).toHaveBeenCalledTimes(2);
+    expect(errorLog.mock.calls[0]![0]).toContain("ai_accountant.update_queue_failed");
+  });
+});
+
+describe("enqueueDueLedgerSyncJobs", () => {
+  const entitlement = (org: string): Row => ({ id: `ent-${org}`, organization_id: org, addon_slug: "ai-accountant", status: "ACTIVE", current_period_end: new Date(NOW + 24 * HOUR).toISOString() });
+  function due(settings: Row[], jobs: Row[] = [], entitlements = [entitlement(ORG)], fail?: (write: { table: string; kind: string }) => boolean) {
+    return fakeDb({ organization_entitlements: entitlements, accounting_settings: settings, background_jobs: jobs }, { fail });
+  }
+  const enqueue = (db: ReturnType<typeof fakeDb>) => enqueueDueLedgerSyncJobs(db.supabase, new Date(NOW));
+  const queuedFrom = (db: ReturnType<typeof fakeDb>) => db.tables.background_jobs!.filter((row) => row.status === "QUEUED").map((row) => (row.progress as Row).from);
+
+  it("the first ever update covers the financial year", async () => {
+    const db = due([]);
+    expect(await enqueue(db)).toEqual({ queued: 1 });
+    expect(queuedFrom(db)).toEqual(["2026-04-01"]);
+    const started = due([settingsRow({ last_synced_at: null, books_start_date: "2026-09-10" })]);
+    await enqueue(started);
+    expect(queuedFrom(started)).toEqual(["2026-09-10"]);
+  });
+
+  it("later daily updates cover 35 days, once a day", async () => {
+    const db = due([settingsRow({ last_synced_at: ago(21 * HOUR) })]);
+    await enqueue(db);
+    expect(queuedFrom(db)).toEqual(["2026-11-20"]);
+    expect(await enqueue(db)).toEqual({ queued: 0 });
+    expect(await enqueue(due([settingsRow({ last_synced_at: ago(19 * HOUR) })]))).toEqual({ queued: 0 });
+  });
+
+  it("waits 20 hours after a failed update, but a manual one is allowed", async () => {
+    const failed = jobRow("a", { status: "FAILED", created_at: ago(20 * HOUR), updated_at: ago(19 * HOUR) });
+    const db = due([settingsRow({ last_synced_at: null })], [failed]);
+    expect(await enqueue(db)).toEqual({ queued: 0 });
+    expect(await queueLedgerUpdate(db.supabase, ORG)).toEqual({ queued: true });
+    const later = due([settingsRow()], [{ ...failed, updated_at: ago(20 * HOUR + 1000) }]);
+    expect(await enqueue(later)).toEqual({ queued: 1 });
+  });
+
+  it("only the latest job counts as a failure", async () => {
+    const failed = jobRow("a", { status: "FAILED", created_at: ago(3 * HOUR), updated_at: ago(2 * HOUR) });
+    const db = due([settingsRow()], [failed, jobRow("b", { status: "SUCCEEDED", created_at: ago(HOUR), updated_at: ago(HOUR) })]);
+    expect(await enqueue(db)).toEqual({ queued: 1 });
+  });
+
+  it("covers more than 1,000 workspaces", async () => {
+    const orgs = Array.from({ length: 1100 }, (_, i) => `w${String(i).padStart(4, "0")}`);
+    const synced = orgs.map((org) => settingsRow({ organization_id: org, last_synced_at: org === "w1099" ? OLD : ago(HOUR) }));
+    const db = due(synced, [], orgs.map(entitlement));
+    expect(await enqueue(db)).toEqual({ queued: 1 });
+    expect(db.tables.background_jobs).toMatchObject([{ organization_id: "w1099" }]);
+  });
+
+  it.each(["organization_entitlements", "accounting_settings", "background_jobs"])("throws when %s cannot be read", async (table) => {
+    const db = due([settingsRow()], [], undefined, (step) => step.table === table && step.kind === "read");
+    await expect(enqueue(db)).rejects.toThrow("database is down");
+    expect(db.tables.background_jobs).toEqual([]);
+  });
+});
+
+describe("parseUpdateState", () => {
+  it.each([[null], ["x"], [[]], [{}], [{ state: "hacked", posted: "9" }]])("reads %j as idle", (raw) => {
+    expect(parseUpdateState(raw)).toEqual({ state: "idle" });
+  });
+
+  it("keeps only fields of the right type", () => {
+    expect(parseUpdateState({ state: "failed", startedAt: 5, through: "2026-11", posted: 3, failed: -1, gst: { month: 1 }, note: "x" })).toEqual({
+      state: "failed", through: "2026-11", posted: 3,
+    });
+    const gst = { month: "2026-12", payablePaise: 1, ordersMissingRate: 0 };
+    expect(parseUpdateState({ state: "idle", gst })).toEqual({ state: "idle", gst });
+    expect(parseUpdateState({ state: "idle", gst: null })).toEqual({ state: "idle", gst: null });
+  });
+});

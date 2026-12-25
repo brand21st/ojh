@@ -11,6 +11,7 @@ function fakeAdmin() {
   const chain: Record<string, unknown> = {};
   for (const name of ["select", "eq", "in", "order", "limit"]) chain[name] = () => chain;
   chain.maybeSingle = async () => ({ data: entitlement, error: null });
+  chain.insert = async () => ({ error: null });
   return { from: () => chain } as unknown as SupabaseClient;
 }
 
@@ -21,6 +22,11 @@ vi.mock("@/lib/supabase/admin", () => ({
 vi.mock("@/modules/ai-accountant/overview", () => ({ loadOverview: vi.fn(async () => ({ pnl: { netProfitPaise: 1 } })) }));
 const createExpense = vi.fn(async () => ({ id: "e1" }));
 vi.mock("@/modules/ai-accountant/expenses", () => ({ createExpense, listExpenses: vi.fn(), updateExpense: vi.fn(), deleteExpense: vi.fn() }));
+const queueLedgerUpdate = vi.fn(async () => ({ queued: true }));
+vi.mock("@/modules/ai-accountant/ledger/update-job", async (original) => ({
+  ...(await original<typeof import("@/modules/ai-accountant/ledger/update-job")>()),
+  queueLedgerUpdate,
+}));
 const askAiAccountant = vi.fn(async () => ({ answer: "ok" }));
 vi.mock("@/modules/ai-accountant/assistant/run", () => ({
   askAiAccountant,
@@ -81,6 +87,12 @@ describe("AI Accountant routes", () => {
     entitlement = { status: "ACTIVE", current_period_end: future };
     await expect(call("POST", "ai-accountant/expenses", { amountPaise: 100 })).resolves.toEqual({ id: "e1" });
     expect(createExpense).toHaveBeenCalledWith(expect.anything(), "org-1", { amountPaise: 100 }, "user-1");
+  });
+
+  it("queues an update instead of running it in the request", async () => {
+    entitlement = { status: "ACTIVE", current_period_end: future };
+    await expect(call("POST", "ai-accountant/ledger/sync", {})).resolves.toEqual({ queued: true });
+    expect(queueLedgerUpdate).toHaveBeenCalledWith(expect.anything(), "org-1", { userId: "user-1" });
   });
 
   it("validates ids and 404s unknown sub-routes", async () => {

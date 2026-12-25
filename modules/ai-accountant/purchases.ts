@@ -169,11 +169,12 @@ export async function updatePurchase(
 export async function deletePurchase(supabase: SupabaseClient, organizationId: string, id: string, userId: string) {
   await assertPurchase(supabase, organizationId, id);
   await reverseSourceEntries(supabase, organizationId, "purchase_invoice", id, userId);
-  await supabase
+  const { error } = await supabase
     .from("purchase_invoices")
     .update({ deleted_at: new Date().toISOString() })
     .eq("organization_id", organizationId)
     .eq("id", id);
+  if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not delete the purchase. Please try again.");
   await writeAccountingAudit(supabase, { organizationId, actorId: userId, action: "purchase.deleted", targetType: "purchase_invoice", targetId: id });
   return { id, deleted: true };
 }
