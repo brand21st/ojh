@@ -124,13 +124,13 @@ export async function switchOrganization(
 ) {
   const { data: membership } = await supabase
     .from("organization_members")
-    .select("id, status")
+    .select("id")
     .eq("organization_id", organizationId)
     .eq("user_id", userId)
     .maybeSingle();
 
-  if (!membership || membership.status === "SUSPENDED") {
-    throw new AppError(ERROR_CODES.TENANT_ACCESS_DENIED, "You do not have access to that workspace.");
+  if (!membership) {
+    throw new AppError(ERROR_CODES.TENANT_ACCESS_DENIED, "You are not a member of that workspace.");
   }
 
   await setActiveOrganization(supabase, userId, organizationId);

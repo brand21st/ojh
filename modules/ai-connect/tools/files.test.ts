@@ -102,7 +102,7 @@ it("lists labels with a link only when the file is ready", async () => {
     { order_number: "SHOP-1", tracking_number: "CK123456789IN", created_at: "2026-12-25T00:30:00+05:30", ready: true, label: `${FILES}/shipping-label/l1`, india_post_label: `${FILES}/india-post-label/l1` },
     { order_number: "SHOP-2", tracking_number: "CK123456788IN", created_at: "2026-12-25T00:30:00+05:30", ready: false, label: null, india_post_label: null },
   ]);
-  expect(mocks.listGroupedLabels.mock.calls[0][2]).toMatchObject({ page: 1, pageSize: 20, q: "SHOP-1", date: "range", from: "2026-12-20" });
+  expect(mocks.listGroupedLabels.mock.calls[0][2]).toMatchObject({ page: 1, pageSize: 20, q: "SHOP-1", date: "range", from: "2026-12-20", timezone: "Asia/Kolkata" });
 });
 
 it("offers the India Post label only on the plan that has it", async () => {
@@ -141,6 +141,13 @@ it("searches invoice and order numbers, never customers", async () => {
   expect(calls).toContainEqual(["or", "invoice_number.ilike.%SHOP-1%,order_id.in.(o1)"]);
 });
 
+it("finds invoice numbers written with an underscore", async () => {
+  await run("list_invoices", { kind: "shipping", search: "INV_25" });
+  expect(calls).toContainEqual(["or", "invoice_number.ilike.%INV_25%,order_id.in.(o1)"]);
+  await run("list_invoices", { kind: "shipping", search: 'A",(x)%*\\\\B' });
+  expect(String(calls.filter(([method]) => method === "or").at(-1)![1])).toBe("invoice_number.ilike.%A x B%,order_id.in.(o1)");
+});
+
 it("refuses a search that would match everything", async () => {
   for (const term of ["%", "*", " , ", "#", "\\", "_"]) {
     expect(await run("list_invoices", { kind: "sales", search: term })).toHaveProperty("error");
@@ -151,6 +158,8 @@ it("refuses a search that would match everything", async () => {
 
 it("answers wrong dates, a missing page and a database fault differently", async () => {
   for (const [name, args] of EVERY) expect(await run(name, { ...args, from: "2026-12-02", to: "2026-12-01" })).toHaveProperty("error");
+  // Without an end date the end is today, so a later start must not be swapped with it.
+  expect(await run("list_labels", { from: "2999-01-01" })).toHaveProperty("error");
   answers.manifests = { data: null, count: null, error: { code: "PGRST103", message: "range" } };
   expect(await run("list_manifests", { page: 99 })).toEqual({ error: "There is no such page." });
   answers.manifests = { data: null, count: null, error: { message: "timeout" } };

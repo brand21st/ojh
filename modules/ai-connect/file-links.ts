@@ -20,3 +20,17 @@ export const filePath = (organizationId: string, kind: FileKind, id: string) => 
 
 export const fileLink = (organizationId: string, kind: FileKind, id: unknown) =>
   `${aiConnectUrls().issuer}${filePath(organizationId, kind, String(id))}`;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export const isFile = (workspaceId: string, kind: string, id: string): kind is FileKind =>
+  isFileKind(kind) && UUID.test(workspaceId) && UUID.test(id);
+
+/** Serves the file from the workspace in the link, whichever workspace the member is using. */
+export const fileDownload = (workspaceId: string, kind: FileKind, id: string) => `/api/v1/ai-files/${workspaceId}/${kind}/${id}`;
+
+/** The dashboard download behind `ai-files/{workspace}/{kind}/{id}`, or null for any other address. */
+export function savedFileRoute([, workspaceId = "", kind = "", id = "", ...rest]: string[]) {
+  if (rest.length || !isFile(workspaceId, kind, id)) return null;
+  return { workspaceId, download: FILE_KINDS[kind].download(id) };
+}

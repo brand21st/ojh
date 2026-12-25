@@ -4,7 +4,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FileOpener, SwitchWorkspace } from "@/components/ai-connect/file-opener";
+import { FileOpener } from "@/components/ai-connect/file-opener";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -45,6 +45,8 @@ it("saves the file once under the server's name", async () => {
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/v1/sales-invoices/i1/download"]);
   expect(saved).toEqual(["INV-1.pdf"]);
   expect(box.textContent).toContain("INV-1.pdf");
+  // Some phone browsers inside apps ignore the download.
+  expect(box.querySelector("a")?.getAttribute("href")).toBe("/api/v1/sales-invoices/i1/download");
 });
 
 it("shows PostBus's own reason when the file is refused, and can try again", async () => {
@@ -62,15 +64,4 @@ it("does not save an error page as a file", async () => {
   await show(<FileOpener label="Label" url="/api/v1/labels/l1/latest" />);
   expect(saved).toEqual([]);
   expect(box.textContent).toContain("Could not open the file");
-});
-
-it("switches workspace only when asked", async () => {
-  const onSwitched = vi.fn();
-  fetchMock.mockResolvedValue(Response.json({ success: true, message: "", data: { switched: true }, errors: [] }));
-  await show(<SwitchWorkspace organizationId="org-b" name="Second Shop" onSwitched={onSwitched} />);
-  expect(fetchMock).not.toHaveBeenCalled();
-  await press("Switch to Second Shop");
-  expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/organizations/switch");
-  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ organizationId: "org-b" });
-  expect(onSwitched).toHaveBeenCalledOnce();
 });

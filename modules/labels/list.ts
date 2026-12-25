@@ -60,7 +60,8 @@ function sanitizeLabelSearch(value?: string | null) {
   const trimmed = String(value || "")
     .trim()
     .slice(0, 80)
-    .replace(/[%_\\]/g, "");
+    .replace(/[%\\]/g, "")
+    .replace(/_/g, "\\_");
   return trimmed || null;
 }
 
@@ -98,6 +99,8 @@ export async function listGroupedLabels(
     sort?: string | null;
     source?: string | null;
     downloaded?: string | null;
+    /** Whose days the dates mean. The workspace's own when left out. */
+    timezone?: string;
   } & LabelDateFilterInput
 ) {
   const page = Math.max(1, query.page || 1);
@@ -106,9 +109,9 @@ export async function listGroupedLabels(
   const search = sanitizeLabelSearch(query.q);
   const offset = (page - 1) * pageSize;
   const needsTimezone = normalizeLabelDatePreset(query.date) !== "all";
-  const timezone = needsTimezone
-    ? await loadOrganizationTimezone(supabase, ctx.organizationId)
-    : DEFAULT_LABEL_TIMEZONE;
+  const timezone =
+    query.timezone ??
+    (needsTimezone ? await loadOrganizationTimezone(supabase, ctx.organizationId) : DEFAULT_LABEL_TIMEZONE);
   const bounds = resolveLabelDateBounds(query, timezone);
 
   const sort = resolveLabelListSort(query.sort);

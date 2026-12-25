@@ -4,9 +4,9 @@ import { fileLink } from "@/modules/ai-connect/file-links";
 import { scrubText } from "@/modules/ai-connect/privacy";
 import { defineAiTool } from "@/modules/ai-connect/tools/define";
 import { getOrganizationEntitlements, showsStarterOfficialIndiaPostLabel } from "@/modules/billing/entitlements";
+import { DEFAULT_LABEL_TIMEZONE } from "@/modules/labels/date-range";
 import { listGroupedLabels } from "@/modules/labels/list";
 import { MANIFEST_STATUSES } from "@/modules/manifests/schema";
-import { cleanSalesInvoiceSearch } from "@/modules/sales-invoices/list";
 
 /** Lists of files. These read the tables directly and name every column: the dashboard's own lists carry customer details, and its manifest list also tidies drafts, which a view-only tool must not do. */
 
@@ -44,7 +44,7 @@ export const listLabelsTool = defineAiTool({
   }),
   gate: { method: "GET", path: "labels", area: "labels" },
   run: async ({ db, tenant }, { from, to, order_number, page }) => {
-    if (from && to && from > to) return { error: START_AFTER_END };
+    if (from && from > (to ?? indiaToday())) return { error: START_AFTER_END };
     const number = searchTerm(order_number);
     if (number === null) return ENTER_A_NUMBER;
     const [result, plan] = await Promise.all([
@@ -52,7 +52,7 @@ export const listLabelsTool = defineAiTool({
         page,
         pageSize: PAGE_SIZE,
         q: number,
-        ...(from || to ? { date: "range", from: from ?? FIRST_DAY, to: to ?? indiaToday() } : {}),
+        ...(from || to ? { date: "range", from: from ?? FIRST_DAY, to: to ?? indiaToday(), timezone: DEFAULT_LABEL_TIMEZONE } : {}),
       }),
       getOrganizationEntitlements(db, tenant.organizationId),
     ]);
@@ -157,7 +157,8 @@ export const listInvoicesTool = defineAiTool({
     if (from) query = query.gte("invoice_date", from);
     if (to) query = query.lte("invoice_date", to);
     if (number) {
-      const term = cleanSalesInvoiceSearch(number);
+      // Drops what would break the filter below. "_" stays: invoice prefixes may contain it.
+      const term = number.replace(/[%,()*\\"\s]+/g, " ").trim();
       const orders = await db
         .from("orders")
         .select("id")

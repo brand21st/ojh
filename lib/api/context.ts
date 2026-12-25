@@ -15,7 +15,8 @@ export type TenantContext = {
   permissions: Permission[];
 };
 
-const resolveRequestTenant = cache(async (): Promise<TenantContext> => {
+/** The signed-in member in the workspace they are using, or in `workspaceId` when one is named. */
+const resolveRequestTenant = cache(async (workspaceId?: string): Promise<TenantContext> => {
   const { supabase, user, classification } = await getRequestAuthUser();
 
   if (classification && isTransientAuthClass(classification)) {
@@ -36,7 +37,7 @@ const resolveRequestTenant = cache(async (): Promise<TenantContext> => {
     throw new AppError(ERROR_CODES.PROFILE_UNAVAILABLE, "Unable to load your profile.");
   }
 
-  const organizationId = profile?.active_organization_id as string | null;
+  const organizationId = workspaceId ?? (profile?.active_organization_id as string | null);
   if (!organizationId) {
     throw new AppError(
       ERROR_CODES.TENANT_ACCESS_DENIED,
@@ -94,6 +95,9 @@ export async function requireTenant(permission?: Permission): Promise<TenantCont
   }
   return ctx;
 }
+
+/** For links that name their workspace. The member must belong to it; the workspace they are using stays as it is. */
+export const requireWorkspaceTenant = (workspaceId: string) => resolveRequestTenant(workspaceId);
 
 /** Whether this member may do something: their role, plus per-member feature switches. */
 export function can(ctx: Pick<TenantContext, "permissions">, permission: Permission) {

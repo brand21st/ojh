@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { api } from "@/lib/hooks/use-api";
+import { Button, buttonVariants } from "@/components/ui/button";
 
 type Progress = { state: "loading" } | { state: "saved"; name: string } | { state: "failed"; reason: string };
 
@@ -55,34 +54,11 @@ export function FileOpener({ label, url }: { label: string; url: string }) {
       <p role={progress.state === "failed" ? "alert" : "status"}>
         {progress.state === "failed" ? progress.reason : `Downloaded ${progress.name}.`}
       </p>
-      <Button onClick={again}>{progress.state === "failed" ? "Try again" : "Download again"}</Button>
-    </div>
-  );
-}
-
-/** A file from another workspace of the same member. Switching changes the whole dashboard, so it is their choice. */
-export function SwitchWorkspace({ organizationId, name, onSwitched }: { organizationId: string; name: string; onSwitched?: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  const change = async () => {
-    setBusy(true);
-    setFailed(false);
-    try {
-      await api("/api/v1/organizations/switch", { method: "POST", body: JSON.stringify({ organizationId }) });
-      // A full reload drops everything the dashboard had loaded for the previous workspace.
-      (onSwitched ?? (() => window.location.reload()))();
-    } catch {
-      setFailed(true);
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      <p>This file belongs to {name}. You are working in another workspace. Switching changes the whole dashboard to {name}.</p>
-      {failed ? <p role="alert">Could not switch workspace. Try again in a minute.</p> : null}
-      <Button onClick={change} disabled={busy}>Switch to {name}</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={again}>{progress.state === "failed" ? "Try again" : "Download again"}</Button>
+        {/* Phone browsers inside chat apps can ignore the download above. */}
+        {progress.state === "saved" ? <a href={url} className={buttonVariants({ variant: "secondary" })}>Open the file</a> : null}
+      </div>
     </div>
   );
 }
