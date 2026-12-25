@@ -41,6 +41,14 @@ describe("signOutTo", () => {
     expect(calls.at(-1)).toBe("load /partner/login");
   });
 
+  it("takes unsaved campaign text out of this tab, and nothing else", async () => {
+    window.sessionStorage.setItem("postbus-unsaved-campaign:o:new", "{}");
+    window.sessionStorage.setItem("other", "1");
+    await signOutTo("/login");
+    expect(Object.keys(window.sessionStorage)).toEqual(["other"]);
+    window.sessionStorage.clear();
+  });
+
   it("reloads if the browser's Back button revives the signed-out page from memory", async () => {
     await signOutTo("/login");
     const revive = (persisted: boolean) =>

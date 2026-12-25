@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Confirm } from "@/components/instagram/shared";
 
 export type LeaveGuard = {
-  setUnsaved: (unsaved: boolean) => void;
+  /** What to do when the seller agrees to lose the changes. Null when there are none. */
+  setUnsaved: (discard: (() => void) | null) => void;
   /** Does it at once, or after the seller agreed to lose the changes. */
   ask: (leave: () => void) => void;
   dialog: ReactNode;
@@ -12,10 +13,12 @@ export type LeaveGuard = {
 
 /**
  * Asks before unsaved changes are lost: for links, the browser's back button, a reload, and whatever goes through `ask`.
- * `address` is the current one. A screen that opens another page by itself is not covered.
+ * `address` is the current one. A screen that opens another page by itself does not ask: the editor keeps a copy for that.
  */
 export function useLeaveGuard(address: string): LeaveGuard {
-  const [unsaved, setUnsaved] = useState(false);
+  const [discard, setDiscard] = useState<(() => void) | null>(null);
+  const unsaved = discard !== null;
+  const setUnsaved = useCallback((next: (() => void) | null) => setDiscard(() => next), []);
   const [leaving, setLeaving] = useState<{ go: () => void } | null>(null);
   const agreed = useRef(false);
 
@@ -58,9 +61,11 @@ export function useLeaveGuard(address: string): LeaveGuard {
       text="Your changes to this campaign are not saved. If you leave now, they are lost."
       action="Leave"
       cancel="Stay"
+      safe
       onClose={() => setLeaving(null)}
       onConfirm={() => {
         agreed.current = true;
+        discard?.();
         setLeaving(null);
         leaving.go();
       }}

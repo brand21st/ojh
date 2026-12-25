@@ -21,6 +21,8 @@ import {
   saveCampaign,
   type Campaign,
 } from "@/modules/instagram/campaigns";
+import { campaignDetail } from "@/modules/instagram/campaign-dashboard";
+import { chosenProducts } from "@/modules/instagram/products";
 import { ORG, OTHER_ORG, addProduct, addSizes, createShopDb, resetShops } from "@/modules/instagram/reply.testkit";
 
 const USER = "40000000-0000-4000-8000-0000000000aa";
@@ -339,13 +341,64 @@ describe("changing the state", () => {
     const { id } = await launched();
     const changed = { code: "CONFLICT", message: "This campaign was changed a moment ago. Load it again." };
     await expect(resumeCampaign(admin, ORG, id)).resolves.toBeTruthy();
-    await expect(pauseCampaign(racing(() => endCampaign(admin, ORG, id)), ORG, id)).rejects.toMatchObject(changed);
+    await expect(pauseCampaign(racing(() => endCampaign(admin, ORG, id)), ORG, id)).rejects.toMatchObject({ code: "CONFLICT", message: "This campaign has ended. Create a new one instead." });
     expect(await row(id)).toMatchObject({ paused_at: null });
     const other = await launched();
     await expect(saveCampaign(racing(() => archiveCampaign(admin, ORG, other.id)), ORG, USER, input({ name: "Late" }), other.id)).rejects.toMatchObject(changed);
     const draft = await save();
     await expect(deleteDraft(racing(() => launchCampaign(admin, ORG, draft.id)), ORG, draft.id)).rejects.toMatchObject(changed);
     expect(await row(draft.id)).toMatchObject({ name: "Onam sarees" });
+  });
+
+  it.each([
+    ["paused", pauseCampaign],
+    ["ended", endCampaign],
+    ["archived", archiveCampaign],
+  ] as const)("is %s also when someone else changes it at that moment", async (now, step) => {
+    const { id } = await launched();
+    const stopped = await step(racing(() => save({ message: "Theirs" }, id)), ORG, id);
+    expect([status(stopped), stopped.message]).toEqual([now, "Theirs"]);
+  });
+
+  it("launches only the version that was saved", async () => {
+    const draft = await save();
+    await save({ message: "Theirs" }, draft.id);
+    await expect(launchCampaign(admin, ORG, draft.id, draft.updatedAt)).rejects.toMatchObject({ code: "CONFLICT", details: { reason: "changed" } });
+    expect(await row(draft.id)).toMatchObject({ launched_at: null });
+  });
+
+  it("refuses a start that was changed to a time that has passed", async () => {
+    const past = { code: "VALIDATION_ERROR", details: { field: "startsAt" } };
+    await expect(save({ startsAt: later(-1) })).rejects.toMatchObject(past);
+    const scheduled = await launched({ startsAt: later(2) });
+    await expect(save({ startsAt: later(-1) }, scheduled.id)).rejects.toMatchObject(past);
+    expect(status(scheduled)).toBe("scheduled");
+    expect(status(await save({ startsAt: null }, scheduled.id))).toBe("active");
+    // It began a while ago, and its start is sent back as it was.
+    const running = await launched({ startsAt: later(1) });
+    await set(running.id, "launched_at = now() - interval '3 days', starts_at = now() - interval '1 day'");
+    const [{ starts_at }] = await rows<{ starts_at: Date }>("select starts_at from instagram_campaigns where id = $1", [running.id]);
+    expect(await save({ startsAt: starts_at.toISOString(), message: "New words" }, running.id)).toMatchObject({ message: "New words" });
+  });
+
+  it("creates one draft when the same one is sent twice", async () => {
+    const id = "50000000-0000-4000-8000-000000000001";
+    expect(await saveCampaign(admin, ORG, USER, input(), undefined, undefined, id)).toMatchObject({ id });
+    await expect(saveCampaign(admin, ORG, USER, input(), undefined, undefined, id)).rejects.toMatchObject({ code: "CONFLICT", details: { reason: "changed" } });
+    expect(await rows("select id from instagram_campaigns")).toEqual([{ id }]);
+  });
+
+  it("answers without the products when they cannot be read, and never says what the database said", async () => {
+    const { id } = await save();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => log.mockRestore());
+    const broken = failing((table, method) => table === "products" && method === "in");
+    const error = await chosenProducts(broken, ORG, [saree]).then(() => null, (cause: Error) => cause);
+    expect(error).not.toMatchObject({ code: expect.anything() });
+    expect(error!.message).not.toContain("secret");
+    expect(await campaignDetail(broken, ORG, id)).toMatchObject({ id, message: "Here it is", chosenProducts: null });
+    expect(JSON.stringify(log.mock.calls)).toContain("instagram.chosen_products_not_read");
+    expect(JSON.stringify(log.mock.calls)).not.toContain("secret");
   });
 
   it("does not find another workspace's campaign", async () => {

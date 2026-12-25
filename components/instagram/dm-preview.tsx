@@ -17,12 +17,13 @@ function linesOf(products: ChosenProduct[]): Line[] {
 }
 
 /** The DM as a customer gets it. The links are text only: a tap on a real one is counted as a customer's. */
-export function DmPreview({ message, products, loading = false }: { message: string; products: ChosenProduct[] | "ai"; loading?: boolean }) {
+export function DmPreview({ message, products, missing }: { message: string; products: ChosenProduct[] | "ai"; missing?: "loading" | "failed" }) {
   const lines = products === "ai" ? EXAMPLES : linesOf(products);
   const text = campaignText({ message: message.trim() || "Your message", products: lines.map((line, index) => ({ ...line, url: exampleLink(index) })) });
   const note = () => {
     if (products === "ai") return "These are example products. AI picks the real ones for each post from its caption.";
-    if (loading) return "Loading the products.";
+    if (missing === "loading") return "Loading the products.";
+    if (missing === "failed") return "The products could not be loaded, so they are missing here.";
     if (!products.length) return "Choose products to see them here.";
     return lines.length ? "The links are examples. Each person gets their own." : "None of these products is for sale now, so no DM goes out.";
   };

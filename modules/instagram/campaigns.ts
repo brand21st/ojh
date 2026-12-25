@@ -98,7 +98,7 @@ const toCampaign = (row: Row): Campaign => ({
 
 const refuse = (message: string, details?: { reason: "changed" }) => new AppError(ERROR_CODES.CONFLICT, message, details);
 /** `field`: where the editor shows it. */
-const invalid = (message: string, field: "endsAt" | "products") => new AppError(ERROR_CODES.VALIDATION_ERROR, message, { field });
+const invalid = (message: string, field: "startsAt" | "endsAt" | "products") => new AppError(ERROR_CODES.VALIDATION_ERROR, message, { field });
 const changedMeanwhile = () => refuse("This campaign was changed a moment ago. Load it again.", { reason: "changed" });
 
 /** Every campaign that is not archived, the newest first. */
@@ -176,6 +176,24 @@ async function change(admin: SupabaseClient, organizationId: string, campaign: C
   return toCampaign(row);
 }
 
+/** Stopping DMs never fails because someone else was quicker: it is done to their version. */
+async function stop(step: () => Promise<Campaign>): Promise<Campaign> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await step();
+    } catch (error) {
+      const changed = error instanceof AppError && (error.details as { reason?: string } | undefined)?.reason === "changed";
+      if (!changed || tries === 5) throw error;
+    }
+  }
+}
+
+/** A start that was not touched may have passed: the campaign runs since then. A new one that has passed would send DMs at once. */
+function checkStart(startsAt: string | null, was: string | null) {
+  if (!startsAt || (was && Date.parse(was) === Date.parse(startsAt))) return;
+  if (Date.parse(startsAt) <= Date.now()) throw invalid("This time has passed. Choose a later one.", "startsAt");
+}
+
 function checkEnd(endsAt: string | null) {
   if (endsAt && Date.parse(endsAt) <= Date.now()) throw invalid("The end is in the past. Choose a later time.", "endsAt");
 }
@@ -192,6 +210,7 @@ async function checkOwnProducts(admin: SupabaseClient, organizationId: string, p
 /**
  * Creates a draft, or changes the campaign `id`. Changes count for new comments only: old sends are never touched.
  * `seen` is the updatedAt of the version that was edited: someone else's later change is not written over.
+ * `newId`: the draft's id, made in the browser. Sent twice because an answer was lost, it still makes one draft.
  */
 export async function saveCampaign(
   admin: SupabaseClient,
@@ -199,10 +218,12 @@ export async function saveCampaign(
   userId: string,
   input: CampaignInput,
   id?: string,
-  seen?: string
+  seen?: string,
+  newId?: string
 ): Promise<Campaign> {
   const current = id ? (await readOpenCampaign(admin, organizationId, id)).campaign : null;
   if (current && seen && current.updatedAt !== seen) throw changedMeanwhile();
+  checkStart(input.startsAt, current?.startsAt ?? null);
   checkEnd(input.endsAt);
   await checkOwnProducts(admin, organizationId, input.products);
   const values = {
@@ -228,16 +249,14 @@ export async function saveCampaign(
   if (open.length >= MAX_OPEN) {
     throw refuse(`You already have ${MAX_OPEN} campaigns, counting drafts and those of an earlier Instagram account. End, archive or delete one first.`);
   }
-  return toCampaign(
-    unwrap<Row>(
-      "save a campaign",
-      await admin
-        .from("instagram_campaigns")
-        .insert({ ...values, organization_id: organizationId, connection_id: conn.id, created_by: userId })
-        .select(COLUMNS)
-        .single()
-    )
-  );
+  const result = await admin
+    .from("instagram_campaigns")
+    .insert({ ...values, ...(newId ? { id: newId } : {}), organization_id: organizationId, connection_id: conn.id, created_by: userId })
+    .select(COLUMNS)
+    .single();
+  // The draft is there already.
+  if (result.error?.code === "23505") throw changedMeanwhile();
+  return toCampaign(unwrap<Row>("save a campaign", result));
 }
 
 // ---------------------------------------------------------------- state
@@ -288,9 +307,11 @@ async function turnOnReplies(admin: SupabaseClient, organizationId: string, conn
 /**
  * Also turns campaign replies on for the account. That comes last: a launch that fails must not restart the other
  * campaigns of a seller who had switched replies off. Launching again repairs a switch that failed, and keeps the launch time.
+ * `seen` is the updatedAt of the version that the seller saved: only that one is launched.
  */
-export async function launchCampaign(admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> {
+export async function launchCampaign(admin: SupabaseClient, organizationId: string, id: string, seen?: string): Promise<Campaign> {
   const { campaign, status } = await readOpenCampaign(admin, organizationId, id);
+  if (seen && campaign.updatedAt !== seen) throw changedMeanwhile();
   if (status === "paused") throw refuse("This campaign is paused. Resume it instead.");
   const conn = await loadConnection(admin, organizationId);
   if (conn && conn.status !== "DISCONNECTED" && conn.id !== campaign.connectionId) {
@@ -307,11 +328,12 @@ export async function launchCampaign(admin: SupabaseClient, organizationId: stri
   return launched;
 }
 
-export async function pauseCampaign(admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> {
-  const { campaign, status } = await readOpenCampaign(admin, organizationId, id);
-  if (status === "draft") throw refuse(NOT_LAUNCHED);
-  return status === "paused" ? campaign : change(admin, organizationId, campaign, { paused_at: new Date().toISOString() });
-}
+export const pauseCampaign = (admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> =>
+  stop(async () => {
+    const { campaign, status } = await readOpenCampaign(admin, organizationId, id);
+    if (status === "draft") throw refuse(NOT_LAUNCHED);
+    return status === "paused" ? campaign : change(admin, organizationId, campaign, { paused_at: new Date().toISOString() });
+  });
 
 export async function resumeCampaign(admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> {
   const { campaign, status } = await readOpenCampaign(admin, organizationId, id);
@@ -320,19 +342,21 @@ export async function resumeCampaign(admin: SupabaseClient, organizationId: stri
 }
 
 /** Final. The start stays, also when it is still to come: without it, comments made before now would be answered. */
-export async function endCampaign(admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> {
-  const campaign = await readCampaign(admin, organizationId, id);
-  const status = campaignStatus(campaign, new Date());
-  if (status === "archived") throw refuse("This campaign is archived.");
-  if (status === "draft") throw refuse(NOT_LAUNCHED);
-  return status === "ended" ? campaign : change(admin, organizationId, campaign, { ends_at: new Date().toISOString() });
-}
+export const endCampaign = (admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> =>
+  stop(async () => {
+    const campaign = await readCampaign(admin, organizationId, id);
+    const status = campaignStatus(campaign, new Date());
+    if (status === "archived") throw refuse("This campaign is archived.");
+    if (status === "draft") throw refuse(NOT_LAUNCHED);
+    return status === "ended" ? campaign : change(admin, organizationId, campaign, { ends_at: new Date().toISOString() });
+  });
 
 /** Stops it and takes it out of the list. Its sends and orders stay counted. */
-export async function archiveCampaign(admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> {
-  const campaign = await readCampaign(admin, organizationId, id);
-  return campaign.archivedAt ? campaign : change(admin, organizationId, campaign, { archived_at: new Date().toISOString() });
-}
+export const archiveCampaign = (admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> =>
+  stop(async () => {
+    const campaign = await readCampaign(admin, organizationId, id);
+    return campaign.archivedAt ? campaign : change(admin, organizationId, campaign, { archived_at: new Date().toISOString() });
+  });
 
 export async function deleteDraft(admin: SupabaseClient, organizationId: string, id: string): Promise<void> {
   const campaign = await readCampaign(admin, organizationId, id);

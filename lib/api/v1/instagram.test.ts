@@ -505,7 +505,11 @@ describe("campaigns", () => {
     name: "Onam sarees", posts: ["p1"], words: ["price"], products: { mode: "pick", ids: [kurta] }, message: "Here it is", publicReplies: [], startsAt: null, endsAt: null, ...over,
   });
   const create = async (over: Record<string, unknown> = {}, ctx = member()) => (await call("POST", "instagram/campaigns", input(over), ctx)) as Detail;
-  const act = async (id: string, action: string, ctx = member()) => (await call("POST", `instagram/campaigns/${id}/${action}`, undefined, ctx)) as Detail;
+  /** A launch names the version that was saved. */
+  const act = async (id: string, action: string, ctx = member()) => {
+    const [saved] = await rows<{ at: string }>("select to_json(updated_at) #>> '{}' as at from instagram_campaigns where id::text = $1", [id]);
+    return (await call("POST", `instagram/campaigns/${id}/${action}`, action === "launch" ? { updatedAt: saved?.at ?? new Date().toISOString() } : undefined, ctx)) as Detail;
+  };
   const campaigns = async (query = "", ctx = operator()) => (await call("GET", `instagram/campaigns${query}`, undefined, ctx)) as View;
   /** Meta's answers to a request for posts, in order. */
   function pretendPosts(...answers: Array<Record<string, unknown> | "offline">) {
@@ -590,6 +594,20 @@ describe("campaigns", () => {
     await expect(mine()).rejects.toMatchObject({ name: "ZodError" });
     expect(await call("GET", `instagram/campaigns/${opened.id}`)).toMatchObject({ message: "Theirs" });
     expect(await mine(theirs.updatedAt)).toMatchObject({ message: "Mine" });
+  });
+
+  it("launches only what was saved, and creates one draft for one id", async () => {
+    const id = "50000000-0000-4000-8000-000000000001";
+    const opened = await create({ id });
+    expect(opened.id).toBe(id);
+    await expect(create({ id })).rejects.toMatchObject({ status: 409, details: { reason: "changed" } });
+    await expect(create({ id: "x" })).rejects.toMatchObject({ name: "ZodError" });
+    await call("PATCH", `instagram/campaigns/${id}`, input({ message: "Theirs", updatedAt: opened.updatedAt }));
+    await expect(call("POST", `instagram/campaigns/${id}/launch`, { updatedAt: opened.updatedAt })).rejects.toMatchObject({ status: 409, details: { reason: "changed" } });
+    await expect(call("POST", `instagram/campaigns/${id}/launch`)).rejects.toMatchObject({ name: "ZodError" });
+    // Stopping needs no version.
+    await act(id, "launch");
+    expect(await call("POST", `instagram/campaigns/${id}/pause`)).toMatchObject({ status: "paused", message: "Theirs" });
   });
 
   it("names the products of a campaign that customers cannot buy, and archived campaigns only when asked", async () => {

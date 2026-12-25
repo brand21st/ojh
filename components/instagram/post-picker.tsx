@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { indiaDay } from "@/components/instagram/india-time";
@@ -61,7 +61,7 @@ export function PostTiles({ posts }: { posts: PostView[] }) {
   );
 }
 
-function Choices({ posts, chosen, label, onToggle }: { posts: PostView[]; chosen: string[]; label: string; onToggle: (post: PostView) => void }) {
+function Choices({ posts, chosen, label, onToggle }: { posts: PostView[]; chosen: string[]; label: string; onToggle: (post: PostView, box: HTMLInputElement) => void }) {
   const full = chosen.length >= LIMITS.posts;
   return (
     <ul aria-label={label} className={GRID}>
@@ -76,7 +76,7 @@ function Choices({ posts, chosen, label, onToggle }: { posts: PostView[]; chosen
                 off && "cursor-not-allowed opacity-50"
               )}
             >
-              <input type="checkbox" className="peer sr-only" aria-label={nameOf(post)} checked={checked} disabled={off} onChange={() => onToggle(post)} />
+              <input type="checkbox" className="peer sr-only" aria-label={nameOf(post)} checked={checked} disabled={off} onChange={(event) => onToggle(post, event.currentTarget)} />
               <PostFace post={post} />
               <span aria-hidden className="absolute right-1.5 top-1.5 flex size-6 items-center justify-center rounded-full border border-border bg-card text-transparent shadow-sm peer-checked:border-brand peer-checked:bg-brand peer-checked:text-white">
                 <Check className="size-4" />
@@ -121,6 +121,13 @@ export function PostPicker({ chosen, known, onToggle }: { chosen: string[]; know
   // A post published while the pages loaded moves another one into two of them.
   const posts = [...new Map((list.data?.pages ?? []).flatMap((page) => page.posts).map((post) => [post.id, post])).values()];
   const loaded = new Set(posts.map(({ id }) => id));
+  const count = useRef<HTMLParagraphElement>(null);
+  /** This tile goes away when it is unticked, and the focus must not go with it. */
+  const takeAway = (post: PostView, box: HTMLInputElement) => {
+    const tile = box.closest("li");
+    ((tile?.nextElementSibling ?? tile?.previousElementSibling)?.querySelector("input") ?? count.current)?.focus();
+    onToggle(post);
+  };
   const elsewhere = chosen.filter((id) => !loaded.has(id)).flatMap((id) => known.get(id) ?? []);
 
   let content: ReactNode;
@@ -155,7 +162,7 @@ export function PostPicker({ chosen, known, onToggle }: { chosen: string[]; know
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3 text-sm">
-        <p role="status" className="tabular-nums">
+        <p ref={count} role="status" tabIndex={-1} className="tabular-nums outline-none">
           {chosen.length} of {LIMITS.posts} chosen{chosen.length >= LIMITS.posts ? ". Take one away to choose another." : ""}
         </p>
         {list.data ? (
@@ -168,7 +175,7 @@ export function PostPicker({ chosen, known, onToggle }: { chosen: string[]; know
         <div className="space-y-2">
           <p className="text-xs font-medium text-muted">{list.isPending ? "Chosen" : "Chosen, not in the list below"}</p>
           <div className="max-h-[22rem] overflow-y-auto rounded-xl p-1">
-            <Choices label="Chosen posts" posts={elsewhere} chosen={chosen} onToggle={onToggle} />
+            <Choices label="Chosen posts" posts={elsewhere} chosen={chosen} onToggle={takeAway} />
           </div>
         </div>
       ) : null}

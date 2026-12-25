@@ -217,6 +217,17 @@ const CHOSEN_AT_ONCE = 24;
 
 /** These products as a DM would name them now, whether or not it would. In the order given. */
 export async function chosenProducts(admin: SupabaseClient, organizationId: string, productIds: string[]): Promise<ChosenProduct[]> {
+  try {
+    return await readChosenProducts(admin, organizationId, productIds);
+  } catch (error) {
+    // The store's own errors carry the database's message: it is not logged, and an AppError would show it to the seller.
+    const code = error instanceof AppError ? error.code : error instanceof Error ? error.name : "unknown";
+    logError("instagram.chosen_products_not_read", { organizationId, code });
+    throw new Error("Instagram: could not read the chosen products.");
+  }
+}
+
+async function readChosenProducts(admin: SupabaseClient, organizationId: string, productIds: string[]): Promise<ChosenProduct[]> {
   const ids = [...new Set(productIds)];
   if (!ids.length) return [];
   const parts = Array.from({ length: Math.ceil(ids.length / CHOSEN_AT_ONCE) }, (_, index) => ids.slice(index * CHOSEN_AT_ONCE, (index + 1) * CHOSEN_AT_ONCE));

@@ -115,8 +115,7 @@ async function productProblems(admin: SupabaseClient, organizationId: string, ca
         return [id, { total: ids.length, notForSale: bad.map(({ name }) => name ?? "A deleted product") }];
       })
     );
-  } catch (error) {
-    logError("instagram.campaign_products_not_checked", { organizationId, code: error instanceof AppError ? error.code : "unknown" });
+  } catch {
     return new Map<string, CampaignRow["products"]>();
   }
 }
@@ -145,17 +144,17 @@ export type CampaignDetail = Omit<Campaign, "connectionId"> & {
   current: boolean;
   /** Empty for "all posts". */
   chosenPosts: PostView[];
-  /** Empty when AI chooses. */
-  chosenProducts: ChosenProduct[];
+  /** Empty when AI chooses. Null when they could not be read: a change that is done is not reported as failed for that. */
+  chosenProducts: ChosenProduct[] | null;
 };
 
 /** `campaign`: its id, or the campaign when it was just read. */
 export async function campaignDetail(admin: SupabaseClient, organizationId: string, campaign: string | Campaign): Promise<CampaignDetail> {
   const { connectionId, ...rest } = typeof campaign === "string" ? await readCampaign(admin, organizationId, campaign) : campaign;
-  const [conn, posts, products]: [Connection | null, PostView[], ChosenProduct[]] = await Promise.all([
+  const [conn, posts, products]: [Connection | null, PostView[], ChosenProduct[] | null] = await Promise.all([
     loadConnection(admin, organizationId),
     rest.posts === "all" ? [] : savedPosts(admin, organizationId, connectionId, rest.posts),
-    rest.products.mode === "ai" ? [] : chosenProducts(admin, organizationId, rest.products.ids),
+    rest.products.mode === "ai" ? [] : chosenProducts(admin, organizationId, rest.products.ids).catch(() => null),
   ]);
   return { ...rest, status: campaignStatus(rest, new Date()), current: conn?.id === connectionId, chosenPosts: posts, chosenProducts: products };
 }

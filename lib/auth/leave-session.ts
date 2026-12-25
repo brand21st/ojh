@@ -1,6 +1,7 @@
 "use client";
 
 import { createClient } from "@/lib/supabase/client";
+import { dropUnsavedCampaigns } from "@/lib/unsaved-campaigns";
 
 /*
  * All pages share one in-memory TanStack Query cache, and many of its keys carry no account id.
@@ -15,6 +16,7 @@ export async function signOutTo(href: string) {
   } catch {
     // Still leave: the cached data must not stay on screen.
   }
+  dropUnsavedCampaigns();
   // The Back button can revive this page, cache included, from the browser's page cache.
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) window.location.reload();

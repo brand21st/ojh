@@ -108,6 +108,7 @@ export function Confirm({
   text,
   action,
   cancel = "Cancel",
+  safe = false,
   busy = false,
   onConfirm,
   onClose,
@@ -116,10 +117,23 @@ export function Confirm({
   text: string;
   action: string;
   cancel?: string;
+  /** Makes not doing it the main button. */
+  safe?: boolean;
   busy?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const no = (
+    <Button key="no" variant={safe ? "primary" : "secondary"} onClick={onClose}>
+      {cancel}
+    </Button>
+  );
+  const yes = (
+    <Button key="yes" variant={safe ? "secondary" : "primary"} disabled={busy} onClick={onConfirm}>
+      {busy ? <Loader2 aria-hidden className="animate-spin" /> : null}
+      {action}
+    </Button>
+  );
   return (
     <Dialog open onOpenChange={(open) => (open ? null : onClose())}>
       <DialogContent>
@@ -127,15 +141,7 @@ export function Confirm({
           <DialogTitle className="[overflow-wrap:anywhere]">{title}</DialogTitle>
           <DialogDescription>{text}</DialogDescription>
         </DialogHeader>
-        <DialogFooter>
-          <Button variant="secondary" onClick={onClose}>
-            {cancel}
-          </Button>
-          <Button disabled={busy} onClick={onConfirm}>
-            {busy ? <Loader2 aria-hidden className="animate-spin" /> : null}
-            {action}
-          </Button>
-        </DialogFooter>
+        <DialogFooter>{safe ? [yes, no] : [no, yes]}</DialogFooter>
       </DialogContent>
     </Dialog>
   );

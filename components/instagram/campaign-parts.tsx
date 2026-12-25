@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { indiaTime } from "@/components/instagram/india-time";
-import { Confirm, INSTAGRAM_QUERY, errorText } from "@/components/instagram/shared";
+import { Confirm, INSTAGRAM_QUERY, Notice, errorText, putInCache } from "@/components/instagram/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import type { InstagramView } from "@/lib/api/v1/instagram";
 import { api } from "@/lib/hooks/use-api";
 import type { CampaignDetail, CampaignRow } from "@/modules/instagram/campaign-dashboard";
 import { campaignStatus, type CampaignStatus } from "@/modules/instagram/campaign-rules";
@@ -18,8 +20,8 @@ export const campaignKey = (id: string) => ["instagram", "campaign", id];
 export const CAMPAIGNS = "/api/v1/instagram/campaigns";
 
 /** The fresh campaign goes in the cache, and the lists are read again. */
-export function keepCampaign(queryClient: QueryClient, campaign: CampaignDetail) {
-  queryClient.setQueryData(campaignKey(campaign.id), campaign);
+export async function keepCampaign(queryClient: QueryClient, campaign: CampaignDetail) {
+  await putInCache(queryClient, campaignKey(campaign.id), campaign);
   void queryClient.invalidateQueries({ queryKey: CAMPAIGNS_KEY });
 }
 
@@ -73,6 +75,41 @@ export function productWarning({ products, noProducts, ...campaign }: CampaignRo
   // Everything can be bought again: nothing is left to do.
   const todo = names.length || !products ? "Choose another product or refill stock." : "All products can be bought again now.";
   return [past, now, todo].filter(Boolean).join(" ");
+}
+
+// ---------------------------------------------------------------- the top of one campaign
+
+export function TopBar({ campaign, title = "New campaign", onBack, children }: { campaign: CampaignDetail | null; title?: string; onBack: () => void; children?: ReactNode }) {
+  return (
+    <div className="space-y-2">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex min-h-11 items-center gap-1.5 text-sm text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand sm:min-h-0"
+      >
+        <ArrowLeft aria-hidden className="size-4" />
+        All campaigns
+      </button>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 dir="auto" className="text-lg font-semibold text-ink [overflow-wrap:anywhere]">{campaign?.name ?? title}</h2>
+            {campaign ? <CampaignStatusBadge status={statusNow(campaign)} /> : null}
+          </div>
+          {campaign ? <p className="text-xs text-muted">{whenText(campaign)}</p> : null}
+        </div>
+        {children ? <div className="flex shrink-0 flex-wrap gap-2">{children}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+export function ProductWarning({ children }: { children: string }) {
+  return (
+    <Notice title="Check the products">
+      <p className="[overflow-wrap:anywhere]">{children}</p>
+    </Notice>
+  );
 }
 
 /** Once on a screen. */
@@ -130,7 +167,8 @@ export function CampaignActions({ campaign, unsaved = false, onDeleted }: { camp
     },
     onSuccess: (fresh, action) => {
       setAsking(null);
-      toast.success(DONE[action]);
+      const off = queryClient.getQueryData<InstagramView>(INSTAGRAM_QUERY.queryKey)?.connection?.commentsOn === false;
+      toast.success(action === "resume" && off ? "Campaign resumed, but campaign replies are off, so it sends no DM." : DONE[action]);
       if (fresh) return keepCampaign(queryClient, fresh);
       void queryClient.invalidateQueries({ queryKey: CAMPAIGNS_KEY });
       onDeleted();
@@ -138,6 +176,9 @@ export function CampaignActions({ campaign, unsaved = false, onDeleted }: { camp
     onError: (error) => {
       setAsking(null);
       toast.error(errorText(error));
+      // It may have been done all the same, or someone else changed the campaign.
+      void queryClient.invalidateQueries({ queryKey: campaignKey(campaign.id) });
+      void queryClient.invalidateQueries({ queryKey: CAMPAIGNS_KEY });
       void queryClient.invalidateQueries({ queryKey: INSTAGRAM_QUERY.queryKey, exact: true });
     },
   });

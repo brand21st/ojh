@@ -48,11 +48,13 @@ const chatSchema = z.strictObject({ aiState: z.enum(["on", "paused"]) });
 const trySchema = z.strictObject({ question: z.string().trim().min(1).max(1000) });
 /** The version that was edited. */
 const seenSchema = z.looseObject({ updatedAt: z.string().min(1).max(40) });
+/** The editor makes the id of a new campaign, so that a lost answer does not end in two drafts. */
+const newIdSchema = z.looseObject({ id: z.uuid().optional() });
 const productIdsSchema = z.array(z.uuid()).max(LIMITS.products);
 const archivedSchema = z.enum(["0", "1"]).default("0");
 const afterSchema = z.string().max(1000).optional();
 
-const CAMPAIGN_ACTIONS = { launch: launchCampaign, pause: pauseCampaign, resume: resumeCampaign, end: endCampaign, archive: archiveCampaign };
+const CAMPAIGN_ACTIONS = { pause: pauseCampaign, resume: resumeCampaign, end: endCampaign, archive: archiveCampaign };
 
 const STORE_PROBLEM = {
   unpublished: "Publish your Mini Store first. The AI sends customers there to buy.",
@@ -164,7 +166,8 @@ async function handleCampaigns(request: NextRequest, db: SupabaseClient, { organ
       return campaignListView(db, organizationId, archived);
     }
     if (method === "POST") {
-      return campaignDetail(db, organizationId, await saveCampaign(db, organizationId, userId, campaignSchema.parse(await readBody(request))));
+      const { id: newId, ...fields } = newIdSchema.parse(await readBody(request));
+      return campaignDetail(db, organizationId, await saveCampaign(db, organizationId, userId, campaignSchema.parse(fields), undefined, undefined, newId));
     }
     return null;
   }
@@ -181,7 +184,13 @@ async function handleCampaigns(request: NextRequest, db: SupabaseClient, { organ
     }
     return null;
   }
-  if (method !== "POST" || rest.length || !Object.hasOwn(CAMPAIGN_ACTIONS, action)) return null;
+  if (method !== "POST" || rest.length) return null;
+  if (action === "launch") {
+    const { updatedAt } = seenSchema.parse(await readBody(request));
+    return campaignDetail(db, organizationId, await launchCampaign(db, organizationId, id, updatedAt));
+  }
+  // Without a version: stopping DMs must always work.
+  if (!Object.hasOwn(CAMPAIGN_ACTIONS, action)) return null;
   return campaignDetail(db, organizationId, await CAMPAIGN_ACTIONS[action as keyof typeof CAMPAIGN_ACTIONS](db, organizationId, id));
 }
 

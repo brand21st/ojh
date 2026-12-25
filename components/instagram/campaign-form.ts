@@ -43,6 +43,12 @@ export function toForm(campaign: CampaignDetail | null): Form {
   };
 }
 
+const moment = (time: string | null) => (time ? Date.parse(time) : null);
+/** What a seller writes, without its state: a pause changes the campaign, and not this. */
+const contentOf = ({ name, posts, words, products, message, publicReplies, startsAt, endsAt }: CampaignInput) =>
+  JSON.stringify([name, posts, words, products.mode === "ai" ? "ai" : products.ids, message, publicReplies, moment(startsAt), moment(endsAt)]);
+export const sameContent = (a: CampaignInput, b: CampaignInput) => contentOf(a) === contentOf(b);
+
 /** Takes in a word that was typed without Enter. */
 export const withTypedWord = (form: Form): Form =>
   form.typedWord.trim() && !form.anyComment ? { ...form, words: addWords(form.words, form.typedWord), typedWord: "" } : form;
@@ -83,7 +89,10 @@ export function check(form: Form, saved: CampaignDetail | null, known: Map<strin
   if (form.ai && whyNoAi(form, known)) errors.products = "AI cannot choose for these posts. Choose the products yourself, or change the posts.";
   if (form.startsLater) {
     if (!startsAt) errors.startsAt = "Choose a date and time.";
-    else if (!saved?.launchedAt && Date.parse(startsAt) <= Date.now()) errors.startsAt = "This time has passed. Choose a later one, or start at launch.";
+    // A running campaign keeps the start it had.
+    else if (Date.parse(startsAt) <= Date.now() && !(saved?.launchedAt && startsAt === saved.startsAt)) {
+      errors.startsAt = `This time has passed. Choose a later one, or start ${saved?.launchedAt ? "now" : "at launch"}.`;
+    }
   }
   if (form.hasEnd) {
     if (!endsAt) errors.endsAt = "Choose a date and time.";

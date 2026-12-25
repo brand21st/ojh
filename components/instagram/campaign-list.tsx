@@ -1,15 +1,13 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Megaphone, Plus } from "lucide-react";
-import { toast } from "sonner";
+import { useQuery } from "@tanstack/react-query";
+import { Megaphone, Plus } from "lucide-react";
 import { CampaignEditor, NEW_CAMPAIGN } from "@/components/instagram/campaign-editor";
 import { CAMPAIGNS, CAMPAIGNS_KEY, CampaignStatusBadge, GoodToKnow, productWarning, statusNow, whenText } from "@/components/instagram/campaign-parts";
-import { indiaTime } from "@/components/instagram/india-time";
+import { CampaignProblems, useRepliesSwitch } from "@/components/instagram/campaign-notices";
 import type { LeaveGuard } from "@/components/instagram/leave-guard";
-import { STORE_FIX, fixLink } from "@/components/instagram/overview";
-import { INSTAGRAM_QUERY, LoadError, NotRefreshing, Notice, errorText, putInCache, saveSettings, type InstagramConnection } from "@/components/instagram/shared";
+import { LoadError, NotRefreshing, type InstagramConnection } from "@/components/instagram/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,8 +18,6 @@ import { Switch } from "@/components/ui/switch";
 import type { InstagramView } from "@/lib/api/v1/instagram";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { ApiError, api } from "@/lib/hooks/use-api";
-import { useMe } from "@/lib/hooks/use-me";
-import { meCan } from "@/lib/permissions/me";
 import { cn } from "@/lib/utils";
 import type { CampaignListView, CampaignRow } from "@/modules/instagram/campaign-dashboard";
 
@@ -34,22 +30,9 @@ const useCampaigns = (archived: boolean, enabled = true) =>
     retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
   });
 
-// ---------------------------------------------------------------- the switch and what is wrong
+// ---------------------------------------------------------------- the switch
 
-function useRepliesSwitch() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (on: boolean) => saveSettings({ commentsOn: on }),
-    onSuccess: async (next) => {
-      await putInCache(queryClient, INSTAGRAM_QUERY.queryKey, next);
-      toast.success(next.connection?.commentsOn ? "Campaign replies are on." : "Campaign replies are off.");
-    },
-    onError: (error) => {
-      toast.error(errorText(error));
-      void queryClient.invalidateQueries({ queryKey: INSTAGRAM_QUERY.queryKey, exact: true });
-    },
-  });
-}
+const NEVER_LATER = "Comments made while it is off are never answered.";
 
 function RepliesSwitch({ on, canManage }: { on: boolean; canManage: boolean }) {
   const turn = useRepliesSwitch();
@@ -63,7 +46,7 @@ function RepliesSwitch({ on, canManage }: { on: boolean; canManage: boolean }) {
             </Label>
           </CardTitle>
           <CardDescription>
-            {!on ? "Off. No campaign answers comments." : `On. Running campaigns answer comments with a DM.${canManage ? " Turn this off to stop all of them at once." : ""}`}
+            {!on ? `Off. No campaign answers comments. ${NEVER_LATER}` : `On. Running campaigns answer comments with a DM.${canManage ? ` Turn this off to stop all of them at once. ${NEVER_LATER}` : ""}`}
           </CardDescription>
         </div>
         {canManage ? (
@@ -81,59 +64,6 @@ function RepliesSwitch({ on, canManage }: { on: boolean; canManage: boolean }) {
         )}
       </CardHeader>
     </Card>
-  );
-}
-
-function RepliesOff({ running, canManage }: { running: number; canManage: boolean }) {
-  const turn = useRepliesSwitch();
-  return (
-    <Notice
-      title="Comments are not answered: campaign replies are off"
-      action={
-        canManage ? (
-          <Button size="sm" variant="secondary" className="max-sm:h-11" disabled={turn.isPending} onClick={() => turn.mutate(true)}>
-            {turn.isPending ? <Loader2 aria-hidden className="animate-spin" /> : null}
-            Turn on
-          </Button>
-        ) : null
-      }
-    >
-      <p>
-        {running === 1 ? "1 campaign is active, but it sends" : `${running} campaigns are active, but they send`} no DM.{canManage ? "" : " Ask an owner or admin to turn replies on."}
-      </p>
-    </Notice>
-  );
-}
-
-const STORE_TEXT = {
-  unpublished: "Your Mini Store is not published. Customers buy there, so no DM goes out until you publish it.",
-  no_products: "Your Mini Store has no visible products, so no DM goes out.",
-};
-
-/** What stops every campaign. A lost login is shown above the tabs. */
-function Problems({ view, connection, list, canManage }: { view: InstagramView; connection: InstagramConnection; list: CampaignListView | undefined; canManage: boolean }) {
-  const canPay = meCan(useMe().data, "org.billing");
-  const running = (list?.campaigns ?? []).filter((campaign) => campaign.current && statusNow(campaign) === "active").length;
-  const store = view.storeProblem;
-  return (
-    <>
-      {running && !connection.commentsOn ? <RepliesOff running={running} canManage={canManage} /> : null}
-      {connection.pauseReason === "plan" ? (
-        <Notice title="Campaigns are stopped: your PostBus plan has ended" action={canPay ? fixLink("/dashboard/billing#plans", "Choose a plan") : null}>
-          <p>Comments get no DM until a plan is active.{canPay ? "" : " Ask the owner of this workspace."}</p>
-        </Notice>
-      ) : null}
-      {store ? (
-        <Notice title="Campaigns cannot send products right now" action={canManage ? fixLink(STORE_FIX[store].href, STORE_FIX[store].label) : null}>
-          <p>{STORE_TEXT[store]}</p>
-        </Notice>
-      ) : null}
-      {running && connection.commentsOn && list?.repliesWaitUntil ? (
-        <Notice title={`DMs are waiting until ${indiaTime(list.repliesWaitUntil)}`}>
-          <p>Instagram allows only so many DMs in an hour. The waiting ones go out after that, up to 7 days after the comment.</p>
-        </Notice>
-      ) : null}
-    </>
   );
 }
 
@@ -222,6 +152,7 @@ function CampaignList({
   const list = archived ? old : open;
   const campaigns = list.data?.campaigns;
   const live = connection.status !== "DISCONNECTED";
+  const running = (open.data?.campaigns ?? []).filter((campaign) => campaign.current && statusNow(campaign) === "active").length;
   const create = canManage && live ? (
     <Button onClick={() => onOpen(NEW_CAMPAIGN)}>
       <Plus aria-hidden />
@@ -231,7 +162,14 @@ function CampaignList({
   return (
     <div className="space-y-6">
       {live ? <RepliesSwitch on={connection.commentsOn} canManage={canManage} /> : null}
-      {live ? <Problems view={view} connection={connection} list={open.data} canManage={canManage} /> : null}
+      {live ? (
+        <CampaignProblems
+          view={view}
+          repliesOff={running ? `${running === 1 ? "1 campaign is active, but it sends" : `${running} campaigns are active, but they send`} no DM.` : null}
+          waitUntil={running ? (open.data?.repliesWaitUntil ?? null) : null}
+          canManage={canManage}
+        />
+      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="group" aria-label="Show campaigns" className="flex gap-1.5">
           {[false, true].map((value) => (
@@ -312,6 +250,8 @@ export function Campaigns({
     <CampaignEditor
       key={campaignId === created ? NEW_CAMPAIGN : campaignId}
       campaignId={campaignId}
+      view={view}
+      waitUntil={list.data?.repliesWaitUntil ?? null}
       connection={connection}
       canManage={canManage}
       campaigns={list.data?.campaigns ?? []}
