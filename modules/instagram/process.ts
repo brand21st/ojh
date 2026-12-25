@@ -92,14 +92,18 @@ async function handleEcho(admin: SupabaseClient, conn: Connection, event: Extrac
   return "done";
 }
 
-/** Every step may run twice: a crash can come after the work and before the event is marked done. */
-async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent): Promise<"done" | "later"> {
+/**
+ * Every step may run twice: a crash can come after the work and before the event is marked done.
+ * A customer's message gives the chat that now waits for a reply.
+ */
+async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent): Promise<"done" | "later" | { chatId: string }> {
   switch (event.kind) {
     case "message":
-    case "postback":
-      await recordCustomerMessage(admin, conn, event);
+    case "postback": {
+      const chat = await recordCustomerMessage(admin, conn, event);
       await forgetIfUnsent(admin, conn, event.mid);
-      return "done";
+      return chat;
+    }
     case "echo": {
       const result = await handleEcho(admin, conn, event);
       if (result === "done") await forgetIfUnsent(admin, conn, event.mid);
@@ -114,24 +118,31 @@ async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent): 
   }
 }
 
-/** Never throws. A failed event stays claimed and can be taken again after 2 minutes, 5 times in all. */
-export async function processClaimedEvent(admin: SupabaseClient, row: ClaimedEvent): Promise<void> {
+/**
+ * Never throws. A failed event stays claimed and can be taken again after 2 minutes, 5 times in all.
+ * Returns the chat in which a customer wrote, for `runDueReply`.
+ */
+export async function processClaimedEvent(admin: SupabaseClient, row: ClaimedEvent): Promise<string | null> {
   try {
     const conn = await loadConnection(admin, row.organization_id);
     if (!conn || conn.id !== row.connection_id || conn.status === "DISCONNECTED") {
       // Disconnected since the event was saved, so what it says is dropped too.
-      return await release(admin, row, { status: "done", payload: {} });
+      await release(admin, row, { status: "done", payload: {} });
+      return null;
     }
     const event = { ...row.payload, at: new Date(String(row.payload.at)) } as IgEvent;
-    if ((await handle(admin, conn, event)) === "later") {
+    const result = await handle(admin, conn, event);
+    if (result === "later") {
       // Waiting is not a failure, so it does not use up an attempt.
-      return await release(admin, row, {
+      await release(admin, row, {
         status: "new",
         attempts: row.attempts - 1,
         run_after: new Date(Date.now() + ECHO_RETRY_MS).toISOString(),
       });
+      return null;
     }
     await release(admin, row, { status: "done" });
+    return typeof result === "object" ? result.chatId : null;
   } catch (error) {
     logError("instagram.event_failed", {
       eventId: row.id,
@@ -139,11 +150,12 @@ export async function processClaimedEvent(admin: SupabaseClient, row: ClaimedEve
       attempt: row.attempts,
       message: error instanceof Error ? error.message : "unknown",
     });
+    return null;
   }
 }
 
 /** Claims this one event and processes it. Does nothing when it is done, not due, or held by another worker. */
-export async function processEvent(admin: SupabaseClient, eventId: string): Promise<void> {
+export async function processEvent(admin: SupabaseClient, eventId: string): Promise<string | null> {
   const [event] = await claimEvents(admin, { limit: 1, id: eventId });
-  if (event) await processClaimedEvent(admin, event);
+  return event ? processClaimedEvent(admin, event) : null;
 }

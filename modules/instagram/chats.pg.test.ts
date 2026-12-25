@@ -11,12 +11,15 @@ import { createPgSupabase } from "@/modules/merchant-api/sandbox.testkit";
 vi.hoisted(() => {
   process.env.INTEGRATION_ENCRYPTION_KEY = "test-key-test-key-test-key-test-key";
 });
-const mocks = vi.hoisted(() => ({ db: null as unknown, after: [] as Array<() => Promise<unknown>> }));
+const mocks = vi.hoisted(() => ({ db: null as unknown, after: [] as Array<() => Promise<unknown>>, replies: [] as string[][] }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => mocks.db, hasAdminClient: () => true }));
 vi.mock("next/server", async (original) => ({
   ...(await original<object>()),
   after: (work: () => Promise<unknown>) => mocks.after.push(work),
 }));
+
+/** The answer itself is tested in reply.pg.test.ts. */
+vi.mock("@/modules/instagram/reply", () => ({ runDueReplies: async (_admin: unknown, chatIds: Iterable<string>) => void mocks.replies.push([...chatIds]) }));
 
 import { POST } from "@/app/api/webhooks/instagram/route";
 import { beginSend, effectiveAiState, finishSend, setAiState } from "@/modules/instagram/chats";
@@ -101,6 +104,7 @@ beforeEach(async () => {
   await pg.exec("delete from instagram_connections");
   await connect(ORG, IG);
   mocks.after.length = 0;
+  mocks.replies.length = 0;
   profileCalls = 0;
   profile = () => new Response(JSON.stringify({ username: "asha.k", name: "Asha" }));
   vi.stubGlobal("fetch", async () => {
@@ -131,6 +135,16 @@ describe("receiving", () => {
     vi.stubEnv("INSTAGRAM_ORG_ALLOWLIST", OTHER_ORG);
     expect(await deliver(customer("m1", "Hi"))).toBe(200);
     expect(await events()).toEqual([]);
+  });
+
+  it("asks for one reply per chat with new customer messages", async () => {
+    const both = customer("m1", "Hi");
+    both.entry[0].messaging.push(...customer("m2", "Price?").entry[0].messaging);
+    await receive(both);
+    expect(mocks.replies).toEqual([[(await chat()).id]]);
+    await receive(echo("e1", "Hello"));
+    await receive(both);
+    expect(mocks.replies.slice(1)).toEqual([[]]);
   });
 
   it("still saves chats while the account needs a new login", async () => {

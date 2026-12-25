@@ -58,6 +58,8 @@ create table if not exists public.instagram_chats (
 create index if not exists instagram_chats_recent_idx on public.instagram_chats (connection_id, last_message_at desc);
 create index if not exists instagram_chats_org_idx on public.instagram_chats (organization_id);
 create index if not exists instagram_chats_due_idx on public.instagram_chats (reply_due_at) where reply_due_at is not null;
+-- For the minute job: chats whose reply run died.
+create index if not exists instagram_chats_locked_idx on public.instagram_chats (reply_lock_until) where reply_lock_until is not null;
 
 create table if not exists public.instagram_messages (
   id uuid primary key default gen_random_uuid(),

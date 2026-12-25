@@ -5,6 +5,7 @@ import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { parseJson } from "@/modules/instagram/client";
 import { isInstagramEnabled } from "@/modules/instagram/flags";
 import { processEvent } from "@/modules/instagram/process";
+import { runDueReplies } from "@/modules/instagram/reply";
 import { parseEvents, saveEvents, verifySignature } from "@/modules/instagram/webhook";
 
 export const dynamic = "force-dynamic";
@@ -47,13 +48,17 @@ export async function POST(request: NextRequest) {
   }
   if (ids.length) {
     after(async () => {
+      const chatIds = new Set<string>();
       for (const id of ids) {
         try {
-          await processEvent(admin, id);
+          const chatId = await processEvent(admin, id);
+          if (chatId) chatIds.add(chatId);
         } catch (error) {
           logError("instagram.event_claim_failed", { eventId: id, message: error instanceof Error ? error.message : "unknown" });
         }
       }
+      // After all events, so several messages from one person get one answer.
+      await runDueReplies(admin, chatIds);
     });
   }
   return answer(200, "ok");

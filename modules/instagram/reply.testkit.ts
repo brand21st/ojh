@@ -70,6 +70,7 @@ export async function createShopDb() {
 export async function resetShops(pg: PGlite) {
   await pg.exec(`
     truncate organizations, customer_order_links, subscriptions, notifications, tracking_pages, organization_policies cascade;
+    insert into instagram_free_replies (organization_id, monthly_replies) values (null, 100);
     insert into organizations (id, name, slug, ai_credits_balance) values ('${ORG}', 'Demo Shop', 'demo', 0), ('${OTHER_ORG}', 'Rival', 'rival', 0);
     insert into customer_order_links (organization_id, status, public_workspace) values ('${ORG}', 'ACTIVE', 'demo'), ('${OTHER_ORG}', 'ACTIVE', 'rival');
     insert into storefront_settings (organization_id, store_name, published) values ('${ORG}', 'Demo Shop', true), ('${OTHER_ORG}', 'Rival', true);
