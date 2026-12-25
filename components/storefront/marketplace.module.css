@@ -407,7 +407,9 @@ a.primary { display: inline-flex; align-items: center; }
 .marqueeTrack { display: inline-flex; gap: 48px; padding-left: 48px; animation: marquee 32s linear infinite; }
 .marqueeTrack span { flex-shrink: 0; text-transform: uppercase; letter-spacing: .06em !important; font-size: 12px; }
 .store[data-motion="gentle"] .marqueeTrack { animation-duration: 70s; }
-.marquee:hover .marqueeTrack, .marquee[data-still] .marqueeTrack { animation-play-state: paused; }
+.marquee[data-still] .marqueeTrack { animation-play-state: paused; }
+/* Not from its own button, or pressing Play would seem to do nothing. */
+.marquee:hover:not(:has(> button:hover)) .marqueeTrack { animation-play-state: paused; }
 @keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 @media (prefers-reduced-motion: reduce) { .marqueeTrack { animation: none; } }
 

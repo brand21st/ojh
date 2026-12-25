@@ -207,6 +207,27 @@ describe("sections arriving", () => {
     expect(waiting()).toEqual([]);
     expect(watchedCount()).toBe(0);
     expect(logged).toHaveBeenCalledTimes(1);
+    // It has given up for good: nothing would rescue what waits from now on.
+    await render(<Page contentKey="more"><Heading id="d" top={5000} /></Page>);
+    expect(waiting()).toEqual([]);
+    await act(async () => motion.play(null));
+    expect(waiting()).toEqual([]);
+    expect(watchedCount()).toBe(0);
+  });
+
+  it("everything shows in a browser that refuses to watch the document", async () => {
+    vi.stubGlobal("IntersectionObserver", class { constructor(_: unknown, options: IntersectionObserverInit) { if (options.root === document) throw new TypeError("root"); } });
+    await render(<Page>{page}</Page>);
+    await act(async () => motion.play(null));
+    expect(host.textContent).toContain("a");
+    expect(waiting()).toEqual([]);
+  });
+
+  it("stops watching what is removed without a new content key", async () => {
+    await render(<Page>{page}</Page>);
+    await render(<Page><section id="section-b"><Heading id="b" top={1000} /></section></Page>);
+    await scrollTo(500);
+    expect(watchedCount()).toBe(0);
   });
 
   it("play replays one section, or everything from the top of the screen down", async () => {

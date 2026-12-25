@@ -69,6 +69,7 @@ function createArrivals(rootRef: RefObject<HTMLElement | null>) {
   const waiting = new Map<Element, HTMLElement[]>();
   const arriving = new Map<HTMLElement, number>();
   let replay: IntersectionObserver | null = null;
+  let stopped = false;
 
   const observer = new IntersectionObserver((entries) => {
     const reached: HTMLElement[] = [];
@@ -78,6 +79,7 @@ function createArrivals(rootRef: RefObject<HTMLElement | null>) {
       if (boundingClientRect.bottom > 0) reached.push(...items);
     }
     arrive(reached);
+    releaseRemoved();
     // The huge top margin makes everything above the screen count as reached, however fast the page jumped past it.
     // It is only honoured inside a frame when the root is the document.
   }, { root: document, rootMargin: "1000000px 0px 0px 0px" });
@@ -94,6 +96,10 @@ function createArrivals(rootRef: RefObject<HTMLElement | null>) {
     waiting.delete(trigger);
     for (const item of items) item.removeAttribute(WAIT);
     return items;
+  }
+
+  function releaseRemoved() {
+    for (const trigger of [...waiting.keys()]) if (!trigger.isConnected) release(trigger);
   }
 
   function settle(item: HTMLElement) {
@@ -140,6 +146,7 @@ function createArrivals(rootRef: RefObject<HTMLElement | null>) {
   document.addEventListener("focusin", onFocus);
 
   function stop() {
+    stopped = true;
     observer.disconnect();
     replay?.disconnect();
     document.removeEventListener("focusin", onFocus);
@@ -147,8 +154,9 @@ function createArrivals(rootRef: RefObject<HTMLElement | null>) {
     for (const item of [...arriving.keys()]) settle(item);
   }
 
-  /** Whatever goes wrong, everything ends up visible. */
+  /** Whatever goes wrong, everything ends up visible and stays so. */
   function safely(work: (root: HTMLElement) => void) {
+    if (stopped) return;
     try {
       if (rootRef.current) work(rootRef.current);
     } catch (error) {
@@ -160,7 +168,7 @@ function createArrivals(rootRef: RefObject<HTMLElement | null>) {
   return {
     stop,
     scan: (contentKey: string) => safely((root) => {
-      for (const trigger of [...waiting.keys()]) if (!trigger.isConnected) release(trigger);
+      releaseRemoved();
       // Back from a product, say: the shopper has been here, so it is all simply there.
       const again = seenContent.has(contentKey);
       seenContent.add(contentKey);
@@ -199,6 +207,16 @@ function createArrivals(rootRef: RefObject<HTMLElement | null>) {
   };
 }
 
+/** Null when the browser can't watch the page: then nothing ever waits. */
+function startArrivals(root: RefObject<HTMLElement | null>) {
+  try {
+    return createArrivals(root);
+  } catch {
+    // Older browsers refuse a document as the observer's root.
+    return null;
+  }
+}
+
 export type StoreMotionHandle = { play: (sectionId: string | null) => void };
 
 /**
@@ -212,7 +230,7 @@ export function useStoreMotion(root: RefObject<HTMLElement | null>, level: Store
   const arrivals = useRef<ReturnType<typeof createArrivals>>(null);
   useEffect(() => {
     if (!moves) return;
-    const created = createArrivals(root);
+    const created = startArrivals(root);
     arrivals.current = created;
     return () => {
       created?.stop();

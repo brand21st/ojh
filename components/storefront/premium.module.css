@@ -7,7 +7,8 @@
      In a product tile only the photo, or what stands in for one. */
   .motion :is([data-wait="rise"], [data-wait="photo"], [data-wait="tile"] > a:first-child > :first-child) { opacity: 0; }
 
-  .motion :is([data-arrive~="rise"], [data-arrive~="photo"], [data-arrive~="tile"] > a:first-child > :first-child) {
+  /* :where, so that the Lively rules below win. */
+  .motion :where([data-arrive~="rise"], [data-arrive~="photo"], [data-arrive~="tile"] > a:first-child > :first-child) {
     /* Longhands: the build does not rename a keyframe it finds in a shorthand with variables. */
     animation-name: rise;
     animation-duration: var(--arrive);
