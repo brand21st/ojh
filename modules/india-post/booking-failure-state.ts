@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { classifyProviderError, type ClassifiedError } from "@/lib/jobs/retry";
 
 const BOOKING_FAILURE_EXEMPT_QUEUES = new Set([
@@ -131,4 +132,34 @@ export function bookingFailureShipmentUpdate(classified: ClassifiedError, retrya
     status: "FAILED" as const,
     allowedStatuses: ["QUEUED", "VALIDATING", "DRAFT", "FAILED", "BOOKING"] as const,
   };
+}
+
+/** Save a failed booking job's outcome on its shipments. */
+export async function saveBookingFailureOnShipments(
+  supabase: SupabaseClient,
+  input: { organizationId: string; shipmentIds: string[]; classified: ClassifiedError; retryable: boolean }
+) {
+  const patch = bookingFailureShipmentUpdate(input.classified, input.retryable);
+  await supabase
+    .from("shipments")
+    .update({
+      status: patch.status,
+      last_error: input.classified.message,
+      last_error_code: input.classified.code,
+    })
+    .eq("organization_id", input.organizationId)
+    .in("id", input.shipmentIds)
+    .is("booked_at", null)
+    .in("status", [...patch.allowedStatuses]);
+  if (patch.status !== "QUEUED") return;
+  // The booking run writes Failed as soon as a pre-booking check cannot run, before the job schedules its
+  // retry. Only that temporary code goes back to Queued: a real failure in the same batch stays Failed.
+  await supabase
+    .from("shipments")
+    .update({ status: "QUEUED" })
+    .eq("organization_id", input.organizationId)
+    .in("id", input.shipmentIds)
+    .is("booked_at", null)
+    .eq("status", "FAILED")
+    .eq("last_error_code", "PRE_POST_TRANSIENT");
 }

@@ -7,6 +7,7 @@ import { parseJobTypes, wooCommerceDrainPlan } from "@/lib/jobs/job-lanes";
 import { logError } from "@/lib/logger";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { enqueueDueTrackingSyncJobs } from "@/modules/india-post/tracking-sync";
+import { checkIndiaPostHealth } from "@/modules/india-post/service-health";
 import { enqueueSameBarcodeRecovery, releaseParkedBookingShipments, runBookingAutoRecovery } from "@/modules/india-post/booking-recovery";
 
 export const dynamic = "force-dynamic";
@@ -106,7 +107,10 @@ export async function POST(request: NextRequest) {
       recovered: 0,
       skipped: 0,
     };
+    let healthCheck: Promise<void> | null = null;
     if ((!jobTypes || jobTypes.includes("shipment-booking")) && hasAdminClient()) {
+      // Runs beside the jobs, so a silent India Post does not delay them.
+      healthCheck = checkIndiaPostHealth(createAdminClient());
       try {
         const admin = createAdminClient();
         recovery = await runBookingAutoRecovery(admin);
@@ -129,6 +133,7 @@ export async function POST(request: NextRequest) {
     const drained = wooPlan.skipPrimary
       ? { claimed: 0, succeeded: 0, failed: 0 }
       : await drainDueJobs(limit, wooPlan.primary);
+    await healthCheck;
     if (hasAdminClient() && wooPlan.woo) {
       try {
         const { listWooCommerceJobsToDrain } = await import("@/modules/woocommerce/sync-job");

@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
+import { IndiaPostStatusBanner } from "@/components/dashboard/india-post-status-banner";
 import { IndiaPostOnboardingHost } from "@/components/dashboard/india-post-onboarding-host";
 import { ProductTour } from "@/components/dashboard/product-tour";
 import { NewOrderAlerts } from "@/components/dashboard/new-order-alerts";
@@ -220,6 +221,7 @@ export function DashboardShell({
                 : "mx-auto w-full min-w-0 max-w-[1400px]"
             }
           >
+            {me.data?.organization && !confirmedLoss ? <IndiaPostStatusBanner /> : null}
             {me.data && !confirmedLoss ? <IndiaPostOnboardingHost /> : null}
             {me.data && !confirmedLoss ? <WalletBalanceBanner me={me.data} /> : null}
             {transientAuth ? (

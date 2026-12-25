@@ -1,6 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { classifyProviderError, delayForAttempt, MAX_ATTEMPTS } from "@/lib/jobs/retry";
-import { bookingFailureShipmentUpdate, isAmbiguousCeptOutcome, shouldApplyBookingFailureUpdate } from "@/modules/india-post/booking-failure-state";
+import { isAmbiguousCeptOutcome, saveBookingFailureOnShipments, shouldApplyBookingFailureUpdate } from "@/modules/india-post/booking-failure-state";
 import { logError, logInfo } from "@/lib/logger";
 import {
   AUTOMATION_DEFAULTS,
@@ -300,18 +300,12 @@ export async function processJob(queue: string, payload: JobPayload) {
       ),
     ];
     if (shouldApplyBookingFailureUpdate(queue) && failureShipmentIds.length) {
-    const shipmentPatch = bookingFailureShipmentUpdate(classified, retryable);
-    await supabase
-      .from("shipments")
-      .update({
-        status: shipmentPatch.status,
-        last_error: classified.message,
-        last_error_code: classified.code,
-      })
-      .eq("organization_id", payload.organizationId)
-      .in("id", failureShipmentIds)
-      .is("booked_at", null)
-      .in("status", [...shipmentPatch.allowedStatuses]);
+      await saveBookingFailureOnShipments(supabase, {
+        organizationId: payload.organizationId,
+        shipmentIds: failureShipmentIds,
+        classified,
+        retryable,
+      });
       await supabase.from("notifications").insert({
         organization_id: payload.organizationId,
         type: retryable ? "shipment.retrying" : "shipment.failed",
