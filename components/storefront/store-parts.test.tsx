@@ -51,18 +51,15 @@ it("a store loads the parts it shows, and one of the first layouts loads none", 
   const products = { ...marketplaceFixture.products, items, featured: items.slice(0, 5) };
   expect(Object.fromEntries(STORE_LAYOUTS.map((layout) => [layout.id, [...partsOf({ ...marketplaceFixture, products, layout: applyLayoutPreset(null, layout, { look: true }) })].sort().join()]).filter(([, parts]) => parts))).toMatchInlineSnapshot(`
     {
-      "cinema": "motion,photo",
-      "living": "motion",
-      "maison": "motion,photo,product",
+      "cinema": "photo",
+      "maison": "photo,product",
       "profile": "profile",
-      "runway": "motion,photo",
-      "spotlight": "motion,photo,product",
-      "utsav": "motion,story",
+      "runway": "photo",
+      "spotlight": "photo,product",
+      "utsav": "story",
     }
   `);
   expect([...partsOf(marketplaceFixture)]).toEqual([]);
-  // As saved before stores had motion.
-  expect([...partsOf({ ...store([]), layout: { ...store([]).layout!, motion: undefined as never } })]).toEqual([]);
   expect([...partsOf(store([strip]))]).toEqual(["photo"]);
   expect([...partsOf(store([{ ...strip, visible: false }, makeSection("before_after", "empty")]))]).toEqual([]);
 });

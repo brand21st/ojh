@@ -954,8 +954,11 @@ function StoreAppInner({
     );
   }
 
+  // Stays through the order screen, so that nothing arrives a second time after it.
+  const arrivals = motion === "off" ? null : <StoreArrivals root={root} level={motion} contentKey={contentKey} handle={motionRef} />;
+
   if (orderReceipt) {
-    return <><StoreOrderSuccess receipt={orderReceipt} onContinue={dismissReceipt} payment={{ apiRef, storeName: store.storeName, accent: store.accentColor }} />{store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}</>;
+    return <>{arrivals}<StoreOrderSuccess receipt={orderReceipt} onContinue={dismissReceipt} payment={{ apiRef, storeName: store.storeName, accent: store.accentColor }} />{store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}</>;
   }
 
   const dark = darkStore(store);
@@ -984,9 +987,10 @@ function StoreAppInner({
   const productTotal = store.productTotal ?? (preview ?? (wholeStore ? store : null))?.products.total ?? null;
 
   return (
+    <>
+    {arrivals}
     <MotionContext value={shownMotion}>
     <div ref={root} onClickCapture={tabs ? onLinkClick : undefined} className={store.marketplace ? marketStyles.store : undefined} data-motion={shownMotion === "off" ? undefined : shownMotion} {...storeThemeAttributes(store, dark)} style={store.marketplace ? { ...storeThemeVars(store, dark), paddingBottom: product ? 0 : count ? 80 : 0 } as CSSProperties : undefined}>
-      {motion === "off" ? null : <StoreArrivals root={root} level={motion} contentKey={contentKey} handle={motionRef} />}
       {storeCoupon.notice?.tone === "error" ? (
         <div role="alert" className="flex items-center justify-center gap-2 bg-zinc-900 px-4 py-2 text-center text-xs text-white sm:text-sm">
           <span>{storeCoupon.notice.text}</span>
@@ -1228,5 +1232,6 @@ function StoreAppInner({
       {store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}
     </div>
     </MotionContext>
+    </>
   );
 }

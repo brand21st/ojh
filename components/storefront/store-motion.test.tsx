@@ -290,6 +290,23 @@ describe("the store", () => {
     expect(document.querySelector("#all-products [data-wait]")).toBeNull();
   });
 
+  it("after an order the store is simply there again", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 5000, 300, 100));
+    // Read right after the store opens, as after a payment on another page.
+    sessionStorage.setItem("postbus-store-receipt:demo", JSON.stringify({ orderNumber: "7", total: 100, advanceAmount: 0, codAmount: 0, paymentMethod: "Prepaid", returnPolicy: "None", onlinePayment: { orderId: "o", token: "t" } }));
+    const waited = vi.fn();
+    const watch = new MutationObserver((changes) => { if (changes.some(({ target }) => (target as Element).hasAttribute("data-wait"))) waited(); });
+    watch.observe(host, { attributeFilter: ["data-wait"], subtree: true });
+    await render(app(store("lively")));
+    const next = () => [...document.querySelectorAll("button")].find((one) => one.textContent === "Continue shopping");
+    await vi.waitFor(async () => { await act(async () => {}); expect(next()).toBeDefined(); });
+    expect(waited).toHaveBeenCalled();
+    await act(async () => next()!.click());
+    expect(document.querySelector("#all-products")).not.toBeNull();
+    expect(document.querySelectorAll("[data-wait], [data-arrive]")).toHaveLength(0);
+    watch.disconnect();
+  });
+
   it("the scrolling announcement can be paused, stops off screen, and shows no button when it stands still", async () => {
     const bar = () => document.querySelector(`.${market.marquee}`)!;
     const button = () => bar().querySelector("button");

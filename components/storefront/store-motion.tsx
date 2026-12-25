@@ -25,6 +25,9 @@ function watchReduced(onChange: () => void) {
   return () => query.removeEventListener?.("change", onChange);
 }
 
+/** What the shopper saw before the arrivals started, on `at`: how far down, and which content before that. */
+export type BeforeArrivals = { at: string; content: string[]; reached: number } | null;
+
 export type StoreMotionHandle = { play: (sectionId: string | null) => void };
 
 /** `level`, or "off" when the device asks for less motion. */

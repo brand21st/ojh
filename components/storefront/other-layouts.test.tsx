@@ -11,7 +11,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyLayoutPreset, STORE_LAYOUTS } from "@/modules/storefront/layout/layouts";
 import { makeSection, normalizeStoreLayout, type StoreLayout } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
-import premium from "./premium.module.css";
 import { StoreApp } from "./store-app";
 import type { StorePayload } from "./store-types";
 
@@ -44,9 +43,7 @@ async function fingerprint(layout: StoreLayout) {
   await prerender(page("all"));
   const html = ["all", marketplaceFixture.categories[0].id].map((categoryId) => renderToStaticMarkup(page(categoryId))).join("\n")
     // Only the builder's preview reads this mark.
-    .replaceAll(' data-opens-here=""', "")
-    // A store with motion had this class beside the mark. Its styles now go by the mark alone.
-    .replaceAll('" data-motion=', ` ${premium.motion}" data-motion=`);
+    .replaceAll(' data-opens-here=""', "");
   expect(html).toContain("all-products");
   return createHash("sha256").update(html).digest("hex").slice(0, 16);
 }
@@ -61,18 +58,18 @@ it("every other layout is unchanged", async () => {
       "brand-story": "1059e7c07e57d583",
       "catalog-first": "cac6fe443d8a7449",
       "category-explorer": "9a4aff0dca1a0f22",
-      "cinema": "ba96ad16f713eb1b",
+      "cinema": "0122f59069e26a16",
       "gallery": "96d9dd9606ce8de7",
       "hero-product": "765603548865e7c8",
-      "living": "9f987bf2ba0e0dd5",
+      "living": "ebccf2526323e1cd",
       "lookbook": "e056e4fa27f0075d",
-      "maison": "f5e0dcc81303faa7",
+      "maison": "56341c7d3d2a3320",
       "minimal": "4d72d0bd5ce85a6c",
       "offer-led": "9a5fd791be225c34",
       "quick-reorder": "c382259de3f0c5b1",
-      "runway": "79bb64fa7a21789e",
-      "spotlight": "ecc807149cb9667c",
-      "utsav": "0ee69eaa4aa97020",
+      "runway": "458268af4c284a9f",
+      "spotlight": "e9a09b53a2df549c",
+      "utsav": "658f8db2d8971026",
       "video-first": "53d3cccbf28db1dd",
     }
   `);

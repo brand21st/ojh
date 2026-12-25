@@ -4,7 +4,7 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, type Ref,
 import type { StoreMotion } from "@/modules/storefront/layout/schema";
 import market from "./marketplace.module.css";
 import "./store-arrivals.css";
-import { useMotionLevel, type StoreMotionHandle } from "./store-motion";
+import { useMotionLevel, type BeforeArrivals, type StoreMotionHandle } from "./store-motion";
 
 /** Sections arriving as they are scrolled to. Loaded only by stores whose Motion is on. */
 
@@ -38,11 +38,13 @@ function triggerOf(item: HTMLElement, root: HTMLElement) {
   return item;
 }
 
-function createArrivals(rootRef: RefObject<HTMLElement | null>) {
+function createArrivals(rootRef: RefObject<HTMLElement | null>, before?: BeforeArrivals) {
   if (typeof IntersectionObserver === "undefined") return null;
   /** Everything looked at so far. It is never made to wait a second time, except by `play`. */
   const seen = new WeakSet<Element>();
-  const seenContent = new Set<string>();
+  const seenContent = new Set(before?.content);
+  /** How far down the first content was seen before this started. */
+  let reachedBefore = before?.reached ?? 0;
   const waiting = new Map<Element, HTMLElement[]>();
   const arriving = new Map<HTMLElement, number>();
   let replay: IntersectionObserver | null = null;
@@ -151,9 +153,11 @@ function createArrivals(rootRef: RefObject<HTMLElement | null>) {
       seenContent.add(contentKey);
       const fresh = targetsIn(root).filter((item) => !seen.has(item));
       for (const item of fresh) seen.add(item);
+      const shownTo = reachedBefore;
+      reachedBefore = 0;
       if (again) return;
       for (const { trigger, group, rect } of groups(fresh, root)) {
-        if (rect.top >= window.innerHeight) wait(trigger, [...(waiting.get(trigger) ?? []), ...group]);
+        if (rect.top >= window.innerHeight && rect.top + window.scrollY >= shownTo) wait(trigger, [...(waiting.get(trigger) ?? []), ...group]);
       }
     }),
     play: (sectionId: string | null) => safely((root) => {
@@ -185,9 +189,9 @@ function createArrivals(rootRef: RefObject<HTMLElement | null>) {
 }
 
 /** Null when the browser can't watch the page: then nothing ever waits. */
-function startArrivals(root: RefObject<HTMLElement | null>) {
+function startArrivals(root: RefObject<HTMLElement | null>, before?: BeforeArrivals) {
   try {
-    return createArrivals(root);
+    return createArrivals(root, before);
   } catch {
     // Older browsers refuse a document as the observer's root.
     return null;
@@ -200,18 +204,19 @@ function startArrivals(root: RefObject<HTMLElement | null>) {
  * must never replay: text, filters and loaded products.
  * `play` replays one section, or with null everything from the top of the screen down.
  */
-export function useStoreMotion(root: RefObject<HTMLElement | null>, level: StoreMotion, contentKey: string): StoreMotionHandle {
+export function useStoreMotion(root: RefObject<HTMLElement | null>, level: StoreMotion, contentKey: string, beforeRef?: RefObject<BeforeArrivals>): StoreMotionHandle {
   const moves = useMotionLevel(level) !== "off";
   const arrivals = useRef<ReturnType<typeof createArrivals>>(null);
   useEffect(() => {
     if (!moves) return;
-    const created = startArrivals(root);
+    const created = startArrivals(root, beforeRef?.current);
+    if (beforeRef) beforeRef.current = null;
     arrivals.current = created;
     return () => {
       created?.stop();
       arrivals.current = null;
     };
-  }, [moves, root]);
+  }, [moves, root, beforeRef]);
   useEffect(() => {
     if (moves) arrivals.current?.scan(contentKey);
   }, [contentKey, moves]);
@@ -220,8 +225,8 @@ export function useStoreMotion(root: RefObject<HTMLElement | null>, level: Store
 }
 
 /** useStoreMotion for a store that loads it only when its Motion is on. */
-export function StoreArrivals({ root, level, contentKey, handle }: { root: RefObject<HTMLElement | null>; level: StoreMotion; contentKey: string; handle?: Ref<StoreMotionHandle> }) {
-  const motion = useStoreMotion(root, level, contentKey);
+export function StoreArrivals({ root, level, contentKey, handle, beforeRef }: { root: RefObject<HTMLElement | null>; level: StoreMotion; contentKey: string; handle?: Ref<StoreMotionHandle>; beforeRef?: RefObject<BeforeArrivals> }) {
+  const motion = useStoreMotion(root, level, contentKey, beforeRef);
   useImperativeHandle(handle, () => motion, [motion]);
   return null;
 }

@@ -39,7 +39,7 @@ const button = (text: string) => [...host.querySelectorAll("button")].find((one)
 
 it.each(["cinema", "runway", "maison", "spotlight", "living", "utsav", "profile"])("%s still has its name, products and cart", async (id) => {
   const store = { ...marketplaceFixture, products: { ...marketplaceFixture.products, items, featured: items.slice(0, 4) }, layout: applyLayoutPreset(null, STORE_LAYOUTS.find((layout) => layout.id === id)!, { look: true }) };
-  expect(partsOf(store).size).toBeGreaterThan(0);
+  expect(partsOf(store).size > 0 || store.layout?.motion !== "off").toBe(true);
   await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><StoreApp workspace="demo" basePath="/store/demo" initialStore={store} /></QueryClientProvider>));
   await vi.waitFor(async () => {
     await act(async () => {});

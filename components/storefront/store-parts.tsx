@@ -1,10 +1,12 @@
 "use client";
 
+import * as Sentry from "@sentry/nextjs";
 import dynamic from "next/dynamic";
-import { Component, createContext, use, useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { Component, createContext, Suspense, use, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
 import { homeFeatured, sectionContent } from "./section-content";
 import { profileOf } from "./profile";
+import type { BeforeArrivals } from "./store-motion";
 import type { StorePayload } from "./store-types";
 
 /**
@@ -12,7 +14,8 @@ import type { StorePayload } from "./store-types";
  * nothing that every store loads may import these files itself (store-parts.test.tsx).
  *
  * The server's HTML has them like everything else, with their styles, and the page becomes interactive once their code
- * is there too. There is no Suspense boundary on purpose: a state change during loading would replace the HTML with it.
+ * is there too. They have no Suspense boundary then, on purpose: a state change during loading would replace the HTML
+ * with its fallback.
  */
 const FILES = {
   photo: () => import("./premium-photo-sections"),
@@ -25,24 +28,47 @@ type File = keyof typeof FILES;
 type Loaded = { [F in File]: Awaited<ReturnType<(typeof FILES)[F]>> };
 
 const loaded: Partial<Loaded> = {};
-function keep<F extends File>(file: F, code: Loaded[F]) {
-  loaded[file] = code;
-  return code;
+const coming: { [F in File]?: Promise<Loaded[F]> } = {};
+
+const reported = new Set<File>();
+/** Once for each part until the page is loaded again. The report has no address, shopper, clicks or recording: they can hold an order. */
+function report(file: File, error: unknown) {
+  if (reported.has(file)) return;
+  reported.add(file);
+  Sentry.withScope((scope) => {
+    scope.addEventProcessor((event) => {
+      for (const key of ["request", "breadcrumbs", "user", "extra", "contexts"] as const) delete event[key];
+      // Sentry sends its recording of the page only with an error that carries the recording's id as a tag.
+      event.tags = { store_part: file };
+      return event;
+    });
+    Sentry.captureException(error);
+  });
+}
+
+async function arrive<F extends File>(file: F, code: Promise<Loaded[F]>): Promise<Loaded[F]> {
+  Object.assign(coming, { [file]: code });
+  try {
+    return (loaded[file] = await code);
+  } catch (error) {
+    delete coming[file];
+    report(file, error);
+    throw error;
+  }
 }
 
 const ALL = Object.keys(FILES) as File[];
 
 /** Gets parts before they are shown, so that they are there at once. Never fails: a part that did not come is asked for again when it is shown. */
 export async function loadParts(files: Iterable<File> = ALL) {
-  // What the page came with is here already, in files of its own: asking again would download it twice.
-  await Promise.allSettled([...files].filter((file) => !loaded[file]).map(async (file) => keep(file, await FILES[file]())));
+  // What the page came with is here or on its way, in files of its own: asking again would download it twice.
+  await Promise.allSettled([...files].filter((file) => !loaded[file]).map((file) => coming[file] ?? arrive(file, FILES[file]() as Promise<Loaded[typeof file]>)));
 }
 
-/** The parts this page of a store shows, or the store behind an opened product. */
+/** The parts this page of a store shows, or the store behind an opened product. Not the motion: nothing waits for that, and StoreArrivals gets it. */
 export function partsOf(store: StorePayload): Set<File> {
   const parts = new Set<File>();
   if (!store.marketplace) return parts;
-  if ((store.layout?.motion ?? "off") !== "off") parts.add("motion");
   if (profileOf(store)) parts.add("profile");
   const sections = store.page?.content.sections ?? store.layout?.sections ?? [];
   const { isEmpty } = sectionContent(store, sections, homeFeatured(store));
@@ -70,75 +96,105 @@ export function partsOf(store: StorePayload): Set<File> {
 }
 
 /** Keeps the rest of the store when a part does not load or work. */
-class PartBoundary extends Component<{ instead: ReactNode; children: ReactNode }, { failed: boolean }> {
+class PartBoundary extends Component<{ file: File; instead: ReactNode; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+  componentDidCatch(error: unknown) {
+    report(this.props.file, error);
   }
   render() {
     return this.state.failed ? this.props.instead : this.props.children;
   }
 }
 
+const never = () => () => {};
+/** True on the server and while React takes over its HTML, but not when React gives up on that HTML and draws the page anew. */
+const useServerHtml = () => useSyncExternalStore(never, () => false, () => true);
+/** True from when React starts on the server's HTML of a store until that store is on the page, taken over or drawn anew. */
+const page = { takingOver: false };
+
 const Opening = createContext<() => boolean>(() => true);
-/** Tells parts whether the store is only now being opened: on the server, while React takes over its HTML, or coming from another page. */
+/**
+ * Tells parts whether they may wait for their code: on the server, while React takes over its HTML, and in a store that
+ * is opened from another page.
+ * Anything that goes wrong while React takes over makes it draw the whole store anew. A part that waited then would put
+ * the loading screen in the store's place.
+ */
 export function StoreParts({ children }: { children: ReactNode }) {
+  const serverHtml = useServerHtml();
   const [opening] = useState(() => {
-    let on = true;
-    return { is: () => on, end: () => { on = false; } };
+    let on = serverHtml || !page.takingOver;
+    if (serverHtml && typeof window !== "undefined") page.takingOver = true;
+    return { is: () => on, end: () => { on = page.takingOver = false; } };
   });
   useEffect(() => opening.end(), [opening]);
   return <Opening value={opening.is}>{children}</Opening>;
 }
 
 /**
- * `Waits` is the part in a store that is being opened. Next adds the part's styles and a preload of its code to the
- * server's HTML for it, and the store opens complete.
- * A part that first shows later must not wait like that, which would hide the page: until its code is there, nothing shows.
+ * `Waits` is the part as Next loads it. Next adds the part's styles and a preload of its code to the server's HTML for
+ * it, and the store opens complete.
+ * A part that first shows later has a boundary of its own: only its place waits, with `instead` in it.
  */
 function part<F extends File, P extends object>(file: F, pick: (code: Loaded[F]) => ComponentType<P>, Waits: ComponentType<P>) {
-  return function StorePart({ instead = null, ...props }: P & { /** Shown when the part can't be loaded. */ instead?: ReactNode }) {
+  return function StorePart({ instead = null, ...props }: P & { /** Shown until the part is there, and when it can't be loaded. */ instead?: ReactNode }) {
     const opening = use(Opening);
     // Chosen once: another component in its place would start over.
-    const [Part, setPart] = useState<ComponentType<P> | null>(() => {
+    const [{ Part, alone }] = useState(() => {
       const code = typeof window === "undefined" ? undefined : loaded[file];
-      return code ? pick(code) : opening() ? Waits : null;
+      return { Part: code ? pick(code) : Waits, alone: !code && !opening() };
     });
-    const [failed, setFailed] = useState(false);
-    useEffect(() => {
-      if (Part) return;
-      let here = true;
-      FILES[file]().then(
-        (code) => { if (here) setPart(() => pick(keep(file, code as Loaded[F]))); },
-        () => { if (here) setFailed(true); }
-      );
-      return () => { here = false; };
-    }, [Part]);
-    if (!Part) return failed ? instead : null;
-    return <PartBoundary instead={instead}><Part {...(props as unknown as P)} /></PartBoundary>;
+    const shown = <Part {...(props as unknown as P)} />;
+    return <PartBoundary file={file} instead={instead}>{alone ? <Suspense fallback={instead}>{shown}</Suspense> : shown}</PartBoundary>;
   };
 }
 
 // The import has to be written out inside dynamic(), or Next can't tell which files the page needs.
-export const HeroMoving = part("photo", (code) => code.HeroMoving, dynamic(() => import("./premium-photo-sections").then((code) => keep("photo", code).HeroMoving)));
-export const HeroDuo = part("photo", (code) => code.HeroDuo, dynamic(() => import("./premium-photo-sections").then((code) => keep("photo", code).HeroDuo)));
-export const PhotoStrip = part("photo", (code) => code.PhotoStrip, dynamic(() => import("./premium-photo-sections").then((code) => keep("photo", code).PhotoStrip)));
-export const ScrollingWords = part("photo", (code) => code.ScrollingWords, dynamic(() => import("./premium-photo-sections").then((code) => keep("photo", code).ScrollingWords)));
-export const TileMosaic = part("photo", (code) => code.TileMosaic, dynamic(() => import("./premium-photo-sections").then((code) => keep("photo", code).TileMosaic)));
+export const HeroMoving = part("photo", (code) => code.HeroMoving, dynamic(() => arrive("photo", import("./premium-photo-sections")).then((code) => code.HeroMoving)));
+export const HeroDuo = part("photo", (code) => code.HeroDuo, dynamic(() => arrive("photo", import("./premium-photo-sections")).then((code) => code.HeroDuo)));
+export const PhotoStrip = part("photo", (code) => code.PhotoStrip, dynamic(() => arrive("photo", import("./premium-photo-sections")).then((code) => code.PhotoStrip)));
+export const ScrollingWords = part("photo", (code) => code.ScrollingWords, dynamic(() => arrive("photo", import("./premium-photo-sections")).then((code) => code.ScrollingWords)));
+export const TileMosaic = part("photo", (code) => code.TileMosaic, dynamic(() => arrive("photo", import("./premium-photo-sections")).then((code) => code.TileMosaic)));
 
-export const ProductSpotlight = part("product", (code) => code.ProductSpotlight, dynamic(() => import("./premium-product-sections").then((code) => keep("product", code).ProductSpotlight)));
-export const ShopLook = part("product", (code) => code.ShopLook, dynamic(() => import("./premium-product-sections").then((code) => keep("product", code).ShopLook)));
+export const ProductSpotlight = part("product", (code) => code.ProductSpotlight, dynamic(() => arrive("product", import("./premium-product-sections")).then((code) => code.ProductSpotlight)));
+export const ShopLook = part("product", (code) => code.ShopLook, dynamic(() => arrive("product", import("./premium-product-sections")).then((code) => code.ShopLook)));
 
-export const BeforeAfter = part("story", (code) => code.BeforeAfter, dynamic(() => import("./premium-story-sections").then((code) => keep("story", code).BeforeAfter)));
-export const StorySteps = part("story", (code) => code.StorySteps, dynamic(() => import("./premium-story-sections").then((code) => keep("story", code).StorySteps)));
-export const FestiveCountdown = part("story", (code) => code.FestiveCountdown, dynamic(() => import("./premium-story-sections").then((code) => keep("story", code).FestiveCountdown)));
+export const BeforeAfter = part("story", (code) => code.BeforeAfter, dynamic(() => arrive("story", import("./premium-story-sections")).then((code) => code.BeforeAfter)));
+export const StorySteps = part("story", (code) => code.StorySteps, dynamic(() => arrive("story", import("./premium-story-sections")).then((code) => code.StorySteps)));
+export const FestiveCountdown = part("story", (code) => code.FestiveCountdown, dynamic(() => arrive("story", import("./premium-story-sections")).then((code) => code.FestiveCountdown)));
 
-export const HeroProfile = part("profile", (code) => code.HeroProfile, dynamic(() => import("./profile-sections").then((code) => keep("profile", code).HeroProfile)));
-export const ProfileTabRow = part("profile", (code) => code.ProfileTabRow, dynamic(() => import("./profile-sections").then((code) => keep("profile", code).ProfileTabRow)));
-export const ProfilePanel = part("profile", (code) => code.ProfilePanel, dynamic(() => import("./profile-sections").then((code) => keep("profile", code).ProfilePanel)));
-export const PhotoSection = part("profile", (code) => code.PhotoSection, dynamic(() => import("./profile-sections").then((code) => keep("profile", code).PhotoSection)));
-export const StorySection = part("profile", (code) => code.StorySection, dynamic(() => import("./profile-sections").then((code) => keep("profile", code).StorySection)));
-export const CategoriesTab = part("profile", (code) => code.CategoriesTab, dynamic(() => import("./profile-sections").then((code) => keep("profile", code).CategoriesTab)));
-export const ContactTab = part("profile", (code) => code.ContactTab, dynamic(() => import("./profile-sections").then((code) => keep("profile", code).ContactTab)));
+export const HeroProfile = part("profile", (code) => code.HeroProfile, dynamic(() => arrive("profile", import("./profile-sections")).then((code) => code.HeroProfile)));
+export const ProfileTabRow = part("profile", (code) => code.ProfileTabRow, dynamic(() => arrive("profile", import("./profile-sections")).then((code) => code.ProfileTabRow)));
+export const ProfilePanel = part("profile", (code) => code.ProfilePanel, dynamic(() => arrive("profile", import("./profile-sections")).then((code) => code.ProfilePanel)));
+export const PhotoSection = part("profile", (code) => code.PhotoSection, dynamic(() => arrive("profile", import("./profile-sections")).then((code) => code.PhotoSection)));
+export const StorySection = part("profile", (code) => code.StorySection, dynamic(() => arrive("profile", import("./profile-sections")).then((code) => code.StorySection)));
+export const CategoriesTab = part("profile", (code) => code.CategoriesTab, dynamic(() => arrive("profile", import("./profile-sections")).then((code) => code.CategoriesTab)));
+export const ContactTab = part("profile", (code) => code.ContactTab, dynamic(() => arrive("profile", import("./profile-sections")).then((code) => code.ContactTab)));
 
-export const StoreArrivals = part("motion", (code) => code.StoreArrivals, dynamic(() => import("./store-arrivals").then((code) => keep("motion", code).StoreArrivals)));
+const Arrivals = dynamic(() => arrive("motion", import("./store-arrivals")).then((code) => code.StoreArrivals));
+/**
+ * Draws nothing, so nothing waits for it: the server's HTML gets its styles, and it starts whenever its code is there.
+ * What the shopper has seen by then stays as it is.
+ */
+export function StoreArrivals(props: Omit<ComponentProps<typeof Arrivals>, "beforeRef">) {
+  const { contentKey } = props;
+  const serverHtml = useServerHtml();
+  const before = useRef<BeforeArrivals>({ at: contentKey, content: [], reached: 0 });
+  // Before the arrivals' own effects, which may start in the same moment.
+  useLayoutEffect(() => {
+    const { current } = before;
+    if (!current) return;
+    if (current.at !== contentKey) before.current = { at: contentKey, content: [...current.content, current.at], reached: 0 };
+    const look = () => {
+      if (before.current) before.current.reached = Math.max(before.current.reached, window.scrollY + window.innerHeight);
+    };
+    look();
+    window.addEventListener("scroll", look, { passive: true });
+    return () => window.removeEventListener("scroll", look);
+  }, [contentKey]);
+  if (typeof window === "undefined") return <Arrivals {...props} beforeRef={before} />;
+  const Part = loaded.motion?.StoreArrivals ?? Arrivals;
+  return serverHtml ? null : <PartBoundary file="motion" instead={null}><Suspense fallback={null}><Part {...props} beforeRef={before} /></Suspense></PartBoundary>;
+}
