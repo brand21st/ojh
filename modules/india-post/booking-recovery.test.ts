@@ -22,6 +22,7 @@ function thenable(result: unknown) {
   query.eq = self;
   query.is = self;
   query.in = self;
+  query.gte = self;
   query.or = (filter: string) => {
     orFilters.push(filter);
     return query;
@@ -68,9 +69,10 @@ describe("enqueueSameBarcodeRecovery", () => {
     ];
     let selectCalls = 0;
     const supabase = {
-      from() {
+      from(table: string) {
         return {
           select() {
+            if (table === "background_jobs") return thenable({ data: [], error: null });
             selectCalls += 1;
             return thenable({ data: selectCalls === 1 ? rows : [], error: null });
           },
@@ -93,7 +95,7 @@ describe("enqueueSameBarcodeRecovery", () => {
 
   it("does not allocate a first barcode when submit intent is already stored", async () => {
     const supabase = {
-      from() {
+      from(table: string) {
         return {
           select: () =>
             thenable({
@@ -131,9 +133,10 @@ describe("enqueueSameBarcodeRecovery", () => {
     ];
     let selectCalls = 0;
     const supabase = {
-      from() {
+      from(table: string) {
         return {
           select() {
+            if (table === "background_jobs") return thenable({ data: [], error: null });
             selectCalls += 1;
             return thenable({ data: selectCalls === 1 ? rows : [], error: null });
           },

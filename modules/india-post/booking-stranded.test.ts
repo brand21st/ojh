@@ -30,6 +30,7 @@ function db() {
         is: (column: string, value: unknown) => (filters.push((row) => (row[column] ?? null) === value), query),
         in: (column: string, values: unknown[]) => (filters.push((row) => values.includes(row[column])), query),
         lt: (column: string, value: string) => (filters.push((row) => String(row[column]) < value), query),
+        gte: (column: string, value: string) => (filters.push((row) => String(row[column]) >= value), query),
         or: () => query,
         order: () => query,
         limit: () => query,
