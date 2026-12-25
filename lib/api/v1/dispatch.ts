@@ -16,6 +16,7 @@ import { handleInventoryRoutes } from "@/lib/api/v1/inventory";
 import { handleInvoiceRoutes } from "@/lib/api/v1/invoices";
 import { handleLabelTemplateRoutes } from "@/lib/api/v1/label-template";
 import { handleManifestRoutes } from "@/lib/api/v1/manifests";
+import { handleMobileRoutes } from "@/lib/api/v1/mobile";
 import { handleOrderDefaultRoutes } from "@/lib/api/v1/order-defaults";
 import { handlePrintStationRoutes } from "@/lib/api/v1/print";
 import { handlePrintDeviceTenantRoutes } from "@/lib/api/v1/print-devices";
@@ -71,6 +72,7 @@ export async function dispatchTenantRoutes(
     (await handleWorkspaceRoutes(request, supabase, ctx, key, method, slugs)) ??
     (await handleSupportRoutes(request, supabase, ctx, method, slugs)) ??
     (await handleUiRoutes(request, supabase, ctx, method, slugs)) ??
+    (await handleMobileRoutes(request, ctx, method, slugs)) ??
     (await handleShipmentPresetRoutes(request, supabase, ctx, method, slugs)) ??
     (await handleAutoPackRoutes(request, supabase, ctx, method, slugs)) ??
     (await handleBookingQueueRoutes(request, supabase, ctx, method, slugs)) ??

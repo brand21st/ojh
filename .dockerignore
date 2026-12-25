@@ -12,5 +12,6 @@ coverage
 .next-env.d.ts
 docker-compose.redis.yml
 infra
+mobile
 supabase
 agent-transcripts

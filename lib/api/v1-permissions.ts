@@ -13,6 +13,8 @@ export function permissionForTenantRoute(
   if (method === "POST" && /^orders\/[^/]+\/tariff-quote$/.test(path)) return "orders.read";
 
   if (path.startsWith("dashboard/")) return "orders.read";
+  // The mobile app registers a phone for new order alerts.
+  if (root === "mobile") return "orders.read";
 
   // Workspace-wide rows-per-file limit for India Post Excel booking.
   if (key === "PATCH bookings/excel-settings") return "integrations.manage";

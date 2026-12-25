@@ -43,6 +43,7 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     "print-agent/**",
+    "mobile/**",
     "print-agent-desktop/**",
     "public/pdf.worker.min.mjs",
     "testsprite_tests/**",
