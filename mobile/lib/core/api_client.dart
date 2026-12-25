@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -38,17 +39,38 @@ class ApiClient {
   Future<dynamic> put(String path, Object body) => _send('PUT', path, body: body);
   Future<dynamic> delete(String path) => _send('DELETE', path);
 
+  /// A PDF. The server may fetch it from India Post first, so this waits as long as a booking does.
+  Future<Uint8List> file(String path, [Map<String, String>? query]) async {
+    final response = await _request('GET', path, query: query, accept: 'application/pdf', limit: _slow);
+    final bytes = response.bodyBytes;
+    if (response.statusCode < 300 && bytes.length > 4 && latin1.decode(bytes.sublist(0, 4)) == '%PDF') return bytes;
+    _unwrap(response); // Throws the server's reason.
+    throw ApiException('PostBus did not send a file. Try again.', status: 500);
+  }
+
+  static const _slow = Duration(seconds: 90);
+
   Future<dynamic> _send(
     String method,
     String path, {
     Map<String, String>? query,
     Object? body,
     bool signedIn = true,
+  }) async => _unwrap(await _request(method, path, query: query, body: body, signedIn: signedIn));
+
+  Future<http.Response> _request(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+    bool signedIn = true,
     bool retried = false,
+    String accept = 'application/json',
+    Duration? limit,
   }) async {
     final request = http.Request(method, Uri.parse('$baseUrl$path').replace(queryParameters: query));
     request.headers['x-postbus-app'] = '1';
-    request.headers['Accept'] = 'application/json';
+    request.headers['Accept'] = accept;
     if (signedIn) {
       final token = await readToken(refresh: retried);
       if (token == null) throw ApiException('Please sign in again.', status: 401);
@@ -62,8 +84,8 @@ class ApiClient {
     http.Response response;
     try {
       // Booking answers after India Post does, which can be slow.
-      final limit = method == 'GET' ? const Duration(seconds: 25) : const Duration(seconds: 90);
-      response = await _http.send(request).then(http.Response.fromStream).timeout(limit);
+      final wait = limit ?? (method == 'GET' ? const Duration(seconds: 25) : _slow);
+      response = await _http.send(request).then(http.Response.fromStream).timeout(wait);
     } on TimeoutException {
       throw ApiException('PostBus is taking too long to answer.');
     } on SocketException {
@@ -74,9 +96,9 @@ class ApiClient {
 
     // 401 means the server did nothing, so one more try is safe for every method.
     if (response.statusCode == 401 && signedIn && !retried) {
-      return _send(method, path, query: query, body: body, retried: true);
+      return _request(method, path, query: query, body: body, retried: true, accept: accept, limit: limit);
     }
-    return _unwrap(response);
+    return response;
   }
 
   dynamic _unwrap(http.Response response) {

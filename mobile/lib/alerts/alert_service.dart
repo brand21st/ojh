@@ -58,6 +58,7 @@ class AlertService {
     for (final channel in AlertChannel.values) {
       await android?.createNotificationChannel(_androidChannel(channel));
     }
+    await android?.createNotificationChannel(_statusChannel);
     await _startPush();
   }
 
@@ -65,14 +66,14 @@ class AlertService {
   static const _sound = RawResourceAndroidNotificationSound('order_alert');
 
   AndroidNotificationChannel _androidChannel(AlertChannel channel) => AndroidNotificationChannel(
-        channel.id,
-        channel.label,
-        importance: channel == AlertChannel.silent ? Importance.low : Importance.max,
-        playSound: channel.hasSound,
-        sound: channel.hasSound ? _sound : null,
-        enableVibration: channel.hasVibration,
-        vibrationPattern: channel.hasVibration ? _vibration : null,
-      );
+    channel.id,
+    channel.label,
+    importance: channel == AlertChannel.silent ? Importance.low : Importance.max,
+    playSound: channel.hasSound,
+    sound: channel.hasSound ? _sound : null,
+    enableVibration: channel.hasVibration,
+    vibrationPattern: channel.hasVibration ? _vibration : null,
+  );
 
   static FirebaseOptions? get _firebaseOptions {
     final apiKey = Platform.isIOS ? AppConfig.firebaseApiKeyIos : AppConfig.firebaseApiKeyAndroid;
@@ -143,6 +144,37 @@ class AlertService {
   }
 
   Future<void> showTest() => _show('New order #1042', 'This is a test. A real order looks and sounds like this.', null);
+
+  static const _statusChannel = AndroidNotificationChannel(
+    'india_post_status',
+    'India Post status',
+    description: 'When India Post stops responding and when it is back.',
+  );
+
+  /// India Post went down or came back. Uses the phone's normal sound, never the order chime.
+  Future<void> showIndiaPost(String title, String body) {
+    final quiet = settings.channelAt(DateTime.now()) == AlertChannel.silent;
+    final channel = quiet ? _androidChannel(AlertChannel.silent) : _statusChannel;
+    return _plugin.show(
+      id: _statusId,
+      title: title,
+      body: body,
+      payload: '',
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          channel.id,
+          channel.name,
+          importance: channel.importance,
+          color: brand,
+          styleInformation: BigTextStyleInformation(body),
+        ),
+        iOS: DarwinNotificationDetails(presentSound: !quiet),
+      ),
+    );
+  }
+
+  // One id, so "working again" replaces "not responding".
+  static const _statusId = 0;
 
   Future<void> _show(String title, String body, String? orderId) {
     final channel = settings.channelAt(DateTime.now());

@@ -8,15 +8,20 @@ import 'alerts/alert_service.dart';
 import 'alerts/settings_screen.dart';
 import 'auth/login_screen.dart';
 import 'auth/session.dart';
+import 'core/api_client.dart';
 import 'core/theme.dart';
 import 'dashboard/dashboard_api.dart';
 import 'dashboard/dashboard_screen.dart';
+import 'documents/documents_api.dart';
+import 'documents/documents_screen.dart';
+import 'documents/pdf_screen.dart';
 import 'intro/intro_screen.dart';
 import 'orders/live_sync.dart';
 import 'orders/models.dart';
 import 'orders/order_screen.dart';
 import 'orders/orders_api.dart';
 import 'orders/orders_screen.dart';
+import 'status/india_post_status.dart';
 
 class PostBusApp extends StatefulWidget {
   const PostBusApp({super.key, required this.session, required this.alerts, required this.prefs});
@@ -81,7 +86,12 @@ class _PostBusAppState extends State<PostBusApp> {
             ),
           ),
         ),
-        SessionState.signedIn => HomeShell(key: ValueKey(session.workspace!.id), session: session, alerts: alerts),
+        SessionState.signedIn => HomeShell(
+          key: ValueKey(session.workspace!.id),
+          session: session,
+          alerts: alerts,
+          prefs: widget.prefs,
+        ),
       },
     ),
   );
@@ -89,7 +99,8 @@ class _PostBusAppState extends State<PostBusApp> {
 
 /// Everything that lives while one workspace is open: live sync, alerts, the dashboard and the orders.
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, required this.session, required this.alerts});
+  const HomeShell({super.key, required this.session, required this.alerts, required this.prefs});
+  final SharedPreferences prefs;
   final AppSession session;
   final AlertService alerts;
 
@@ -103,13 +114,23 @@ class _HomeShellState extends State<HomeShell> {
   late final NavigatorState _navigator = Navigator.of(context);
   late final _dashboard = DashboardApi(widget.session.api);
   final _ordersKey = GlobalKey<OrdersScreenState>();
+  late final _documents = DocumentsApi(widget.session.api);
+  late final _indiaPost = IndiaPostStatus(
+    api: widget.session.api,
+    prefs: widget.prefs,
+    notify: (notice) => widget.alerts.showIndiaPost(notice.title, notice.body),
+  );
   int _page = 0;
+
+  // The documents load on the first visit, not at every start.
+  bool _documentsOpened = false;
   StreamSubscription<String?>? _opened;
 
   @override
   void initState() {
     super.initState();
     _live.start();
+    _indiaPost.start();
     widget.session.beforeSignOut = () => widget.alerts.unregister(widget.session.api);
     _opened = widget.alerts.opened.listen(_openAlert);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -136,6 +157,7 @@ class _HomeShellState extends State<HomeShell> {
     _opened?.cancel();
     widget.session.beforeSignOut = null;
     unawaited(_live.close());
+    _indiaPost.dispose();
     final navigator = _navigator;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (navigator.mounted) navigator.popUntil((route) => route.isFirst);
@@ -151,9 +173,38 @@ class _HomeShellState extends State<HomeShell> {
 
   void _openOrder(String id, [Order? order]) {
     _navigator.push(
-      OrderScreen.route(id, initial: order, orders: _orders, workspace: widget.session.workspace!, live: _live),
+      OrderScreen.route(
+        id,
+        initial: order,
+        orders: _orders,
+        workspace: widget.session.workspace!,
+        live: _live,
+        banner: IndiaPostBanner(_indiaPost),
+        onOpenLabel: widget.session.workspace!.permissions.contains('labels.read') ? _openLabel : null,
+      ),
     );
   }
+
+  void _openLabel(Order order) => _navigator.push(
+    PdfScreen.route(
+      title: 'Label ${order.number}',
+      fileName: 'label-${order.shipment?.trackingNumber ?? order.number}',
+      load: () async {
+        final tracking = order.shipment?.trackingNumber;
+        final found = await _documents.labels(1, search: tracking ?? order.number);
+        final id = found.items.where((label) => label.tracking == tracking).firstOrNull?.labelId;
+        if (id == null) {
+          throw ApiException('No label for this order in PostBus yet. Orders shipped outside PostBus have none.');
+        }
+        return _documents.labelFile(id);
+      },
+    ),
+  );
+
+  void _showPage(int page) => setState(() {
+    _page = page;
+    if (page == 2) _documentsOpened = true;
+  });
 
   void _showTab(OrderTab tab) {
     _ordersKey.currentState?.showTab(tab);
@@ -199,11 +250,21 @@ class _HomeShellState extends State<HomeShell> {
               onSettings: _openSettings,
               banner: _banner,
             ),
+            if (_documentsOpened)
+              DocumentsScreen(
+                documents: _documents,
+                permissions: widget.session.workspace!.permissions,
+                changes: _live.changes,
+                onSettings: _openSettings,
+                banner: _banner,
+              )
+            else
+              const SizedBox.shrink(),
           ],
         ),
         bottomNavigationBar: NavigationBar(
           selectedIndex: _page,
-          onDestinationSelected: (page) => setState(() => _page = page),
+          onDestinationSelected: _showPage,
           destinations: const [
             NavigationDestination(
               icon: Icon(Icons.space_dashboard_outlined),
@@ -215,21 +276,32 @@ class _HomeShellState extends State<HomeShell> {
               selectedIcon: Icon(Icons.inventory_2),
               label: 'Orders',
             ),
+            NavigationDestination(
+              icon: Icon(Icons.description_outlined),
+              selectedIcon: Icon(Icons.description),
+              label: 'Documents',
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget get _banner => ValueListenableBuilder<bool>(
-    valueListenable: _live.connected,
-    builder: (context, live, _) => live
-        ? const SizedBox.shrink()
-        : Container(
-            width: double.infinity,
-            color: Theme.of(context).colorScheme.outlineVariant,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: const Text('Connecting to live updates', style: TextStyle(fontSize: 13)),
-          ),
+  Widget get _banner => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      IndiaPostBanner(_indiaPost),
+      ValueListenableBuilder<bool>(
+        valueListenable: _live.connected,
+        builder: (context, live, _) => live
+            ? const SizedBox.shrink()
+            : Container(
+                width: double.infinity,
+                color: Theme.of(context).colorScheme.outlineVariant,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: const Text('Connecting to live updates', style: TextStyle(fontSize: 13)),
+              ),
+      ),
+    ],
   );
 }

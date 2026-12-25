@@ -46,6 +46,9 @@ dependencies:
   intl: ^0.20.3
   uuid: ^4.7.0
   package_info_plus: ^10.2.2
+  printing: ^5.14.3
+  # Used by printing. 4.11.0 calls a function that archive 4.0.9 does not have.
+  image: '>=4.8.0 <4.11.0'
 
 dev_dependencies:
   flutter_test:
