@@ -571,6 +571,40 @@ describe("leaving the page", () => {
     expect(wouldWarn()).toBe(false);
   });
 
+  it("a save that finishes elsewhere says what is still not saved", async () => {
+    await open([TEE_M, TEE_L, CAP]);
+    const finish = holdSaves();
+    await type(cost("Tee, M"), "75");
+    await type(cost("Cap, SKU CAP"), "x");
+    await click("Save changes");
+    await type(cost("tee, L"), "80");
+    await goAway();
+    await finish();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.warning.mock.calls).toEqual([["Saved. Your books are updating. 2 products are still not saved. Go back to Products & costs to save them."]]);
+  });
+
+  it("a save that fails elsewhere counts the rows outside it too", async () => {
+    await open([TEE_M, CAP]);
+    const finish = holdSaves();
+    onSave = () => { throw new Error("Network problem."); };
+    await type(cost("Tee, M"), "75");
+    await type(cost("Cap, SKU CAP"), "x");
+    await click("Save changes");
+    await goAway();
+    await finish();
+    expect(toast.error.mock.calls).toEqual([["Network problem. 2 products are still not saved. Go back to Products & costs to save them."]]);
+  });
+
+  it("someone who stayed on the page sees the count there, not in the message", async () => {
+    await open([TEE_M, CAP]);
+    await type(cost("Tee, M"), "75");
+    await type(cost("Cap, SKU CAP"), "x");
+    await click("Save changes");
+    expect(toast.success).toHaveBeenCalledWith("Saved. Your books are updating.");
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
   it("another workspace or account never sees the edits", async () => {
     await open([TEE_M]);
     await type(cost("Tee, M"), "75");

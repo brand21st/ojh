@@ -158,9 +158,29 @@ describe("the three answers", () => {
   });
 
   it("says when every order has a cost", async () => {
+    overview.cod = { ...outstanding([0, 0, 0]), needsReview: 0 };
     await open();
     expect(card("Profit so far")).toContain("Every order has a product cost");
     expect(card("Profit so far")).not.toContain("missing");
+  });
+
+  it.each([
+    ["profit", pnl(), "Profit so far", "your real profit may be a little lower"],
+    ["loss", LOSS, "Loss so far", "your real loss may be a little bigger"],
+  ])("does not call a %s complete while COD fees are not all counted", async (_word, figures, title, warning) => {
+    overview.pnl = figures;
+    await open();
+    const profit = region(title)!;
+    expect(text(profit)).toContain(`COD fees are not all counted yet, so ${warning}.`);
+    expect(text(profit)).not.toContain("Every order has a product cost");
+    expect(link("Upload payment report", profit)).toBe("/dashboard/ai-accountant/cod");
+  });
+
+  it("warns about missing costs before COD fees", async () => {
+    overview.pnl = pnl({ coverage: { orders: 5, costed: 4 }, completeness: "INCOMPLETE" });
+    await open();
+    expect(card("Profit so far")).toContain("Costs missing for 1 of 5 orders");
+    expect(card("Profit so far")).not.toContain("COD fees");
   });
 
   it("names a loss and gives it a minus sign", async () => {
@@ -509,7 +529,7 @@ describe("the to-do list", () => {
 
 describe("the profit breakdown", () => {
   /** Reads an amount the way it is shown. */
-  const paise = (shown: string) => Math.round(Number(shown.replace(/[^\d.]/g, "")) * 100) * (shown.includes("−") ? -1 : 1);
+  const paise = (shown: string) => Math.round(Number(shown.replace(/[^\d.]/g, "")) * 100) * (/[−-]/.test(shown) ? -1 : 1);
   const rows = (title: string) =>
     [...region(title)!.querySelectorAll("tr")].map((row) => ({ label: text(row.querySelector("th")!), shown: (row.querySelector("td [aria-hidden]") ?? row.querySelector("td")!).textContent! }));
 
@@ -525,6 +545,31 @@ describe("the profit breakdown", () => {
     expect(all.reduce((sum, row) => sum + paise(row.shown), 0)).toBe(paise(total.shown));
     expect(paise(total.shown)).toBe(figures.netProfitPaise);
     expect(text()).toContain("Ads, rent and salaries count only after you add them in Expenses.");
+  });
+
+  it("shows costs of zero without a minus sign", async () => {
+    overview.pnl = { ...EMPTY, revenuePaise: 5_000, netProfitPaise: 5_000, coverage: { orders: 1, costed: 1 } };
+    overview.cod = { ...outstanding([0, 0, 0]), needsReview: 0 };
+    await open();
+    const cells = [...region("How December’s profit is made up")!.querySelectorAll("tr")].map((row) => text(row));
+    expect(cells).toEqual(["Sales, after returns₹50.00", "Product cost₹0.00", "Postage₹0.00", "COD fees₹0.00", "Other costs₹0.00", "Profit₹50.00"]);
+    expect(text()).not.toContain("COD fees are counted only");
+  });
+
+  it("does not show COD fees that are not known as ₹0", async () => {
+    overview.pnl = pnl({ codFeesPaise: 0, netProfitPaise: 9_421_005 });
+    await open();
+    const breakdown = region("How December’s profit is made up")!;
+    expect(text([...breakdown.querySelectorAll("tr")][3]!)).toBe("COD feesNot known yet");
+    expect(text(breakdown)).toContain("COD fees are counted only for parcels matched to a payment report.");
+    const known = rows("How December’s profit is made up").filter((row) => row.label !== "COD fees");
+    expect(known.slice(0, -1).reduce((sum, row) => sum + paise(row.shown), 0)).toBe(paise(known.at(-1)!.shown));
+  });
+
+  it("shows COD fees that are known, and that they are not all", async () => {
+    await open();
+    expect(rows("How December’s profit is made up")[3]!.shown).toBe("−₹10,000.05");
+    expect(card("How December’s profit is made up")).toContain("COD fees are counted only for parcels matched to a payment report.");
   });
 
   it("does not show product costs nobody has added as ₹0", async () => {
@@ -548,6 +593,17 @@ describe("the year chart", () => {
     trend = { ...trend, completeness: "INCOMPLETE", coverage: { orders: 9000, costed: 4000 } };
     await open();
     expect(card("This financial year")).toContain("Product costs are missing for 5,000 of 9,000 orders, so real profit is lower.");
+  });
+
+  it("shows quietly that it is loading again after an update", async () => {
+    await open();
+    expect(card("This financial year")).not.toContain("Loading new figures");
+    const answer = api.getMockImplementation()!;
+    api.mockImplementation((path: string) => (path.includes("/reports/pnl") ? new Promise(() => undefined) : answer(path)));
+    await act(async () => { void client.invalidateQueries(); });
+    await settle(10);
+    expect(card("This financial year")).toContain("Loading new figures");
+    expect(card("This financial year")).toContain("Dec 2026");
   });
 
   it("does not take the page down when it fails", async () => {
@@ -574,6 +630,38 @@ describe("the COD page", () => {
     expect(ages).toContain("Not matched to a payment report yet");
     expect(text().indexOf("Over 30 days")).toBeLessThan(text().indexOf("Import India Post COD"));
   });
+  it("keeps the figures and says so when a refresh fails", async () => {
+    let broken = false;
+    api.mockImplementation(async (path: string) => { if (path === COD && broken) throw new Error("Server is busy."); return path === COD ? cod : path === STATUS ? status : me; });
+    await open(<CodPage />);
+    broken = true;
+    await act(async () => client.invalidateQueries());
+    await settle(10);
+    expect(card("COD still with India Post")).toContain("₹41,200.00");
+    expect(text(host.querySelector('[role="alert"]')!)).toContain("could not be refreshed");
+  });
+
+  it("never shows the rows of the last filter as those of the new one", async () => {
+    const row = { id: "r1", status: "RECONCILED", reason: null, expected_cod: 1, reported_cod: 1, variance: 0, resolution_note: null, cod_report_rows: { article_barcode: "EK123456789IN", delivered_on: null, net_amount: 1 } };
+    let answer: ((value: unknown) => void) | null = null;
+    api.mockImplementation((path: string) => {
+      if (path === COD) return Promise.resolve({ ...cod, reconciliations: [row] });
+      return path.startsWith(COD) ? new Promise((resolve, reject) => { answer = (value) => (value instanceof Error ? reject(value) : resolve(value)); }) : Promise.resolve(path === STATUS ? status : me);
+    });
+    await open(<CodPage />);
+    expect(text()).toContain("EK123456789IN");
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="Status filter"]')!;
+    await act(async () => { select.value = "UNMATCHED"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await settle(10);
+    expect(text()).not.toContain("EK123456789IN");
+    expect(text()).toContain("Loading rows");
+    expect(text()).not.toContain("No rows yet");
+    await act(async () => answer!(new Error("Server is busy.")));
+    await settle(10);
+    expect(text()).not.toContain("EK123456789IN");
+    expect(text()).toContain("These rows could not be loaded.");
+  });
+
   it("never shows ₹0 when it cannot be loaded", async () => {
     api.mockImplementation(async (path: string) => { if (path === COD) throw new Error("Server is busy."); return path === STATUS ? status : me; });
     await open(<CodPage />);

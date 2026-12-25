@@ -92,7 +92,7 @@ export default function AiAccountantOverviewPage() {
         ) : null}
         <AnswerCards overview={data} gstin={update.status?.gst.gstin} canEdit={update.canEdit} />
         <TodoList overview={data} update={update} />
-        <ProfitBreakdown month={monthName(month)} pnl={data.pnl} />
+        <ProfitBreakdown month={monthName(month)} pnl={data.pnl} codWaiting={data.cod.parcels > 0} />
         <div className="grid gap-4 lg:grid-cols-3">
           <div className="min-w-0 lg:col-span-2">
             <YearChart />

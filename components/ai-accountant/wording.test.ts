@@ -13,7 +13,7 @@ const INTERNAL = /\/ledger\/sync|lastSyncedAt|useSyncExternalStore|^\s*sync: \{/
 
 describe("wording", () => {
   it.each(files)("%s does not say sync", (file) => {
-    const source = readFileSync(path.join(process.cwd(), file), "utf8").replace(INTERNAL, "");
-    expect(source.match(/.*sync(?!hronous).*/gi)?.filter((line) => !/\basync\b/.test(line)) ?? []).toEqual([]);
+    const source = readFileSync(path.join(process.cwd(), file), "utf8").replace(INTERNAL, "").replace(/\basync\b/g, "");
+    expect(source.match(/.*sync.*/gi) ?? []).toEqual([]);
   });
 });

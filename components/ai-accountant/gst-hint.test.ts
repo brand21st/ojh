@@ -18,5 +18,6 @@ describe("gstHint", () => {
     expect(gstHint(gst(), GSTIN)).toBe("Estimate from the last update");
     expect(gstHint(gst({ ordersLeftOut: 1 }), GSTIN)).toBe("1 order is left out of this estimate");
     expect(gstHint(gst({ ordersLeftOut: 15 }), GSTIN)).toBe("15 orders are left out of this estimate");
+    expect(gstHint(gst({ ordersLeftOut: 1203 }), GSTIN)).toBe("1,203 orders are left out of this estimate");
   });
 });

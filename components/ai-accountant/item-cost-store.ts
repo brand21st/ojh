@@ -111,6 +111,7 @@ export async function saveItemCosts(client: QueryClient, owner: string, rows: Ar
   let otherWorkspace = false;
   let saved = 0;
   let failure: string | null = null;
+  let done = rows.length;
   try {
     for (; saved < rows.length && !cleared(); saved += SAVE_AT_ONCE) {
       const part = rows.slice(saved, saved + SAVE_AT_ONCE);
@@ -131,7 +132,7 @@ export async function saveItemCosts(client: QueryClient, owner: string, rows: Ar
 
   if (failure !== null) {
     const rest = keys.slice(saved);
-    let done = saved;
+    done = saved;
     if (otherWorkspace) {
       updateEdits(owner, (edits) => rest.reduce((next, key) => (next[key] ? rebaseRow(next, key, next[key].item) : next), edits));
       if (saved) failure = "You are signed in to a different workspace now.";
@@ -156,8 +157,12 @@ export async function saveItemCosts(client: QueryClient, owner: string, rows: Ar
   // The page shows a failure only next to what is still unsaved.
   const left = unsavedRows(read(owner).edits).length;
   update(owner, { saving: false, failure: left ? failure : null, appliesFrom: failure === null ? "today" : appliesFrom });
-  if (failure === null) toast.success("Saved. Your books are updating.");
-  else toast.error(failure);
+  // Someone who left the page cannot see its count, so rows the message does not cover are named.
+  const away = listeners.size === 0 && left > rows.length - done;
+  const rest = away ? ` ${left === 1 ? "1 product is" : `${left} products are`} still not saved. Go back to Products & costs to save ${left === 1 ? "it" : "them"}.` : "";
+  if (failure !== null) toast.error(failure + rest);
+  else if (rest) toast.warning(`Saved. Your books are updating.${rest}`);
+  else toast.success("Saved. Your books are updating.");
   // The list would now be that of the other workspace.
   if (!otherWorkspace) void client.invalidateQueries({ queryKey: ["ai-accountant"] });
 }

@@ -50,9 +50,12 @@ export function YearChart() {
   return (
     <Card className="h-full">
       <section aria-labelledby="year-heading" className="space-y-3 p-4">
-        <h2 id="year-heading" className="text-sm font-semibold text-ink">
-          This financial year
-        </h2>
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 id="year-heading" className="text-sm font-semibold text-ink">
+            This financial year
+          </h2>
+          {months?.length && year.isFetching ? <p className="text-xs text-muted">Loading new figures…</p> : null}
+        </div>
         {months?.length ? (
           <>
             <div className={`h-64 ${COLOURS}`} aria-hidden>

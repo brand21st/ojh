@@ -120,12 +120,13 @@ export function Kpi({ label, value, hint, tone }: { label: string; value: ReactN
 
 export function Money({ paise, className }: { paise: number | null | undefined; className?: string }) {
   const negative = typeof paise === "number" && paise < 0;
-  return <span className={cn("tabular-nums", negative && "text-rose-600", className)}>{formatPaise(paise ?? 0)}</span>;
+  // `|| 0` also turns -0 into 0, which would show as "-₹0.00".
+  return <span className={cn("tabular-nums", negative && "text-rose-600", className)}>{formatPaise(paise || 0)}</span>;
 }
 
-/** An amount whose minus sign is also read out loud. */
+/** An amount whose minus sign is also read out loud. Zero never has one, not even -0. */
 export function Amount({ paise, className }: { paise: number; className?: string }) {
-  if (paise >= 0) return <span className={className}>{formatPaise(paise)}</span>;
+  if (paise >= 0) return <span className={className}>{formatPaise(paise || 0)}</span>;
   const amount = formatPaise(-paise);
   return (
     <span className={className}>

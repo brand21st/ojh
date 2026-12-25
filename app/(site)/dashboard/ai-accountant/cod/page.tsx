@@ -165,11 +165,18 @@ export default function CodPage() {
     onError: (error: Error) => toast.error(error.message),
   });
   const summary = list.data?.summary;
+  // While another filter loads, `list.data` still has the rows of the last one.
+  const rows = list.isPlaceholderData ? undefined : list.data?.reconciliations;
   const count = (status: string) => (summary ? summary[status] ?? 0 : "—");
   const fy = presetPeriods().this_fy;
 
   return (
     <div className="space-y-4">
+      {list.data && list.isError ? (
+        <LoadFailed busy={list.isFetching} onRetry={() => void list.refetch()}>
+          Your COD could not be refreshed. You are seeing the last figures that loaded.
+        </LoadFailed>
+      ) : null}
       {list.data ? (
         <CodByAge outstanding={list.data.outstanding} />
       ) : list.isError ? (
@@ -303,7 +310,7 @@ export default function CodPage() {
               </tr>
             </thead>
             <tbody>
-              {(list.data?.reconciliations ?? []).map((row) => (
+              {(rows ?? []).map((row) => (
                 <tr key={row.id}>
                   <td className={cn(td, "font-mono text-xs")}>
                     {row.cod_report_rows?.article_barcode}
@@ -325,10 +332,10 @@ export default function CodPage() {
                   </td>
                 </tr>
               ))}
-              {list.data && !list.data.reconciliations.length ? (
+              {!rows?.length ? (
                 <tr>
                   <td colSpan={6} className={cn(td, "py-10 text-center text-muted")}>
-                    No rows yet. Import a COD report above.
+                    {rows ? (filter ? "No rows with this status." : "No rows yet. Import a COD report above.") : list.isError ? "These rows could not be loaded." : "Loading rows…"}
                   </td>
                 </tr>
               ) : null}

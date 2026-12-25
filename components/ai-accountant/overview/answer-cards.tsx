@@ -29,7 +29,9 @@ function Warning({ children }: { children: ReactNode }) {
   return <p className="font-medium text-amber-700 dark:text-amber-300">{children}</p>;
 }
 
-function ProfitCard({ pnl, canEdit }: { pnl: Overview["pnl"]; canEdit: boolean }) {
+const codLinkText = (canEdit: boolean) => (canEdit ? "Upload payment report" : "See COD");
+
+function ProfitCard({ pnl, codWaiting, canEdit }: { pnl: Overview["pnl"]; codWaiting: boolean; canEdit: boolean }) {
   const loss = pnl.netProfitPaise < 0;
   const { orders, costed } = pnl.coverage;
   return (
@@ -41,6 +43,11 @@ function ProfitCard({ pnl, canEdit }: { pnl: Overview["pnl"]; canEdit: boolean }
           </Warning>
           <p>{loss ? "Your real loss is bigger." : "Your real profit is lower."}</p>
           <TextLink href={PRODUCTS}>{canEdit ? "Add costs" : "See products"}</TextLink>
+        </>
+      ) : codWaiting ? (
+        <>
+          <p>COD fees are not all counted yet, so your real {loss ? "loss may be a little bigger" : "profit may be a little lower"}.</p>
+          <TextLink href={COD}>{codLinkText(canEdit)}</TextLink>
         </>
       ) : (
         <p>{orders ? "Every order has a product cost" : "No sales in your books this month yet"}</p>
@@ -56,7 +63,7 @@ function CodCard({ cod, canEdit }: { cod: Overview["cod"]; canEdit: boolean }) {
         <>
           <p>Not matched to a payment report yet</p>
           {cod.over30Paise > 0 ? <Warning>{formatPaise(cod.over30Paise)} is over 30 days old</Warning> : null}
-          <TextLink href={COD}>{canEdit ? "Upload payment report" : "See COD"}</TextLink>
+          <TextLink href={COD}>{codLinkText(canEdit)}</TextLink>
         </>
       ) : (
         <p>No COD is waiting</p>
@@ -98,7 +105,7 @@ function GstCard({ gst, gstin, canEdit }: { gst: Overview["gst"]; gstin: string 
 export function AnswerCards({ overview, gstin, canEdit }: { overview: Overview; gstin: string | null | undefined; canEdit: boolean }) {
   return (
     <div className="grid gap-3 md:grid-cols-3">
-      <ProfitCard pnl={overview.pnl} canEdit={canEdit} />
+      <ProfitCard pnl={overview.pnl} codWaiting={overview.cod.parcels > 0} canEdit={canEdit} />
       <CodCard cod={overview.cod} canEdit={canEdit} />
       <GstCard gst={overview.gst} gstin={gstin} canEdit={canEdit} />
     </div>
