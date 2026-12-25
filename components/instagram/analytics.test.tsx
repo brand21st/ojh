@@ -11,7 +11,7 @@ import { permissionsFor } from "@/lib/permissions/rbac";
 import type { MemberRole } from "@/types/domain";
 
 /** The analytics tab and a campaign's results, on a pretend server. The address is the browser's own, as in Next.js. */
-const state = vi.hoisted(() => ({ me: {} as unknown, connection: {} as Record<string, unknown>, campaign: {} as Record<string, unknown>, report: {} as Record<string, unknown>, account: {} as Record<string, unknown>, calls: [] as string[], error: null as Error | null, campaigns: [] as unknown[], wait: null as Promise<void> | null }));
+const state = vi.hoisted(() => ({ me: {} as unknown, connection: {} as Record<string, unknown>, campaign: {} as Record<string, unknown>, report: {} as Record<string, unknown>, account: {} as Record<string, unknown>, calls: [] as string[], error: null as Error | null, campaigns: [] as unknown[], wait: null as Promise<void> | null, detailError: null as Error | null }));
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
@@ -29,7 +29,11 @@ vi.mock("@/lib/hooks/use-api", async (original) => ({
     if (address === "instagram") return { connection: state.connection, freeReplies: { left: 80, total: 100 }, storeProblem: null, billing: "credits", replyPrice: null };
     if (address.startsWith("instagram/stats")) return state.account.now;
     if (address === "instagram/campaigns") return { campaigns: state.campaigns, repliesWaitUntil: null };
-    if (address === "instagram/campaigns/c1") return state.campaign;
+    if (address === "instagram/campaigns/c1") {
+      await state.wait;
+      if (state.detailError) throw state.detailError;
+      return state.campaign;
+    }
     await state.wait;
     if (state.error) throw state.error;
     if (address.startsWith("instagram/campaigns/c1/report")) return state.report;
@@ -140,7 +144,7 @@ beforeEach(() => {
       products: Array.from({ length: 12 }, (_, index) => ({ id: index ? `s${index}` : null, name: index ? `Saree ${index}` : null, taps: 12 - index, orders: 1, sales: 1499 })),
       ai: { replies: 310, handedOver: 7 },
     },
-    calls: [], error: null, campaigns: [], wait: null,
+    calls: [], error: null, campaigns: [], wait: null, detailError: null,
   });
   signIn("OWNER");
   window.sessionStorage.clear();
@@ -460,6 +464,74 @@ it("reads the campaign again before the editor opens", async () => {
   await goOnline(false);
   await pressOnly("Edit");
   expect(button("Save changes")).toBeDefined();
+});
+
+const pause = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+/**
+ * Presses Edit without internet, or loses it while the campaign is read, types, and connects again. The answer comes late.
+ * The field must stay the same one all the time, with its text and the focus. `late` changes what the answer will be.
+ */
+async function typeBeforeTheAnswer({ late = () => {}, dropped = false }: { late?: () => void; dropped?: boolean } = {}) {
+  await show("tab=campaigns&campaign=c1");
+  if (dropped) {
+    const fail = holdAnswers();
+    await pressOnly("Edit");
+    expect(document.getElementById("campaign-name")).toBeNull();
+    state.detailError = new TypeError("Failed to fetch");
+    await goOnline(false);
+    await fail();
+    state.detailError = null;
+  } else {
+    await goOnline(false);
+    await pressOnly("Edit");
+  }
+  const name = document.getElementById("campaign-name") as HTMLInputElement;
+  await type("campaign-name", "Diwali");
+  name.focus();
+  const same = () => {
+    expect(document.getElementById("campaign-name")).toBe(name);
+    expect(name.value).toBe("Diwali");
+    expect(document.activeElement).toBe(name);
+  };
+  const answer = holdAnswers();
+  late();
+  const before = asked("campaigns/c1").length;
+  await goOnline(true);
+  await pause(30);
+  expect(asked("campaigns/c1").length).toBeGreaterThan(before);
+  same();
+  await answer();
+  same();
+}
+
+it.each([false, true])("keeps the open editor when the connection returns (lost while reading: %s)", async (dropped) => {
+  await typeBeforeTheAnswer({ dropped });
+  expect(text()).not.toContain("changed somewhere else");
+});
+
+it("keeps the open editor when the connection returns, without the browser's storage", async () => {
+  vi.stubGlobal("sessionStorage", new Proxy({}, { get: () => () => { throw new DOMException("full", "QuotaExceededError"); } }));
+  await typeBeforeTheAnswer();
+});
+
+it("keeps the typed text beside the conflict when the late answer is a newer version", async () => {
+  await typeBeforeTheAnswer({ late: () => (state.campaign = { ...state.campaign, message: "Theirs", updatedAt: "v2" }) });
+  expect(text()).toContain("This campaign was changed somewhere else");
+});
+
+it("keeps the typed text when the late answer is an error, also when the campaign was deleted", async () => {
+  await typeBeforeTheAnswer({ late: () => (state.detailError = new ApiError("Down", 500)) });
+  await press("Results");
+  await press("Leave");
+  state.detailError = null;
+  await typeBeforeTheAnswer({ late: () => (state.detailError = new ApiError("This campaign was not found.", 404)) });
+  expect(text()).toContain("This campaign was not found");
+  expect(text()).toContain("What you typed is still here");
+  // Nothing is left to lose.
+  await type("campaign-name", "Onam sarees");
+  await pause(15);
+  expect(document.getElementById("campaign-name")).toBeNull();
+  expect(text()).toContain("This campaign was not found");
 });
 
 it("says on the results page that unsaved text is waiting", async () => {

@@ -6,6 +6,8 @@ import { Confirm } from "@/components/instagram/shared";
 export type LeaveGuard = {
   /** What to do when the seller agrees to lose the changes. Null when there are none. */
   setUnsaved: (discard: (() => void) | null) => void;
+  /** Whether there are changes now. */
+  unsaved: boolean;
   /** Does it at once, or after the seller agreed to lose the changes. */
   ask: (leave: () => void) => void;
   dialog: ReactNode;
@@ -71,5 +73,5 @@ export function useLeaveGuard(address: string): LeaveGuard {
       }}
     />
   ) : null;
-  return { setUnsaved, ask, dialog };
+  return { setUnsaved, unsaved, ask, dialog };
 }

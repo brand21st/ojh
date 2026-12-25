@@ -780,7 +780,7 @@ export function CampaignEditor({
   const [startedNew] = useState(isNew);
   /** Opened as a draft: the editor stays after the launch, with what it says about it, until the seller leaves it. */
   const [asDraft, setAsDraft] = useState(isNew);
-  /** After Edit: the editor waits for the newest version. */
+  /** After Edit: the editor waits for the newest version. Over once the form is shown: a later answer never closes it. */
   const [opening, setOpening] = useState(false);
   const organizationId = useMe().data?.organization?.id;
   const query = useQuery({
@@ -796,6 +796,8 @@ export function CampaignEditor({
   /** Deleted, also when an earlier answer is still in the cache. */
   const gone = query.error instanceof ApiError && query.error.status === 404;
   const editable = canManage && connection.status !== "DISCONNECTED";
+  // Answered, failed, or waiting for the internet. That request goes on later, when something may be typed already.
+  if (opening && query.fetchStatus !== "fetching") setOpening(false);
 
   if (isNew && !editable) {
     return (
@@ -805,7 +807,7 @@ export function CampaignEditor({
       </div>
     );
   }
-  if (query.isError && (gone || !campaign)) {
+  if (query.isError && (gone ? !guard.unsaved : !campaign)) {
     return (
       <div className="space-y-6">
         <TopBar campaign={null} title="Campaign" onBack={onBack} />
@@ -820,7 +822,7 @@ export function CampaignEditor({
     );
   }
   // Without internet it opens with what is known. The version check keeps it from saving over a newer one.
-  if (!isNew && (!campaign || !(startedNew || query.isFetchedAfterMount) || (opening && query.fetchStatus === "fetching"))) {
+  if (!isNew && (!campaign || !(startedNew || query.isFetchedAfterMount) || opening)) {
     return (
       <div aria-busy="true" className="space-y-6">
         <span className="sr-only" role="status">Loading the campaign</span>
@@ -854,7 +856,7 @@ export function CampaignEditor({
           changeable
             ? () => {
                 setOpening(true);
-                void query.refetch().finally(() => setOpening(false));
+                void query.refetch();
                 onEdit(true);
               }
             : undefined
@@ -864,23 +866,30 @@ export function CampaignEditor({
     );
   }
   return (
-    <CampaignForm
-      campaign={campaign}
-      view={view}
-      waitUntil={waitUntil}
-      connection={connection}
-      others={campaigns.filter(({ id }) => id !== campaignId)}
-      warning={warning}
-      guard={guard}
-      onBack={() =>
-        guard.ask(() => {
-          if (!campaign?.launchedAt) return onBack();
-          setAsDraft(false);
-          onEdit(false);
-        })
-      }
-      onDeleted={onBack}
-      onSaved={(fresh) => (isNew ? onCreated(fresh.id) : null)}
-    />
+    <div className="space-y-6">
+      {gone ? (
+        <Notice title="This campaign was not found">
+          <p>It may have been deleted. What you typed is still here, but it cannot be saved in this campaign. Copy what you need.</p>
+        </Notice>
+      ) : null}
+      <CampaignForm
+        campaign={campaign}
+        view={view}
+        waitUntil={waitUntil}
+        connection={connection}
+        others={campaigns.filter(({ id }) => id !== campaignId)}
+        warning={warning}
+        guard={guard}
+        onBack={() =>
+          guard.ask(() => {
+            if (!campaign?.launchedAt) return onBack();
+            setAsDraft(false);
+            onEdit(false);
+          })
+        }
+        onDeleted={onBack}
+        onSaved={(fresh) => (isNew ? onCreated(fresh.id) : null)}
+      />
+    </div>
   );
 }
