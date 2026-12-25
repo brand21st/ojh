@@ -66,10 +66,10 @@
 .photos :is(.heroTitle, .heroTitle *, .tileLabel) { letter-spacing: -.02em !important; }
 .photos :is(.wordRow, .wordRow *) { letter-spacing: -.03em !important; }
 
-/* Heroes. --longest is the letters in the title's longest word, so that it fits without being broken. */
+/* Heroes. --widest is the width of the title's widest word in em, so that it fits without being broken. Below 24px a word breaks instead. */
 .heroCopy { display: grid; gap: 18px; justify-items: start; min-width: 0; }
 /* Narrow, so that a short title takes two lines and leaves the photo free. */
-.heroTitle { max-width: min(100%, max(var(--measure, 6em), var(--longest) * .62em)); font-size: min(var(--size), calc(var(--room) / (var(--longest) * .62))); line-height: 1.06; overflow-wrap: anywhere; text-wrap: balance; }
+.heroTitle { max-width: min(100%, max(var(--measure, 6em), var(--widest) * 1em)); font-size: max(24px, min(var(--size), calc(var(--room) / var(--widest)))); line-height: 1.06; overflow-wrap: anywhere; text-wrap: balance; }
 .heroCopy > p { line-height: 1.6; text-wrap: pretty; }
 .photos .heroButton { min-height: 48px; padding-inline: 24px; font-size: 14.5px; }
 .photos[data-blank] { background: var(--accent); color: var(--tile-text, var(--accent-text)); }
@@ -104,10 +104,6 @@ nav + .moving { margin-top: 8px; }
 /* The shade follows the copy up, however long it is, so that white text can be read on a white photo. */
 .moving > .heroCopy { position: relative; z-index: 2; width: 100%; padding: var(--gut); }
 .moving:not([data-blank]) > .heroCopy::before { content: ""; position: absolute; z-index: -1; inset: -160px 0 0; background: linear-gradient(0deg, rgb(0 0 0 / .8), rgb(0 0 0 / .47) calc(100% - 160px), transparent); pointer-events: none; }
-/* Copy never reaches the right edge of a wide screen, so there the photo stays lighter. */
-@container storefront (min-width: 900px) {
-  .moving:not([data-blank]) > .heroCopy::before { -webkit-mask-image: linear-gradient(90deg, #000 78%, rgb(0 0 0 / .4)); mask-image: linear-gradient(90deg, #000 78%, rgb(0 0 0 / .4)); }
-}
 /* Under the pause button. */
 .moving:not([data-blank])::after { content: ""; position: absolute; z-index: 1; inset: auto 0 0; height: 120px; background: linear-gradient(0deg, rgb(0 0 0 / .6), transparent); pointer-events: none; }
 .moving > .heroCopy > p { max-width: 42ch; font-size: clamp(15px, 1.5cqi, 19px); line-height: 1.5; }

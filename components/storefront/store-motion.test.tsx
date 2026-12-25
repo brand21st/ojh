@@ -332,6 +332,21 @@ describe("useLoop", () => {
     expect(loop).toMatchObject({ moving: false, available: false });
   });
 
+  it("stops while the tab is in the background, without counting as paused", async () => {
+    const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const switchTo = (value: DocumentVisibilityState) => act(async () => { state.mockReturnValue(value); document.dispatchEvent(new Event("visibilitychange")); });
+    try {
+      await show("gentle");
+      await scrollTo(0);
+      await switchTo("hidden");
+      expect(loop).toMatchObject({ moving: false, paused: false, available: true });
+      await switchTo("visible");
+      expect(loop.moving).toBe(true);
+    } finally {
+      state.mockRestore();
+    }
+  });
+
   it("does not move or watch in a store with Motion off", async () => {
     await show("off");
     await scrollTo(0);

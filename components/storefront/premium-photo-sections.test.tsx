@@ -318,6 +318,18 @@ describe("in the browser", () => {
     }
   });
 
+  it("a row that Tab has scrolled goes back when focus leaves its links", async () => {
+    await open(home([strip()]));
+    const box = at(host, "strip").querySelector<HTMLElement>("[data-ready]")!;
+    const [first, second] = box.querySelectorAll<HTMLElement>("li a");
+    await act(async () => first.focus());
+    box.scrollLeft = 120;
+    await act(async () => second.focus());
+    expect(box.scrollLeft).toBe(120);
+    await act(async () => box.querySelector("button")!.focus());
+    expect(box.scrollLeft).toBe(0);
+  });
+
   it("a strip photo that fails leaves, with its repeats; a tile that fails keeps its label", async () => {
     await open(home([strip({ photos: own("one", "two", "three", "four") }), mosaic({ tiles: [tile("Haldi"), tile("Reception")] })]));
     await act(async () => void [...at(host, "strip").querySelectorAll("img")].find((img) => srcOf(img) === "/two.jpg")!.dispatchEvent(new Event("error")));

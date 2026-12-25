@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent, type ReactNode } from "react";
 import { completeTiles } from "@/modules/storefront/layout/premium";
 import { PREMIUM_ROW_LIMITS as LIMITS, SECTION_LABELS, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { cardName } from "@/modules/storefront/variants";
@@ -11,6 +11,7 @@ import { StoreImage } from "./store-image";
 import { MotionContext, PauseButton, useLoop } from "./store-motion";
 import { Action, SectionHead, type ActionTarget, type HeroHeading } from "./store-sections";
 import type { StoreCategory, StoreProduct } from "./store-types";
+import { widestWord } from "./word-width";
 
 /** The premium sections that are made of photos and large words, and what each of them shows. */
 
@@ -79,7 +80,7 @@ function HeroCopy({ id, title, subtitle, ctaLabel, cta, heading: Heading }: Omit
   const words = title.split(/\s+/).filter(Boolean);
   return (
     <div className={s.heroCopy}>
-      <Heading id={`hero-${id}`} className={s.heroTitle} data-reveal="" data-long={title.length > LONG_TITLE ? "" : undefined} style={{ "--longest": Math.max(...words.map((word) => word.length)) } as CSSProperties}>
+      <Heading id={`hero-${id}`} className={s.heroTitle} data-reveal="" data-long={title.length > LONG_TITLE ? "" : undefined} style={{ "--widest": widestWord(title) } as CSSProperties}>
         {words.map((word, index) => (
           <span key={index}>{index ? " " : null}<span className={s.word}><span style={{ "--at": Math.min(index, 5) } as CSSProperties}>{word}</span></span></span>
         ))}
@@ -182,9 +183,13 @@ function Ticker({ as: Track = "div", items, width, seconds, label, className, ch
   const turns = items % 2 ? 2 : 1;
   const rounds = still ? 1 : 1 + Math.ceil(1 / (width * turns));
   const count = still ? items : items * turns * rounds;
+  // Focus on a link that is out of view scrolls the box, which nothing would scroll back. Not when only the window loses focus.
+  const onBlur = ({ target, currentTarget, relatedTarget }: FocusEvent<HTMLElement>) => {
+    if (available && box.current && target !== document.activeElement && !currentTarget.contains(relatedTarget)) box.current.scrollLeft = 0;
+  };
   return (
     <div ref={box} className={`${s.ticker} ${className}`} data-still={still ? "" : undefined} data-ready={available ? "" : undefined} data-moving={moving ? "" : undefined}>
-      <Track className={s.track} style={{ "--round": `${-100 / rounds}%`, "--seconds": seconds * turns } as CSSProperties}>
+      <Track className={s.track} onBlur={onBlur} style={{ "--round": `${-100 / rounds}%`, "--seconds": seconds * turns } as CSSProperties}>
         {Array.from({ length: count }, (_, at) => children(at, moving))}
       </Track>
       {available ? <div className={s.tickerPause}><PauseButton paused={paused} onToggle={toggle} label={label} /></div> : null}

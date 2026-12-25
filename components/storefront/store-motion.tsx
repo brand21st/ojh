@@ -244,14 +244,20 @@ export function useStoreMotion(root: RefObject<HTMLElement | null>, level: Store
   return useMemo(() => ({ play }), [play]);
 }
 
+function watchTab(onChange: () => void) {
+  document.addEventListener("visibilitychange", onChange);
+  return () => document.removeEventListener("visibilitychange", onChange);
+}
+
 /**
  * For anything that keeps moving. `ref` is the moving element, or a box around it that is always there.
- * Move only while `moving` is true: it is false when paused, off screen, in a store with Motion off and with reduced
- * motion. Show a PauseButton while `available`, which is false when there is nothing to pause (also before the page is ready).
+ * Move only while `moving` is true: it is false when paused, off screen, in a background tab, in a store with Motion off
+ * and with reduced motion. Show a PauseButton while `available`, which is false when there is nothing to pause (also before the page is ready).
  */
 export function useLoop(ref: RefObject<HTMLElement | null>, /** Only for something that moves whatever the store's Motion is. */ level?: StoreMotion) {
   const chosen = useContext(MotionContext);
   const allowed = useMotionLevel(level ?? chosen) !== "off";
+  const tabShown = useSyncExternalStore(watchTab, () => document.visibilityState !== "hidden", () => true);
   const [onScreen, setOnScreen] = useState<boolean | null>(null);
   const [paused, setPaused] = useState(false);
   useEffect(() => {
@@ -262,7 +268,7 @@ export function useLoop(ref: RefObject<HTMLElement | null>, /** Only for somethi
   }, [allowed, ref]);
   const available = allowed && onScreen !== null;
   const toggle = useCallback(() => setPaused((current) => !current), []);
-  return { moving: available && onScreen && !paused, paused, toggle, available };
+  return { moving: available && onScreen && tabShown && !paused, paused, toggle, available };
 }
 
 /** `label` names what moves, as in "announcement". The box around it places it and gives it its colours. */
