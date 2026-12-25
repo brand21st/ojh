@@ -198,6 +198,21 @@ describe("featured products", () => {
     expect(third.textContent).toContain("From ₹499");
   });
 
+  it("below a spotlight it leaves that product out, above one it does not", () => {
+    const listed = (sections: LayoutSection[], over: Over = {}) => { const section = shown(home(sections, over)); return section && names(section); };
+    const list = featuredList("grid", true);
+    const chosen = { own: { spot: [product("auto-3")] } };
+    expect(listed([spot({ productId: "auto-3" }), list], chosen)).not.toContain("Name auto-3");
+    expect(listed([list, spot({ productId: "auto-3" })], chosen)).toContain("Name auto-3");
+    expect(listed([{ ...spot({ productId: "auto-3" }), visible: false }, list], chosen)).toContain("Name auto-3");
+    // The spotlight chooses a product itself: the first pick, else the newest.
+    expect(listed([spot(), list])).toEqual(auto.slice(1).map((one) => one.name));
+    expect(listed([spot(), list], { featured: [product("one"), product("two")] })).toEqual(["Name two"]);
+    expect(listed([spot(), list], { featured: [product("one")] })).toBeUndefined();
+    // A variant in the spotlight is the same product as the card of its group.
+    expect(listed([spot({ productId: tee.group!.variantIds[1] }), list], { own: { spot: [product(tee.group!.variantIds[1])] }, featured: [tee, product("two")] })).toEqual(["Name two"]);
+  });
+
   it("one tall card would leave the row empty, so it is the wide card", () => {
     const section = shown(home([featuredList("tall")], { featured: [product("a")] }))!;
     expect(section.querySelector("[role=region]")).toBeNull();

@@ -311,6 +311,12 @@ export const STORE_THEMES: StoreThemeDefinition[] = [
 /** The AI Website Builder does not know the premium sections, so it neither picks nor is offered the looks made for them. */
 export const AI_THEMES = STORE_THEMES.filter((theme) => !theme.premium);
 
+/** A premium theme or layout. Each layout has the id of its look. */
+const isPremium = (id: string) => STORE_THEMES.some((theme) => theme.id === id && theme.premium);
+
+/** Whether a premium look or layout set how these sections show. */
+export const isPremiumDesign = ({ themeId, layoutId }: Pick<StoreLayout, "themeId" | "layoutId">) => isPremium(themeId) || isPremium(layoutId);
+
 export function findTheme(id: string | null | undefined) {
   return STORE_THEMES.find((theme) => theme.id === id) ?? STORE_THEMES[0];
 }
@@ -382,6 +388,11 @@ export function hasMerchantContent(section: LayoutSection): boolean {
   }
 }
 
+/** The theme's tokens, with the merchant's own colours if they keep them. */
+export function themedTokens(base: StoreLayout, theme: StoreThemeDefinition, keepBrandColors = false): LayoutTokens {
+  return keepBrandColors ? { ...theme.tokens, accent: base.tokens.accent, secondary: base.tokens.secondary } : { ...theme.tokens };
+}
+
 /**
  * Applies a theme to a draft layout. Tokens come from the theme (optionally keeping the
  * merchant's brand colours). With applyLayout, the section order follows the theme but every
@@ -394,10 +405,9 @@ export function installTheme(
   options: { keepBrandColors?: boolean; applyLayout?: boolean } = {}
 ): StoreLayout {
   const base = current ?? storeLayoutSchema.parse({ sections: defaultSections() });
-  const tokens: LayoutTokens = options.keepBrandColors
-    ? { ...theme.tokens, accent: base.tokens.accent, secondary: base.tokens.secondary }
-    : { ...theme.tokens };
-  const leavesPremium = findTheme(base.themeId).premium && !theme.premium;
+  const tokens = themedTokens(base, theme, options.keepBrandColors);
+  // With only the style changing, a premium layout stays in place.
+  const leavesPremium = !theme.premium && isPremiumDesign(base) && (options.applyLayout || !isPremium(base.layoutId));
   const existing = leavesPremium ? base.sections.map(withoutPremiumDisplay) : base.sections;
   if (!options.applyLayout) {
     const sections = existing.map((section) => withPresentation(section, theme));
@@ -431,8 +441,8 @@ export function arrangeSections<T extends SectionType>(
   return ordered;
 }
 
-/** Undoes what the premium looks set on featured products and the older themes do not know. */
-function withoutPremiumDisplay(section: LayoutSection): LayoutSection {
+/** Undoes what the premium looks and layouts set on featured products and the older ones do not know. */
+export function withoutPremiumDisplay(section: LayoutSection): LayoutSection {
   if (section.type !== "featured_products") return section;
   const settings = section.settings as LayoutSection<"featured_products">["settings"];
   return { ...section, settings: { ...settings, display: settings.display === "tall" ? "grid" : settings.display, autoFill: false } as LayoutSection["settings"] };
@@ -442,6 +452,11 @@ function withoutPremiumDisplay(section: LayoutSection): LayoutSection {
 export function withAutomaticEnd(settings: LayoutSection<"countdown">["settings"]): LayoutSection<"countdown">["settings"] {
   if (settings.endsAt || settings.style === "festive") return settings;
   return { ...settings, endsAt: new Date(Date.now() + 7 * 86_400_000).toISOString(), endsAtAuto: true };
+}
+
+/** Takes out an end date that a theme or layout set. */
+export function withoutAutomaticEnd(settings: LayoutSection<"countdown">["settings"]): LayoutSection<"countdown">["settings"] {
+  return settings.endsAtAuto ? { ...settings, endsAt: null, endsAtAuto: false } : settings;
 }
 
 /**
@@ -463,7 +478,7 @@ export function withPresentation(section: LayoutSection, theme: StoreThemeDefini
   if (section.type === "countdown") {
     const settings = section.settings as LayoutSection<"countdown">["settings"];
     const next = theme.premium
-      ? { ...settings, style: look.countdown ?? settings.style, ...(settings.endsAtAuto ? { endsAt: null, endsAtAuto: false } : {}) }
+      ? { ...withoutAutomaticEnd(settings), style: look.countdown ?? settings.style }
       : withAutomaticEnd(settings);
     return { ...section, settings: next as LayoutSection["settings"] };
   }

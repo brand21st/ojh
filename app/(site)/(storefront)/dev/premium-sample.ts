@@ -1,6 +1,6 @@
 import type { StorePayload } from "@/components/storefront/store-types";
 import { withAutoProducts } from "@/modules/storefront/layout/premium";
-import { linkedSectionProducts, makeSection, type LayoutSection } from "@/modules/storefront/layout/schema";
+import { linkedSectionProducts, makeSection, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
 
 /** The mockup's photos, in all shapes. */
 const PHOTO = {
@@ -36,9 +36,10 @@ const SAMPLES: Record<string, () => LayoutSection[]> = {
     makeSection("photo_strip", "strip", { title: "In our hands", photos: [photo("chain"), photo("band"), photo("pearls")] }),
   ],
   living: () => [makeSection("tile_mosaic", "tiles", { tiles: [tile("room", "Rooms that feel lived in"), tile("chair", "Reading corners"), tile("sofa", "Sofas"), tile("lamp", "Work from home")] }),
+    settle("shop_look", "look", { imageUrl: url("lounge"), points: [{ id: "a", x: 78, y: 82, productId: "p2" }, { id: "b", x: 46, y: 70, productId: "block-print-tee-1" }, { id: "c", x: 16, y: 80, productId: "p4" }] }),
     makeSection("before_after", "compare", { title: "See the difference it makes", beforeUrl: url("lounge"), afterUrl: url("sofa") }), makeSection("photo_strip", "strip")],
   utsav: () => [
-    makeSection("countdown", "festive", { style: "festive", title: "The big festive sale", body: "Gift hampers packed and posted anywhere in India.", ctaLabel: "Shop the sale", endsAt: new Date(Date.now() + 2.6 * 86_400_000).toISOString() }),
+    makeSection("countdown", "festive", { style: "festive", title: "The big festive sale", body: "Gift hampers packed and posted anywhere in India.", ctaLabel: "Shop the sale", endsAt: new Date(Date.now() + 2.6 * 86_400_000).toISOString(), endsAtAuto: false }),
     makeSection("tile_mosaic", "tiles", { title: "Pick a gift", tiles: [tile("rani", "For her"), tile("ring", "Jewellery"), tile("bottle", "Beauty boxes")] }),
   ],
 
@@ -62,6 +63,7 @@ const SAMPLES: Record<string, () => LayoutSection[]> = {
     makeSection("featured_products", "featured", { title: "Loved right now", display: "tall", autoFill: true }),
   ],
   /** Nothing set by the seller. */
+  none: () => [],
   auto: () => [makeSection("hero", "hero", { style: "moving" }), makeSection("scrolling_words", "words"), makeSection("product_spotlight", "spot"), makeSection("tile_mosaic", "tiles"), makeSection("photo_strip", "strip")],
 };
 
@@ -80,19 +82,30 @@ export const premiumForms = (productIds: string[]): LayoutSection[] => [
   makeSection("catalog", "catalog"),
 ];
 
-/** Dev-only. Puts photos on the fixture's products and shows the premium sections of one mockup layout, or null. `count` limits the products, `ends` is the festive end date in seconds from now, or "none". */
-export function withPremiumSample<T extends StorePayload>(store: T, name: string | undefined, photos: boolean, count?: number, ends?: string): T | null {
+/** A layout is normalized when it is applied, which takes out the fixture's product ids unless they are UUIDs. */
+function withUuids<T>(value: T, ids: string[]): T {
+  const uuids = new Map(ids.map((id, index) => [id, `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`]));
+  return JSON.parse(JSON.stringify(value), (_, held) => (typeof held === "string" ? uuids.get(held) ?? held : held)) as T;
+}
+
+/** Dev-only. Puts photos on the fixture's products and shows the premium sections of one mockup layout, or null. `count` limits the products, `ends` is the festive end date in seconds from now, or "none". `arrange` applies a layout to those sections. */
+export function withPremiumSample<T extends StorePayload>(store: T, name: string | undefined, photos: boolean, count?: number, ends?: string, arrange?: (layout: StoreLayout) => StoreLayout): T | null {
   const sections = name ? SAMPLES[name]?.() : undefined;
   if (!sections || !store.layout) return null;
   const names = Object.keys(PHOTO) as Name[];
-  const items = store.products.items.slice(0, count).map((product, index) => ({ ...product, imageUrls: photos ? [url(names[index % names.length])] : [] }));
+  const listed = store.products.items.slice(0, count).map((product, index) => ({ ...product, imageUrls: photos ? [url(names[index % names.length])] : [] }));
   const endsAt = ends === "none" ? null : ends ? new Date(Date.now() + Number(ends) * 1000).toISOString() : undefined;
-  const dated = endsAt === undefined ? sections : sections.map((section) => (section.type === "countdown" ? { ...section, settings: { ...section.settings, endsAt } as LayoutSection["settings"] } : section));
-  const all = [...dated, makeSection("catalog", "catalog")];
+  const dated = endsAt === undefined ? sections : sections.map((section) => (section.type === "countdown" ? { ...section, settings: { ...section.settings, endsAt, endsAtAuto: false } as LayoutSection["settings"] } : section));
+  const written = [...dated, makeSection("catalog", "catalog")];
+  const ids = listed.flatMap((product) => [product.id, ...(product.group?.variantIds ?? [])]);
+  const items = arrange ? withUuids(listed, ids) : listed;
+  const layout = arrange ? arrange({ ...store.layout, sections: withUuids(written, ids) }) : { ...store.layout, sections: written };
+  const all = layout.sections;
   return {
     ...store,
     products: { ...store.products, items, featured: [] },
-    layout: { ...store.layout, sections: all },
+    layout,
+    accentColor: layout.tokens.accent,
     sectionProducts: withAutoProducts(linkedSectionProducts({ sections: all }, (id) => items.find((item) => item.id === id)), { sections: all, isPage: false, featured: [], newest: items }),
   };
 }

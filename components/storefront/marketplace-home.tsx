@@ -185,7 +185,13 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   };
   const linkedProducts = (section: LayoutSection) => store.sectionProducts?.[section.id] ?? [];
   const spotlight = (section: LayoutSection<"product_spotlight">) => spotlightOf(section, linkedProducts(section), featured, autoProducts);
-  const featuredItems = ({ settings }: LayoutSection<"featured_products">) => (featured.length || !settings.autoFill ? featured : autoProducts);
+  /** Under a spotlight, the products beside the one it shows. */
+  const featuredItems = (section: LayoutSection<"featured_products">) => {
+    const items = featured.length || !section.settings.autoFill ? featured : autoProducts;
+    const above = sections.slice(0, sections.indexOf(section)).filter((one): one is LayoutSection<"product_spotlight"> => one.visible && one.type === "product_spotlight");
+    const spotlit = new Set(above.map((one) => spotlight(one)?.product.id));
+    return items.filter((product) => !cardIds(product).some((id) => spotlit.has(id)));
+  };
   const productActions: ProductActions = { link: photoLinks.product, quantity: (product) => quantities.get(product.id) ?? 0, onAdd, onDecrease: (product) => onDecrease(product.id) };
   /** The first section with photos. They are on the first screen, so they load before the rest. */
   const firstPictured = sections.find((section) => {

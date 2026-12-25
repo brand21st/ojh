@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { StoreApp } from "@/components/storefront/store-app";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
-import { makeSection, STORE_MOTION, storeLayoutSchema } from "@/modules/storefront/layout/schema";
+import { makeSection, STORE_MOTION, storeLayoutSchema, type StoreLayout } from "@/modules/storefront/layout/schema";
 import { findTheme, installTheme } from "@/modules/storefront/layout/themes";
 import { applyLayoutPreset, findLayout } from "@/modules/storefront/layout/layouts";
 import { StorePolicyScreen } from "@/components/storefront/store-policy-screen";
@@ -10,8 +10,8 @@ import { withPremiumSample } from "../premium-sample";
 
 export const dynamic = "force-dynamic";
 
-/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top, `&motion=gentle|lively` animates it. `?classic=1` renders the classic store. `&policy=1` shows a policy page. `&premium=cinema|maison|living|spotlight|utsav|runway|room|auto` shows the premium sections with the mockup's photos, `&photos=0` without photos on products, `&count=<n>` with only that many products, `&ends=none|<seconds>` with another end date for the festive countdown. For the look, see ../look.ts. */
-export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string; layout?: string; classic?: string; motion?: string; policy?: string; premium?: string; photos?: string; count?: string; ends?: string } & LookParams> }) {
+/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top, `&motion=gentle|lively` animates it. `?classic=1` renders the classic store. `&policy=1` shows a policy page. `&premium=cinema|maison|living|spotlight|utsav|runway|room|auto` shows the premium sections with the mockup's photos, `&photos=0` without photos on products, `&count=<n>` with only that many products, `&ends=none|<seconds>` with another end date for the festive countdown. `&layout=<premium id>` with `&premium=<name>|none` applies that layout and its matching look to a store with (or without) those sections filled in, `&match=0` without the look, `&brand=1` with the theme's brand colours. For the look, see ../look.ts. */
+export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string; layout?: string; classic?: string; motion?: string; policy?: string; premium?: string; photos?: string; count?: string; ends?: string; match?: string; brand?: string } & LookParams> }) {
   if (process.env.NODE_ENV === "production") notFound();
   const params = await searchParams;
   const empty = params.empty === "1";
@@ -81,5 +81,11 @@ export default async function MarketplaceFixturePage({ searchParams }: { searchP
     },
   };
   if (params.policy === "1") return <StorePolicyScreen store={store} title="Shipping policy" body={"We pack every order within 24 hours.\n\nIndia Post then delivers it in 4 to 7 days."} />;
-  return <StoreApp preview={withPremiumSample(store, params.premium, params.photos !== "0", Number(params.count) || undefined, params.ends) ?? store} workspace="samanga" />;
+  const arrange = preset?.premium
+    ? (current: StoreLayout) => {
+        const applied = applyLayoutPreset(current, preset, { look: params.match !== "0", keepBrandColors: params.brand === "1" });
+        return params.motion ? { ...applied, motion: visible.motion } : applied;
+      }
+    : undefined;
+  return <StoreApp preview={withPremiumSample(store, params.premium, params.photos !== "0", Number(params.count) || undefined, params.ends, arrange) ?? store} workspace="samanga" />;
 }

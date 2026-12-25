@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AUTO_PRODUCTS, completeSteps, completeTestimonials, completeTiles, FESTIVE_TEXT, isSampleReview, needsAutoProducts, pickAutoProducts, withAutoProducts } from "./premium";
-import { makeSection, normalizeSections, normalizeStoreLayout, SECTION_LABELS, SINGLETON_SECTIONS, storeLayoutSchema, type LayoutSection, type SectionType } from "./schema";
+import { makeSection, normalizeSections, normalizeStoreLayout, SECTION_LABELS, SECTION_TYPES, SINGLETON_SECTIONS, storeLayoutSchema, type LayoutSection, type SectionType } from "./schema";
 
 const uuid = "00000000-0000-4000-8000-000000000001";
 const photo = "https://cdn.example/a.jpg";
@@ -39,6 +39,16 @@ describe("saved settings for motion and looks", () => {
     expect(load({ endsAt: seconds, endsAtAuto: false })).toMatchObject({ endsAt: seconds, endsAtAuto: false });
     expect(load({ endsAt: whole, endsAtAuto: true })).toMatchObject({ endsAt: whole, endsAtAuto: true });
     for (const endsAt of [null, "soon", undefined]) expect(load({ endsAt, endsAtAuto: true })).toMatchObject({ endsAt: null, endsAtAuto: false });
+  });
+
+  it("loading a design again gives the same text, so an unchanged store has nothing to publish", () => {
+    const once = (raw: unknown) => JSON.stringify(normalizeStoreLayout(raw));
+    const saved: Array<Partial<Record<SectionType, unknown>>> = [{}, { countdown: { endsAt: "2027-08-20T10:15:42.317Z" } }, { countdown: { title: "Soon", endsAt: "2027-08-20T10:15:00.000Z" } }];
+    for (const settings of saved) {
+      const layout = once({ sections: SECTION_TYPES.map((type) => ({ id: type, type, visible: true, settings: settings[type] ?? {} })) });
+      expect(JSON.parse(layout).sections).toHaveLength(SECTION_TYPES.length);
+      expect(once(JSON.parse(layout))).toBe(layout);
+    }
   });
 
   it("keeps known motion levels and scales, and falls back for others", () => {

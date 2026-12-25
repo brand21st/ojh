@@ -215,8 +215,8 @@ export const SECTION_SETTINGS = {
     title: title("Ends soon"),
     body: text(160).default(""),
     endsAt: z.string().datetime({ offset: true }).nullable().catch(null).default(null),
-    /** A theme or layout set the end date, not the seller. */
-    endsAtAuto: z.boolean().optional().catch(undefined),
+    /** A theme or layout set the end date, not the seller. Null, not left out, until worked out below: that keeps its place among the keys, which are compared as text. */
+    endsAtAuto: z.boolean().nullable().catch(null).default(null),
     ctaLabel: text(30).default("Shop the drop"),
     ctaHref: href.default("#all-products"),
   }).transform((settings) => ({ ...settings, endsAtAuto: settings.endsAt !== null && (settings.endsAtAuto ?? looksAutomatic(settings.endsAt)) })),

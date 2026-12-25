@@ -546,3 +546,135 @@ describe("layout library", () => {
     expect(isLayoutRecommended(findLayout("minimal")!, "grocery")).toBe(false);
   });
 });
+
+describe("premium layouts", () => {
+  const PREMIUM = ["cinema", "runway", "maison", "spotlight", "living", "utsav"];
+  const apply = (start: StoreLayout | null, ...ids: string[]) => ids.reduce<StoreLayout | null>((layout, id) => applyLayoutPreset(layout, findLayout(id)!), start)!;
+  const store = (...sections: LayoutSection[]) => storeLayoutSchema.parse({ sections: [...sections, makeSection("catalog", "catalog")] });
+  const visible = (layout: StoreLayout) => layout.sections.filter((s) => s.visible);
+  const settingsOf = (layout: StoreLayout, type: LayoutSection["type"]) => layout.sections.find((s) => s.type === type)?.settings as Record<string, unknown>;
+
+  it("are 6 of the 17 layouts, each with the look of the same name and the look's sections", () => {
+    expect(STORE_LAYOUTS).toHaveLength(17);
+    const premium = STORE_LAYOUTS.filter((layout) => layout.premium);
+    expect(premium.map((layout) => layout.id)).toEqual(PREMIUM);
+    for (const layout of premium) {
+      const look = findTheme(layout.look);
+      expect(look).toMatchObject({ id: layout.id, name: layout.name, premium: true, recommendedFor: layout.recommendedFor });
+      expect(layout.blocks.map((block) => block.type)).toEqual(look.sections);
+      const [fromLayout, fromLook] = [apply(null, layout.id), installTheme(null, look, { applyLayout: true })];
+      for (const [type, keys] of [["hero", ["style"]], ["featured_products", ["display", "autoFill"]], ["countdown", ["style", "endsAt"]]] as const) {
+        for (const key of keys) expect(settingsOf(fromLayout, type)?.[key]).toEqual(settingsOf(fromLook, type)?.[key]);
+      }
+    }
+    expect(STORE_LAYOUTS.filter((layout) => !layout.premium && layout.look)).toEqual([]);
+  });
+
+  it.each<[string, string, string[], Array<[type: string, settings: object]>]>([
+    ["cinema", "brand", ["ethnic", "fashion"], [["hero", { style: "moving" }], ["scrolling_words", {}], ["featured_products", { display: "grid", title: "New this week", autoFill: true }], ["tile_mosaic", { title: "Shop by category" }], ["photo_strip", {}]]],
+    ["runway", "brand", ["fashion", "sports"], [["scrolling_words", {}], ["featured_products", { display: "tall", title: "New in", autoFill: true }], ["shop_look", { title: "Shop the look" }], ["photo_strip", {}]]],
+    ["maison", "brand", ["jewellery", "gifts"], [["hero", { style: "duo" }], ["story_steps", {}], ["featured_products", { display: "grid", title: "The collection", autoFill: true }], ["product_spotlight", {}]]],
+    ["spotlight", "single-product", ["beauty", "wellness", "ayurveda"], [["product_spotlight", {}], ["scrolling_words", {}], ["story_steps", {}], ["featured_products", { display: "rail", title: "Goes well with it", autoFill: true }]]],
+    ["living", "browse", ["home-decor", "furniture", "kitchen"], [["tile_mosaic", { title: "" }], ["shop_look", { title: "Shop this room" }], ["before_after", {}], ["featured_products", { display: "grid", title: "Picked for you", autoFill: true }]]],
+    ["utsav", "offer", ["gifts", "food", "handicrafts"], [["countdown", { style: "festive", title: "Festive picks are here", endsAt: null }], ["tile_mosaic", { title: "Pick a gift" }], ["featured_products", { display: "grid", title: "Festive favourites", autoFill: true }], ["photo_strip", {}]]],
+  ])("%s arranges its sections in order and turns motion on", (id, goal, recommendedFor, blocks) => {
+    expect(findLayout(id)).toMatchObject({ goal, recommendedFor });
+    const layout = apply(null, id);
+    expect(layout).toMatchObject({ layoutId: id, motion: "lively" });
+    expect(layout.sections.map((s) => s.type)).toEqual([...blocks.map(([type]) => type), "catalog"]);
+    blocks.forEach(([, settings], index) => expect(layout.sections[index].settings).toMatchObject(settings));
+  });
+
+  it("an older layout leaves motion as it is", () => {
+    for (const motion of ["off", "gentle", "lively"]) expect(apply(storeLayoutSchema.parse({ motion, sections: [] }), "minimal").motion).toBe(motion);
+  });
+
+  it("take the look's colours, fonts and header only when asked, and can keep the brand colours", () => {
+    const base = storeLayoutSchema.parse({ themeId: "nest", tokens: { accent: "#123456", secondary: "#654321", font: "inter" }, sections: [] });
+    for (const id of PREMIUM) {
+      const preset = findLayout(id)!;
+      const { tokens } = findTheme(id);
+      for (const options of [undefined, { keepBrandColors: true }]) {
+        expect(applyLayoutPreset(base, preset, options)).toMatchObject({ themeId: "nest", tokens: base.tokens, header: { menu: [] } });
+      }
+      const matched = applyLayoutPreset(base, preset, { look: true });
+      expect(matched).toMatchObject({ themeId: id, tokens });
+      expect(matched.header.menu[0]).toMatchObject({ label: "Shop all" });
+      expect(applyLayoutPreset(base, preset, { look: true, keepBrandColors: true })).toMatchObject({ themeId: id, tokens: { ...tokens, accent: "#123456", secondary: "#654321" } });
+    }
+    expect(applyLayoutPreset(base, findLayout("minimal")!, { look: true })).toMatchObject({ themeId: "nest", tokens: base.tokens });
+  });
+
+  it("Runway keeps a written hero, hidden, and Cinema shows the same text again", () => {
+    const words = { title: "Woven in Kerala", subtitle: "Since 1950" };
+    const runway = apply(store(makeSection("hero", "hero", words)), "runway");
+    expect(runway.sections.find((s) => s.id === "hero")).toMatchObject({ visible: false, settings: words });
+    expect(visible(apply(runway, "cinema"))[0]).toMatchObject({ id: "hero", settings: { ...words, style: "moving" } });
+  });
+
+  it("no premium layout leaves an end date nobody set, and every one keeps the seller's", () => {
+    const endsAt = "2027-08-20T10:15:00.000Z";
+    for (const id of PREMIUM) {
+      expect(settingsOf(apply(store(makeSection("countdown", "drop", { body: "Until Sunday" })), "offer-led", id), "countdown")).toMatchObject({ endsAt: null, endsAtAuto: false, body: "Until Sunday" });
+      expect(settingsOf(apply(store(makeSection("countdown", "drop", { endsAt, title: "Onam sale" })), id), "countdown")).toMatchObject({ endsAt, endsAtAuto: false, title: "Onam sale" });
+    }
+    expect(settingsOf(apply(null, "offer-led", "utsav"), "countdown")).toMatchObject({ style: "festive", title: FESTIVE_TEXT.title });
+  });
+
+  it("Offer led after Utsav is a standard countdown with its 7 days again, or with the seller's date", () => {
+    const own = store(makeSection("countdown", "drop", { endsAt: "2027-08-20T10:15:00.000Z" }));
+    const paths = [apply(null, "utsav", "offer-led"), apply(installTheme(null, findTheme("utsav"), { applyLayout: true }), "offer-led"), apply(installTheme(apply(null, "utsav"), findTheme("atelier"), { applyLayout: true }), "offer-led")];
+    for (const layout of paths) {
+      const countdown = settingsOf(layout, "countdown");
+      expect(countdown).toMatchObject({ style: "standard", title: "Ends soon", endsAtAuto: true });
+      expect((new Date(countdown.endsAt as string).getTime() - Date.now()) / 86_400_000).toBeCloseTo(7, 2);
+    }
+    expect(settingsOf(apply(own, "utsav", "offer-led"), "countdown")).toMatchObject({ style: "standard", endsAt: "2027-08-20T10:15:00.000Z", endsAtAuto: false });
+  });
+
+  it("an older layout after a premium one or its look shows only picked products again, and no tall cards", () => {
+    const featured = (start: StoreLayout) => settingsOf(apply(start, "video-first"), "featured_products");
+    const nest = findTheme("nest");
+    for (const start of [apply(null, "runway"), installTheme(null, findTheme("runway"), { applyLayout: true })]) expect(featured(start)).toMatchObject({ display: "grid", autoFill: false });
+    expect(featured(apply(null, "spotlight"))).toMatchObject({ display: "rail", autoFill: false });
+    const own = store(makeSection("featured_products", "f", { display: "tall", autoFill: true }));
+    expect(featured(own)).toMatchObject({ display: "tall", autoFill: true });
+    expect(settingsOf(installTheme(apply(null, "runway"), nest, { applyLayout: true }), "featured_products")).toMatchObject({ display: "grid", autoFill: false });
+    // Colours and fonts alone leave the layout in place, so it still fills itself.
+    expect(settingsOf(installTheme(applyLayoutPreset(null, findLayout("runway")!, { look: true }), nest), "featured_products")).toMatchObject({ display: "tall", autoFill: true });
+  });
+
+  it("titles that a layout supplied go with it, and the seller's stay", () => {
+    const titleAfter = (type: LayoutSection["type"], ...ids: string[]) => settingsOf(apply(null, ...ids), type).title;
+    expect(titleAfter("featured_products", "spotlight", "cinema")).toBe("New this week");
+    expect(titleAfter("featured_products", "hero-product", "cinema")).toBe("New this week");
+    expect(titleAfter("shop_look", "living", "runway")).toBe("Shop the look");
+    expect(titleAfter("tile_mosaic", "utsav", "living")).toBe("");
+    expect(titleAfter("featured_products", "spotlight", "lookbook")).toBe("New arrivals");
+    expect(titleAfter("featured_products", "spotlight", "video-first")).toBe("Featured picks");
+    expect(titleAfter("featured_products", "lookbook", "hero-product")).toBe("New arrivals");
+    const own = store(makeSection("featured_products", "f", { title: "Amma's choice" }), makeSection("tile_mosaic", "t", { title: "By occasion", tiles: [{ imageUrl: "https://cdn.example/a.jpg", imageAlt: "", label: "Haldi", href: "" }] }));
+    for (const id of PREMIUM) {
+      const next = apply(own, id, "video-first");
+      expect(settingsOf(next, "featured_products").title).toBe("Amma's choice");
+      expect(settingsOf(next, "tile_mosaic").title).toBe("By occasion");
+    }
+  });
+
+  it("applying any layout twice gives the same result as once", () => {
+    const own = store(
+      makeSection("hero", "hero", { title: "Woven in Kerala" }),
+      makeSection("countdown", "drop", { body: "Until Sunday" }),
+      makeSection("scrolling_words", "words", { words: ["Silk"] }),
+      makeSection("shop_look", "look", { imageUrl: "https://cdn.example/a.jpg" })
+    );
+    for (const start of [null, own, apply(own, "utsav"), apply(own, "offer-led")]) {
+      for (const preset of STORE_LAYOUTS) {
+        for (const look of [false, true]) {
+          const once = applyLayoutPreset(start, preset, { look });
+          expect(applyLayoutPreset(once, preset, { look })).toEqual(once);
+        }
+      }
+    }
+  });
+});
