@@ -1,0 +1,81 @@
+import type { Metadata } from "next";
+import { Container } from "@/components/ui/container";
+import { logError } from "@/lib/logger";
+import { marketingMetadata } from "@/lib/seo/metadata";
+import { siteConfig } from "@/lib/site-config";
+import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
+import { deletionState, type DeletionState } from "@/modules/instagram/privacy";
+
+export const metadata: Metadata = {
+  ...marketingMetadata({
+    title: "Delete Instagram data",
+    description: "How to have Instagram data deleted from PostBus, and what is deleted.",
+    path: "/instagram-data",
+  }),
+  robots: { index: false },
+};
+
+const STATUS: Record<DeletionState | "unavailable", string> = {
+  done: "The Instagram data for this request has been deleted.",
+  running: "The account is disconnected and its data is being deleted. This is usually finished within a few hours.",
+  not_found: "We found no connected account for this request, so there was nothing to delete. If you expected something else, email us this code.",
+  unknown_code: "We do not know this code. Check that you copied all of it.",
+  unavailable: "We cannot show the status right now. Please try again later.",
+};
+
+async function readStatus(code: string): Promise<keyof typeof STATUS> {
+  if (!hasAdminClient()) return "unavailable";
+  try {
+    return await deletionState(createAdminClient(), code);
+  } catch (error) {
+    logError("instagram.deletion_status_failed", { message: error instanceof Error ? error.message : "unknown" });
+    return "unavailable";
+  }
+}
+
+export default async function InstagramDataPage({ searchParams }: { searchParams: Promise<{ code?: string | string[] }> }) {
+  const { code } = await searchParams;
+  const status = typeof code === "string" && code ? await readStatus(code) : null;
+  const email = <a href={`mailto:${siteConfig.contactEmail}`}>{siteConfig.contactEmail}</a>;
+  return (
+    <section className="bg-white py-16 sm:py-20">
+      <Container className="max-w-3xl">
+        <h1 className="text-4xl font-semibold tracking-tight text-ink sm:text-5xl">Delete Instagram data</h1>
+        <div className="prose-legal mt-10 space-y-8 text-[15px] leading-relaxed text-foreground">
+          {status && (
+            <section>
+              <h2>Your request</h2>
+              <p>{STATUS[status]}</p>
+              {status !== "unknown_code" && <p>Code: {code}</p>}
+            </section>
+          )}
+          <section>
+            <h2>If you connected a shop&apos;s account</h2>
+            <p>
+              Remove PostBus in your Instagram settings, under apps and websites, and ask there for your data to be deleted. You can
+              also email {email} from the address you use for PostBus.
+            </p>
+          </section>
+          <section>
+            <h2>If you wrote to a shop</h2>
+            <p>Email {email} with your Instagram username and the shop&apos;s name.</p>
+          </section>
+          <section>
+            <h2>What is deleted when a shop asks</h2>
+            <p>
+              The access to Instagram, the account&apos;s details, all its chats and messages, received comments and its automatic
+              reply rules.
+            </p>
+          </section>
+          <section>
+            <h2>What is kept</h2>
+            <p>
+              Orders placed in the shop, the number of automatic replies for billing, and taps on product links. None of these hold
+              messages or Instagram names.
+            </p>
+          </section>
+        </div>
+      </Container>
+    </section>
+  );
+}

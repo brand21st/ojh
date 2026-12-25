@@ -1,0 +1,544 @@
+import { createHash, createHmac } from "node:crypto";
+import type { PGlite } from "@electric-sql/pglite";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { NextRequest } from "next/server";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** Real tables, events, replies, credits and plan check. The AI and Meta are stand-ins behind fetch. */
+vi.hoisted(() => {
+  process.env.INTEGRATION_ENCRYPTION_KEY = "test-key-test-key-test-key-test-key";
+  process.env.CRON_SECRET = "cron-secret";
+});
+const mocks = vi.hoisted(() => ({ db: null as unknown }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => mocks.db, hasAdminClient: () => true }));
+vi.mock("@/lib/auth/urls", async (original) => ({ ...(await original<object>()), publicAppOrigin: () => "https://www.postbus.in" }));
+vi.mock("@/modules/openrouter/platform-config", async (original) => ({
+  ...(await original<object>()),
+  getPlatformOpenRouterConfig: async () => ({ enabled: true, apiKey: "test" }),
+}));
+
+import InstagramDataPage from "@/app/(site)/(marketing)/instagram-data/page";
+import { POST as cron } from "@/app/api/cron/instagram/route";
+import { POST as dataDeletion } from "@/app/api/instagram/data-deletion/route";
+import { POST as deauthorize } from "@/app/api/instagram/deauthorize/route";
+import { encryptSecret } from "@/lib/security/crypto";
+import { HANDOVER_LINE } from "@/modules/instagram/reply";
+import { ORG, OTHER_ORG, addProduct, createShopDb, pretendMeta, resetShops } from "@/modules/instagram/reply.testkit";
+import { runInstagramSweep } from "@/modules/instagram/sweep";
+import { reserveReply, settleReply } from "@/modules/instagram/usage";
+
+const SECRET = "private-app-secret";
+const OWNER = "27000000000000001";
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+let pg: PGlite;
+let meta: ReturnType<typeof pretendMeta>;
+let logs: string[];
+let chatId: string;
+/** Tokens Meta refuses to renew. */
+let refusedTokens: Set<string>;
+let renewals: string[];
+/** Database functions that fail. */
+let broken: Set<string>;
+
+const db = () => mocks.db as SupabaseClient;
+const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await pg.query<T>(sql, params)).rows;
+const count = async (table: string, where = "true") => (await rows<{ n: number }>(`select count(*)::int as n from ${table} where ${where}`))[0].n;
+const connection = async (org = ORG) => (await rows("select * from instagram_connections where organization_id = $1", [org]))[0];
+const texts = () => meta.sent.flatMap((message) => message.text ?? []);
+const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+
+async function newChat(customer: string, org = ORG, lastMessageAgo = 0) {
+  const [row] = await rows<{ id: string }>(
+    `insert into instagram_chats (organization_id, connection_id, customer_igsid, username, last_message_at)
+     select $1, id, $2, 'asha.k', $3 from instagram_connections where organization_id = $1 returning id`,
+    [org, customer, at(lastMessageAgo)]
+  );
+  return row.id;
+}
+let mids = 0;
+const says = async (text: string, { id = chatId, ago = 0, org = ORG } = {}) => {
+  mids += 1;
+  await rows("select instagram_save_message(p_org => $1, p_chat => $2, p_sender => 'customer', p_status => 'received', p_at => $3, p_text => $4, p_mid => $5)", [org, id, at(ago), text, `c${mids}`]);
+};
+const savedEvent = async (mid: string, igsid: string, { org = ORG, ago = 0 } = {}) => {
+  const payload = { kind: "message", key: `1784:message:${mid}`, igUserId: "1784", at: at(ago), igsid, mid, text: "Do you have a kurta?", media: null, story: null, mention: false };
+  await rows(
+    `insert into instagram_events (dedupe_key, organization_id, connection_id, kind, payload, created_at)
+     select $2, $1, id, 'message', $3::jsonb, $4 from instagram_connections where organization_id = $1`,
+    [org, `${org}:message:${mid}`, JSON.stringify(payload), at(ago)]
+  );
+};
+/** A reservation left open by a run that died. */
+const openReply = async (key: string, { kind = "free", ago = 11 * MINUTE } = {}) => {
+  const reservedAt = at(ago);
+  await rows(
+    `insert into instagram_reply_usage (key, organization_id, chat_id, month, day, kind, created_at)
+     values ($1, $2, $3, to_char($5::timestamptz at time zone 'Asia/Kolkata', 'YYYY-MM'), ($5::timestamptz at time zone 'Asia/Kolkata')::date, $4, $5)`,
+    [key, ORG, chatId, kind, reservedAt]
+  );
+  if (kind === "credit") {
+    await rows("select reserve_ai_credits($1, 1, 'AI_INSTAGRAM_REPLY', $2)", [ORG, `instagram:${key}:${new Date(reservedAt).getTime()}`]);
+    await rows("update ai_credit_ledger set created_at = $1", [reservedAt]);
+  }
+};
+const aiMessage = (key: string, status: string, text = "The kurta is ₹650.") =>
+  rows(
+    "insert into instagram_messages (organization_id, chat_id, direction, sender, text, send_status, send_key, created_at) values ($1, $2, 'outbound', 'ai', $3, $4, $5, $6)",
+    [ORG, chatId, text, status, key, at(11 * MINUTE)]
+  );
+const usage = async (key: string) => (await rows<{ state: string }>("select state from instagram_reply_usage where key = $1", [key]))[0].state;
+const setCredits = (credits: number) => rows("update organizations set ai_credits_balance = $2 where id = $1", [ORG, credits]);
+const credits = async () => (await rows<{ n: number }>("select ai_credits_balance as n from organizations where id = $1", [ORG]))[0].n;
+/** As if the hourly parts last ran long ago. */
+const nextHour = () => pg.exec("update instagram_jobs set started_at = started_at - interval '61 minutes'");
+const pauseFor = (reason: string) => rows("update instagram_connections set pause_reason = $2 where organization_id = $1", [ORG, reason]);
+
+const signed = (userId: string, secret = SECRET) => {
+  const payload = Buffer.from(JSON.stringify({ algorithm: "HMAC-SHA256", user_id: userId })).toString("base64url");
+  return `${createHmac("sha256", secret).update(payload).digest("base64url")}.${payload}`;
+};
+const callback = (path: string, body: string) =>
+  new NextRequest(`https://www.postbus.in/api/instagram/${path}`, { method: "POST", body, headers: { "content-type": "application/x-www-form-urlencoded" } });
+const askDeletion = (userId = OWNER) => dataDeletion(callback("data-deletion", new URLSearchParams({ signed_request: signed(userId) }).toString()));
+const page = async (code?: string) => renderToStaticMarkup(await InstagramDataPage({ searchParams: Promise.resolve(code ? { code } : {}) }));
+
+beforeAll(async () => {
+  const shop = await createShopDb();
+  pg = shop.pg;
+  const failure = { data: null, error: { code: "XX000", message: "broken" } };
+  mocks.db = {
+    from: (table: string) => shop.admin.from(table),
+    rpc: async (name: string, args: Record<string, unknown>) => (broken.has(name) ? failure : shop.admin.rpc(name, args)),
+  };
+}, 90_000);
+afterAll(() => pg.close());
+beforeEach(async () => {
+  broken = new Set();
+  await resetShops(pg);
+  await pg.exec("delete from instagram_jobs; delete from instagram_deletions; delete from ai_credit_ledger;");
+  await rows("update instagram_connections set app_scoped_id = $2, token_expires_at = now() + interval '50 days' where organization_id = $1", [ORG, OWNER]);
+  await rows("update instagram_connections set app_scoped_id = '27000000000000002', token_expires_at = now() + interval '50 days' where organization_id = $1", [OTHER_ORG]);
+  await addProduct(pg, "Cotton Kurta", { price: 650 });
+  chatId = await newChat("555");
+  refusedTokens = new Set();
+  renewals = [];
+  meta = pretendMeta();
+  vi.stubGlobal("fetch", async (input: unknown, init: { body?: string } = {}) => {
+    const url = String(input);
+    if (url.includes("openrouter")) {
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Yes, we have cotton kurtas." } }], usage: { prompt_tokens: 10, completion_tokens: 5 }, model: "test-model" }));
+    }
+    if (url.includes("/refresh_access_token")) {
+      const token = new URL(url).searchParams.get("access_token")!;
+      renewals.push(token);
+      return refusedTokens.has(token)
+        ? new Response(JSON.stringify({ error: { code: 100 } }), { status: 400 })
+        : new Response(JSON.stringify({ access_token: `${token}-new`, expires_in: 5183944 }));
+    }
+    if (url.includes("fields=username")) return new Response(JSON.stringify({ username: "asha.k", name: "Asha" }));
+    return meta.fetch(url, init);
+  });
+  vi.stubEnv("INSTAGRAM_ENABLED", "true");
+  vi.stubEnv("INSTAGRAM_ORG_ALLOWLIST", "*");
+  vi.stubEnv("INSTAGRAM_APP_SECRET", SECRET);
+  vi.stubEnv("STOREFRONT_SUBDOMAINS_ENABLED", "false");
+  logs = [];
+  for (const level of ["log", "info", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation((...args) => void logs.push(JSON.stringify(args)));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe("events and replies", () => {
+  it("processes a saved event that was never handled", async () => {
+    await savedEvent("m1", "777");
+    expect(await runInstagramSweep(db())).toMatchObject({ events: 1, replies: 1 });
+    expect(await rows("select status from instagram_events")).toEqual([{ status: "done" }]);
+    expect(texts()).toEqual([expect.stringContaining("Yes, we have cotton kurtas.")]);
+    expect(await runInstagramSweep(db())).toMatchObject({ events: 0, replies: 0 });
+  }, 20_000);
+
+  it("answers a chat whose reply was missed, inside the window only", async () => {
+    const late = await newChat("556");
+    await says("Hello?", { ago: 2 * MINUTE });
+    await says("Anyone there?", { id: late, ago: DAY + MINUTE });
+    await pg.exec("update instagram_chats set reply_due_at = now() - interval '1 minute'");
+    expect(await runInstagramSweep(db())).toMatchObject({ replies: 1 });
+    expect(meta.sent.map(({ to }) => to)).toEqual(["555"]);
+    // The late one is not looked at again.
+    expect(await rows("select reply_due_at, reply_lock_until from instagram_chats where id = $1", [late])).toEqual([{ reply_due_at: null, reply_lock_until: null }]);
+  });
+
+  it("answers a chat whose reply run died, once its lock has ended", async () => {
+    await says("Hello?", { ago: 3 * MINUTE });
+    await pg.exec("update instagram_chats set reply_due_at = null, reply_lock_until = now() + interval '1 minute'");
+    expect(await runInstagramSweep(db())).toMatchObject({ replies: 0 });
+    await pg.exec("update instagram_chats set reply_lock_until = now() - interval '1 second'");
+    expect(await runInstagramSweep(db())).toMatchObject({ replies: 1 });
+    expect(await runInstagramSweep(db())).toMatchObject({ replies: 0 });
+    expect(texts()).toHaveLength(1);
+  });
+
+  it("leaves the chats of a slowed-down account alone until it may send", async () => {
+    await says("Hello?", { ago: 12 * MINUTE });
+    await pg.exec("update instagram_chats set reply_due_at = null, reply_lock_until = now() - interval '9 minutes'");
+    // The key that reply.ts makes for this message, so its run knows the answer may have gone out.
+    const [{ id }] = await rows<{ id: string }>("select id from instagram_messages");
+    const key = `${chatId}:${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
+    await openReply(key);
+    await aiMessage(key, "sending");
+    await pg.exec("update instagram_connections set send_after = now() + interval '20 minutes'");
+    expect(await runInstagramSweep(db())).toMatchObject({ replies: 0 });
+    expect(await count("instagram_chats", "reply_lock_until is not null")).toBe(1);
+    // The reply run closes it, because it also tells the seller.
+    expect(await usage(key)).toBe("reserved");
+    expect(await count("instagram_messages", "send_status = 'sending'")).toBe(1);
+
+    await pg.exec("update instagram_connections set send_after = now() - interval '1 second'");
+    await runInstagramSweep(db());
+    await runInstagramSweep(db());
+    expect(await usage(key)).toBe("released");
+    expect(await count("instagram_messages", "send_status = 'unknown'")).toBe(1);
+    expect(meta.sent).toEqual([]);
+  });
+
+  it("clears a dead run's lock when the window has ended", async () => {
+    await says("Hello?", { ago: DAY + MINUTE });
+    await pg.exec("update instagram_chats set reply_due_at = null, reply_lock_until = now() - interval '1 minute'");
+    await runInstagramSweep(db());
+    expect(await count("instagram_chats", "reply_lock_until is not null")).toBe(0);
+    expect(meta.sent).toEqual([]);
+  });
+
+  it("answers the other chats when one fails", async () => {
+    await says("First", { ago: 3 * MINUTE });
+    const second = await newChat("556");
+    await says("Second", { id: second, ago: 2 * MINUTE });
+    meta.answers.push({ code: 100 });
+    expect(await runInstagramSweep(db())).toMatchObject({ replies: 1 });
+    expect(meta.sent.map(({ to }) => to).sort()).toEqual(["555", "556"]);
+  });
+
+  it("answers once when two runs overlap", async () => {
+    await savedEvent("m1", "777");
+    await says("Hello?", { ago: 2 * MINUTE });
+    const results = await Promise.all([runInstagramSweep(db()), runInstagramSweep(db())]);
+    expect(results.reduce((sum, { events }) => sum + events, 0)).toBe(1);
+    expect(meta.sent.map(({ to }) => to).sort()).toEqual(["555", "777"]);
+    expect(await count("instagram_reply_usage")).toBe(2);
+  }, 20_000);
+
+  it("takes 50 events and 10 replies at most", async () => {
+    await rows(`insert into instagram_events (dedupe_key, organization_id, connection_id, kind, payload)
+      select 'x' || n, $1, c.id, 'comment', '{"kind":"comment"}' from instagram_connections c, generate_series(1, 55) n where c.organization_id = $1`, [ORG]);
+    for (let n = 0; n < 12; n += 1) await says("Hello?", { id: await newChat(`6${n}`), ago: 2 * MINUTE });
+    await pg.exec("update instagram_chats set reply_due_at = now() - interval '1 minute' where reply_due_at is not null");
+    expect(await runInstagramSweep(db())).toMatchObject({ events: 50, replies: 10 });
+    expect(await count("instagram_events", "status = 'new'")).toBe(5);
+  }, 30_000);
+
+  it("starts nothing when there is no time left, and does not wait past the total", async () => {
+    await savedEvent("m1", "777");
+    await says("Hello?", { ago: 2 * MINUTE });
+    await pg.exec("update instagram_chats set reply_due_at = now() - interval '1 minute' where reply_due_at is not null");
+    expect(await runInstagramSweep(db(), { eventsMs: 0, repliesMs: 0, tidyMs: 0, totalMs: 5000 })).toEqual({ events: 0, replies: 0, renewed: 0, deleted: 0 });
+    expect(await rows("select attempts from instagram_events")).toEqual([{ attempts: 0 }]);
+    expect(await count("instagram_jobs")).toBe(0);
+
+    let sendFinished: () => void = () => undefined;
+    meta.answers.push(() => new Promise<void>((resolve) => { sendFinished = resolve; }));
+    expect(await runInstagramSweep(db(), { eventsMs: 0, totalMs: 1500 })).toMatchObject({ replies: 0 });
+    // The reply goes on by itself and is not lost.
+    await vi.waitFor(() => expect(meta.sent).toHaveLength(1));
+    sendFinished();
+    await vi.waitFor(async () => expect(await count("instagram_messages", "send_status = 'sent'")).toBe(1));
+    await vi.waitFor(async () => expect(await count("instagram_chats", "reply_lock_until is not null")).toBe(0));
+  }, 20_000);
+
+  it("keeps answering when every slower part fails", async () => {
+    broken.add("instagram_claim_job");
+    await says("Hello?", { ago: 2 * MINUTE });
+    await pg.exec("update instagram_chats set reply_due_at = now() - interval '1 minute' where reply_due_at is not null");
+    expect(await runInstagramSweep(db())).toMatchObject({ replies: 1 });
+    expect(logs.join()).toContain("instagram.sweep_step_failed");
+  });
+});
+
+describe("hourly parts", () => {
+  const nearlyOver = () => pg.exec("update instagram_connections set token_expires_at = now() + interval '5 days', token_issued_at = now() - interval '55 days'");
+
+  it("renews tokens once an hour, also when two servers run", async () => {
+    await nearlyOver();
+    const results = await Promise.all([runInstagramSweep(db()), runInstagramSweep(db())]);
+    expect(results.map(({ renewed }) => renewed).sort()).toEqual([0, 2]);
+    refusedTokens = new Set(["token-1784-new"]);
+    await nearlyOver();
+    await runInstagramSweep(db());
+    expect(renewals).toHaveLength(2);
+    await nextHour();
+    expect(await runInstagramSweep(db())).toMatchObject({ renewed: 1 });
+  });
+
+  it("does not let many rejected tokens hold back a healthy one", async () => {
+    for (let n = 0; n < 25; n += 1) {
+      refusedTokens.add(`bad-${n}`);
+      const [org] = await rows<{ id: string }>("insert into organizations (id, name) values (gen_random_uuid(), 'Shop') returning id");
+      await rows(
+        `insert into instagram_connections (organization_id, ig_user_id, encrypted_token, token_expires_at, token_issued_at)
+         values ($1, $2, $3, now() + interval '4 days' + make_interval(secs => $4::int), now() - interval '55 days')`,
+        [org.id, `9${n}`, encryptSecret(`bad-${n}`), n]
+      );
+    }
+    await rows("update instagram_connections set token_expires_at = now() + interval '9 days', token_issued_at = now() - interval '51 days' where organization_id = $1", [ORG]);
+    expect(await runInstagramSweep(db())).toMatchObject({ renewed: 1 });
+    expect(renewals).toHaveLength(26);
+  }, 20_000);
+
+  it("deletes event contents after 7 days and quiet chats after 180 days", async () => {
+    await savedEvent("old", "555", { ago: 7 * DAY + MINUTE });
+    await savedEvent("new", "555", { ago: 7 * DAY - MINUTE });
+    await pg.exec("update instagram_events set status = 'done'");
+    const quiet = await newChat("quiet", ORG, 180 * DAY + MINUTE);
+    const kept = await newChat("kept", ORG, 180 * DAY - MINUTE);
+    // Its first message was never saved.
+    const empty = await newChat("empty");
+    await rows("update instagram_chats set last_message_at = null, created_at = $2 where id = $1", [empty, at(181 * DAY)]);
+    await rows("insert into instagram_messages (organization_id, chat_id, direction, sender, text, send_status) values ($1, $2, 'inbound', 'customer', 'hi', 'received'), ($1, $3, 'inbound', 'customer', 'hi', 'received')", [ORG, quiet, kept]);
+    await rows("insert into instagram_clicks (code, organization_id, chat_id, tapped_at, created_at) values ('sent-link', $1, $2, now(), $3)", [ORG, quiet, at(200 * DAY)]);
+    await rows("insert into instagram_reply_usage (key, organization_id, chat_id, month, day, kind, state) values ('billed', $1, $2, '2026-06', '2026-06-01', 'credit', 'sent')", [ORG, quiet]);
+    await rows("insert into notifications (organization_id, type, title, body, entity_type, entity_id) values ($1, 'instagram.needs_you', 't', '@asha.k wants to talk', 'instagram_chat', $2), ($1, 'instagram.needs_you', 't', 'kept', 'instagram_chat', $3)", [ORG, quiet, kept]);
+
+    expect(await runInstagramSweep(db())).toMatchObject({ deleted: 3 });
+    expect((await rows<{ dedupe_key: string }>("select dedupe_key from instagram_events")).map((row) => row.dedupe_key)).toEqual([`${ORG}:message:new`]);
+    expect((await rows<{ id: string }>("select id from instagram_chats")).map((row) => row.id).sort()).toEqual([chatId, kept].sort());
+    expect(await rows("select chat_id from instagram_messages")).toEqual([{ chat_id: kept }]);
+    expect(await rows("select code, chat_id, tapped_at is not null as tapped from instagram_clicks")).toEqual([{ code: "sent-link", chat_id: null, tapped: true }]);
+    expect(await rows("select key, chat_id, state from instagram_reply_usage")).toEqual([{ key: "billed", chat_id: null, state: "sent" }]);
+    expect(await rows("select body from notifications")).toEqual([{ body: "kept" }]);
+  });
+
+  it("deletes more than one batch in a run", async () => {
+    await rows(`insert into instagram_chats (organization_id, connection_id, customer_igsid, last_message_at)
+      select $1, c.id, 'q' || n, now() - interval '190 days' from instagram_connections c, generate_series(1, 230) n where c.organization_id = $1`, [ORG]);
+    expect(await runInstagramSweep(db())).toMatchObject({ deleted: 230 });
+  });
+
+  it("still deletes old data while Instagram is off, and does nothing else", async () => {
+    vi.stubEnv("INSTAGRAM_ENABLED", "false");
+    await savedEvent("old", "555", { ago: 8 * DAY });
+    await savedEvent("new", "555");
+    await says("Hello?", { ago: 2 * MINUTE });
+    expect(await runInstagramSweep(db())).toEqual({ events: 0, replies: 0, renewed: 0, deleted: 1 });
+    expect(await count("instagram_events", "status = 'new'")).toBe(1);
+    expect(meta.sent).toEqual([]);
+  });
+});
+
+describe("money", () => {
+  it("gives back a reply that was reserved and never sent", async () => {
+    await setCredits(5);
+    await openReply("dead", { kind: "credit" });
+    await openReply("fresh", { ago: 9 * MINUTE });
+    expect(await credits()).toBe(4);
+    await runInstagramSweep(db());
+    expect([await usage("dead"), await usage("fresh"), await credits()]).toEqual(["released", "reserved", 5]);
+  });
+
+  it("charges a reply that was sent before the run died", async () => {
+    await setCredits(5);
+    await openReply("sent", { kind: "credit" });
+    await aiMessage("sent", "sent");
+    await runInstagramSweep(db());
+    expect([await usage("sent"), await credits()]).toEqual(["sent", 4]);
+  });
+
+  it("does not charge an unclear send, a refused one or a fixed line", async () => {
+    await openReply("sending");
+    await aiMessage("sending", "sending");
+    await openReply("unknown");
+    await aiMessage("unknown", "unknown");
+    await openReply("refused");
+    await aiMessage("refused", "failed");
+    await openReply("line");
+    await aiMessage("line", "sent", HANDOVER_LINE);
+    await runInstagramSweep(db());
+    for (const key of ["sending", "unknown", "refused", "line"]) expect(await usage(key)).toBe("released");
+    expect(await rows("select send_status from instagram_messages where send_key = 'sending'")).toEqual([{ send_status: "unknown" }]);
+    expect(meta.sent).toEqual([]);
+  });
+
+  it("settles the rest when one fails, and tries that one again", async () => {
+    await setCredits(5);
+    await openReply("stuck", { kind: "credit", ago: 20 * MINUTE });
+    await openReply("fine");
+    broken.add("release_ai_credit_reservation");
+    await runInstagramSweep(db());
+    expect([await usage("stuck"), await usage("fine")]).toEqual(["reserved", "released"]);
+    broken.clear();
+    await runInstagramSweep(db());
+    expect([await usage("stuck"), await credits()]).toEqual(["released", 5]);
+  });
+
+  it("gives back a held credit that has no open reply", async () => {
+    await setCredits(5);
+    await openReply("stray", { kind: "credit" });
+    await pg.exec("update instagram_reply_usage set state = 'released'");
+    expect(await credits()).toBe(4);
+    await runInstagramSweep(db());
+    expect(await credits()).toBe(5);
+  });
+
+  it("does not give back a reply that a newer run has reserved with the same key", async () => {
+    await reserveReply(db(), { organizationId: ORG, chatId, key: "again" });
+    await settleReply(db(), { organizationId: ORG, key: "again", sent: false, reservedAt: at(11 * MINUTE) });
+    expect(await usage("again")).toBe("reserved");
+  });
+
+  it("ends a pause once its cause is gone, and only then", async () => {
+    const runLater = async () => {
+      await nextHour();
+      await runInstagramSweep(db());
+      return (await connection()).pause_reason;
+    };
+    await pauseFor("plan");
+    await rows("update subscriptions set current_period_end = now() - interval '9 days', status = 'EXPIRED' where organization_id = $1", [ORG]);
+    expect(await runLater()).toBe("plan");
+    await rows("update subscriptions set current_period_end = now() + interval '9 days', status = 'ACTIVE' where organization_id = $1", [ORG]);
+    expect(await runLater()).toBeNull();
+
+    await pauseFor("credits");
+    await pg.exec("update instagram_free_replies set monthly_replies = 0");
+    expect(await runLater()).toBe("credits");
+    await setCredits(1);
+    expect(await runLater()).toBeNull();
+    await setCredits(0);
+    await pauseFor("credits");
+    await pg.exec("update instagram_free_replies set monthly_replies = 100");
+    expect(await runLater()).toBeNull();
+
+    const sentDaysAgo = (days: number) => rows(
+      `insert into instagram_reply_usage (key, organization_id, month, day, kind, state)
+       select gen_random_uuid()::text, $1, to_char(d, 'YYYY-MM'), d, 'credit', 'sent' from generate_series(1, 1000), (select (now() at time zone 'Asia/Kolkata')::date - $2::int as d) x`,
+      [ORG, days]
+    );
+    await pauseFor("daily_cap");
+    await sentDaysAgo(0);
+    expect(await runLater()).toBe("daily_cap");
+    await pg.exec("delete from instagram_reply_usage");
+    await sentDaysAgo(1);
+    expect(await runLater()).toBeNull();
+    expect(await count("notifications")).toBe(0);
+  });
+});
+
+describe("the cron address", () => {
+  const call = (headers: Record<string, string> = {}) => cron(new NextRequest("https://www.postbus.in/api/cron/instagram", { method: "POST", headers }));
+
+  it("refuses the cron route without the secret", async () => {
+    await savedEvent("m1", "777");
+    expect((await call()).status).toBe(401);
+    expect((await call({ authorization: "Bearer wrong" })).status).toBe(401);
+    expect(await count("instagram_events", "status = 'new'")).toBe(1);
+  });
+
+  it("runs the job with the secret", async () => {
+    await says("Hello?", { ago: 2 * MINUTE });
+    await pg.exec("update instagram_chats set reply_due_at = now() - interval '1 minute' where reply_due_at is not null");
+    const response = await call({ authorization: "Bearer cron-secret" });
+    expect([response.status, await response.json()]).toEqual([200, { success: true, data: { events: 0, replies: 1, renewed: 0, deleted: 0 } }]);
+  });
+});
+
+describe("requests from Meta", () => {
+  it("refuses a forged signed_request on both addresses", async () => {
+    for (const [path, route] of [["deauthorize", deauthorize], ["data-deletion", dataDeletion]] as const) {
+      for (const body of [`signed_request=${signed(OWNER, "another-secret")}`, "", "signed_request=x"]) {
+        expect((await route(callback(path, body))).status).toBe(401);
+      }
+    }
+    expect(await connection()).toMatchObject({ status: "CONNECTED" });
+    vi.stubEnv("INSTAGRAM_APP_SECRET", "");
+    expect((await askDeletion()).status).toBe(503);
+  });
+
+  it("removes the token, chats and rules for a deletion request and returns url and confirmation_code", async () => {
+    // Also while Instagram is switched off.
+    vi.stubEnv("INSTAGRAM_ENABLED", "false");
+    const theirs = await newChat("999", OTHER_ORG);
+    await says("Hello");
+    await savedEvent("m1", "555");
+    await rows("insert into instagram_rules (organization_id, kind) values ($1, 'comment'), ($2, 'comment')", [ORG, OTHER_ORG]);
+    await rows("insert into instagram_rule_sends (organization_id, kind, person_id, target_id) values ($1, 'comment', '555', 'post'), ($2, 'comment', '999', 'post')", [ORG, OTHER_ORG]);
+    await rows("insert into instagram_clicks (code, organization_id, chat_id) values ('link', $1, $2)", [ORG, chatId]);
+    await openReply("billed", { ago: 0 });
+    await rows("insert into notifications (organization_id, type, title, body, entity_type, entity_id) select $1, 'instagram.reconnect_needed', 't', '@demoshop', 'instagram_connection', id from instagram_connections where organization_id = $1", [ORG]);
+    await rows("insert into notifications (organization_id, type, title, body) values ($1, 'order.created', 't', 'other')", [ORG]);
+
+    const response = await askDeletion();
+    expect(response.status).toBe(200);
+    const answer = (await response.json()) as { url: string; confirmation_code: string };
+    expect(answer).toEqual({ url: `https://www.postbus.in/instagram-data?code=${answer.confirmation_code}`, confirmation_code: expect.stringMatching(/^[0-9a-f]{20}$/) });
+
+    expect(await connection()).toBeUndefined();
+    expect(await rows("select id from instagram_chats")).toEqual([{ id: theirs }]);
+    for (const table of ["instagram_messages", "instagram_events"]) expect(await count(table)).toBe(0);
+    for (const table of ["instagram_rules", "instagram_rule_sends"]) expect(await rows(`select organization_id from ${table}`)).toEqual([{ organization_id: OTHER_ORG }]);
+    expect(await connection(OTHER_ORG)).toMatchObject({ status: "CONNECTED", encrypted_token: expect.any(String) });
+    // Kept: sent links and what billing needs.
+    expect(await rows("select code, chat_id from instagram_clicks")).toEqual([{ code: "link", chat_id: null }]);
+    expect(await rows("select key, chat_id from instagram_reply_usage")).toEqual([{ key: "billed", chat_id: null }]);
+    expect(await rows("select type from notifications")).toEqual([{ type: "order.created" }]);
+    expect(JSON.stringify(await rows("select * from instagram_deletions"))).not.toContain(OWNER);
+    expect(logs.join()).not.toContain(OWNER);
+
+    expect(await page(answer.confirmation_code)).toContain("has been deleted");
+  });
+
+  it("finishes a deletion that broke off, and shows it as running until then", async () => {
+    broken.add("instagram_delete_chats");
+    await says("Hello");
+    const { confirmation_code: code } = (await (await askDeletion()).json()) as { confirmation_code: string };
+    const [row] = await rows("select * from instagram_connections where deletion_code = $1", [code]);
+    expect(row).toMatchObject({ status: "DISCONNECTED", encrypted_token: null, username: null, app_scoped_id: null, shop_facts: "", ai_on: false });
+    expect(row.ig_user_id).not.toBe("1784");
+    expect(await page(code)).toContain("being deleted");
+
+    // The owner connects the same account again before the rest is gone. That login is new data.
+    await rows("insert into instagram_connections (organization_id, ig_user_id, app_scoped_id, encrypted_token) values ($1, '1784', $2, 'new')", [ORG, OWNER]);
+    await rows("insert into instagram_rules (organization_id, kind) values ($1, 'comment')", [ORG]);
+    broken.clear();
+    await runInstagramSweep(db());
+    expect(await rows("select ig_user_id, status from instagram_connections where organization_id = $1", [ORG])).toEqual([{ ig_user_id: "1784", status: "CONNECTED" }]);
+    expect(await count("instagram_chats")).toBe(0);
+    expect(await count("instagram_rules")).toBe(1);
+    expect(await page(code)).toContain("has been deleted");
+  });
+
+  it("gives a proper answer for an account it does not know", async () => {
+    const response = await askDeletion("123");
+    const { confirmation_code: code } = (await response.json()) as { confirmation_code: string };
+    expect(response.status).toBe(200);
+    expect(await connection()).toMatchObject({ status: "CONNECTED" });
+    expect(await page(code)).toContain("no connected account");
+    expect(await page("0".repeat(20))).toContain("do not know this code");
+    expect(await page("<b>x</b>")).not.toContain("<b>x</b>");
+    expect((await deauthorize(callback("deauthorize", `signed_request=${signed("123")}`))).status).toBe(200);
+  });
+
+  it("deauthorize stops automation and keeps chats", async () => {
+    await says("Hello?", { ago: 2 * MINUTE });
+    await pg.exec("update instagram_chats set reply_due_at = now() - interval '1 minute' where reply_due_at is not null");
+    const response = await deauthorize(callback("deauthorize", `signed_request=${signed(OWNER)}`));
+    expect(response.status).toBe(200);
+    expect(await connection()).toMatchObject({ status: "DISCONNECTED", encrypted_token: null, ai_on: false, comments_on: false, stories_on: false, username: "demoshop" });
+    expect(await connection(OTHER_ORG)).toMatchObject({ status: "CONNECTED", ai_on: true });
+    expect(await count("instagram_messages")).toBe(1);
+    expect(await runInstagramSweep(db())).toMatchObject({ replies: 0 });
+    expect(meta.sent).toEqual([]);
+  });
+});

@@ -384,18 +384,26 @@ async function renewToken(admin: SupabaseClient, row: DueRow): Promise<boolean> 
   }
 }
 
-/** Renews tokens in their last 10 days. A failure that leaves the token in place is tried again on the next run. */
-export async function renewDueTokens(admin: SupabaseClient): Promise<number> {
-  const rows = unwrap<DueRow[]>(
-    await admin
+/**
+ * Renews tokens in their last 10 days. A failure that leaves the token in place is tried again on the next run.
+ * Goes on past the tokens that failed while `hasTime`, so many rejected ones never hold back a healthy one.
+ */
+export async function renewDueTokens(admin: SupabaseClient, hasTime: () => boolean = () => true): Promise<number> {
+  const before = new Date(Date.now() + RENEW_BEFORE_MS).toISOString();
+  let renewed = 0;
+  let after: string | null = null;
+  for (;;) {
+    let due = admin
       .from("instagram_connections")
       .select("id, organization_id, encrypted_token, token_expires_at, token_issued_at")
       .eq("status", "CONNECTED")
-      .lt("token_expires_at", new Date(Date.now() + RENEW_BEFORE_MS).toISOString())
-      .lt("token_issued_at", new Date(Date.now() - DAY_MS).toISOString())
-      .order("token_expires_at")
-      .limit(RENEW_BATCH)
-  );
-  const results = await Promise.all(rows.map((row) => renewToken(admin, row)));
-  return results.filter(Boolean).length;
+      .lt("token_expires_at", before)
+      .lt("token_issued_at", new Date(Date.now() - DAY_MS).toISOString());
+    if (after) due = due.gt("token_expires_at", after);
+    const rows: DueRow[] = unwrap<DueRow[]>(await due.order("token_expires_at").limit(RENEW_BATCH));
+    const results = await Promise.all(rows.map((row) => renewToken(admin, row)));
+    renewed += results.filter(Boolean).length;
+    if (rows.length < RENEW_BATCH || !hasTime()) return renewed;
+    after = rows[rows.length - 1].token_expires_at;
+  }
 }

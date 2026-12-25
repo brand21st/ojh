@@ -77,7 +77,48 @@ export default function PrivacyPage() {
           </section>
 
           <section>
-            <h2>5. Data retention</h2>
+            <h2>5. Instagram</h2>
+            <p>
+              A shop can connect its Instagram professional account to PostBus so that messages from
+              its customers are answered automatically. This part is for shops and for people who
+              write to them.
+            </p>
+            <ul>
+              <li>
+                <strong>What we read.</strong> The shop&apos;s Instagram username and account number,
+                messages sent to and from the shop, comments on its posts, and replies and mentions in
+                stories. We also read the Instagram username and name of people who message the shop.
+                For photos and voice notes we keep only the fact that one was sent.
+              </li>
+              <li>
+                <strong>What we use it for.</strong> To answer customers, show them the shop&apos;s
+                products, and let the shop see its chats.
+              </li>
+              <li>
+                <strong>AI.</strong> To write an answer, we send the latest messages of that chat to an
+                outside AI provider, together with details of the shop and its products. Before that, we
+                remove phone numbers, email addresses, long numbers and postal addresses that we
+                recognise. This can miss some, and other things a person writes, such as a name, are
+                not removed.
+              </li>
+              <li>
+                <strong>How long we keep it.</strong> A chat is deleted after 180 days without a new
+                message. Comments and the other notices we receive from Instagram are deleted after
+                7 days. When a shop disconnects, we delete its access to Instagram at once, and its
+                chats after the same 180 days.
+              </li>
+              <li>
+                <strong>How to have it deleted.</strong> A shop can remove PostBus in its Instagram
+                settings and ask there for its data to be deleted. Anyone, including a shop&apos;s
+                customer, can email{" "}
+                <a href={`mailto:${siteConfig.contactEmail}`}>{siteConfig.contactEmail}</a>.{" "}
+                <a href="/instagram-data">What is deleted and what is kept</a>.
+              </li>
+            </ul>
+          </section>
+
+          <section>
+            <h2>6. Data retention</h2>
             <p>
               Contact inquiries are retained as long as needed to respond and maintain a
               reasonable business record, unless a longer period is required by law.
@@ -85,7 +126,7 @@ export default function PrivacyPage() {
           </section>
 
           <section>
-            <h2>6. Security</h2>
+            <h2>7. Security</h2>
             <p>
               We take reasonable technical and organizational measures to protect
               information. No method of transmission or storage is completely secure.
@@ -93,7 +134,7 @@ export default function PrivacyPage() {
           </section>
 
           <section>
-            <h2>7. Your choices</h2>
+            <h2>8. Your choices</h2>
             <p>
               You may request access, correction, or deletion of contact information you
               have shared with us by emailing{" "}
@@ -102,7 +143,7 @@ export default function PrivacyPage() {
           </section>
 
           <section>
-            <h2>8. Children</h2>
+            <h2>9. Children</h2>
             <p>
               PostBus is a business product. This website is not directed at children
               under 18.
@@ -110,7 +151,7 @@ export default function PrivacyPage() {
           </section>
 
           <section>
-            <h2>9. Changes</h2>
+            <h2>10. Changes</h2>
             <p>
               We may update this Privacy Policy from time to time. The &quot;Last
               updated&quot; date above will change when we do.
@@ -118,7 +159,7 @@ export default function PrivacyPage() {
           </section>
 
           <section>
-            <h2>10. Contact</h2>
+            <h2>11. Contact</h2>
             <p>
               Questions about privacy:{" "}
               <a href={`mailto:${siteConfig.contactEmail}`}>{siteConfig.contactEmail}</a>

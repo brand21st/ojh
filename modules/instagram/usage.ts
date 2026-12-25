@@ -4,9 +4,9 @@ import { AI_CREDIT_REASON_INSTAGRAM } from "@/modules/ai-credits/constants";
 import { finalizeAiCreditReservation, releaseAiCreditReservation, reserveAiCredits } from "@/modules/ai-credits/service";
 import { getOrganizationEntitlements } from "@/modules/billing/entitlements";
 import { unwrap } from "@/modules/instagram/db";
-import { WalletLookupError } from "@/modules/wallet/ai-billing";
+import { WalletLookupError, walletBillsAi, walletCreditEquivalent } from "@/modules/wallet/ai-billing";
 
-const DAY_CAP = 1000;
+export const DAY_CAP = 1000;
 const CHAT_CAP = 30;
 /** India has no daylight saving. */
 const INDIA_MS = 5.5 * 60 * 60 * 1000;
@@ -221,9 +221,13 @@ async function settleCredit(admin: SupabaseClient, organizationId: string, key: 
 /**
  * Call with sent: false when the send failed or its result is unknown. Safe to call again: the credit is
  * settled first and the row last, so a row that is still 'reserved' is the only sign of unfinished work.
- * Throws when that work could not be finished.
+ * Throws when that work could not be finished. `reservedAt` limits it to that reservation: a newer run may
+ * have reserved the same key again.
  */
-export async function settleReply(admin: SupabaseClient, input: { organizationId: string; key: string; sent: boolean }): Promise<void> {
+export async function settleReply(
+  admin: SupabaseClient,
+  input: { organizationId: string; key: string; sent: boolean; reservedAt?: string }
+): Promise<void> {
   const { organizationId, key } = input;
   const row = unwrap<{ kind: string; state: string; created_at: string } | null>(
     "read a reservation",
@@ -234,6 +238,7 @@ export async function settleReply(admin: SupabaseClient, input: { organizationId
       .eq("key", key)
       .maybeSingle()
   );
+  if (row && input.reservedAt && new Date(row.created_at).getTime() !== new Date(input.reservedAt).getTime()) return;
   if (row?.state === "released" && input.sent) logError("instagram.reply_not_charged", { organizationId, key, status: "ROW_RELEASED" });
   if (row?.state !== "reserved") return;
   const sent = row.kind === "credit" ? await settleCredit(admin, organizationId, creditKey(key, row.created_at), input.sent) : input.sent;
@@ -268,4 +273,58 @@ export async function clearPause(admin: SupabaseClient, organizationId: string):
       .eq("organization_id", organizationId)
       .in("status", LIVE)
   );
+}
+
+/** Whether a reply would be answered again. Throws when that cannot be read, so the pause stays. */
+async function causeIsGone(admin: SupabaseClient, organizationId: string, reason: PauseReason): Promise<boolean> {
+  if ((await getOrganizationEntitlements(admin, organizationId, { strict: true })).coverageEnded) return false;
+  if (reason === "plan") return true;
+  if (reason === "daily_cap") {
+    const today = new Date(Date.now() + INDIA_MS).toISOString().slice(0, 10);
+    const sent = await admin
+      .from("instagram_reply_usage")
+      .select("key", { count: "exact", head: true })
+      .eq("organization_id", organizationId)
+      .eq("month", today.slice(0, 7))
+      .eq("day", today)
+      .eq("state", "sent");
+    unwrap("count today's replies", sent);
+    return (sent.count ?? 0) < DAY_CAP;
+  }
+  if ((await freeRepliesLeft(admin, organizationId)).left > 0) return true;
+  if (await walletBillsAi(organizationId, { strict: true })) return (await walletCreditEquivalent(organizationId)) > 0;
+  const balance = unwrap<{ ai_credits_balance: number } | null>(
+    "read the credits",
+    await admin.from("organizations").select("ai_credits_balance").eq("id", organizationId).maybeSingle()
+  );
+  return Number(balance?.ai_credits_balance ?? 0) > 0;
+}
+
+/** Without a new message a pause would stay on the page after a top-up, a new plan, or a new day or month. */
+export async function clearEndedPauses(admin: SupabaseClient, hasTime: () => boolean): Promise<void> {
+  const PAGE = 100;
+  for (let after = "00000000-0000-0000-0000-000000000000"; hasTime(); ) {
+    const paused = unwrap<Array<Connection & { organization_id: string; pause_reason: PauseReason }>>(
+      "find pauses",
+      await admin
+        .from("instagram_connections")
+        .select("id, organization_id, pause_reason, free_notice_month")
+        .in("pause_reason", Object.keys(PAUSE_TEXT))
+        .in("status", LIVE)
+        .gt("id", after)
+        .order("id")
+        .limit(PAGE)
+    );
+    for (const conn of paused) {
+      if (!hasTime()) return;
+      const organizationId = conn.organization_id;
+      try {
+        if (await causeIsGone(admin, organizationId, conn.pause_reason)) await change(admin, organizationId, conn, "pause_reason", { pause_reason: null });
+      } catch (error) {
+        logError("instagram.pause_check_failed", { organizationId, message: error instanceof Error ? error.message : "unknown" });
+      }
+      after = conn.id;
+    }
+    if (paused.length < PAGE) return;
+  }
 }
