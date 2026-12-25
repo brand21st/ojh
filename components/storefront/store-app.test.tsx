@@ -72,13 +72,14 @@ describe("StoreApp cart", () => {
     return written;
   }
   const press = async (name: RegExp) => {
-    const button = await vi.waitFor(async () => {
+    // Not vi.waitFor: when it gives up inside `act`, every test after this one fails too.
+    const until = Date.now() + 3000;
+    for (;;) {
       await wait();
-      const found = [...document.querySelectorAll<HTMLElement>("button:not(:disabled), a")].find((item) => name.test(item.getAttribute("aria-label") ?? item.textContent ?? ""));
-      if (!found) throw new Error(`No button ${name}`);
-      return found;
-    }, { timeout: 3000 });
-    await act(async () => button.click());
+      const button = [...document.querySelectorAll<HTMLElement>("button:not(:disabled), a")].find((item) => name.test(item.getAttribute("aria-label") ?? item.textContent ?? ""));
+      if (button) return act(async () => button.click());
+      if (Date.now() > until) throw new Error(`No button ${name}`);
+    }
   };
   async function order() {
     const before = submitted.length;
@@ -699,6 +700,45 @@ describe("StoreApp cart", () => {
       await reopen();
       await order();
       expect([addressed(1), addressed(2)]).toEqual([addressed(0), addressed(0)]);
+    });
+
+    it("sends a plain retry as the same order when the browser's storage is full", async () => {
+      submitAnswer = lost;
+      await open();
+      for (const name of ["localStorage", "sessionStorage"] as const) {
+        const held = window[name];
+        vi.spyOn(window, name, "get").mockReturnValue({ length: 0, key: () => null, clear: () => {}, getItem: (key) => held.getItem(key), removeItem: (key) => held.removeItem(key), setItem: () => { throw new Error("full"); } });
+      }
+      try {
+        await order();
+        await resend();
+        expect(addressed(0)).toMatch(/^[\w-]{36}$/);
+        expect(addressed(1)).toBe(addressed(0));
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
+
+    it("sends a plain retry as the same order when the browser blocks storage", async () => {
+      submitAnswer = lost;
+      await open();
+      for (const name of ["localStorage", "sessionStorage"] as const) vi.spyOn(window, name, "get").mockImplementation(() => { throw new Error("blocked"); });
+      try {
+        await press(/^Open cart/);
+        await press(/^Proceed to checkout/);
+        // Nothing remembers this shopper's number, so checkout asks for it.
+        const phone = document.getElementById("customer-phone") as HTMLInputElement;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(phone, "9876543210");
+          phone.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await resend();
+        await resend();
+        expect(addressed(0)).toMatch(/^[\w-]{36}$/);
+        expect(addressed(1)).toBe(addressed(0));
+      } finally {
+        vi.restoreAllMocks();
+      }
     });
 
     it("sends a new order once the shopper chooses to order anyway", async () => {
