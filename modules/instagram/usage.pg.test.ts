@@ -9,7 +9,7 @@ import { createPgSupabase } from "@/modules/merchant-api/sandbox.testkit";
 const mocks = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => mocks.db, hasAdminClient: () => true }));
 
-import { clearPause, freeRepliesLeft, reserveReply, settleReply } from "@/modules/instagram/usage";
+import { clearEndedPauses, clearPause, freeRepliesLeft, reserveReply, settleReply } from "@/modules/instagram/usage";
 
 const NOW = new Date("2027-01-10T06:00:00Z");
 const DAY = 86_400_000;
@@ -436,6 +436,112 @@ describe("pauses and notices", () => {
   });
 });
 
+describe("ending a pause without a new message", () => {
+  const sweep = () => clearEndedPauses(db(), () => true);
+  const DAILY = "Instagram replies are paused";
+  /** The test database stamps notices with the real time. */
+  const stamp = () => pg.query("update notifications set created_at = $1 where created_at < '2027-01-01'", [new Date().toISOString()]);
+  const topUp = async (micros: number) => {
+    const admin = randomUUID();
+    await pg.query("insert into platform_admins (user_id) values ($1)", [admin]);
+    await pg.query("select wallet_admin_adjust($1, 'MANUAL_CREDIT', $2, 'A top-up in a test', $3, 'a@b.test', 'top-up')", [org, micros, admin]);
+  };
+
+  it("keeps the pause while the balance is below the price of a reply", async () => {
+    await alreadySent(100);
+    await useWallet(1);
+    await pg.query("insert into wallet_pricing_rules (service, organization_id, ai_feature, per_unit_micros, effective_from) values ('ai', $1, 'instagram_reply', 300000, '2026-01-01')", [org]);
+    // Enough for the general price of a credit, not for a reply.
+    expect(await wallet()).toEqual({ balance: 200_000, held: 0 });
+    for (const key of ["a", "b", "c"]) {
+      expect(await reserve(key)).toEqual({ ok: false, reason: "credits" });
+      await sweep();
+      expect(await pause()).toBe("credits");
+      later(5 * 60_000);
+    }
+    expect(await notices()).toEqual([DAILY]);
+    await topUp(100_000);
+    await sweep();
+    expect(await pause()).toBeNull();
+    expect(await reserve("d")).toEqual({ ok: true, kind: "credit" });
+  });
+
+  it("keeps the pause while a reply has no price or the price cannot be read", async () => {
+    await alreadySent(100);
+    await useWallet(5);
+    await pg.query("update instagram_connections set pause_reason = 'credits' where organization_id = $1", [org]);
+    await pg.exec("begin; alter table wallet_pricing_rules disable trigger all; update wallet_pricing_rules set effective_from = '2099-01-01' where service = 'ai';");
+    try {
+      await sweep();
+      expect(await pause()).toBe("credits");
+    } finally {
+      await pg.exec("rollback");
+    }
+    broken = { wallet_ai_quote: "before" };
+    await sweep();
+    expect(await pause()).toBe("credits");
+    broken = {};
+    await sweep();
+    expect(await pause()).toBeNull();
+  });
+
+  it("tells the owner about the same pause once a day, unless a reply was reserved in between", async () => {
+    await alreadySent(100);
+    await setCredits(0);
+    const pausedAgain = async (key: string) => {
+      expect(await reserve(key)).toEqual({ ok: false, reason: "credits" });
+      await stamp();
+      return (await notices()).length;
+    };
+    expect(await pausedAgain("a")).toBe(1);
+    await clearPause(db(), org);
+    later(60_000);
+    expect(await pausedAgain("b")).toBe(1);
+    expect(await pause()).toBe("credits");
+
+    await setCredits(1);
+    later(60_000);
+    expect(await reserve("c")).toEqual({ ok: true, kind: "credit" });
+    later(60_000);
+    expect(await pausedAgain("d")).toBe(2);
+
+    await clearPause(db(), org);
+    later(DAY + 60_000);
+    expect(await pausedAgain("e")).toBe(3);
+  });
+
+  it("counts the day as the reservation does: replies under way too, abandoned ones not", async () => {
+    await alreadySent(999, "credit");
+    const underWay = (ago: number) =>
+      pg.query("insert into instagram_reply_usage (key, organization_id, month, day, kind, created_at) values ('open', $1, '2027-01', '2027-01-10', 'free', $2)", [org, new Date(NOW.getTime() - ago).toISOString()]);
+    await pg.query("update instagram_connections set pause_reason = 'daily_cap' where organization_id = $1", [org]);
+    await underWay(60_000);
+    await sweep();
+    expect(await pause()).toBe("daily_cap");
+    await pg.exec("update instagram_reply_usage set created_at = created_at - interval '11 minutes' where key = 'open'");
+    await sweep();
+    expect(await pause()).toBeNull();
+  });
+
+  it("goes on where the last run ran out of time", async () => {
+    await pg.exec("update instagram_connections set pause_reason = null");
+    for (let n = 0; n < 3; n += 1) {
+      const { id } = await addWorkspace();
+      await pg.query("update instagram_connections set pause_reason = 'plan' where organization_id = $1", [id]);
+    }
+    const left = async () => (await rows("select id from instagram_connections where pause_reason is not null")).length;
+    let looks = 0;
+    // Time for one of them.
+    const next = await clearEndedPauses(db(), () => (looks += 1) <= 2);
+    expect([await left(), typeof next]).toEqual([2, "string"]);
+    looks = 0;
+    const [first] = await rows<{ id: string }>("select id from instagram_connections where id <= $1 order by id desc limit 1", [next]);
+    await pg.query("update instagram_connections set pause_reason = 'plan' where id = $1", [first.id]);
+    expect(await clearEndedPauses(db(), () => true, next)).toBeNull();
+    expect(await rows("select id from instagram_connections where pause_reason is not null")).toEqual([{ id: first.id }]);
+  });
+});
+
 describe("a workspace that pays from its wallet", () => {
   beforeEach(() => alreadySent(100));
 
@@ -453,7 +559,7 @@ describe("a workspace that pays from its wallet", () => {
     expect(await credits()).toEqual({ balance: 0, used: 0 });
     // One rule, although the migration ran twice after the wallet's own.
     expect(
-      await rows("select per_unit_micros::int as unit, per_1k_input_tokens_micros::int as input, per_1k_output_tokens_micros::int as output, markup_bps as markup from wallet_pricing_rules where ai_feature = 'instagram_reply'")
+      await rows("select per_unit_micros::int as unit, per_1k_input_tokens_micros::int as input, per_1k_output_tokens_micros::int as output, markup_bps as markup from wallet_pricing_rules where organization_id is null and ai_feature = 'instagram_reply'")
     ).toEqual([{ unit: 200_000, input: 0, output: 0, markup: 0 }]);
   });
 

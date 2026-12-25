@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { publicAppOrigin } from "@/lib/auth/urls";
 import { logError } from "@/lib/logger";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
-import { deleteAccountData, readSignedUserId } from "@/modules/instagram/privacy";
+import { deleteAccountData, readSignedRequest } from "@/modules/instagram/privacy";
 
 export const dynamic = "force-dynamic";
 
@@ -13,10 +13,10 @@ export const dynamic = "force-dynamic";
 export async function POST(request: NextRequest) {
   const secret = process.env.INSTAGRAM_APP_SECRET?.trim();
   if (!secret || !hasAdminClient()) return NextResponse.json({ success: false }, { status: 503 });
-  const userId = await readSignedUserId(request, secret);
-  if (!userId) return NextResponse.json({ success: false }, { status: 401 });
+  const signed = await readSignedRequest(request, secret);
+  if (!signed) return NextResponse.json({ success: false }, { status: 401 });
   try {
-    const code = await deleteAccountData(createAdminClient(), userId);
+    const code = await deleteAccountData(createAdminClient(), signed);
     return NextResponse.json({ url: `${publicAppOrigin()}/instagram-data?code=${code}`, confirmation_code: code });
   } catch (error) {
     logError("instagram.data_deletion_failed", { message: error instanceof Error ? error.message : "unknown" });

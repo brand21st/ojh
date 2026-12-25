@@ -64,14 +64,14 @@ export default async function InstagramDataPage({ searchParams }: { searchParams
             <h2>What is deleted when a shop asks</h2>
             <p>
               The access to Instagram, the account&apos;s details, all its chats and messages, received comments and its automatic
-              reply rules.
+              reply rules. If the workspace has connected another Instagram account since, the rules stay for that account.
             </p>
           </section>
           <section>
             <h2>What is kept</h2>
             <p>
-              Orders placed in the shop, the number of automatic replies for billing, and taps on product links. None of these hold
-              messages or Instagram names.
+              Orders placed in the shop, the number of automatic replies for billing, and taps on product links with the order
+              that followed. None of these hold messages or Instagram names, and a tap no longer shows which chat it came from.
             </p>
           </section>
         </div>

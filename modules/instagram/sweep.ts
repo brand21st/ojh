@@ -9,7 +9,7 @@ import { unwrap } from "@/modules/instagram/db";
 import { isInstagramEnabled } from "@/modules/instagram/flags";
 import { finishDeletions } from "@/modules/instagram/privacy";
 import { claimEvents, processClaimedEvent } from "@/modules/instagram/process";
-import { HANDOVER_LINE, PHOTO_LINE, runDueReply } from "@/modules/instagram/reply";
+import { runDueReply } from "@/modules/instagram/reply";
 import type { SendStatus } from "@/modules/instagram/types";
 import { clearEndedPauses, settleReply } from "@/modules/instagram/usage";
 
@@ -23,6 +23,9 @@ const FIVE_MINUTES = 5 * 60;
 /** As in instagram_reserve_reply. No run lives this long. */
 const STALE_MS = 10 * 60_000;
 const PAGE = 50;
+/** Longer than settling one reply takes. After a crash the next run in the chat takes over then. */
+const HOLD_MS = 150_000;
+const FIRST_ID = "00000000-0000-0000-0000-000000000000";
 const EVENTS_A_TIME = 1000;
 const CHATS_A_TIME = 100;
 
@@ -80,13 +83,13 @@ async function answerChats(admin: SupabaseClient, result: SweepResult, fromEvent
 
 type OpenReply = { organization_id: string; chat_id: string | null; key: string; created_at: string };
 
-/** Whether this reply must be charged. The same rule as in reply.ts: sent for certain, and not a fixed line. */
+/** Whether this reply must be charged. The same rule as in reply.ts: sent for certain, and written by AI. */
 async function wasSent(admin: SupabaseClient, { organization_id: organizationId, key }: OpenReply): Promise<boolean> {
-  const message = unwrap<{ id: string; send_status: SendStatus; text: string | null } | null>(
+  const message = unwrap<{ id: string; send_status: SendStatus; chargeable: boolean } | null>(
     "find a send",
     await admin
       .from("instagram_messages")
-      .select("id, send_status, text")
+      .select("id, send_status, chargeable")
       .eq("organization_id", organizationId)
       .eq("send_key", key)
       .in("send_status", ["sending", "sent", "unknown"])
@@ -95,23 +98,39 @@ async function wasSent(admin: SupabaseClient, { organization_id: organizationId,
   if (message?.send_status === "sending") {
     await finishSend(admin, organizationId, message.id, { failed: new InstagramError("The send broke off.", "unknown") });
   }
-  return message?.send_status === "sent" && !message.text?.endsWith(HANDOVER_LINE) && !message.text?.endsWith(PHOTO_LINE);
+  return message?.send_status === "sent" && message.chargeable;
 }
 
-/** The next run in this chat finishes the reply itself, and tells the seller when its message may not have arrived. */
-async function isLeftToRun(admin: SupabaseClient, { organization_id, chat_id }: OpenReply): Promise<boolean> {
-  if (!chat_id) return false;
-  const chat = unwrap<{ reply_lock_until: string | null } | null>(
-    "read a chat",
-    await admin.from("instagram_chats").select("reply_lock_until").eq("organization_id", organization_id).eq("id", chat_id).maybeSingle()
+async function settleOpenReply(admin: SupabaseClient, reply: OpenReply) {
+  const sent = await wasSent(admin, reply);
+  await settleReply(admin, { organizationId: reply.organization_id, key: reply.key, sent, reservedAt: reply.created_at });
+}
+
+/**
+ * Settles while it holds the chat, with the same lock as a reply run: a run may use this reservation again, and
+ * its sent reply must not be given back. A chat that is held or due is left to its run, which finishes the reply
+ * itself and tells the seller when its message may not have arrived.
+ */
+async function settleHeld(admin: SupabaseClient, reply: OpenReply, chatId: string) {
+  const lock = new Date(Date.now() + HOLD_MS).toISOString();
+  const chat = (values: { reply_lock_until: string | null }) =>
+    admin.from("instagram_chats").update(values).eq("organization_id", reply.organization_id).eq("id", chatId);
+  const held = unwrap<unknown[]>(
+    "hold a chat",
+    await chat({ reply_lock_until: lock }).is("reply_lock_until", null).is("reply_due_at", null).select("id")
   );
-  return Boolean(chat?.reply_lock_until);
+  if (!held.length) return;
+  try {
+    await settleOpenReply(admin, reply);
+  } finally {
+    unwrap("let go of a chat", await chat({ reply_lock_until: null }).eq("reply_lock_until", lock));
+  }
 }
 
 /** Closes replies whose run died after reserving: charged if the message went out, otherwise given back. */
 async function settleOpenReplies(admin: SupabaseClient, hasTime: HasTime) {
   const before = new Date(Date.now() - STALE_MS).toISOString();
-  let after = "1970-01-01T00:00:00Z";
+  let after = "";
   for (let full = true; full && hasTime(); ) {
     const open = unwrap<OpenReply[]>(
       "find open replies",
@@ -121,31 +140,43 @@ async function settleOpenReplies(admin: SupabaseClient, hasTime: HasTime) {
         .eq("state", "reserved")
         .lt("created_at", before)
         // Pages on, so rows that keep failing do not hide the ones behind them.
-        .gt("created_at", after)
-        .order("created_at")
+        .gt("key", after)
+        .order("key")
         .limit(PAGE)
     );
     for (const reply of open) {
       if (!hasTime()) return;
-      await step("settle", async () => {
-        if (await isLeftToRun(admin, reply)) return;
-        const sent = await wasSent(admin, reply);
-        await settleReply(admin, { organizationId: reply.organization_id, key: reply.key, sent, reservedAt: reply.created_at });
-      });
-      after = reply.created_at;
+      await step("settle", () => (reply.chat_id ? settleHeld(admin, reply, reply.chat_id) : settleOpenReply(admin, reply)));
+      after = reply.key;
     }
     full = open.length === PAGE;
   }
 }
 
+/** Goes on where the last run ran out of time, so the last workspaces have their turn too. */
+async function clearPauses(admin: SupabaseClient, hasTime: HasTime) {
+  const job = () => admin.from("instagram_jobs");
+  const last = unwrap<{ position: string | null } | null>("read a job", await job().select("position").eq("name", "pauses").maybeSingle());
+  const position = await clearEndedPauses(admin, hasTime, last?.position);
+  unwrap("save a job", await job().update({ position }).eq("name", "pauses"));
+}
+
 async function releaseStrayCredits(admin: SupabaseClient, hasTime: HasTime) {
-  const stray = unwrap<Array<{ organization_id: string; credit_key: string }>>("find stray credits", await admin.rpc("instagram_stray_credits", { p_limit: PAGE }));
-  for (const { organization_id: organizationId, credit_key: key } of stray) {
-    if (!hasTime()) return;
-    await step("stray credit", async () => {
-      const released = await releaseAiCreditReservation(admin, organizationId, key, { strictWallet: true });
-      if (!released?.ok) logError("instagram.credit_not_released", { organizationId, reason: AI_CREDIT_REASON_INSTAGRAM });
-    });
+  let after = FIRST_ID;
+  for (let full = true; full && hasTime(); ) {
+    const stray = unwrap<Array<{ id: string; organization_id: string; credit_key: string }>>(
+      "find stray credits",
+      await admin.rpc("instagram_stray_credits", { p_limit: PAGE, p_after: after })
+    );
+    for (const { id, organization_id: organizationId, credit_key: key } of stray) {
+      if (!hasTime()) return;
+      await step("stray credit", async () => {
+        const released = await releaseAiCreditReservation(admin, organizationId, key, { strictWallet: true });
+        if (!released?.ok) logError("instagram.credit_not_released", { organizationId, reason: AI_CREDIT_REASON_INSTAGRAM });
+      });
+      after = id;
+    }
+    full = stray.length === PAGE;
   }
 }
 
@@ -190,7 +221,7 @@ export async function runInstagramSweep(admin: SupabaseClient, limits: Partial<t
   };
   const tidy = async () => {
     await step("open replies", () => settleOpenReplies(admin, canTidy));
-    await every(FIVE_MINUTES, "pauses", () => clearEndedPauses(admin, canTidy));
+    await every(FIVE_MINUTES, "pauses", () => clearPauses(admin, canTidy));
     await every(HOUR, "stray credits", () => releaseStrayCredits(admin, canTidy));
     await Promise.all([
       cleanUp(),

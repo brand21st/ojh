@@ -23,7 +23,7 @@ import { POST as cron } from "@/app/api/cron/instagram/route";
 import { POST as dataDeletion } from "@/app/api/instagram/data-deletion/route";
 import { POST as deauthorize } from "@/app/api/instagram/deauthorize/route";
 import { encryptSecret } from "@/lib/security/crypto";
-import { HANDOVER_LINE } from "@/modules/instagram/reply";
+import { HANDOVER_LINE, runDueReply } from "@/modules/instagram/reply";
 import { ORG, OTHER_ORG, addProduct, createShopDb, pretendMeta, resetShops } from "@/modules/instagram/reply.testkit";
 import { runInstagramSweep } from "@/modules/instagram/sweep";
 import { reserveReply, settleReply } from "@/modules/instagram/usage";
@@ -42,6 +42,13 @@ let refusedTokens: Set<string>;
 let renewals: string[];
 /** Database functions that fail. */
 let broken: Set<string>;
+/** Runs once, just before this database function. */
+let before: Record<string, (() => Promise<unknown>) | undefined>;
+/** Runs once, while the AI is writing. */
+let whileWriting: (() => Promise<unknown>) | undefined;
+/** Tokens for which events were turned off, and what Meta does with the request. */
+let unsubscribed: string[];
+let unsubscribe: () => Promise<Response>;
 
 const db = () => mocks.db as SupabaseClient;
 const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await pg.query<T>(sql, params)).rows;
@@ -84,11 +91,17 @@ const openReply = async (key: string, { kind = "free", ago = 11 * MINUTE } = {})
     await rows("update ai_credit_ledger set created_at = $1", [reservedAt]);
   }
 };
-const aiMessage = (key: string, status: string, text = "The kurta is ₹650.") =>
+const aiMessage = (key: string, status: string, { text = "The kurta is ₹650.", chargeable = true } = {}) =>
   rows(
-    "insert into instagram_messages (organization_id, chat_id, direction, sender, text, send_status, send_key, created_at) values ($1, $2, 'outbound', 'ai', $3, $4, $5, $6)",
-    [ORG, chatId, text, status, key, at(11 * MINUTE)]
+    "insert into instagram_messages (organization_id, chat_id, direction, sender, text, send_status, send_key, created_at, chargeable) values ($1, $2, 'outbound', 'ai', $3, $4, $5, $6, $7)",
+    [ORG, chatId, text, status, key, at(11 * MINUTE), chargeable]
   );
+/** The key that reply.ts makes for these messages. */
+const replyKey = async (id = chatId) => {
+  const ids = (await rows<{ id: string }>("select id from instagram_messages where chat_id = $1 and direction = 'inbound'", [id])).map((row) => row.id);
+  return `${id}:${createHash("sha256").update(ids.sort().join()).digest("hex").slice(0, 32)}`;
+};
+const dueNow = () => pg.exec("update instagram_chats set reply_due_at = now() - interval '1 minute' where reply_due_at is not null");
 const usage = async (key: string) => (await rows<{ state: string }>("select state from instagram_reply_usage where key = $1", [key]))[0].state;
 const setCredits = (credits: number) => rows("update organizations set ai_credits_balance = $2 where id = $1", [ORG, credits]);
 const credits = async () => (await rows<{ n: number }>("select ai_credits_balance as n from organizations where id = $1", [ORG]))[0].n;
@@ -96,13 +109,15 @@ const credits = async () => (await rows<{ n: number }>("select ai_credits_balanc
 const nextHour = () => pg.exec("update instagram_jobs set started_at = started_at - interval '61 minutes'");
 const pauseFor = (reason: string) => rows("update instagram_connections set pause_reason = $2 where organization_id = $1", [ORG, reason]);
 
-const signed = (userId: string, secret = SECRET) => {
-  const payload = Buffer.from(JSON.stringify({ algorithm: "HMAC-SHA256", user_id: userId })).toString("base64url");
+const signed = (userId: string, secret = SECRET, issuedAgo?: number) => {
+  const issued = issuedAgo === undefined ? {} : { issued_at: Math.floor((Date.now() - issuedAgo) / 1000) };
+  const payload = Buffer.from(JSON.stringify({ algorithm: "HMAC-SHA256", user_id: userId, ...issued })).toString("base64url");
   return `${createHmac("sha256", secret).update(payload).digest("base64url")}.${payload}`;
 };
 const callback = (path: string, body: string) =>
   new NextRequest(`https://www.postbus.in/api/instagram/${path}`, { method: "POST", body, headers: { "content-type": "application/x-www-form-urlencoded" } });
-const askDeletion = (userId = OWNER) => dataDeletion(callback("data-deletion", new URLSearchParams({ signed_request: signed(userId) }).toString()));
+const askDeletion = (userId = OWNER, issuedAgo?: number) =>
+  dataDeletion(callback("data-deletion", new URLSearchParams({ signed_request: signed(userId, SECRET, issuedAgo) }).toString()));
 const page = async (code?: string) => renderToStaticMarkup(await InstagramDataPage({ searchParams: Promise.resolve(code ? { code } : {}) }));
 
 beforeAll(async () => {
@@ -111,12 +126,21 @@ beforeAll(async () => {
   const failure = { data: null, error: { code: "XX000", message: "broken" } };
   mocks.db = {
     from: (table: string) => shop.admin.from(table),
-    rpc: async (name: string, args: Record<string, unknown>) => (broken.has(name) ? failure : shop.admin.rpc(name, args)),
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      const first = before[name];
+      before[name] = undefined;
+      await first?.();
+      return broken.has(name) ? failure : shop.admin.rpc(name, args);
+    },
   };
 }, 90_000);
 afterAll(() => pg.close());
 beforeEach(async () => {
   broken = new Set();
+  before = {};
+  whileWriting = undefined;
+  unsubscribed = [];
+  unsubscribe = async () => new Response(JSON.stringify({ success: true }));
   await resetShops(pg);
   await pg.exec("delete from instagram_jobs; delete from instagram_deletions; delete from ai_credit_ledger;");
   await rows("update instagram_connections set app_scoped_id = $2, token_expires_at = now() + interval '50 days' where organization_id = $1", [ORG, OWNER]);
@@ -126,9 +150,16 @@ beforeEach(async () => {
   refusedTokens = new Set();
   renewals = [];
   meta = pretendMeta();
-  vi.stubGlobal("fetch", async (input: unknown, init: { body?: string } = {}) => {
+  vi.stubGlobal("fetch", async (input: unknown, init: { body?: string; headers?: Record<string, string> } = {}) => {
     const url = String(input);
+    if (url.includes("/subscribed_apps")) {
+      unsubscribed.push(init.headers!.Authorization);
+      return unsubscribe();
+    }
     if (url.includes("openrouter")) {
+      const first = whileWriting;
+      whileWriting = undefined;
+      await first?.();
       return new Response(JSON.stringify({ choices: [{ message: { content: "Yes, we have cotton kurtas." } }], usage: { prompt_tokens: 10, completion_tokens: 5 }, model: "test-model" }));
     }
     if (url.includes("/refresh_access_token")) {
@@ -188,8 +219,7 @@ describe("events and replies", () => {
     await says("Hello?", { ago: 12 * MINUTE });
     await pg.exec("update instagram_chats set reply_due_at = null, reply_lock_until = now() - interval '9 minutes'");
     // The key that reply.ts makes for this message, so its run knows the answer may have gone out.
-    const [{ id }] = await rows<{ id: string }>("select id from instagram_messages");
-    const key = `${chatId}:${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
+    const key = await replyKey();
     await openReply(key);
     await aiMessage(key, "sending");
     await pg.exec("update instagram_connections set send_after = now() + interval '20 minutes'");
@@ -357,6 +387,83 @@ describe("money", () => {
     expect([await usage("sent"), await credits()]).toEqual(["sent", 4]);
   });
 
+  it("charges a hand-over line that the AI chose", async () => {
+    await openReply("chosen");
+    await aiMessage("chosen", "sent", { text: HANDOVER_LINE, chargeable: true });
+    await runInstagramSweep(db());
+    expect(await usage("chosen")).toBe("sent");
+  });
+
+  it("leaves a stuck reservation alone while a run uses it again", async () => {
+    await setCredits(5);
+    await says("Hello?", { ago: 12 * MINUTE });
+    await dueNow();
+    const key = await replyKey();
+    await openReply(key, { kind: "credit" });
+    // The run cannot give it back, so it keeps it for its own answer.
+    broken.add("release_ai_credit_reservation");
+    whileWriting = async () => {
+      broken.clear();
+      await runInstagramSweep(db());
+      expect(await usage(key)).toBe("reserved");
+    };
+    expect(await runDueReply(db(), chatId)).toBe("sent");
+    expect(whileWriting).toBeUndefined();
+    expect([await usage(key), await credits()]).toEqual(["sent", 4]);
+  });
+
+  it("holds the chat while it settles, so no run can start on that reservation", async () => {
+    await setCredits(5);
+    await says("Hello?", { ago: 12 * MINUTE });
+    await pg.exec("update instagram_chats set reply_due_at = null");
+    await openReply("open", { kind: "credit" });
+    let result = "";
+    before.release_ai_credit_reservation = async () => {
+      await dueNow();
+      await pg.exec("update instagram_chats set reply_due_at = now() - interval '1 second'");
+      result = await runDueReply(db(), chatId);
+    };
+    await runInstagramSweep(db());
+    expect(result).toBe("not_due");
+    expect(await usage("open")).toBe("released");
+    expect(await count("instagram_chats", "reply_lock_until is not null")).toBe(0);
+    // The message that came in meanwhile is answered by the next run.
+    expect(await runDueReply(db(), chatId)).toBe("sent");
+  });
+
+  it("lets go of the chat when settling fails", async () => {
+    await setCredits(5);
+    await openReply("stuck", { kind: "credit" });
+    broken.add("release_ai_credit_reservation");
+    await runInstagramSweep(db());
+    expect([await usage("stuck"), await count("instagram_chats", "reply_lock_until is not null")]).toEqual(["reserved", 0]);
+  });
+
+  it("settles rows behind more than a page that keep failing", async () => {
+    await setCredits(100);
+    for (let n = 0; n < 55; n += 1) await openReply(`a${String(n).padStart(2, "0")}`, { kind: "credit", ago: 30 * MINUTE });
+    // All made in the same moment.
+    await pg.exec("update instagram_reply_usage set created_at = now() - interval '30 minutes'");
+    await openReply("z-free");
+    broken.add("release_ai_credit_reservation");
+    await runInstagramSweep(db());
+    expect(await usage("z-free")).toBe("released");
+    expect(await count("instagram_reply_usage", "state = 'reserved'")).toBe(55);
+  }, 20_000);
+
+  it("gives back stray credits behind more than a page that keep failing", async () => {
+    await setCredits(100);
+    for (let n = 0; n < 55; n += 1) await openReply(`s${n}`, { kind: "credit" });
+    await pg.exec("update instagram_reply_usage set state = 'released'");
+    const seen = new Set<string>();
+    const real = mocks.db as { rpc: (name: string, args: Record<string, unknown>) => Promise<unknown> };
+    const spy = vi.spyOn(real, "rpc");
+    broken.add("release_ai_credit_reservation");
+    await runInstagramSweep(db());
+    for (const [name, args] of spy.mock.calls) if (name === "release_ai_credit_reservation") seen.add(String(args.p_idempotency_key));
+    expect(seen.size).toBe(55);
+  }, 20_000);
+
   it("does not charge an unclear send, a refused one or a fixed line", async () => {
     await openReply("sending");
     await aiMessage("sending", "sending");
@@ -365,7 +472,7 @@ describe("money", () => {
     await openReply("refused");
     await aiMessage("refused", "failed");
     await openReply("line");
-    await aiMessage("line", "sent", HANDOVER_LINE);
+    await aiMessage("line", "sent", { text: HANDOVER_LINE, chargeable: false });
     await runInstagramSweep(db());
     for (const key of ["sending", "unknown", "refused", "line"]) expect(await usage(key)).toBe("released");
     expect(await rows("select send_status from instagram_messages where send_key = 'sending'")).toEqual([{ send_status: "unknown" }]);
@@ -529,6 +636,86 @@ describe("requests from Meta", () => {
     expect(await page("<b>x</b>")).not.toContain("<b>x</b>");
     expect((await deauthorize(callback("deauthorize", `signed_request=${signed("123")}`))).status).toBe(200);
   });
+
+  it("ignores a request that is older than the current login", async () => {
+    await pg.exec("update instagram_connections set token_issued_at = now() - interval '1 hour'");
+    // An old connection of the same account in another workspace, which the owner did leave.
+    await rows("update instagram_connections set app_scoped_id = $2, status = 'DISCONNECTED', encrypted_token = null, token_issued_at = null where organization_id = $1", [OTHER_ORG, OWNER]);
+    const stop = (ago: number) => deauthorize(callback("deauthorize", `signed_request=${signed(OWNER, SECRET, ago)}`));
+    expect((await stop(2 * 60 * MINUTE)).status).toBe(200);
+    expect((await askDeletion(OWNER, 2 * 60 * MINUTE)).status).toBe(200);
+    expect(await connection()).toMatchObject({ status: "CONNECTED", encrypted_token: expect.any(String), ig_user_id: "1784" });
+    expect(await count("instagram_chats")).toBe(1);
+    expect(await connection(OTHER_ORG)).toBeUndefined();
+
+    await stop(30 * MINUTE);
+    expect(await connection()).toMatchObject({ status: "DISCONNECTED" });
+    await askDeletion(OWNER, 30 * MINUTE);
+    expect(await connection()).toBeUndefined();
+  });
+
+  it("turns events off at Meta before the token goes, and does not depend on it", async () => {
+    await deauthorize(callback("deauthorize", `signed_request=${signed(OWNER)}`));
+    expect(unsubscribed).toEqual(["Bearer token-1784"]);
+    // No token is left, so there is nothing to ask.
+    await askDeletion();
+    expect(unsubscribed).toHaveLength(1);
+
+    unsubscribe = async () => { throw new TypeError("fetch failed"); };
+    expect((await askDeletion("27000000000000002")).status).toBe(200);
+    expect(unsubscribed).toHaveLength(2);
+    expect(await count("instagram_connections")).toBe(0);
+  });
+
+  it("does not wait for a Meta that never answers", async () => {
+    unsubscribe = () => new Promise(() => undefined);
+    const startedAt = Date.now();
+    expect((await askDeletion()).status).toBe(200);
+    expect(Date.now() - startedAt).toBeLessThan(5000);
+    expect(await connection()).toBeUndefined();
+  }, 10_000);
+
+  it("keeps the rules and sent rules of another account that is live", async () => {
+    await rows("update instagram_connections set status = 'DISCONNECTED' where organization_id = $1", [ORG]);
+    const send = (person: string, ago: number) =>
+      rows("insert into instagram_rule_sends (organization_id, kind, person_id, target_id, sent_at) values ($1, 'comment', $2, 'post', $3)", [ORG, person, at(ago)]);
+    await send("old", 3 * DAY);
+    await rows("insert into instagram_connections (organization_id, ig_user_id, app_scoped_id, encrypted_token, created_at) values ($1, '1799', 'another', 'x', $2)", [ORG, at(DAY)]);
+    await send("new", MINUTE);
+    await rows("insert into instagram_rules (organization_id, kind) values ($1, 'comment')", [ORG]);
+    await askDeletion();
+    expect(await rows("select person_id from instagram_rule_sends")).toEqual([{ person_id: "new" }]);
+    expect(await count("instagram_rules")).toBe(1);
+    expect(await connection()).toMatchObject({ ig_user_id: "1799", status: "CONNECTED" });
+  });
+
+  it("leaves no notice that names a customer whose chat a batch passed over", async () => {
+    await rows("insert into notifications (organization_id, type, title, body, entity_type, entity_id) values ($1, 'instagram.needs_you', 't', '@asha.k wants to talk', 'instagram_chat', $2)", [ORG, chatId]);
+    // As when another run holds the row: the batches find nothing to delete.
+    const real = mocks.db as { rpc: (name: string, args: Record<string, unknown>) => Promise<unknown> };
+    const rpc = real.rpc;
+    vi.spyOn(real, "rpc").mockImplementation(async (name, args) => (name === "instagram_delete_chats" ? { data: 0, error: null } : rpc(name, args)));
+    await askDeletion();
+    expect(await connection()).toBeUndefined();
+    expect(await count("notifications")).toBe(0);
+  });
+
+  it("finishes requests behind more than a page that keep failing", async () => {
+    for (let n = 0; n < 25; n += 1) {
+      const [org] = await rows<{ id: string }>("insert into organizations (id, name) values (gen_random_uuid(), 'Shop') returning id");
+      await rows("insert into instagram_connections (organization_id, ig_user_id, status, deletion_code) values ($1, $2, 'DISCONNECTED', 'code')", [org.id, `deleted:${n}`]);
+    }
+    const tried = new Set<unknown>();
+    const real = mocks.db as { rpc: (name: string, args: Record<string, unknown>) => Promise<unknown> };
+    const rpc = real.rpc;
+    vi.spyOn(real, "rpc").mockImplementation(async (name, args) => {
+      if (name !== "instagram_delete_chats" || !args.p_connection) return rpc(name, args);
+      tried.add(args.p_connection);
+      return { data: null, error: { code: "XX000" } };
+    });
+    await runInstagramSweep(db());
+    expect(tried.size).toBe(25);
+  }, 20_000);
 
   it("deauthorize stops automation and keeps chats", async () => {
     await says("Hello?", { ago: 2 * MINUTE });

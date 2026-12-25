@@ -89,6 +89,17 @@ export async function walletCreditEquivalent(organizationId: string) {
   return Number(available / rate);
 }
 
+/** Whether the wallet can pay for one more of these at its own price, as a reservation would decide. Without a price it cannot. */
+export async function walletCanPayAi(organizationId: string, feature: AiFeature): Promise<boolean> {
+  const db = walletDb();
+  if (!db) return false;
+  const { data, error } = await db.rpc("wallet_ai_quote", { p_org: organizationId, p_feature: feature });
+  if (error) throw new WalletLookupError("Could not read the price or the wallet balance.");
+  const quote = data as { status?: string; chargeMicros?: string; affordable?: boolean } | null;
+  // Something free is given without looking at the wallet.
+  return quote?.status === "OK" && (quote.chargeMicros === "0" || quote.affordable === true);
+}
+
 export type WalletAiChargeResult = {
   status: string;
   charged: boolean;

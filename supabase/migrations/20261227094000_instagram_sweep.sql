@@ -22,8 +22,11 @@ create table if not exists public.instagram_deletions (
 -- When each slower part of the minute job last started. Shared by all servers.
 create table if not exists public.instagram_jobs (
   name text primary key,
-  started_at timestamptz not null default now()
+  started_at timestamptz not null default now(),
+  -- Where a run that ran out of time stopped. Empty when it reached the end.
+  position text
 );
+alter table public.instagram_jobs add column if not exists position text;
 
 -- True for one caller per period.
 create or replace function public.instagram_claim_job(p_name text, p_every_seconds int)
@@ -68,20 +71,22 @@ begin
 end;
 $$;
 
--- Credits still held although no reply is open for them: the request for the credit arrived after the reply was given back.
-create or replace function public.instagram_stray_credits(p_limit int)
-returns table (organization_id uuid, credit_key text)
+-- Credits still held although no reply is open for them: the request for the credit arrived after the reply was given
+-- back. In pages after p_after, so credits that cannot be given back do not hide the others.
+create or replace function public.instagram_stray_credits(p_limit int, p_after uuid)
+returns table (id uuid, organization_id uuid, credit_key text)
 language plpgsql
 security invoker
 set search_path = public
 as $$
 begin
   return query
-    select l.organization_id, l.idempotency_key
+    select l.id, l.organization_id, l.idempotency_key
       from public.ai_credit_ledger l
      where l.reason_code = 'AI_INSTAGRAM_REPLY'
        and l.status = 'RESERVED'
        and l.created_at < now() - interval '10 minutes'
+       and l.id > p_after
        and not exists (
          select 1 from public.instagram_reply_usage u
           where u.organization_id = l.organization_id
@@ -89,7 +94,7 @@ begin
             and l.idempotency_key =
               'instagram:' || u.key || ':' || floor(extract(epoch from u.created_at) * 1000)::bigint::text
        )
-     order by l.created_at
+     order by l.id
      limit p_limit;
 end;
 $$;
@@ -152,6 +157,40 @@ begin
 end;
 $$;
 
+-- The end of a deletion request, after the batches above: all at once, so nothing can be added in between. A chat that
+-- the batches passed over goes with the connection, and its notices with it.
+create or replace function public.instagram_delete_account(p_org uuid, p_connection uuid)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_live_since timestamptz;
+begin
+  perform 1 from public.instagram_connections
+    where organization_id = p_org and id = p_connection and deletion_code is not null for update;
+  if not found then
+    return;
+  end if;
+  delete from public.notifications n
+   where n.organization_id = p_org
+     and ((n.entity_type = 'instagram_connection' and n.entity_id = p_connection)
+       or (n.entity_type = 'instagram_chat' and n.entity_id in (
+             select c.id from public.instagram_chats c where c.organization_id = p_org and c.connection_id = p_connection)));
+
+  -- Rules and their sends belong to the workspace. When it has connected another account since, that account keeps its own.
+  select created_at into v_live_since from public.instagram_connections
+   where organization_id = p_org and id <> p_connection and status in ('CONNECTED', 'RECONNECT_NEEDED');
+  delete from public.instagram_rule_sends
+   where organization_id = p_org and (v_live_since is null or sent_at < v_live_since);
+  if v_live_since is null then
+    delete from public.instagram_rules where organization_id = p_org;
+  end if;
+  delete from public.instagram_connections where organization_id = p_org and id = p_connection;
+end;
+$$;
+
 alter table public.instagram_deletions enable row level security;
 alter table public.instagram_jobs enable row level security;
 revoke all on public.instagram_deletions, public.instagram_jobs from anon, authenticated;
@@ -159,11 +198,13 @@ grant all on public.instagram_deletions, public.instagram_jobs to service_role;
 
 revoke all on function public.instagram_claim_job(text, int) from public, anon, authenticated;
 revoke all on function public.instagram_waiting_chats(int) from public, anon, authenticated;
-revoke all on function public.instagram_stray_credits(int) from public, anon, authenticated;
+revoke all on function public.instagram_stray_credits(int, uuid) from public, anon, authenticated;
 revoke all on function public.instagram_delete_old_events(int) from public, anon, authenticated;
 revoke all on function public.instagram_delete_chats(int, uuid) from public, anon, authenticated;
+revoke all on function public.instagram_delete_account(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.instagram_claim_job(text, int) to service_role;
 grant execute on function public.instagram_waiting_chats(int) to service_role;
-grant execute on function public.instagram_stray_credits(int) to service_role;
+grant execute on function public.instagram_stray_credits(int, uuid) to service_role;
 grant execute on function public.instagram_delete_old_events(int) to service_role;
 grant execute on function public.instagram_delete_chats(int, uuid) to service_role;
+grant execute on function public.instagram_delete_account(uuid, uuid) to service_role;

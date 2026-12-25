@@ -4,7 +4,7 @@ import { AI_CREDIT_REASON_INSTAGRAM } from "@/modules/ai-credits/constants";
 import { finalizeAiCreditReservation, releaseAiCreditReservation, reserveAiCredits } from "@/modules/ai-credits/service";
 import { getOrganizationEntitlements } from "@/modules/billing/entitlements";
 import { unwrap } from "@/modules/instagram/db";
-import { WalletLookupError, walletBillsAi, walletCreditEquivalent } from "@/modules/wallet/ai-billing";
+import { WalletLookupError, walletBillsAi, walletCanPayAi } from "@/modules/wallet/ai-billing";
 
 export const DAY_CAP = 1000;
 const CHAT_CAP = 30;
@@ -12,6 +12,7 @@ const CHAT_CAP = 30;
 const INDIA_MS = 5.5 * 60 * 60 * 1000;
 /** As in instagram_reserve_reply: an older reservation was abandoned and no longer counts. */
 const STALE_MS = 10 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const LIVE = ["CONNECTED", "RECONNECT_NEEDED"];
 
 export type RefuseReason = "credits" | "daily_cap" | "chat_cap" | "plan" | "duplicate";
@@ -91,6 +92,34 @@ async function freeTotal(admin: SupabaseClient, organizationId: string): Promise
   return Number((own.data ?? everyone.data)?.monthly_replies ?? 0);
 }
 
+/** The owner was told this in the last 24 hours, and no reply could be reserved since. */
+async function alreadyTold(admin: SupabaseClient, organizationId: string, reason: PauseReason): Promise<boolean> {
+  const texts = reason === "credits" ? [PAUSE_TEXT.credits, NO_FREE_CREDITS_TEXT] : [PAUSE_TEXT[reason]];
+  const notices = unwrap<Array<{ body: string; created_at: string }>>(
+    "read the notices",
+    await admin
+      .from("notifications")
+      .select("body, created_at")
+      .eq("organization_id", organizationId)
+      .eq("type", "instagram.paused")
+      .gt("created_at", new Date(Date.now() - DAY_MS).toISOString())
+      .order("created_at", { ascending: false })
+  );
+  const last = notices.find(({ body }) => texts.includes(body));
+  if (!last) return false;
+  const replies = unwrap<unknown[]>(
+    "find a later reply",
+    await admin
+      .from("instagram_reply_usage")
+      .select("key")
+      .eq("organization_id", organizationId)
+      .in("state", ["reserved", "sent"])
+      .gt("created_at", last.created_at)
+      .limit(1)
+  );
+  return replies.length === 0;
+}
+
 async function pause(admin: SupabaseClient, organizationId: string, conn: Connection, reason: PauseReason, month: string) {
   if (conn.pause_reason === reason) return;
   const values: Partial<Connection> = { pause_reason: reason };
@@ -98,6 +127,7 @@ async function pause(admin: SupabaseClient, organizationId: string, conn: Connec
   if (reason === "credits") values.free_notice_month = month;
   const text = reason === "credits" && (await freeTotal(admin, organizationId)) === 0 ? NO_FREE_CREDITS_TEXT : PAUSE_TEXT[reason];
   if (!(await change(admin, organizationId, conn, "pause_reason", values))) return;
+  if (await alreadyTold(admin, organizationId, reason)) return;
   await tellOwner(admin, organizationId, conn, "instagram.paused", PAUSED, text);
 }
 
@@ -281,18 +311,23 @@ async function causeIsGone(admin: SupabaseClient, organizationId: string, reason
   if (reason === "plan") return true;
   if (reason === "daily_cap") {
     const today = new Date(Date.now() + INDIA_MS).toISOString().slice(0, 10);
-    const sent = await admin
-      .from("instagram_reply_usage")
-      .select("key", { count: "exact", head: true })
-      .eq("organization_id", organizationId)
-      .eq("month", today.slice(0, 7))
-      .eq("day", today)
-      .eq("state", "sent");
-    unwrap("count today's replies", sent);
-    return (sent.count ?? 0) < DAY_CAP;
+    const ofToday = () =>
+      admin
+        .from("instagram_reply_usage")
+        .select("key", { count: "exact", head: true })
+        .eq("organization_id", organizationId)
+        .eq("month", today.slice(0, 7))
+        .eq("day", today);
+    // As in instagram_reserve_reply.
+    const [sent, waiting] = await Promise.all([
+      ofToday().eq("state", "sent"),
+      ofToday().eq("state", "reserved").gt("created_at", new Date(Date.now() - STALE_MS).toISOString()),
+    ]);
+    for (const result of [sent, waiting]) unwrap("count today's replies", result);
+    return (sent.count ?? 0) + (waiting.count ?? 0) < DAY_CAP;
   }
   if ((await freeRepliesLeft(admin, organizationId)).left > 0) return true;
-  if (await walletBillsAi(organizationId, { strict: true })) return (await walletCreditEquivalent(organizationId)) > 0;
+  if (await walletBillsAi(organizationId, { strict: true })) return walletCanPayAi(organizationId, "instagram_reply");
   const balance = unwrap<{ ai_credits_balance: number } | null>(
     "read the credits",
     await admin.from("organizations").select("ai_credits_balance").eq("id", organizationId).maybeSingle()
@@ -300,10 +335,14 @@ async function causeIsGone(admin: SupabaseClient, organizationId: string, reason
   return Number(balance?.ai_credits_balance ?? 0) > 0;
 }
 
-/** Without a new message a pause would stay on the page after a top-up, a new plan, or a new day or month. */
-export async function clearEndedPauses(admin: SupabaseClient, hasTime: () => boolean): Promise<void> {
+/**
+ * Without a new message a pause would stay on the page after a top-up, a new plan, or a new day or month.
+ * Returns where it ran out of time, to go on from there with `from`, or null when it reached the end.
+ */
+export async function clearEndedPauses(admin: SupabaseClient, hasTime: () => boolean, from?: string | null): Promise<string | null> {
   const PAGE = 100;
-  for (let after = "00000000-0000-0000-0000-000000000000"; hasTime(); ) {
+  let after = from ?? "00000000-0000-0000-0000-000000000000";
+  while (hasTime()) {
     const paused = unwrap<Array<Connection & { organization_id: string; pause_reason: PauseReason }>>(
       "find pauses",
       await admin
@@ -316,7 +355,7 @@ export async function clearEndedPauses(admin: SupabaseClient, hasTime: () => boo
         .limit(PAGE)
     );
     for (const conn of paused) {
-      if (!hasTime()) return;
+      if (!hasTime()) return after;
       const organizationId = conn.organization_id;
       try {
         if (await causeIsGone(admin, organizationId, conn.pause_reason)) await change(admin, organizationId, conn, "pause_reason", { pause_reason: null });
@@ -325,6 +364,7 @@ export async function clearEndedPauses(admin: SupabaseClient, hasTime: () => boo
       }
       after = conn.id;
     }
-    if (paused.length < PAGE) return;
+    if (paused.length < PAGE) return null;
   }
+  return after;
 }

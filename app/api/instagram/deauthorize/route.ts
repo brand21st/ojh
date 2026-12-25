@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { logError } from "@/lib/logger";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
-import { deauthorizeAccount, readSignedUserId } from "@/modules/instagram/privacy";
+import { deauthorizeAccount, readSignedRequest } from "@/modules/instagram/privacy";
 
 export const dynamic = "force-dynamic";
 
@@ -9,10 +9,10 @@ export const dynamic = "force-dynamic";
 export async function POST(request: NextRequest) {
   const secret = process.env.INSTAGRAM_APP_SECRET?.trim();
   if (!secret || !hasAdminClient()) return NextResponse.json({ success: false }, { status: 503 });
-  const userId = await readSignedUserId(request, secret);
-  if (!userId) return NextResponse.json({ success: false }, { status: 401 });
+  const signed = await readSignedRequest(request, secret);
+  if (!signed) return NextResponse.json({ success: false }, { status: 401 });
   try {
-    await deauthorizeAccount(createAdminClient(), userId);
+    await deauthorizeAccount(createAdminClient(), signed);
   } catch (error) {
     logError("instagram.deauthorize_failed", { message: error instanceof Error ? error.message : "unknown" });
     return NextResponse.json({ success: false }, { status: 500 });
