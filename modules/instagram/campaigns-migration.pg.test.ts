@@ -31,11 +31,12 @@ async function account(org: string, ig: string, status?: string) {
   const chat = await one<string>("insert into instagram_chats (organization_id, connection_id, customer_igsid) values ($1, $2, 'person') returning id as value", [org, connection]);
   const campaign = await newCampaign(org, connection);
   const send = await newSend(org, connection, campaign, `comment-${ig}`, chat);
-  await rows("insert into instagram_clicks (code, organization_id, chat_id, campaign_send_id) values ($1, $2, $3, $4)", [ig, org, chat, send]);
+  const order = await one<string>("insert into orders values (gen_random_uuid()) returning id as value");
+  await rows("insert into instagram_clicks (code, organization_id, chat_id, campaign_send_id, order_id) values ($1, $2, $3, $4, $5)", [ig, org, chat, send, order]);
   await rows("insert into instagram_posts (organization_id, connection_id, media_id) values ($1, $2, 'post')", [org, connection]);
   await rows("insert into instagram_post_numbers (organization_id, connection_id, media_id, day, views) values ($1, $2, 'post', '2026-12-20', 10)", [org, connection]);
   await claim(org, connection, `post-${ig}`);
-  return { connection, chat, campaign, send };
+  return { connection, chat, campaign, send, order };
 }
 
 beforeAll(async () => {
@@ -51,7 +52,8 @@ beforeAll(async () => {
     create table public.orders(id uuid primary key);
     create table public.notifications(id uuid primary key default gen_random_uuid(), organization_id uuid, entity_type text, entity_id uuid);
   `);
-  for (const file of ["090000_instagram_automation", "094000_instagram_sweep", "100000_instagram_campaigns"]) {
+  // The last one twice: running it again must be safe.
+  for (const file of ["090000_instagram_automation", "094000_instagram_sweep", "100000_instagram_campaigns", "100000_instagram_campaigns"]) {
     await db.exec(readFileSync(`supabase/migrations/20261227${file}.sql`, "utf8"));
   }
 }, 60_000);
@@ -108,11 +110,27 @@ it("removes exactly one account's rows on a deletion request, also inside one wo
   for (const table of [...TABLES, "instagram_rule_sends"]) {
     expect(await rows(`select connection_id from ${table}`)).toEqual([{ connection_id: live.connection }]);
   }
-  // Clicks stay for the numbers, without the send.
-  expect(await rows("select code, campaign_send_id from instagram_clicks order by code")).toEqual([
-    { code: "live", campaign_send_id: live.send },
-    { code: "old", campaign_send_id: null },
+  // Clicks and their orders stay for the numbers, without the send.
+  expect(await rows("select code, organization_id, campaign_send_id, order_id from instagram_clicks order by code")).toEqual([
+    { code: "live", organization_id: ORG, campaign_send_id: live.send, order_id: live.order },
+    { code: "old", organization_id: ORG, campaign_send_id: null, order_id: old.order },
   ]);
+});
+
+it("refuses links to another account or another workspace", async () => {
+  const mine = await account(ORG, "mine");
+  const old = await account(ORG, "old", "DISCONNECTED");
+  const theirs = await account(OTHER_ORG, "theirs");
+  const refused = { code: "23503" };
+  // Accepted, this send would block the deletion of the old account for good.
+  await expect(newSend(ORG, mine.connection, old.campaign, "c1")).rejects.toMatchObject(refused);
+  await expect(newSend(ORG, mine.connection, theirs.campaign, "c2")).rejects.toMatchObject(refused);
+  await expect(newSend(ORG, mine.connection, mine.campaign, "c3", theirs.chat)).rejects.toMatchObject(refused);
+  await expect(rows("insert into instagram_clicks (code, organization_id, campaign_send_id) values ('c4', $1, $2)", [ORG, theirs.send])).rejects.toMatchObject(refused);
+  // And nothing of a workspace hangs from another workspace's account.
+  await expect(newCampaign(ORG, theirs.connection)).rejects.toMatchObject(refused);
+  await expect(rows("insert into instagram_posts (organization_id, connection_id, media_id) values ($1, $2, 'post-2')", [ORG, theirs.connection])).rejects.toMatchObject(refused);
+  await expect(rows("insert into instagram_rule_sends (organization_id, connection_id, kind, person_id, target_id) values ($1, $2, 'comment', 'p', 't')", [ORG, theirs.connection])).rejects.toMatchObject(refused);
 });
 
 it("deletes a campaign only while it has no sends", async () => {

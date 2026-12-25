@@ -319,6 +319,14 @@ describe("connecting", () => {
     expect((await loadConnection(db(), ORG))?.id).toBe(first.id);
   });
 
+  it("still counts an automatic message sent before the same account was disconnected and connected again", async () => {
+    const claim = async (id: string) =>
+      (await rows("select instagram_claim_rule_send($1, $2, 'comment', 'person', 'post', 24) as sent", [ORG, id]))[0].sent;
+    expect(await claim((await connect()).id)).toBe(true);
+    await disconnect(db(), ORG);
+    expect(await claim((await connect()).id)).toBe(false);
+  });
+
   it("does not look connected when Instagram refuses to turn on events", async () => {
     meta.subscribe = "down";
     await expect(connect()).rejects.toMatchObject({ details: { reason: "login_failed" } });
