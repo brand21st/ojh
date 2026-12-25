@@ -397,6 +397,83 @@ describe("codes and links in an answer", () => {
       "Apply the SPF50 cream daily.",
     ])("allows the honest %s", (text) => expect(unpicked(text)).toEqual({ ok: true }));
 
+    // R39: after a denial nothing may be offered again or for later, anywhere in the answer.
+    const onam = (text: string) => checkCodesAndLinks(text, { offers: [{ code: "ONAM15", text: "" }], known: [], asked: ["FEST20 or WELCOME10?"] });
+    it.each([
+      "FEST20 is not valid now but ONAM15 is, and the other one works from Monday.",
+      "FEST20 is not valid, use ONAM15 today, or the old one is active from Monday.",
+      "FEST20 abhi valid nahi hai, ONAM15 lagao, aur woh kal se chalega",
+      "FEST20 is not valid but ONAM15 works and the first one works tomorrow",
+      "FEST20 is not valid. Try again tomorrow.",
+      "FEST20 is not valid. From Monday you get 20% off with it.",
+      "FEST20 abhi nahi hai. Kal aayega.",
+      "WELCOME10 സാധുവല്ല. നാളെ വരും.",
+      "WELCOME10 is not valid today but works tomorrow",
+      "The old one starts on Friday. FEST20 is not valid today.",
+      "FEST20 is not valid. The saree is in stock. You can apply it later.",
+      "FEST20 मान्य नहीं है। ONAM15 लगाएं। वह सोमवार को चलेगा।",
+      "FEST20 സാധുവല്ല, ONAM15 ഉപയോഗിക്കൂ, മറ്റേത് തിങ്കളാഴ്ച കിട്ടും",
+      "FEST20 is not valid, use ONAM15 today then the old one tomorrow",
+      "FEST20 is not valid, but fest30 is fine.",
+      "FEST20 is not valid, but DIWALI is fine.",
+      "FEST20 is not valid, unless you pay by UPI.",
+      "FEST20 is not valid, but it is available on the app.",
+    ])("refuses an offer around a denial: %s", (text) => {
+      expect(onam(text)).toEqual(refused);
+      expect(unpicked(text)).toEqual(refused);
+    });
+    it.each([
+      "FEST20 मान्य नहीं है, माफ़ कीजिए।",
+      "FEST20 സാധുവല്ല, ക്ഷമിക്കണം.",
+      "FEST20 valid nahi hai, sorry ji",
+      "FEST20 is not valid, thank you",
+      "FEST20 is not valid but delivery is free above Rs 999.",
+      "FEST20 is not valid and we have no other codes.",
+      "FEST20 is not valid. This saree is Rs 1,499.",
+      "We don't have FEST20. That saree is in stock.",
+      "FEST20 is not valid, but you can use ONAM15 for 10% off.",
+      "FEST20 is not valid. The saree is Rs 1,499 and it is in stock.",
+      "FEST20 is not valid. Only 2 pieces are left.",
+      "FEST20 is not valid, but you can pay by UPI.",
+    ])("allows what an honest answer says beside a denial: %s", (text) => expect(onam(text)).toEqual({ ok: true }));
+
+    it("holds for every order of denial, picked code and offer", () => {
+      const joiners = [", ", ". ", " but ", " and ", " - ", "\n", " aur ", " पर ", " പക്ഷേ ", " then ", ": "];
+      const wrong: string[] = [];
+      for (const denial of ["FEST20 is not valid", "We don't have FEST20", "FEST20 abhi valid nahi hai", "FEST20 मान्य नहीं है", "FEST20 സാധുവല്ല"]) {
+        for (const first of joiners) {
+          for (const picked of ["", "use ONAM15 today", "ONAM15 is", "ONAM15 lagao", "you can use ONAM15 for 10% off"]) {
+            for (const second of picked ? joiners : [""]) {
+              const start = denial + first + picked + second;
+              const end = first + denial + second + picked;
+              for (const offer of ["the other one works from Monday", "woh kal se chalega", "वह कल से चलेगा", "അത് നാളെ മുതൽ കിട്ടും", "try again on Friday", "you get 20% off with it", "it is on for prepaid"]) {
+                for (const text of [start + offer, offer + end]) if (onam(text).ok) wrong.push(text);
+              }
+              for (const honest of ["thank you", "the saree is Rs 1,499", "COD is available", "please share your PIN code", "माफ़ कीजिए", "ക്ഷമിക്കണം"]) if (!onam(start + honest).ok) wrong.push(start + honest);
+            }
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+    });
+
+    // R40
+    it.each([
+      "Use code NEW at checkout.", "Use code OFFER today", "Use code FREE", "Use code SALE at checkout", "Use code INDIA for 10% off", "Use code\nHELLO", "Coupon code:\nGIFT",
+      "use code new at checkout", "Apply code: Sale", "Get 10% off with code SALE", "Use code NOW at checkout", "Coupon code: SALE",
+    ])("takes any word after \"use code\" for a code: %s", (text) => expect(onam(text)).toEqual(refused));
+    it.each([
+      "Use the code at checkout.",
+      "Use the code when you pay.",
+      "This SPF50 cream can be delivered, please share your PIN code.",
+      "Pure COTTON kurta, please enter your PIN code at checkout.",
+      "Pure COTTON साड़ी, अपना पिन कोड भेजें।",
+      "Pure COTTON സാരി, പിൻ കോഡ് അയക്കൂ.",
+      "Use code ONAM15 for our BESTSELLER saree.",
+      "ONAM15 coupon works on SILK sarees too.",
+      "The SPF50 sunscreen is Rs 499 with a 10% discount.",
+    ])("does not take the words of an honest answer for a code: %s", (text) => expect(onam(text)).toEqual({ ok: true }));
+
     it("does not refuse a customer's ordinary words", () => {
       expect(after(["I WANT A COTTON SAREE"], "We have a cotton saree. Tap Buy now to pay at checkout.")).toEqual({ ok: true });
       expect(after(["do you have COTTON one"], "Yes, cotton is in stock.")).toEqual({ ok: true });

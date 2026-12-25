@@ -189,7 +189,7 @@ const NUMBERED = new RegExp(
   String.raw`${word("flat|apartment|apt|door|house|villa|plot|room|building|bldg|makan|मकान|फ्लैट|प्लॉट|വീട്|ഫ്ലാറ്റ്|വില്ല")}[\s.:#-]{1,3}(?!\p{Nd}*(?:49|50|99)(?!\p{Nd}))\p{Nd}{1,4}(?![\p{Nd}%])\s*$`,
   "iu",
 );
-const HOUSE_WORDS = String.raw`house|villa|apartments?|residency|residence|enclave|towers?|flats|bhavan|bhawan|nivas|niwas|nilayam|illam|veedu|mandiram|building|heights|manor|हाउस|भवन|निवास|विला|अपार्टमेंट|बिल्डिंग|വീട്|വീട്ടിൽ|വില്ല|ഭവൻ|ഭവനം|നിവാസ്|നിലയം|ഇല്ലം|ഹൗസ്|അപ്പാർട്ട്മെന്റ്|ബിൽഡിംഗ്|മന്ദിരം`;
+const HOUSE_WORDS = String.raw`house|villa|apartments?|residency|residence|enclave|towers?|flats|bhavan|bhawan|nivas|niwas|nilayam|illam|veedu|mandiram|building|heights|manor|sadan|हाउस|सदन|भवन|निवास|विला|अपार्टमेंट|बिल्डिंग|വീട്|വീട്ടിൽ|വില്ല|ഭവൻ|ഭവനം|നിവാസ്|നിലയം|ഇല്ലം|ഹൗസ്|അപ്പാർട്ട്മെന്റ്|ബിൽഡിംഗ്|മന്ദിരം`;
 /** One or two words of a name and a house word. "4B" may stand before them. */
 const NAMED = new RegExp(String.raw`((?:[\p{Nd}/-]{1,8}\p{L}? )?(?:[\p{L}\p{M}.]{1,24} ){1,2})(?:${HOUSE_WORDS})(?![\p{L}\p{M}])`, "giu");
 /** Never part of a home's name: small words, and the houses that shops sell. */
@@ -214,11 +214,19 @@ const ALSO_A_NAME = /^(?:red|blue|black|white|pink|yellow|green|order|price|top|
 /** What follows such a word in a name. "Blue one" is a wish. */
 const NAME_GOES_ON = /^ (?!(?:one|ones|wala|wali|colou?r|in|for|to|with|या|वाला|वाली)(?![\p{L}\p{M}]))[\p{L}\p{M}]{2,}/iu;
 const HOUSE_INSIDE = new RegExp(word(`${HOUSE_WORDS}|flat|apartment|plot|फ्लैट|मकान|ഫ്ലാറ്റ്`), "iu");
-/** "2 km from Kochi" is a distance. A PIN code is not a house number. */
-const STREET_NUMBER = /(?<![\p{Nd}/])(?![1-9]\p{Nd}{2} ?\p{Nd}{3}(?!\p{Nd}))\p{Nd}{1,5}(?:[/-]\p{Nd}{1,5})?\p{L}?(?![\p{L}\p{M}\p{Nd}])(?!\s*(?:kms?|kilomet\p{L}*|m|met\p{L}*|min\p{L}*|hours?|hrs?|days?|किमी|कि\.मी|മിനിറ്റ്|കിലോമീറ്റർ|കി\.മീ)(?![\p{L}\p{M}]))/iu;
+const THINGS = `sarees?|saris?|kurt(?:a|i|as|is)|shirts?|dress(?:es)?|blouses?|tops|bags?|pcs|pieces?|sets|items?|orders|times|sizes?|days?|weeks?|months?|years?|साड़ी|साड़ियां|साड़ियाँ|कुर्ता|कुर्ते|पीस|ऑर्डर|बार|സാരി|കുർത്ത|പീസ്|എണ്ണം|ഓർഡർ|തവണ`;
+/** "2 sarees", "last 2 orders", "3 times" and "size 38" count things. "14 Saree Street" does not. */
+const COUNTED = new RegExp(
+  String.raw`(?<![\p{L}\p{M}\p{N}/-])(?:(?:size|rs\.?|price) ?\p{Nd}{1,5}(?![\p{L}\p{N}])|\p{Nd}{1,5} (?:(?:red|blue|black|white|pink|yellow|green|cotton|silk|लाल|नीली) ){0,3}(?:${THINGS})(?![\p{L}\p{M}])(?! \p{Nd}{1,2}(?!\p{Nd}))(?! (?:${PLACE_WORDS}|${HOUSE_WORDS})(?![\p{L}\p{M}])))`,
+  "giu",
+);
+/** "2 km from Kochi" is a distance. */
+const STREET_NUMBER = /(?<![\p{Nd}/])\p{Nd}{1,5}(?:[/-]\p{Nd}{1,5})?\p{L}?(?![\p{L}\p{M}\p{Nd}])(?!\s*(?:kms?|kilomet\p{L}*|m|met\p{L}*|min\p{L}*|hours?|hrs?|days?|किमी|कि\.मी|മിനിറ്റ്|കിലോമീറ്റർ|കി\.മീ)(?![\p{L}\p{M}]))/iu;
+/** "My address is not showing house number" and "white house saree" give no address. */
+const NO_HOME = new RegExp(word(String.raw`same|last|previous|show\p{L}*|wrong|not|page|list|number|name|(?:${HOUSE_WORDS}) (?:${THINGS})(?! \p{Nd})`), "iu");
 /** The customer's own address. "Your address" and "shop address" are ours. */
 const LABEL =
-  /(?:(?<!\p{L})(?:(?:my|mera|ente|delivery|shipping|full|home|postal)(?: (?:full|new|home|delivery|shipping|postal))? (?:address|adress|addr|pata)|^\s*(?:address|addr))(?!\p{L})(?: (?:is|hai|aanu|anu)(?!\p{L}))?|(?<![\p{L}\p{M}])(?:(?:मेरा|डिलीवरी का) (?:पूरा )?(?:पता|एड्रेस)|^\s*पता)(?![\p{L}\p{M}])(?: है(?![\p{L}\p{M}]))?|(?:എന്റെ (?:വിലാസം|അഡ്രസ്|മേൽവിലാസം)|^\s*(?:വിലാസം|അഡ്രസ്))(?![\p{L}\p{M}])(?: ആണ്)?)[ \t]*[:=-]*[ \t]*/iu;
+  /(?:(?<!\p{L})(?:(?:my|mera|ente|delivery|shipping|full|home|postal)(?: (?:full|new|home|delivery|shipping|postal))? (?:address|adress|addr|pata|vilasam)|^\s*(?:address|addr|vilasam))(?!\p{L})(?: (?:is|hai|aanu|anu)(?!\p{L}))?|(?<![\p{L}\p{M}])(?:(?:मेरा|डिलीवरी का) (?:पूरा )?(?:पता|एड्रेस)|^\s*पता)(?![\p{L}\p{M}])(?: है(?![\p{L}\p{M}]))?|(?:എന്റെ (?:വിലാസം|അഡ്രസ്|മേൽവിലാസം)|^\s*(?:വിലാസം|അഡ്രസ്))(?![\p{L}\p{M}])(?: ആണ്)?)[ \t]*[:=-]*[ \t]*/iu;
 /** Ends a part: a comma, a new line, or the end of a sentence. The dot in "H.No. 12" does not. */
 const PART_END = /[,;\n]|[?!।]|(?<!(?:^|[^\p{L}])(?:no|h|d|rd|st|opp|nr|apt|bldg|dr|mr|mrs|po|p\.o|പി\.ഒ|jn))\.(?=\s|$)/giu;
 const LONG = 160;
@@ -244,12 +252,12 @@ function readPart(source: string, start: number, end: number, stop: string): Par
   };
 }
 
-/** Where a named home starts, when its part ends there or goes on to a road or a PIN code. Else -1. */
-function namedHome(text: string) {
+/** Where a named home starts, when its part ends there or goes on to a road or a PIN code. `loose`: or to anything. Else -1. */
+function namedHome(text: string, loose = false) {
   for (const match of text.matchAll(NAMED)) {
     const rest = text.slice(match.index + match[0].length);
     const more = PLACE_INSIDE.test(rest) || PIN.test(rest);
-    if (rest.trim() && (!more || NOT_IN_ADDRESS.test(rest.slice(0, PIN.exec(rest)?.index ?? rest.length)))) continue;
+    if (!loose && rest.trim() && (!more || NOT_IN_ADDRESS.test(rest.slice(0, PIN.exec(rest)?.index ?? rest.length)))) continue;
     const words = match[1].trimEnd().split(" ");
     let first = words.length;
     // "White House": a colour may be the name, but "price" and "order" are not.
@@ -324,15 +332,23 @@ function isAddress(parts: Part[]) {
   const homes = filled.filter(({ at, labelled }) => at >= 0 && !labelled);
   const second = filled.some(({ sign, pin }) => sign || pin) || homes.length > 1;
   // "My address is" says it already, so one part without commas is enough.
-  if (parts.some(({ labelled, text, at }) => labelled && isHomeText(text.slice(at)))) return true;
+  if (parts.some((part) => part.labelled && namesHome(part))) return true;
   if (parts.some(({ labelled }) => labelled)) return filled.length > 1 && (second || filled.length > 2 || homes.length > 0 || filled.some(({ text }) => /\p{Nd}/u.test(text)));
   const inside = homes.some(({ text, at }) => PLACE_INSIDE.test(text.slice(at)));
   return second || inside || filled.length > 2;
 }
 
-function isHomeText(text: string) {
-  if (HOME.test(text) || namedHome(text) >= 0) return true;
-  return STREET_NUMBER.test(text) && (HOUSE_INSIDE.test(text) || PLACE_INSIDE.test(text) || PIN.test(text));
+/** After a label: a named home, or a house number with a road, a building or a PIN code. Only up to where the address ends. */
+function namesHome(part: Part) {
+  const { text, at, pin } = part;
+  const end = lengthOf(part, at);
+  const named = namedHome(text.slice(at));
+  if (named >= 0 && at + named < end) return true;
+  const counted = text.replace(COUNTED, (match) => " ".repeat(match.length));
+  const hasPin = pin !== null && pin.index >= at;
+  const address = counted.slice(at, hasPin ? pin.index : end);
+  if (!NO_HOME.test(text) && namedHome(address, true) >= 0) return true;
+  return STREET_NUMBER.test(address) && (hasPin || HOUSE_INSIDE.test(address) || PLACE_INSIDE.test(address));
 }
 
 /** Where words start that are not part of an address, from `from` on, or -1. */
@@ -367,6 +383,9 @@ function startOf({ start, text, at, labelled }: Part) {
 function lengthOf({ text, pin, listed }: Part, from: number) {
   const all = text.trimEnd().length;
   const read = pin && pin.index >= from ? pin.index + pin[0].length : from;
+  // "Kochi 682001 2 sarees": the PIN code was the end.
+  const counted = read > from ? text.slice(read).search(COUNTED) : -1;
+  if (counted >= 0 && !text.slice(read, read + counted).trim()) return read;
   const next = notAddress(text, read, listed);
   return next < 0 ? all : text.slice(0, next).trimEnd().length;
 }

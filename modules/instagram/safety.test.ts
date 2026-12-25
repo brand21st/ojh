@@ -458,6 +458,19 @@ describe("postal addresses", () => {
     ["Asha, Kunnath House, Ayyanthole, Thrissur 680003", "Asha, [address]"],
     ["Plot 45, Sector 12, Noida", "[address]"],
     ["റോസ് വില്ല, കാക്കനാട് പി.ഒ, കൊച്ചി 682030", "[address]"],
+    ["my address is 14 Temple Road Thrissur 680001", "my address is [address]"],
+    ["ente vilasam 14 Temple Road Thrissur 680001", "ente vilasam [address]"],
+    ["my address is Sharma Sadan Station Road Patna 800001", "my address is [address]"],
+    ["मेरा पता है शर्मा सदन स्टेशन रोड पटना 800001", "मेरा पता है [address]"],
+    ["my address is 14 Temple Road Thrissur 680001 2 sarees venam", "my address is [address] 2 sarees venam"],
+    ["my address is 14 The Mall Road Shimla 171001", "my address is [address]"],
+    ["my address is 14 Shah and Nahar Road Mumbai 400018", "my address is [address]"],
+    ["my address is 14 Saree Street Surat 395003", "my address is [address]"],
+    ["my address is Temple Road 14 cod available?", "my address is [address] cod available?"],
+    ["my address is Temple Road 14 size 38 available?", "my address is [address] size 38 available?"],
+    ["my address is Rose Villa Kochi 682001 2 sarees venam", "my address is [address] 2 sarees venam"],
+    ["my address is Rose Villa Kochi 2 sarees venam", "my address is [address] sarees venam"],
+    ["my address is Rose Villa size 38 available?", "my address is [address] size 38 available?"],
   ])("hides %j", (text, expected) => expect(maskPersonal(text)).toBe(expected));
 
   it.each([
@@ -475,11 +488,31 @@ describe("postal addresses", () => {
     "2 doll house", "2 doll house, Kochi 682001", "house slippers size 7", "villa print saree 899", "door mat 2 pieces", "flat sandals size 6", "flat 499, Kochi 682001?", "I like your house, nice, wow",
     "what is your address?", "is your shop address MG Road, Kochi, Kerala?", "my address is wrong, please change it", "wooden house, 2 pieces, Kochi 682001", "tree house, MG Road, Kochi", "full house, wow, nice",
     "My address is 2 km from Kochi", "my address is Kochi 682001, how many days?", "my address is 2 km from Kochi 682001", "blue saree, MG Road, Kochi 682001", "मेरा पता है कोच्चि 682001",
+    "my address is Kochi 682001 cod available for 1499 saree?", "my address Kochi 682001 size 38 available?", "mera address 682001 hai 2 saree chahiye", "my address is Kochi 682001 2 sarees venam",
+    "my delivery address is same as the last 2 orders on MG Road", "My address is showing 3 times on the building page", "ente vilasam Kochi 682001 2 saree venam", "my address is MG Road Kochi 2 sarees venam",
+    "my address is Kochi 682001 delivery in 3 days?", "मेरा पता कोच्चि 682001 है 2 साड़ी चाहिए", "എന്റെ വിലാസം കൊച്ചി 682001 2 സാരി വേണം",
+    "my address is Kochi 682 001 2 sarees venam", "my address is not showing house number", "my address is Kochi white house saree undo?",
     "villa painting 2 pcs, 1499", "door mat 2 pcs", "house number 12 plate",
   ])("keeps %j", (text) => expect(maskPersonal(text)).toBe(text));
 
+  it("tells a town from a home in every order question", () => {
+    const wrong: string[] = [];
+    for (const label of ["my address is", "mera address", "ente vilasam", "मेरा पता", "എന്റെ വിലാസം"]) {
+      for (const place of ["Kochi 682001", "Anna Nagar Chennai 600 040", "MG Road Kochi", "682001"]) {
+        for (const more of ["", " cod available for 1499 saree?", " size 38 available?", " 2 sarees venam", " hai 3 red kurtas chahiye", " 2 साड़ी चाहिए", " 2 സാരി വേണം", " is COD ok for 2 shirts?", " and 2 sarees"]) {
+          if (maskPersonal(`${label} ${place}${more}`) !== `${label} ${place}${more}`) wrong.push(`${label} ${place}${more}`);
+          for (const home of ["14 Temple Road", "Sharma Sadan Station Road", "Rose Villa", "Flat 4B"]) {
+            const masked = maskPersonal(`${label} ${home} ${place}${more}`);
+            if (!masked.includes("[address]") || /Temple|Sadan|Villa|4B|68200|600 040/.test(masked)) wrong.push(`${label} ${home} ${place}${more}`);
+          }
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
   it("stays quick on long hostile text", () => {
-    for (const part of ["road ", "road, ", "flat ", "flat 1 ", "no ", "near a, ", "682001 ", "nagar 682001 ", ", ", "house no 1 ", "a, 12, ", "H.No. ", "to ", "റോഡ് ", "rose villa, ", "rose villa ", "address is a, ", "villa ", "a b c d ", "red x ", "flat 4b red road ", "red road, ", "my address is red x "]) {
+    for (const part of ["2 red ", "2 sarees ", "size 38 ", "road ", "road, ", "flat ", "flat 1 ", "no ", "near a, ", "682001 ", "nagar 682001 ", ", ", "house no 1 ", "a, 12, ", "H.No. ", "to ", "റോഡ് ", "rose villa, ", "rose villa ", "address is a, ", "villa ", "a b c d ", "red x ", "flat 4b red road ", "red road, ", "my address is red x "]) {
       const started = performance.now();
       maskPersonal(part.repeat(Math.ceil(100_000 / part.length)));
       expect(performance.now() - started, JSON.stringify(part)).toBeLessThan(1_500);

@@ -365,7 +365,14 @@ const CODE_WORD = String.raw`(?:coupon|promo|voucher|discount|code|कूपन|
 /** "use code DIWALI", "coupon: SAVE10" and "DIWALI code". */
 const CODE_AFTER = new RegExp(String.raw`${CODE_WORD}s?(?:\s+(?:is|code)){0,2}[\s:"'“‘*]{1,4}([\p{L}\p{N}_-]{3,32})`, "giu");
 const CODE_BEFORE = new RegExp(String.raw`([\p{L}\p{N}_-]{3,32})["'”’*]?\s+(?:${CODE_WORD})(?![\p{L}])`, "giu");
-const APPLY_CODE = /\b(?:use|apply|enter|try|add)\s+(?:the\s+|our\s+|this\s+|my\s+)?(?:(?:coupon|promo|voucher|discount)\s+)?code\s+["'“‘*]?([\p{L}\p{N}_-]{3,32})/giu;
+/** After "use code" or "coupon code:" any word is a code, also in small letters or on the next line. */
+const APPLY_CODE =
+  /\b(?:(?:use|using|apply|enter|try|add|type|redeem|with)\s+(?:(?:the|our|this|my|your|a)\s+)?(?:(?:coupon|promo|voucher|discount)\s+)?code|(?:coupon|promo|voucher|discount)\s+code\s*:)[\s:=>"'“(–—-]{1,8}([A-Za-z0-9_-]{2,32})/giu;
+/** The small words that go on after "use the code". */
+const GRAMMAR =
+  /^(?:a|an|at|and|or|but|for|from|in|on|to|of|by|as|with|when|while|before|after|during|if|is|it|that|this|the|you|your|we|our|us|me|my|now|here|only|also|so|then|not|no|none|please|pls)$/i;
+/** A PIN code has nothing to do with coupons. */
+const PIN_CODE = /(?<![\p{L}\p{M}])(?:pin[\s-]?code|पिन ?कोड|(?:പിൻ|പിന്\u200d?) ?കോഡ്)/giu;
 /** Capitals with a digit, as in SAVE10, or all capitals. */
 const looksLikeCode = (word: string) => /^(?=.*[A-Z])[A-Z0-9_-]+$/.test(word) || /^(?=.*\p{L})(?=.*\d)/u.test(word);
 /** Words in capitals, and short forms, that are never a coupon. */
@@ -399,13 +406,17 @@ const USE_CUE =
 /** Said of many things, so it counts only for a word in the same clause. */
 const WORKS_CUE = /(?<![\p{L}\p{M}])(?:active|valid|works?|working|chal(?:ega|ta|egi))(?!\p{L})|चलेगा|एक्टिव|मान्य|ആക്ടീവ്|പ്രവർത്തിക്ക|സാധു/iu;
 
-const ANY_CODE_WORD = new RegExp(CODE_WORD, "iu");
+/** Whether a sentence is about a code. "A 10% discount" is not, unless something is to be entered. */
+const ANY_CODE_WORD = new RegExp(CODE_WORD.replace("discount|", ""), "iu");
 const CUE_BEFORE = new RegExp(String.raw`(?:${USE_CUE.source}|${WORKS_CUE.source})[\p{L}\p{M}]*\s+["“]?$`, "iu");
-const CUE_AFTER = new RegExp(String.raw`^["”]?\s+(?:(?:is|at|will|on|can|to)\s+(?:\p{L}+\s+to\s+)?)?(?:${USE_CUE.source}|${WORKS_CUE.source})`, "iu");
+const CUE_AFTER = new RegExp(String.raw`^["”]?\s+(?:(?:is|at|will|on|can|to)\s+(?:\p{L}+\s+to\s+)?)?(?:gives?(?!\p{L})|${USE_CUE.source}|${WORKS_CUE.source})`, "iu");
+/** "DIWALI is fine", said beside a denied code. */
+const FINE_AFTER = /^["”]?\s+(?:is|are)\s+(?:also\s+)?(?:fine|ok|okay|accepted|live|running)(?!\p{L})/iu;
 
+const word = (list: string) => String.raw`(?<![\p{L}\p{M}])(?:${list})(?![\p{L}\p{M}])`;
 /** Where one statement ends and another starts. */
 const CLAUSE_END =
-  /[,;()–—]|\s-+\s|(?<![\p{L}\p{M}])(?:but|however|instead|and|or|so|lekin|magar|par|aur|pakshe|और|लेकिन|मगर|पर|പക്ഷേ|പക്ഷെ|എന്നാൽ|പകരം)(?![\p{L}\p{M}])/giu;
+  /[,;()–—&/+…]|\.{2,}|\s-+\s|(?<![\p{L}\p{M}])(?:but|however|instead|and|or|so|then|while|whereas|though|although|because|plus|lekin|magar|par|aur|ya|phir|pakshe|pinne|और|लेकिन|मगर|पर|या|फिर|പക്ഷേ|പക്ഷെ|എന്നാൽ|പകരം|പിന്നെ|അല്ലെങ്കിൽ)(?![\p{L}\p{M}])/giu;
 /** In a clause, § stands for the one code that is looked at, so a denial must be about that code. */
 const DENIALS = [
   String.raw`§(?: (?:code|coupon|offer))? (?:(?:is|was)(?: (?:currently|now|sadly|unfortunately))?(?: not|n't)|not)(?: (?:a|an|our|one of our|currently|now))* (?:valid|active|working|available|applicable|accepted|(?:in )?(?:our |the )?(?:coupons?|codes?|offers?)|ours)(?: (?:code|coupon|offer))?`,
@@ -417,16 +428,28 @@ const DENIALS = [
   String.raw`§(?: (?:नाम|का|कोई|एक|हमारा|अब|अभी|मान्य|वैध|वैलिड|एक्टिव|सही|उपलब्ध|काम|लागू|कोड|कूपन|ऑफर|कर|करता|चल))* नहीं(?: (?:है|हैं|चलेगा|चलता|करता|करेगा|मिलेगा))*`,
   String.raw`§ ?(?:(?:എന്ന|പേരിൽ|ഒരു|കോഡ്|കൂപ്പൺ|ഓഫർ|ഇപ്പോൾ|സാധുവായ|വാലിഡ്|ആക്ടീവ്|valid|active|ഉപയോഗിക്കാൻ) )*(?:സാധുവല്ല|സാധുതയില്ല|(?:കോഡ|കൂപ്പണ)ല്ല|നിലവിലില്ല|ലഭ്യമല്ല|പ്രവർത്തിക്കില്ല|പ്രവർത്തിക്കുന്നില്ല|ഇല്ല|അല്ല|illa|alla|കഴിയില്ല|പറ്റില്ല|ആവില്ല)`,
 ].map((pattern) => new RegExp(String.raw`(?<![\p{L}\p{M}])(?:${pattern})(?![\p{L}\p{M}])`, "iu"));
-/** "Not valid until Monday" and "not valid without a login" say how it does work. */
-const WAY_ROUND =
-  /(?<![\p{L}\p{M}])(?:until|till|before|after|unless|except|only|without|if|still|yet|from|once|works?|valid|active|starts?|gives?|tomorrow|later|kal|sirf|कल|सिर्फ|केवल)(?![\p{L}\p{M}])|നാളെ|മാത്രം|മുതൽ/iu;
-/** The denied code taken up again, without its name. */
-const WORKS_AFTER_ALL = /(?<![\p{L}\p{M}])(?:works?|valid|active|applies|chalega|lagao|laga|daalo)(?!\p{L})|चलेगा|लगा|डाल|പ്രവർത്തിക്കും|ഉപയോഗിക്ക/iu;
-/** What may follow a denial besides a code the seller picked. Anything else may say how the denied one does work. */
-const NOTHING_MORE = /^[^\p{L}\p{N}]*(?:(?:i'm |so |very )?sorry(?: (?:about|for) (?:that|this|the trouble))?|dear|sir|ma'am|madam)?[^\p{L}\p{N}]*$/iu;
-/** A sentence that goes on about the one before it. */
-const GOES_ON = /^[^\p{L}\p{N}]*(?:but|only|it|that|this|however|yet|still|lekin|magar|par|sirf|लेकिन|मगर|पर|सिर्फ|केवल|പക്ഷേ|പക്ഷെ|എന്നാൽ)(?![\p{L}\p{M}])/iu;
-const USE_IT = /(?<!\p{L})(?:(?:use|apply|enter|try|type) (?:it|this|that)|it (?:works|will work|is (?:valid|active)))(?!\p{L})/iu;
+/** "Not valid without a login" says how it does work. Only for the statement with the denial itself. */
+const CONDITION =
+  /(?<![\p{L}\p{M}])(?:before|after|except|only|without|if|still|yet|once|gives?|sirf|सिर्फ|केवल)(?![\p{L}\p{M}])|മാത്രം/iu;
+/** Words that offer a denied code again, or for later (R39). Not wanted anywhere else in an answer that denies a code. */
+const OFFERS_AGAIN = new RegExp(
+  [
+    // That it works, or to use it. "Only 2 left" is stock, "only for new customers" is not.
+    word("works?|working|valid|active|live|redeem|appl(?:y|ies|icable)|(?:use|using|enter|try|type) (?:it|them|again|(?:this|that)(?! (?:link|page))|the (?:other|old|first|second|last|same|code|coupon))|unless|except"),
+    word(String.raw`chal(?:ega|egi|ta|ti)|laga(?:o|iye|ye|yen|na)?|da+l(?:o|iye|na|en|ein)|kaam kar\w*|upayogik\w*|pravarthik\w*`),
+    word(String.raw`only(?! (?:have|rs|\p{Nd}|one|two|a few))|sirf(?! (?:rs|\p{Nd}|ek|do))|(?:सिर्फ|केवल)(?! \p{Nd})`),
+    String.raw`चलेग|चलता|(?<![\p{L}\p{M}])(?:लगा|डाल|मान्य|वैध|वैलिड|एक्टिव)|इस्तेमाल|उपयोग|പ്രവർത്തിക്ക|ഉപയോഗിക്ക|സാധു|ആക്ടീവ്|(?<!\p{Nd}(?: \S{1,12})? )മാത്രം`,
+    // Later.
+    word(String.raw`from|until|till|tomorrow|tmrw|later|soon|tonight|next (?:week|month|year|time|sale)|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:be|comes?|coming) back|(?:runs?|comes?|back) again|starts?(?! at)|begins?|saves`),
+    word(String.raw`kal|parso|baad|jald\w*|tak|se (?:milega|milegi)|dobara|phir se|agl[ei]|(?:som|mangal|budh|guru|shukra|shani|ravi)va+r|itva+r|na+le|muthal|vare|pinneed\w*|udane|\w*azhcha`),
+    word("कल|परसों|बाद|जल्द|जल्दी|तक|दोबारा|फिर से|अगले|अगली|(?:सोम|मंगल|बुध|गुरु|शुक्र|शनि|रवि|इत)वार"),
+    "നാളെ|മറ്റന്നാൾ|മുതൽ|മുതല്\u200d|വരെ|പിന്നീട്|ഉടൻ|വീണ്ടും|ാഴ്ച|അടുത്ത (?:ആഴ്ച|മാസ)|(?<!\\p{L})(?:തിങ്കൾ|ഞായർ|ശനി)",
+    // "10% off", "but is on prepaid" and "the other one is".
+    String.raw`\p{Nd} ?(?:%|rs|rupees)? ?(?:off|discount|chh?oot|छूट|കിഴിവ്|ഡിസ്കൗണ്ട്)`,
+    String.raw`^[^\p{L}\p{N}]*(?:(?:it|that|this|one)(?: code| coupon)?(?: is|'s)|is)(?: available)? (?:on|for|with|when|if)(?!\p{L})|(?<!\p{L})is(?: too| also)?[^\p{L}\p{N}]*$`,
+  ].join("|"),
+  "iu"
+);
 const SENTENCE_END = /[!?।\n]|\.(?=\s|$)/;
 /** Codes in one answer. More is not an answer, and each is looked at on its own. */
 const MAX_CODES = 20;
@@ -443,11 +466,11 @@ function customerCodes(asked: string[]) {
 
 type Found = { word: string; start: number; end: number };
 
-/** Whether this clause says that this code does not work, and nothing else about it. */
-function isDenied(clause: string, { start, end }: Found): boolean {
+/** The clause with § for the words that say this code does not work, or null when it does not say so. */
+function withoutDenial(clause: string, { start, end }: Found): string | null {
   const about = `${clause.slice(0, start)}§${clause.slice(end)}`.replace(/["“”]/g, "");
   const match = DENIALS.map((pattern) => pattern.exec(about)).find(Boolean);
-  return Boolean(match) && !WAY_ROUND.test(about.replace(match![0], " "));
+  return match ? about.replace(match[0], "§") : null;
 }
 
 function hasUnknownCode(text: string, { offers, known, asked = [] }: CodeFacts): boolean {
@@ -457,61 +480,65 @@ function hasUnknownCode(text: string, { offers, known, asked = [] }: CodeFacts):
   const theirs = customerCodes(asked);
   const isPicked = (word: string) => picked.has(word.toUpperCase());
   // Bold marks and curly quotes may stand between a verb and its code.
-  const plain = text.normalize("NFKC").replace(/[*`’‘]/g, (mark) => (mark === "*" || mark === "`" ? "" : "'")).replace(LINK, " ");
-  const mayDeny = !USE_IT.test(plain);
+  const plain = text
+    .normalize("NFKC")
+    .replace(/[*`’‘]/g, (mark) => (mark === "*" || mark === "`" ? "" : "'"))
+    .replace(LINK, " ")
+    .replace(PIN_CODE, "PIN");
+  // Small words in capitals may still be a code: "Use code NOW".
+  const applied = [...plain.matchAll(APPLY_CODE)]
+    .filter(([all, word]) => !isPicked(word) && (!GRAMMAR.test(word) || (word === word.toUpperCase() && all !== all.toUpperCase())))
+    .map(([, word]) => word);
+  // What follows a colon is a statement of its own. Only one that names a picked code may offer something.
+  const offersMore = (part: string) => OFFERS_AGAIN.test(part) && (part.includes("§") || !(part.match(WORD) ?? []).some(isPicked));
   let seen = 0;
-  let deniedLast = false;
+  let denied = false;
+  let offersAgain = false;
   for (const sentence of plain.split(SENTENCE_END)) {
-    // Wordings with "code" or "coupon" in them count for any word, also one in small letters.
-    const named = new Set(
-      [
-        ...[...sentence.matchAll(APPLY_CODE)].map(([, word]) => word),
-        ...[CODE_AFTER, CODE_BEFORE].flatMap((pattern) => [...sentence.matchAll(pattern)].map(([, word]) => word).filter(looksLikeCode)),
-      ].filter((word) => !NOT_A_CODE.test(word) && !isPicked(word))
-    );
+    // Wordings with "code" or "coupon" in them count for any word in capitals or with a digit.
+    const named = new Set([
+      ...applied,
+      ...[CODE_AFTER, CODE_BEFORE]
+        .flatMap((pattern) => [...sentence.matchAll(pattern)].map(([, word]) => word))
+        .filter((word) => looksLikeCode(word) && !NOT_A_CODE.test(word) && !isPicked(word)),
+    ]);
     const useCue = USE_CUE.test(sentence);
-    const namesCode = ANY_CODE_WORD.test(sentence);
-    const goesOn = deniedLast && (GOES_ON.test(sentence) || WORKS_AFTER_ALL.test(sentence));
-    if (NOTHING_MORE.test(sentence)) continue;
-    let denied = goesOn;
-    let deniedHere = false;
-    let answered = false;
-    let worksBefore = false;
+    const namesCode = ANY_CODE_WORD.test(sentence) || (useCue && /discount/i.test(sentence));
     let from = 0;
     for (const stop of [...sentence.matchAll(CLAUSE_END), null]) {
       const clause = sentence.slice(from, stop?.index);
       from = stop ? stop.index + stop[0].length : from;
       const cue = useCue || WORKS_CUE.test(clause);
+      const words = [...clause.matchAll(WORD)];
+      const hasPicked = words.some(([word]) => isPicked(word));
       const suspects: Found[] = [];
-      let hasPicked = false;
       for (const match of clause.matchAll(/[\p{L}\p{M}\p{N}_-]+/gu)) {
         if (named.has(match[0])) suspects.push({ word: match[0], start: match.index, end: match.index + match[0].length });
       }
-      for (const { 0: word, index: start } of clause.matchAll(WORD)) {
+      for (const { 0: word, index: start } of words) {
         const found = { word, start, end: start + word.length };
-        if (isPicked(word)) hasPicked = true;
-        else if (!suspects.some((other) => other.start <= start && other.end >= found.end) && isSuspect(found, clause, cue, namesCode)) suspects.push(found);
+        if (!isPicked(word) && !suspects.some((other) => other.start <= start && other.end >= found.end) && isSuspect(found, clause, cue, namesCode && !hasPicked)) suspects.push(found);
         if (suspects.length > MAX_CODES) return true;
       }
       seen += suspects.length;
-      if (seen > MAX_CODES) return true;
-      if (suspects.length > 1 || suspects.some((found) => !mayDeny || !isDenied(clause, found))) return true;
+      if (seen > MAX_CODES || suspects.length > 1) return true;
       if (suspects.length) {
-        if (worksBefore) return true;
-        denied = deniedHere = true;
-      } else if (hasPicked) answered = true;
-      else if (denied && !answered && !NOTHING_MORE.test(clause)) return true;
-      else worksBefore ||= WORKS_AFTER_ALL.test(clause);
+        const rest = withoutDenial(clause, suspects[0]);
+        if (rest === null || rest.split(":").some((part) => part.includes("§") && CONDITION.test(part))) return true;
+        denied = true;
+        offersAgain ||= rest.split(":").some(offersMore);
+      } else offersAgain ||= clause.split(":").some(offersMore);
     }
-    deniedLast = deniedHere;
   }
-  return false;
+  return denied && offersAgain;
 
   function isSuspect({ word, start, end }: Found, clause: string, cue: boolean, namesCode: boolean) {
     const upper = word.toUpperCase();
     const before = clause.slice(Math.max(0, start - 30), start);
     if (ORDINARY.test(word) && !namesCode && !(cue && theirs.has(upper)) && !CUE_BEFORE.test(before) && !CUE_AFTER.test(clause.slice(end, end + 40))) return false;
     if (NOT_A_CODE.test(word) || names.has(word) || mixedNames.has(upper)) return false;
+    // Beside a denied code this offers another one. Elsewhere it may be anything.
+    offersAgain ||= isMixed(word) ? word !== upper : isCapitals(word) && FINE_AFTER.test(clause.slice(end, end + 40));
     if (!isMixed(word)) return cue && ((isCapitals(word) && word.length >= 4) || (theirs.has(upper) && word.length >= 4));
     if (cue) return true;
     return (word === upper || theirs.has(upper)) && !/(?:order|parcel|tracking|awb)(?: (?:number|no\.?|id))?[ :#-]*$/i.test(before);
