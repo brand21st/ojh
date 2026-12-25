@@ -110,6 +110,10 @@ export async function handleAdminRoutes(
     const { handleAdminCrm } = await import("@/modules/crm/admin");
     return handleAdminCrm(request, supabase, ctx, slugs.slice(1), method);
   }
+  if (slugs[0] === "instagram") {
+    const { handleAdminInstagram } = await import("@/lib/api/admin/instagram");
+    return handleAdminInstagram(request, supabase, ctx, slugs.slice(1), method);
+  }
   if (slugs[0] === "wallet") {
     const { handleAdminWallet } = await import("@/modules/wallet/admin");
     return handleAdminWallet(request, supabase, ctx, slugs.slice(1), method);

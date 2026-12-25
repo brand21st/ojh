@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { InstagramFreeRepliesCard } from "@/components/admin/instagram-free-replies-card";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -680,6 +681,7 @@ export default function AdminSettingsPage() {
           </div>
         </CardContent>
       </Card>
+      <InstagramFreeRepliesCard />
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-3">
           <CardTitle>PostBus WhatsApp Notifications</CardTitle>
