@@ -19,7 +19,7 @@ export default function PrivacyPage() {
         <h1 className="mt-3 text-4xl font-semibold tracking-tight text-ink sm:text-5xl">
           Privacy Policy
         </h1>
-        <p className="mt-4 text-sm text-muted">Last updated: 26 September 2026</p>
+        <p className="mt-4 text-sm text-muted">Last updated: 25 December 2026</p>
 
         <div className="prose-legal mt-10 space-y-8 text-[15px] leading-relaxed text-foreground">
           <section>
@@ -65,6 +65,14 @@ export default function PrivacyPage() {
               We do not sell personal information. We may share information with service
               providers who help us operate email, hosting, or website infrastructure,
               only as needed to provide those services.
+            </p>
+            <p>
+              If you connect PostBus to an AI app such as ChatGPT or Claude, PostBus sends that
+              app the order, parcel and tracking details needed to answer your questions. This can
+              include a customer&apos;s name, city, state and PIN code. PostBus does not send
+              customer phone numbers, email addresses or street addresses. The AI app handles what
+              it receives under its own privacy policy. You can disconnect at any time at
+              postbus.in/dashboard/integrations/ai.
             </p>
           </section>
 

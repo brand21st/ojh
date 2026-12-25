@@ -1,7 +1,7 @@
 # Integrations and WhatsApp
 
 > DRAFT — needs PostBus team review
-> Covers: connect Shopify, connect WooCommerce, Google Sheets import, Razorpay, Cashfree, online payments, API key, developer API, webhooks, WhatsApp notifications, VaChat, WATI, Support Center, customer WhatsApp chats, integration locked
+> Covers: connect Shopify, connect WooCommerce, Google Sheets import, Razorpay, Cashfree, online payments, API key, developer API, ChatGPT, Claude, AI apps, webhooks, WhatsApp notifications, VaChat, WATI, Support Center, customer WhatsApp chats, integration locked
 
 Only **owners and admins** see [Integrations](/dashboard/integrations). Shopify, WooCommerce, India Post and Wati can be locked by plan; which plan includes what: Ask the PostBus team. India Post setup is in the "Setting up India Post and booking" help page.
 
@@ -33,6 +33,16 @@ Open [Developer API](/dashboard/integrations/developer). Owners and admins can c
 On the **API keys** tab, enter a **Name**, tick the permissions needed, click **Generate API key**, and copy the secret (shown once).
 
 The **Webhooks** tab sends shipment events to your HTTPS URL.
+
+## ChatGPT and Claude
+
+Open [ChatGPT and Claude](/dashboard/integrations/ai) to ask about your orders, parcels, tracking and rates from ChatGPT or Claude. It is view-only: the app cannot book, edit or cancel anything. If the page says "Not open for this workspace yet": Ask the PostBus team.
+
+1. Click **Copy link**.
+2. In ChatGPT or Claude, add it as shown under **Connect ChatGPT** or **Connect Claude**.
+3. Sign in to PostBus and choose **Allow**.
+
+The app can see customer names, cities, states and PIN codes, never phone numbers, email addresses or street addresses. To stop it, click **Disconnect** on the same page. Gemini is not available in India yet.
 
 ## Razorpay and Cashfree (payments on your Mini Store)
 
