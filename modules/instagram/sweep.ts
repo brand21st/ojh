@@ -9,7 +9,7 @@ import { unwrap } from "@/modules/instagram/db";
 import { isInstagramEnabled } from "@/modules/instagram/flags";
 import { finishDeletions } from "@/modules/instagram/privacy";
 import { claimEvents, processClaimedEvent } from "@/modules/instagram/process";
-import { runDueReply } from "@/modules/instagram/reply";
+import { runDueReply, tellUnclear } from "@/modules/instagram/reply";
 import type { SendStatus } from "@/modules/instagram/types";
 import { clearEndedPauses, settleReply } from "@/modules/instagram/usage";
 
@@ -83,27 +83,6 @@ async function answerChats(admin: SupabaseClient, result: SweepResult, fromEvent
 
 type OpenReply = { organization_id: string; chat_id: string | null; key: string; created_at: string };
 
-/** The same notice as in reply.ts, once per chat. The run that would give it may never come: the 24 hours can be over. */
-async function tellUnclear(admin: SupabaseClient, organizationId: string, chatId: string) {
-  const type = "instagram.check_chat";
-  const told = unwrap<unknown[]>(
-    "find the notice",
-    await admin.from("notifications").select("id").eq("organization_id", organizationId).eq("type", type).eq("entity_id", chatId).limit(1)
-  );
-  if (told.length) return;
-  unwrap(
-    "tell the seller",
-    await admin.from("notifications").insert({
-      organization_id: organizationId,
-      type,
-      title: "Check a chat on Instagram",
-      body: "Check this chat: we could not confirm the AI's reply.",
-      entity_type: "instagram_chat",
-      entity_id: chatId,
-    })
-  );
-}
-
 /** Whether this reply must be charged. The same rule as in reply.ts: sent for certain, and written by AI. */
 async function wasSent(admin: SupabaseClient, { organization_id: organizationId, chat_id: chatId, key }: OpenReply): Promise<boolean> {
   const message = unwrap<{ id: string; send_status: SendStatus; chargeable: boolean } | null>(
@@ -116,7 +95,7 @@ async function wasSent(admin: SupabaseClient, { organization_id: organizationId,
       .in("send_status", ["sending", "sent", "unknown"])
       .maybeSingle()
   );
-  // Before the rest, so that a crash in here cannot lose it.
+  // Before the rest, so that a crash in here cannot lose it. The run that would tell the seller may never come: the 24 hours can be over.
   if (chatId && (message?.send_status === "sending" || message?.send_status === "unknown")) await tellUnclear(admin, organizationId, chatId);
   if (message?.send_status === "sending") {
     await finishSend(admin, organizationId, message.id, { failed: new InstagramError("The send broke off.", "unknown") });
