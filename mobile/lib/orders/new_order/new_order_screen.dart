@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../auth/session.dart';
 import '../../core/api_client.dart';
 import '../address_fields.dart';
+import '../box_picker.dart';
 import '../edit_sheets.dart';
 import '../models.dart';
 import '../section.dart';
@@ -87,12 +88,41 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final same = item.productId == null
         ? -1
         : _draft.items.indexWhere((existing) => existing.productId == item.productId);
-    setState(() {
+    _changeItems(() {
       _error = null;
       if (same < 0) {
         _draft.items.add(item);
       } else {
         _draft.items[same] = _draft.items[same].copyWith(quantity: _draft.items[same].quantity + 1);
+      }
+    });
+  }
+
+  /// A box weight that was only the items' own weight follows them; the seller's own number stays.
+  void _changeItems(VoidCallback change) => setState(() {
+    final before = _draft.itemsWeight, box = _draft.box;
+    change();
+    if (box != null && box.weightGrams == before && _draft.itemsWeight > 0) {
+      _draft.box = box.withWeight(_draft.itemsWeight);
+    }
+  });
+
+  Future<void> _chooseBox() async {
+    final box = await showBoxPicker(
+      context,
+      api: widget.api,
+      current: _draft.box,
+      suggestedWeight: _draft.itemsWeight,
+      services: [for (final service in _services) service.code],
+      serviceCode: _draft.serviceCode,
+    );
+    if (box == null || !mounted) return;
+    setState(() {
+      _error = null;
+      _draft.box = box;
+      if (box.serviceCode != _draft.serviceCode) {
+        _draft.serviceCode = box.serviceCode;
+        _serviceChosen = true;
       }
     });
   }
@@ -275,7 +305,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                       IconButton(
                         tooltip: 'Remove ${item.title}',
                         icon: const Icon(Icons.delete_outline),
-                        onPressed: () => setState(() => _draft.items.removeAt(index)),
+                        onPressed: () => _changeItems(() => _draft.items.removeAt(index)),
                       ),
                     ],
                   ),
@@ -289,7 +319,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   );
 
   void _setQuantity(int index, int quantity) =>
-      setState(() => _draft.items[index] = _draft.items[index].copyWith(quantity: quantity));
+      _changeItems(() => _draft.items[index] = _draft.items[index].copyWith(quantity: quantity));
 
   Widget _payment() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -326,7 +356,18 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   Widget _parcel() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const Text('Not set. PostBus uses your default box.'),
+      Text(
+        _draft.box == null
+            ? 'Not set. PostBus uses your default box.'
+            : '${_draft.box!.weightGrams} g · ${_draft.box!.sizeLabel}',
+      ),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        onPressed: _chooseBox,
+        icon: const Icon(Icons.inventory_2_outlined),
+        label: Text(_draft.box == null ? 'Choose box' : 'Change box'),
+      ),
+      const SizedBox(height: 8),
       if (_services.length > 1)
         Wrap(
           spacing: 8,
@@ -338,6 +379,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 onSelected: (_) => setState(() {
                   _serviceChosen = true;
                   _draft.serviceCode = service.code;
+                  _draft.box = _draft.box?.withService(service.code);
                 }),
               ),
           ],

@@ -60,6 +60,17 @@ class ParcelBox {
   /// The saved size this came from; null once a number was changed.
   final String? presetId;
 
+  ParcelBox withWeight(int grams) => _copy(grams, serviceCode);
+  ParcelBox withService(String code) => _copy(weightGrams, code);
+  ParcelBox _copy(int grams, String code) => ParcelBox(
+    weightGrams: grams,
+    lengthCm: lengthCm,
+    widthCm: widthCm,
+    heightCm: heightCm,
+    serviceCode: code,
+    presetId: presetId,
+  );
+
   String get sizeLabel => '${_short(lengthCm)}×${_short(widthCm)}×${_short(heightCm)} cm';
 
   /// India Post's limits, the same as the server checks.

@@ -281,6 +281,35 @@ void main() {
     expect((created.single['shipment'] as Json)['serviceCode'], 'BUSINESS_PARCEL');
   });
 
+  testWidgets('the chosen box goes with the order', (tester) async {
+    await open(tester);
+    await fill(tester);
+    await tapOn(tester, find.text('Choose box'));
+    await tapOn(tester, find.text('Medium Box'));
+    expect(tester.widget<TextFormField>(input('Weight with packing')).controller!.text, '300');
+    await tapOn(tester, find.text('Use this box'));
+    expect(find.text('300 g · 20×15×10 cm'), findsOneWidget);
+    await tester.tap(find.text('Save, book later'));
+    await tester.pumpAndSettle();
+    final parcel = created.single['shipment'] as Json;
+    expect([parcel['weightGrams'], parcel['lengthCm'], parcel['widthCm'], parcel['heightCm']], [300, 20, 15, 10]);
+  });
+
+  testWidgets('a box weight taken from the items follows them', (tester) async {
+    await open(tester);
+    await addShirt(tester);
+    await tapOn(tester, find.text('Choose box'));
+    await tapOn(tester, find.text('Medium Box'));
+    await tapOn(tester, find.text('Use this box'));
+    await tapOn(tester, find.byTooltip('One more'));
+    expect(find.text('600 g · 20×15×10 cm'), findsOneWidget);
+    await tapOn(tester, find.text('Change box'));
+    await tester.enterText(input('Weight with packing'), '750');
+    await tapOn(tester, find.text('Use this box'));
+    await tapOn(tester, find.byTooltip('One less'));
+    expect(find.text('750 g · 20×15×10 cm'), findsOneWidget);
+  });
+
   testWidgets('a part paid order needs the amount', (tester) async {
     await open(tester);
     await fill(tester);
