@@ -1,8 +1,12 @@
 import '../../core/api_client.dart';
 import '../models.dart';
+import '../orders_api.dart';
 import 'draft.dart';
 
 typedef Json = Map<String, dynamic>;
+
+/// A created order, and why its box, service or booking did not follow.
+typedef Created = ({String id, String? problem});
 typedef Service = ({String code, String label});
 
 num _num(Object? value) => value is num ? value : num.tryParse('$value') ?? 0;
@@ -107,6 +111,7 @@ class CreateUnknown implements Exception {
 class NewOrderApi {
   NewOrderApi(this._api, {this.settle = const Duration(seconds: 3)});
   final ApiClient _api;
+  late final _orders = OrdersApi(_api);
 
   /// How long a lost request gets to finish on the server before looking for its order.
   final Duration settle;
@@ -190,41 +195,77 @@ class NewOrderApi {
     );
   }
 
-  /// Creates the order and returns its id. After a lost answer it looks for the order instead of sending it
-  /// again, so one form can never become two orders or two bookings.
-  Future<String> create(OrderDraft draft, {required bool book}) async {
+  /// Creates the order, sets its service and box, then books it when asked. Each step repeats safely: the order
+  /// is looked for before it is sent again, and the server does not book an order twice.
+  Future<Created> create(OrderDraft draft, {required bool book}) async {
+    final id = await _save(draft, book: book);
+    try {
+      if (draft.serviceChosen) await _api.patch('/api/v1/orders/$id/service', {'service': draft.serviceCode});
+      if (draft.box case final box?) await _orders.saveBox(id, box);
+    } on ApiException catch (failure) {
+      final missing = draft.box == null ? 'service' : 'box';
+      return (
+        id: id,
+        problem: 'The order is saved, but not its $missing. ${failure.message} Check the parcel before you book.',
+      );
+    }
+    if (!book) return (id: id, problem: null);
+    try {
+      await _orders.book(id);
+      return (id: id, problem: null);
+    } on ApiException catch (failure) {
+      return (id: id, problem: bookingProblem(failure));
+    }
+  }
+
+  /// After a lost answer this looks for the order instead of sending it again, so one form can never become two.
+  Future<String> _save(OrderDraft draft, {required bool book}) async {
     if (_unsure.contains(draft.requestId)) {
       final String? saved;
       try {
-        saved = await _find(draft.requestId);
+        saved = await _find(draft);
       } on ApiException {
         throw const CreateUnknown();
       }
       if (saved != null) return saved;
     }
+    final ApiException lost;
     try {
       final order = await _api.post('/api/v1/orders', draft.toJson(book: book)) as Json;
       return '${order['id']}';
     } on ApiException catch (failure) {
-      if (!failure.outcomeUnknown) rethrow;
+      // Only a 4xx proves nothing was saved: a server error can come after the order was stored.
+      if (failure.status >= 400 && failure.status < 500) rethrow;
       _unsure.add(draft.requestId);
+      lost = failure;
     }
     await Future<void>.delayed(settle);
+    final String? saved;
     try {
-      final saved = await _find(draft.requestId);
-      if (saved != null) return saved;
+      saved = await _find(draft);
     } on ApiException {
-      // Still offline.
+      throw const CreateUnknown();
     }
+    if (saved != null) return saved;
+    // On a 500 the server itself answered: it is done, and the order is not there.
+    if (lost.status == 500) throw lost;
     throw const CreateUnknown();
   }
 
-  Future<String?> _find(String requestId) async {
-    final data = await _api.get('/api/v1/orders', {'source': 'MANUAL', 'page': '1', 'pageSize': '5'}) as Json;
-    for (final row in (data['items'] as List? ?? const []).whereType<Json>()) {
-      final order = await _api.get('/api/v1/orders/${row['id']}') as Json;
-      final metadata = order['metadata'];
-      if (metadata is Map && metadata['appRequestId'] == requestId) return '${row['id']}';
+  /// Only the order's own page shows its request id, so the list first narrows it down by phone number.
+  Future<String?> _find(OrderDraft draft) async {
+    const size = 50;
+    for (var page = 1; page <= 4; page++) {
+      final data = await _api.get('/api/v1/orders', {'source': 'MANUAL', 'page': '$page', 'pageSize': '$size'}) as Json;
+      final rows = (data['items'] as List? ?? const []).whereType<Json>().toList();
+      for (final row in rows) {
+        final phone = Order.fromJson(row).phone?.replaceAll(RegExp(r'\D'), '');
+        if (phone != null && !phone.endsWith(draft.address.phone ?? '')) continue;
+        final order = await _api.get('/api/v1/orders/${row['id']}') as Json;
+        final metadata = order['metadata'];
+        if (metadata is Map && metadata['appRequestId'] == draft.requestId) return '${row['id']}';
+      }
+      if (rows.length < size) break;
     }
     return null;
   }

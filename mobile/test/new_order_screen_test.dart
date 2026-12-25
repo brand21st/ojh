@@ -15,12 +15,16 @@ typedef Json = Map<String, dynamic>;
 
 void main() {
   late List<Json> created;
+  late List<(String, Json)> after;
+  late String? problem;
   late List<String> opened;
   late Json orderDefaults, indiaPost;
   late FutureOr<(int, Object?)> Function() onCreate;
 
   setUp(() {
     created = [];
+    after = [];
+    problem = null;
     opened = [];
     orderDefaults = {};
     indiaPost = {};
@@ -37,6 +41,10 @@ void main() {
           'POST orders' => await Future(() {
             created.add(jsonDecode(request.body) as Json);
             return onCreate();
+          }),
+          'POST shipments' || 'PATCH orders/new1/dimensions' || 'PATCH orders/new1/service' => await Future(() {
+            after.add((path, jsonDecode(request.body) as Json));
+            return (200, const <String, Object>{});
           }),
           'GET orders' => (200, {'items': []}),
           'GET order-defaults' => (200, orderDefaults),
@@ -84,7 +92,8 @@ void main() {
                 builder: (context) => NewOrderScreen(
                   api: api(),
                   workspace: Workspace(id: 'w', name: 'Shop', permissions: permissions),
-                  onCreated: (id) {
+                  onCreated: (id, why) {
+                    problem = why;
                     opened.add(id);
                     Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => Text('order $id')));
                   },
@@ -170,7 +179,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Book now'));
     await tester.pumpAndSettle();
-    expect(created.single['shipment'], {'serviceCode': 'SP_INLAND_PARCEL'});
+    expect(created.single['createShipment'], false);
+    expect(after.single.$1, 'shipments');
+    expect(problem, isNull);
     expect(created.single['paymentStatus'], 'COD');
     expect(opened, ['new1']);
   });
@@ -291,8 +302,8 @@ void main() {
     expect(find.text('300 g · 20×15×10 cm'), findsOneWidget);
     await tester.tap(find.text('Save, book later'));
     await tester.pumpAndSettle();
-    final parcel = created.single['shipment'] as Json;
-    expect([parcel['weightGrams'], parcel['lengthCm'], parcel['widthCm'], parcel['heightCm']], [300, 20, 15, 10]);
+    expect(after.single.$1, 'orders/new1/dimensions');
+    expect(after.single.$2, {'lengthCm': 20, 'widthCm': 15, 'heightCm': 10, 'boxWeightGrams': 300});
   });
 
   testWidgets('a box weight taken from the items follows them', (tester) async {
@@ -308,6 +319,16 @@ void main() {
     await tapOn(tester, find.text('Use this box'));
     await tapOn(tester, find.byTooltip('One less'));
     expect(find.text('750 g · 20×15×10 cm'), findsOneWidget);
+  });
+
+  testWidgets('a chosen service stays with the order', (tester) async {
+    await open(tester);
+    await fill(tester);
+    await tapOn(tester, find.text('Business Parcel'));
+    await tester.tap(find.text('Save, book later'));
+    await tester.pumpAndSettle();
+    expect(after.single.$1, 'orders/new1/service');
+    expect(after.single.$2, {'service': 'BUSINESS_PARCEL'});
   });
 
   testWidgets('a part paid order needs the amount', (tester) async {

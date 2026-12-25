@@ -95,6 +95,9 @@ class OrderDraft {
   ParcelBox? box;
   String serviceCode = 'SP_INLAND_PARCEL';
 
+  /// The seller picked the service here, so it stays with the order; else the workspace's own setting decides.
+  bool serviceChosen = false;
+
   num get total => _money(items.fold<num>(0, (sum, item) => sum + item.unitPrice * item.quantity));
   int get itemsWeight => items.fold(0, (sum, item) => sum + item.weightGrams * item.quantity);
 
@@ -118,9 +121,17 @@ class OrderDraft {
     return box?.problem;
   }
 
+  /// The order itself. The box and service follow in calls of their own: sent along with a new order the server
+  /// prefers the items' weight and picks its own size. An order to book starts without a shipment for the same
+  /// reason; "processing" is the website's way to keep one for later without contacting India Post.
   Map<String, Object?> toJson({required bool book}) => {
     'customer': {'name': address.name, 'phone': address.phone},
-    'shippingAddress': address.toJson(),
+    'shippingAddress': {
+      ...address.toJson(),
+      // A new order keeps only two address lines.
+      'line2': [address.line2, address.line3].where((line) => line != null && line.isNotEmpty).join(', '),
+      'line3': '',
+    },
     'billingSameAsShipping': true,
     'paymentStatus': payment.code,
     if (payment == DraftPayment.partial) 'amountPaid': amountPaid,
@@ -136,18 +147,8 @@ class OrderDraft {
                 'weightGrams': item.weightGrams,
               },
     ],
-    'createShipment': true,
-    'shipment': {
-      'serviceCode': serviceCode,
-      if (box case final box?) ...{
-        'weightGrams': box.weightGrams,
-        'lengthCm': box.lengthCm,
-        'widthCm': box.widthCm,
-        'heightCm': box.heightCm,
-      },
-      // Saves the parcel without asking India Post, like "Processing" on the website.
-      if (!book) 'action': 'processing',
-    },
+    'createShipment': !book,
+    if (!book) 'shipment': {'serviceCode': serviceCode, 'action': 'processing'},
     'metadata': {'appRequestId': requestId},
   };
 }

@@ -28,12 +28,16 @@ class OrderScreen extends StatefulWidget {
     required this.workspace,
     required this.changes,
     this.initial,
+    this.problem,
     this.banner,
     this.onOpenLabel,
   });
 
   final String orderId;
   final Order? initial;
+
+  /// Why an order created a moment ago was not booked.
+  final String? problem;
   final OrdersApi orders;
 
   /// Saved box sizes and PIN lookup.
@@ -48,6 +52,7 @@ class OrderScreen extends StatefulWidget {
   static Route<void> route(
     String orderId, {
     Order? initial,
+    String? problem,
     required OrdersApi orders,
     required NewOrderApi newOrder,
     required Workspace workspace,
@@ -58,6 +63,7 @@ class OrderScreen extends StatefulWidget {
     builder: (_) => OrderScreen(
       orderId: orderId,
       initial: initial,
+      problem: problem,
       orders: orders,
       newOrder: newOrder,
       workspace: workspace,
@@ -76,7 +82,7 @@ class _OrderScreenState extends State<OrderScreen> {
   StreamSubscription<void>? _changes;
   Timer? _poll;
   String? _loadError;
-  String? _bookError;
+  late String? _bookError = widget.problem;
   bool _sending = false;
   int _run = 0;
 
@@ -141,11 +147,7 @@ class _OrderScreenState extends State<OrderScreen> {
     } on ApiException catch (failure) {
       // Never send again by itself: the first request may have booked the parcel.
       if (mounted) {
-        setState(
-          () => _bookError = failure.outcomeUnknown
-              ? '${failure.message} The booking may still have gone through. Check the status here before trying again.'
-              : failure.message,
-        );
+        setState(() => _bookError = bookingProblem(failure));
       }
     }
     await _load();
@@ -186,7 +188,7 @@ class _OrderScreenState extends State<OrderScreen> {
     );
     if (box == null || !mounted) return;
     try {
-      await widget.orders.saveBox(order, box);
+      await widget.orders.saveBox(order.id, box);
       if (!mounted) return;
       showMessage(context, 'Saved.');
       setState(() => _bookError = null);

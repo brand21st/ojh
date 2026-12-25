@@ -75,13 +75,19 @@ class FakeServer {
   OrdersApi get api => OrdersApi(client);
 }
 
-Future<StreamController<void>> open(WidgetTester tester, FakeServer server, {Set<String>? permissions}) async {
+Future<StreamController<void>> open(
+  WidgetTester tester,
+  FakeServer server, {
+  Set<String>? permissions,
+  String? problem,
+}) async {
   final changes = StreamController<void>.broadcast();
   await tester.pumpWidget(
     MaterialApp(
       theme: buildTheme(Brightness.light),
       home: OrderScreen(
         orderId: 'o1',
+        problem: problem,
         orders: server.api,
         newOrder: NewOrderApi(server.client),
         workspace: Workspace(id: 'w', name: 'Shop', permissions: permissions ?? {'orders.write', 'shipments.write'}),
@@ -176,6 +182,12 @@ void main() {
     expect(server.patches.single.$1, '/api/v1/orders/o1/dimensions');
     expect(server.patches.single.$2, {'lengthCm': 15, 'widthCm': 10, 'heightCm': 5, 'boxWeightGrams': 600});
     expect(find.text('600 g · 15×10×5 cm'), findsOneWidget);
+  });
+
+  testWidgets('shows why a new order was not booked', (tester) async {
+    await open(tester, FakeServer(), problem: 'You have used all your orders.');
+    expect(find.text('You have used all your orders.'), findsOneWidget);
+    expect(find.text('Book with India Post'), findsOneWidget);
   });
 
   testWidgets('says when an order has no box yet', (tester) async {

@@ -90,7 +90,7 @@ void main() {
   test('shows a box size without needless decimals', () => expect(box.sizeLabel, '20×15×10.5 cm'));
 
   test('builds the request that books', () {
-    expect((draft()..box = box).toJson(book: true), {
+    expect(draft().toJson(book: true), {
       'customer': {'name': 'Anjali', 'phone': '9876543210'},
       'shippingAddress': {
         'name': 'Anjali',
@@ -109,16 +109,15 @@ void main() {
         {'productId': 'p1', 'quantity': 2},
         {'title': 'Ribbon', 'quantity': 1, 'unitPrice': 1, 'weightGrams': 0},
       ],
-      'createShipment': true,
-      'shipment': {
-        'serviceCode': 'BUSINESS_PARCEL',
-        'weightGrams': 600,
-        'lengthCm': 20,
-        'widthCm': 15,
-        'heightCm': 10.5,
-      },
+      'createShipment': false,
       'metadata': {'appRequestId': 'r1'},
     });
+  });
+
+  test('the landmark goes along with the area, because creating an order keeps two lines', () {
+    final order = draft()..address = const Address(line1: '12 MG Road', line2: 'Kaloor', line3: 'Near the bus stand');
+    final sent = order.toJson(book: false)['shippingAddress'] as Map;
+    expect((sent['line2'], sent['line3']), ('Kaloor, Near the bus stand', ''));
   });
 
   test('saving for later never asks India Post', () {

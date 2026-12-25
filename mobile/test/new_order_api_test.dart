@@ -41,12 +41,139 @@ void main() {
   OrderDraft draft() => OrderDraft(requestId: 'r1')
     ..address = const Address(name: 'Anjali', phone: '9876543210')
     ..items = [const DraftItem(title: 'Soap', quantity: 1, unitPrice: 10)];
-  int posts() => sent.where((request) => request.method == 'POST').length;
+
+  /// Orders sent to be created; booking is a separate call.
+  int posts() => sent.where((request) => request.method == 'POST' && request.url.path.endsWith('/orders')).length;
+  List<String> calls() => [
+    for (final request in sent) '${request.method} ${request.url.path.replaceFirst('/api/v1/', '')}',
+  ];
+  const box = ParcelBox(weightGrams: 750, lengthCm: 20, widthCm: 15, heightCm: 10, serviceCode: 'BUSINESS_PARCEL');
+
+  test('sets the service and the box before it books', () async {
+    answers = {
+      'POST orders': (200, {'id': 'o9'}),
+      'PATCH orders/o9/service': (200, {}),
+      'PATCH orders/o9/dimensions': (200, {}),
+      'POST shipments': (200, {'queued': 1}),
+    };
+    final order = draft()
+      ..box = box
+      ..serviceCode = 'BUSINESS_PARCEL'
+      ..serviceChosen = true;
+    expect(await api().create(order, book: true), (id: 'o9', problem: null));
+    expect(calls(), ['POST orders', 'PATCH orders/o9/service', 'PATCH orders/o9/dimensions', 'POST shipments']);
+    expect(jsonDecode(sent[1].body), {'service': 'BUSINESS_PARCEL'});
+    expect(jsonDecode(sent[2].body), {'lengthCm': 20, 'widthCm': 15, 'heightCm': 10, 'boxWeightGrams': 750});
+    expect(jsonDecode(sent[3].body), {
+      'orderIds': ['o9'],
+    });
+  });
+
+  test('saving for later sets the box and books nothing', () async {
+    answers = {
+      'POST orders': (200, {'id': 'o9'}),
+      'PATCH orders/o9/dimensions': (200, {}),
+    };
+    expect(await api().create(draft()..box = box, book: false), (id: 'o9', problem: null));
+    expect(calls(), ['POST orders', 'PATCH orders/o9/dimensions']);
+  });
+
+  test('does not book with a box that was not saved', () async {
+    answers = {
+      'POST orders': (200, {'id': 'o9'}),
+      'PATCH orders/o9/dimensions': (422, 'Too heavy for this service.'),
+    };
+    final made = await api().create(draft()..box = box, book: true);
+    expect(made.id, 'o9');
+    expect(
+      made.problem,
+      'The order is saved, but not its box. Too heavy for this service. Check the parcel before you book.',
+    );
+    expect(calls(), isNot(contains('POST shipments')));
+  });
+
+  test('says why the saved order was not booked', () async {
+    answers = {
+      'POST orders': (200, {'id': 'o9'}),
+      'POST shipments': (403, 'You have used all your orders.'),
+    };
+    expect(await api().create(draft(), book: true), (id: 'o9', problem: 'You have used all your orders.'));
+  });
+
+  test('a lost booking answer warns before another try', () async {
+    answers = {
+      'POST orders': (200, {'id': 'o9'}),
+      'POST shipments': (502, 'Bad gateway'),
+    };
+    final made = await api().create(draft(), book: true);
+    expect(made.problem, contains('may still have gone through'));
+    expect(calls().where((call) => call == 'POST shipments'), hasLength(1));
+  });
+
+  test('a server error is shown, and the next try looks first', () async {
+    answers = {
+      'POST orders': (500, 'Something went wrong.'),
+      'GET orders': (200, {'items': []}),
+    };
+    final server = api();
+    await expectLater(
+      server.create(draft(), book: false),
+      throwsA(isA<ApiException>().having((e) => e.message, 'message', 'Something went wrong.')),
+    );
+    answers['GET orders'] = (
+      200,
+      {
+        'items': [
+          {'id': 'o3'},
+        ],
+      },
+    );
+    answers['GET orders/o3'] = (
+      200,
+      {
+        'id': 'o3',
+        'metadata': {'appRequestId': 'r1'},
+      },
+    );
+    expect((await server.create(draft(), book: false)).id, 'o3');
+    expect(posts(), 1);
+  });
+
+  test('finds the order behind many newer ones, opening only the same phone number', () async {
+    answers = {
+      'POST orders': (502, 'Bad gateway'),
+      'GET orders': (
+        200,
+        {
+          'items': [
+            for (var i = 0; i < 30; i++)
+              {
+                'id': 'x$i',
+                'shippingAddress': {'phone': '9000000000'},
+              },
+            {
+              'id': 'o2',
+              'shippingAddress': {'phone': '+919876543210'},
+            },
+          ],
+        },
+      ),
+      'GET orders/o2': (
+        200,
+        {
+          'id': 'o2',
+          'metadata': {'appRequestId': 'r1'},
+        },
+      ),
+    };
+    expect((await api().create(draft(), book: false)).id, 'o2');
+    expect(calls(), ['POST orders', 'GET orders', 'GET orders/o2']);
+  });
 
   test('creates the order the draft describes', () async {
     answers['POST orders'] = (200, {'id': 'o9'});
-    expect(await api().create(draft(), book: true), 'o9');
-    expect(jsonDecode(sent.single.body), draft().toJson(book: true));
+    expect((await api().create(draft(), book: false)).id, 'o9');
+    expect(jsonDecode(sent.single.body), draft().toJson(book: false));
   });
 
   test('finds the order that was saved although the answer was lost', () async {
@@ -70,9 +197,9 @@ void main() {
         },
       ),
     };
-    expect(await api().create(draft(), book: true), 'o2');
+    expect((await api().create(draft(), book: false)).id, 'o2');
     expect(posts(), 1);
-    expect(sent[1].url.queryParameters, {'source': 'MANUAL', 'page': '1', 'pageSize': '5'});
+    expect(sent[1].url.queryParameters, {'source': 'MANUAL', 'page': '1', 'pageSize': '50'});
   });
 
   test('a repeat looks for the order before it sends anything', () async {
@@ -81,7 +208,7 @@ void main() {
       'GET orders': (200, {'items': []}),
     };
     final server = api();
-    await expectLater(server.create(draft(), book: true), throwsA(isA<CreateUnknown>()));
+    await expectLater(server.create(draft(), book: false), throwsA(isA<CreateUnknown>()));
 
     answers['GET orders'] = (
       200,
@@ -98,15 +225,15 @@ void main() {
         'metadata': {'appRequestId': 'r1'},
       },
     );
-    expect(await server.create(draft(), book: true), 'o3');
+    expect((await server.create(draft(), book: false)).id, 'o3');
     expect(posts(), 1);
   });
 
   test('a repeat sends nothing while it cannot look', () async {
     answers = {'POST orders': (502, 'Bad gateway'), 'GET orders': (503, 'Down.')};
     final server = api();
-    await expectLater(server.create(draft(), book: true), throwsA(isA<CreateUnknown>()));
-    await expectLater(server.create(draft(), book: true), throwsA(isA<CreateUnknown>()));
+    await expectLater(server.create(draft(), book: false), throwsA(isA<CreateUnknown>()));
+    await expectLater(server.create(draft(), book: false), throwsA(isA<CreateUnknown>()));
     expect(posts(), 1);
   });
 
@@ -116,9 +243,9 @@ void main() {
       'GET orders': (200, {'items': []}),
     };
     final server = api();
-    await expectLater(server.create(draft(), book: true), throwsA(isA<CreateUnknown>()));
+    await expectLater(server.create(draft(), book: false), throwsA(isA<CreateUnknown>()));
     answers['POST orders'] = (200, {'id': 'o4'});
-    expect(await server.create(draft(), book: true), 'o4');
+    expect((await server.create(draft(), book: false)).id, 'o4');
   });
 
   test('a refusal is final and shows the reason', () async {

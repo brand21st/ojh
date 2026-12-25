@@ -20,6 +20,11 @@ class OrderPage {
   final List<Map<String, dynamic>> raw;
 }
 
+/// What to tell the seller when a booking call failed.
+String bookingProblem(ApiException failure) => failure.outcomeUnknown
+    ? '${failure.message} The booking may still have gone through. Check the status here before trying again.'
+    : failure.message;
+
 class OrdersApi {
   OrdersApi(this._api);
   final ApiClient _api;
@@ -49,7 +54,7 @@ class OrdersApi {
       _api.patch('/api/v1/orders/$orderId/address', address.toJson());
 
   /// The server puts the box on the open shipment, or starts a draft one.
-  Future<void> saveBox(Order order, ParcelBox box) => _api.patch('/api/v1/orders/${order.id}/dimensions', {
+  Future<void> saveBox(String orderId, ParcelBox box) => _api.patch('/api/v1/orders/$orderId/dimensions', {
     'lengthCm': box.lengthCm,
     'widthCm': box.widthCm,
     'heightCm': box.heightCm,

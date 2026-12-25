@@ -175,11 +175,12 @@ class _HomeShellState extends State<HomeShell> {
     if (orderId != null) _openOrder(orderId);
   }
 
-  void _openOrder(String id, [Order? order]) => _navigator.push(_orderRoute(id, order));
+  void _openOrder(String id, [Order? order]) => _navigator.push(_orderRoute(id, order: order));
 
-  Route<void> _orderRoute(String id, [Order? order]) => OrderScreen.route(
+  Route<void> _orderRoute(String id, {Order? order, String? problem}) => OrderScreen.route(
     id,
     initial: order,
+    problem: problem,
     orders: _orders,
     newOrder: _newOrder,
     workspace: widget.session.workspace!,
@@ -197,7 +198,9 @@ class _HomeShellState extends State<HomeShell> {
         workspace: widget.session.workspace!,
         banner: IndiaPostBanner(_indiaPost),
         // An alert may have opened another order on top meanwhile; leave that one open.
-        onCreated: (id) => form.isCurrent ? _navigator.pushReplacement(_orderRoute(id)) : _navigator.removeRoute(form),
+        onCreated: (id, problem) => form.isCurrent
+            ? _navigator.pushReplacement(_orderRoute(id, problem: problem))
+            : _navigator.removeRoute(form),
       ),
     );
     _navigator.push(form);

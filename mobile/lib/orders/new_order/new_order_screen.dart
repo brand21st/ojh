@@ -19,7 +19,7 @@ class NewOrderScreen extends StatefulWidget {
 
   final NewOrderApi api;
   final Workspace workspace;
-  final void Function(String orderId) onCreated;
+  final void Function(String orderId, String? problem) onCreated;
   final Widget? banner;
 
   @override
@@ -32,7 +32,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   final _address = AddressController();
   final _paid = TextEditingController(), _extra = TextEditingController();
   List<Service> _services = const [];
-  bool _paymentChosen = false, _serviceChosen = false;
+  bool _paymentChosen = false;
 
   /// Set from the first tap until the answer, so a second tap cannot send another order.
   bool _busy = false, _sending = false;
@@ -60,7 +60,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     if (!mounted) return;
     setState(() {
       _services = defaults.services;
-      if (!_serviceChosen) _draft.serviceCode = defaults.serviceCode;
+      if (!_draft.serviceChosen) _draft.serviceCode = defaults.serviceCode;
       if (_paymentChosen) return;
       _draft.payment = defaults.payment ?? _draft.payment;
       if (defaults.extraCod > 0 && _extra.text.isEmpty) {
@@ -122,7 +122,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       _draft.box = box;
       if (box.serviceCode != _draft.serviceCode) {
         _draft.serviceCode = box.serviceCode;
-        _serviceChosen = true;
+        _draft.serviceChosen = true;
       }
     });
   }
@@ -149,8 +149,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       if (book && await _confirm() != true) return;
       if (!mounted) return;
       setState(() => _sending = true);
-      final id = await widget.api.create(_draft, book: book);
-      if (mounted) widget.onCreated(id);
+      final made = await widget.api.create(_draft, book: book);
+      if (mounted) widget.onCreated(made.id, made.problem);
     } on CreateUnknown {
       _fail(
         'No answer from PostBus. The order may have been saved. '
@@ -377,7 +377,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 label: Text(service.label),
                 selected: _draft.serviceCode == service.code,
                 onSelected: (_) => setState(() {
-                  _serviceChosen = true;
+                  _draft.serviceChosen = true;
                   _draft.serviceCode = service.code;
                   _draft.box = _draft.box?.withService(service.code);
                 }),
