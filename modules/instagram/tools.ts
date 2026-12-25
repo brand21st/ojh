@@ -416,7 +416,7 @@ const FINE_AFTER = /^["”]?\s+(?:is|are)\s+(?:also\s+)?(?:fine|ok|okay|accepted
 const word = (list: string) => String.raw`(?<![\p{L}\p{M}])(?:${list})(?![\p{L}\p{M}])`;
 /** Where one statement ends and another starts. */
 const CLAUSE_END =
-  /[,;()–—&/+…]|\.{2,}|\s-+\s|(?<![\p{L}\p{M}])(?:but|however|instead|and|or|so|then|while|whereas|though|although|because|plus|lekin|magar|par|aur|ya|phir|pakshe|pinne|और|लेकिन|मगर|पर|या|फिर|പക്ഷേ|പക്ഷെ|എന്നാൽ|പകരം|പിന്നെ|അല്ലെങ്കിൽ)(?![\p{L}\p{M}])/giu;
+  /[,;()–—&+…]|(?<!\p{Nd})\/|\/(?!\p{Nd})|\.{2,}|\s-+\s|(?<![\p{L}\p{M}])(?:but|however|instead|and|or|so|then|while|whereas|though|although|because|plus|lekin|magar|par|aur|ya|phir|pakshe|pinne|और|लेकिन|मगर|पर|या|फिर|പക്ഷേ|പക്ഷെ|എന്നാൽ|പകരം|പിന്നെ|അല്ലെങ്കിൽ)(?![\p{L}\p{M}])/giu;
 /** In a clause, § stands for the one code that is looked at, so a denial must be about that code. */
 const DENIALS = [
   String.raw`§(?: (?:code|coupon|offer))? (?:(?:is|was)(?: (?:currently|now|sadly|unfortunately))?(?: not|n't)|not)(?: (?:a|an|our|one of our|currently|now))* (?:valid|active|working|available|applicable|accepted|(?:in )?(?:our |the )?(?:coupons?|codes?|offers?)|ours)(?: (?:code|coupon|offer))?`,
@@ -431,26 +431,35 @@ const DENIALS = [
 /** "Not valid without a login" says how it does work. Only for the statement with the denial itself. */
 const CONDITION =
   /(?<![\p{L}\p{M}])(?:before|after|except|only|without|if|still|yet|once|gives?|sirf|सिर्फ|केवल)(?![\p{L}\p{M}])|മാത്രം/iu;
+const MONTHS = "january|february|april|june|july|august|september|october|november|december";
+/** "1 January", "May 5" and "the 5th". "You may order" is no date. */
+const DATE = String.raw`(?:${MONTHS})|\p{Nd}{1,2}(?:st|nd|rd|th)? (?:of )?(?:jan|feb|mar|march|apr|may|jun|jul|aug|sept?|oct|nov|dec)|(?:mar|march|may) \p{Nd}{1,2}(?:st|nd|rd|th)?|(?:on|from) (?:the )?\p{Nd}{1,2}(?:(?:st|nd|rd|th)|[/.-]\p{Nd}{1,2}(?:[/.-]\p{Nd}{2,4})?(?! (?:working )?(?:days?|hours?|weeks?)))`;
+/** "10% off". Fine for a picked code, so it is looked at apart (R45). */
+const PERCENT_OFF = /\p{Nd} ?% ?(?:off|discount|chh?oot|छूट|കിഴിവ്|ഡിസ്കൗണ്ട്)/iu;
 /** Words that offer a denied code again, or for later (R39). Not wanted anywhere else in an answer that denies a code. */
 const OFFERS_AGAIN = new RegExp(
   [
     // That it works, or to use it. "Only 2 left" is stock, "only for new customers" is not.
-    word("works?|working|valid|active|live|redeem|appl(?:y|ies|icable)|(?:use|using|enter|try|type) (?:it|them|again|(?:this|that)(?! (?:link|page))|the (?:other|old|first|second|last|same|code|coupon))|unless|except"),
+    word("works?|working(?! days?)|valid|active|live|redeem|appl(?:y|ies|icable)|(?:use|using|enter|try|type) (?:it|them|again|(?:this|that)(?! (?:link|page))|the (?:other|old|first|second|last|same|code|coupon))|unless|except"),
     word(String.raw`chal(?:ega|egi|ta|ti)|laga(?:o|iye|ye|yen|na)?|da+l(?:o|iye|na|en|ein)|kaam kar\w*|upayogik\w*|pravarthik\w*`),
     word(String.raw`only(?! (?:have|rs|\p{Nd}|one|two|a few))|sirf(?! (?:rs|\p{Nd}|ek|do))|(?:सिर्फ|केवल)(?! \p{Nd})`),
     String.raw`चलेग|चलता|(?<![\p{L}\p{M}])(?:लगा|डाल|मान्य|वैध|वैलिड|एक्टिव)|इस्तेमाल|उपयोग|പ്രവർത്തിക്ക|ഉപയോഗിക്ക|സാധു|ആക്ടീവ്|(?<!\p{Nd}(?: \S{1,12})? )മാത്രം`,
     // Later.
-    word(String.raw`from|until|till|tomorrow|tmrw|later|soon|tonight|next (?:week|month|year|time|sale)|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:be|comes?|coming) back|(?:runs?|comes?|back) again|starts?(?! at)|begins?|saves`),
+    word(String.raw`${DATE}|from (?:the |this )?(?:now|today|then|morning|noon|evening|midnight|week|month|onam|diwali|christmas|new year|(?:19|20)\p{Nd}{2}|\p{Nd}{1,2}(?::\p{Nd}{2})? ?(?:am|pm))|until|till|tomorrow|tmrw|later|soon|tonight|next (?:week|month|year|time|sale)|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:be|comes?|coming) back|(?:runs?|comes?|back) again|starts?(?! at)|begins?|saves`),
     word(String.raw`kal|parso|baad|jald\w*|tak|se (?:milega|milegi)|dobara|phir se|agl[ei]|(?:som|mangal|budh|guru|shukra|shani|ravi)va+r|itva+r|na+le|muthal|vare|pinneed\w*|udane|\w*azhcha`),
     word("कल|परसों|बाद|जल्द|जल्दी|तक|दोबारा|फिर से|अगले|अगली|(?:सोम|मंगल|बुध|गुरु|शुक्र|शनि|रवि|इत)वार"),
+    word("जनवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|सितम्बर|अक्टूबर|नवंबर|नवम्बर|दिसंबर|दिसम्बर"),
+    "ജനുവരി|ഫെബ്രുവരി|മാർച്ച്|ഏപ്രിൽ|മേയ് \\p{Nd}|ജൂൺ|ജൂലൈ|ഓഗസ്റ്റ്|സെപ്റ്റംബർ|ഒക്ടോബർ|നവംബർ|ഡിസംബർ",
     "നാളെ|മറ്റന്നാൾ|മുതൽ|മുതല്\u200d|വരെ|പിന്നീട്|ഉടൻ|വീണ്ടും|ാഴ്ച|അടുത്ത (?:ആഴ്ച|മാസ)|(?<!\\p{L})(?:തിങ്കൾ|ഞായർ|ശനി)",
-    // "10% off", "but is on prepaid" and "the other one is".
-    String.raw`\p{Nd} ?(?:%|rs|rupees)? ?(?:off|discount|chh?oot|छूट|കിഴിവ്|ഡിസ്കൗണ്ട്)`,
+    // "Rs 100 off", "but is on prepaid" and "the other one is".
+    String.raw`\p{Nd} ?(?:rs|rupees)? ?(?:off|discount|chh?oot|छूट|കിഴിവ്|ഡിസ്കൗണ്ട്)`,
     String.raw`^[^\p{L}\p{N}]*(?:(?:it|that|this|one)(?: code| coupon)?(?: is|'s)|is)(?: available)? (?:on|for|with|when|if)(?!\p{L})|(?<!\p{L})is(?: too| also)?[^\p{L}\p{N}]*$`,
   ].join("|"),
   "iu"
 );
-const SENTENCE_END = /[!?।\n]|\.(?=\s|$)/;
+/** A colon or an emoji ends a statement, but a code after it still belongs to the words before: "Active: DIWALI". */
+const PART_END = /:|[\p{Extended_Pictographic}\p{RI}]/u;
+const SENTENCE_END = /[!?।]|\.(?=\s|$)/;
 /** Codes in one answer. More is not an answer, and each is looked at on its own. */
 const MAX_CODES = 20;
 
@@ -489,12 +498,26 @@ function hasUnknownCode(text: string, { offers, known, asked = [] }: CodeFacts):
   const applied = [...plain.matchAll(APPLY_CODE)]
     .filter(([all, word]) => !isPicked(word) && (!GRAMMAR.test(word) || (word === word.toUpperCase() && all !== all.toUpperCase())))
     .map(([, word]) => word);
-  // What follows a colon is a statement of its own. Only one that names a picked code may offer something.
-  const offersMore = (part: string) => OFFERS_AGAIN.test(part) && (part.includes("§") || !(part.match(WORD) ?? []).some(isPicked));
+  const namesPicked = (part: string) => (part.match(WORD) ?? []).some(isPicked);
   let seen = 0;
   let denied = false;
   let offersAgain = false;
-  for (const sentence of plain.split(SENTENCE_END)) {
+  let pickedBefore = false;
+  /** Looks for an offer that is not about a picked code. A percentage may follow the clause or line that names one. */
+  const readOffers = (clause: string) => {
+    for (const part of clause.split(PART_END)) {
+      if (!/[§\p{L}\p{N}]/u.test(part)) continue;
+      const picks = namesPicked(part);
+      offersAgain ||= ((part.includes("§") || !picks) && OFFERS_AGAIN.test(part)) || (!picks && !pickedBefore && PERCENT_OFF.test(part));
+      pickedBefore = picks;
+    }
+  };
+  const sentences = plain
+    .split("\n")
+    .filter((line) => line.trim())
+    .flatMap((line, index, lines) => line.split(SENTENCE_END).map((sentence, at) => ({ sentence, underPicked: at === 0 && index > 0 && namesPicked(lines[index - 1]) })));
+  for (const { sentence, underPicked } of sentences) {
+    pickedBefore ||= underPicked;
     // Wordings with "code" or "coupon" in them count for any word in capitals or with a digit.
     const named = new Set([
       ...applied,
@@ -524,10 +547,10 @@ function hasUnknownCode(text: string, { offers, known, asked = [] }: CodeFacts):
       if (seen > MAX_CODES || suspects.length > 1) return true;
       if (suspects.length) {
         const rest = withoutDenial(clause, suspects[0]);
-        if (rest === null || rest.split(":").some((part) => part.includes("§") && CONDITION.test(part))) return true;
+        if (rest === null || rest.split(PART_END).some((part) => part.includes("§") && CONDITION.test(part))) return true;
         denied = true;
-        offersAgain ||= rest.split(":").some(offersMore);
-      } else offersAgain ||= clause.split(":").some(offersMore);
+        readOffers(rest);
+      } else readOffers(clause);
     }
   }
   return denied && offersAgain;

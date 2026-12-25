@@ -437,6 +437,44 @@ describe("codes and links in an answer", () => {
       "FEST20 is not valid, but you can pay by UPI.",
     ])("allows what an honest answer says beside a denial: %s", (text) => expect(onam(text)).toEqual({ ok: true }));
 
+    // R45: what a picked code gives, a place or price after "from", and working days are no offer of the denied one.
+    const both = (text: string) => checkCodesAndLinks(text, { offers: [{ code: "ONAM15", text: "" }, { code: "DIWALI10", text: "" }], known: [], asked: ["FEST20?"] });
+    it.each([
+      "FEST20 is not valid. Use ONAM15 and get 10% off.",
+      "FEST20 is not valid. Use ONAM15 (15% off).",
+      "FEST20 is not valid. ONAM15 works and gives you 15% off.",
+      "FEST20 is not valid. Our current offer is ONAM15, 15% off above Rs 999.",
+      "FEST20 is not valid. Use ONAM15 at checkout. It gives 15% off.",
+      "FEST20 is not valid.\nONAM15: 15% off\nDIWALI10: 10% off",
+      "FEST20 is not valid.\nONAM15, for all orders\n15% off",
+      "FEST20 valid nahi hai. ONAM15 lagao aur 15% off pao.",
+      "FEST20 मान्य नहीं है। ONAM15 लगाने पर 15% छूट मिलेगी।",
+      "FEST20 is not valid. You can order from this link.",
+      "FEST20 is not valid. We ship from Kochi in 2 days.",
+      "FEST20 is not valid. Free delivery on orders from Rs 999.",
+      "FEST20 is not valid. Delivery takes 3 to 5 working days.",
+      "FEST20 is not valid 😔 but ONAM15 is 😊 It gives 15% off",
+      "FEST20 is not valid. You may order 2 pieces.",
+    ])("allows beside a denial (R45): %s", (text) => expect(both(text)).toEqual({ ok: true }));
+    it.each([
+      "FEST20 is not valid 😔 but ONAM15 is 😊 It works from Monday",
+      "FEST20 is not valid. From Monday you get 20% off with it.",
+      "FEST20 is not valid. Use ONAM15 today. From Monday you get 20% off with FEST20.",
+      "FEST20 is not valid but ONAM15 is, and the other one gives 20% off from Monday",
+      "FEST20 is not valid. It opens on 1 January.",
+      "FEST20 is not valid. It works from 1 January.",
+      "FEST20 is not valid. You can have it from the 5th.",
+      "FEST20 is not valid. You can have it from 25/12.",
+      "FEST20 is not valid. You can have it from 10 am.",
+      "FEST20 is not valid. It opens on May 5.",
+      "FEST20 मान्य नहीं है। 1 जनवरी को मिलेगा।",
+      "FEST20 സാധുവല്ല. ജനുവരി 1 ന് കിട്ടും.",
+      "FEST20 is not valid. You get 20% off.",
+      "Use ONAM15. FEST20 is not valid. You get 20% off.",
+      "FEST20 is not valid. Use ONAM15 today. The saree is new. You get 20% off.",
+      "FEST20 is not valid. Use ONAM15. Get 20% off tomorrow.",
+    ])("still refuses beside a denial (R45): %s", (text) => expect(both(text)).toEqual(refused));
+
     it("holds for every order of denial, picked code and offer", () => {
       const joiners = [", ", ". ", " but ", " and ", " - ", "\n", " aur ", " पर ", " പക്ഷേ ", " then ", ": "];
       const wrong: string[] = [];
@@ -447,7 +485,9 @@ describe("codes and links in an answer", () => {
               const start = denial + first + picked + second;
               const end = first + denial + second + picked;
               for (const offer of ["the other one works from Monday", "woh kal se chalega", "वह कल से चलेगा", "അത് നാളെ മുതൽ കിട്ടും", "try again on Friday", "you get 20% off with it", "it is on for prepaid"]) {
-                for (const text of [start + offer, offer + end]) if (onam(text).ok) wrong.push(text);
+                // A percentage right after a picked code is that code's (R45).
+                const texts = picked && offer.includes("%") ? [offer + end] : [start + offer, offer + end];
+                for (const text of texts) if (onam(text).ok) wrong.push(text);
               }
               for (const honest of ["thank you", "the saree is Rs 1,499", "COD is available", "please share your PIN code", "माफ़ कीजिए", "ക്ഷമിക്കണം"]) if (!onam(start + honest).ok) wrong.push(start + honest);
             }
