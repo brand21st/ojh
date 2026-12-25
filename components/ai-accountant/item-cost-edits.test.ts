@@ -64,11 +64,12 @@ describe("keeping edits", () => {
 
   it("keeps what was typed while the save ran", () => {
     const sent = { item: item(), cost: "50", rate: "5" };
-    const now = { a: { ...sent, cost: "55" }, b: { ...sent } };
+    const key = sent.item.itemKey;
+    const other = { b: { item: item({ itemKey: "b" }), cost: "1" } };
     const after = savedItem(sent.item, { unitCostPaise: 5000, rateBps: 500 });
     expect(after).toMatchObject({ unitCostPaise: 5000, rateBps: 500, hsnSac: null });
-    expect(dropSaved(now, "a", sent, after)).toEqual({ a: { item: after, cost: "55" }, b: now.b });
-    expect(dropSaved(now, "b", sent, after)).toEqual({ a: now.a });
+    expect(dropSaved({ [key]: { ...sent, cost: "55" }, ...other }, sent, after)).toEqual({ [key]: { item: after, cost: "55" }, ...other });
+    expect(dropSaved({ [key]: { ...sent }, ...other }, sent, after)).toEqual(other);
   });
 });
 

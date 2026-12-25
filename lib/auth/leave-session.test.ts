@@ -10,7 +10,7 @@ const signOut = vi.fn();
 const createClient = vi.fn(() => ({ auth: { signOut } }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => createClient() }));
 
-import { enterSignedIn, signOutTo } from "./leave-session";
+import { enterSignedIn, onSessionEnd, signOutTo } from "./leave-session";
 
 beforeEach(() => {
   calls.length = 0;
@@ -66,6 +66,15 @@ it("every sign-out in the app goes through signOutTo, which clears cached data",
   };
   ["app", "components", "lib"].forEach(walk);
   expect(callers).toEqual(["lib/auth/leave-session.ts"]);
+});
+
+it("data kept outside the query cache is cleared before the page is left", async () => {
+  let clear = true;
+  onSessionEnd(() => { if (clear) calls.push("clear"); });
+  await signOutTo("/login");
+  enterSignedIn("/dashboard");
+  clear = false;
+  expect(calls).toEqual(["signOut", "clear", "load /login", "clear", "replace /dashboard"]);
 });
 
 describe("enterSignedIn", () => {

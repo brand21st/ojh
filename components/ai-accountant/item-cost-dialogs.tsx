@@ -3,21 +3,20 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { itemLabel } from "@/components/ai-accountant/item-cost-edits";
 import { matchPaste, type PasteResult } from "@/components/ai-accountant/item-cost-paste";
+import type { AppliesFrom } from "@/components/ai-accountant/item-cost-store";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { SoldItem } from "@/modules/ai-accountant/items";
 
-export type AppliesFrom = "today" | "start";
-
 export function count(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
 /** Asked once per save, when it changes costs that are already stored. */
-export function ChangedCostDialog({ changed, first, onSave, onClose }: { changed: number; first: number; onSave: (appliesFrom: AppliesFrom) => void; onClose: () => void }) {
-  const [appliesFrom, setAppliesFrom] = useState<AppliesFrom>("today");
+export function ChangedCostDialog({ changed, first, initial, onSave, onClose }: { changed: number; first: number; initial: AppliesFrom; onSave: (appliesFrom: AppliesFrom) => void; onClose: () => void }) {
+  const [appliesFrom, setAppliesFrom] = useState(initial);
   const choice = (value: AppliesFrom, title: string, detail: string) => (
     <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border p-3 has-[:checked]:border-brand has-[:checked]:bg-surface-soft">
       <input type="radio" name="applies-from" className="mt-1 accent-brand" checked={appliesFrom === value} onChange={() => setAppliesFrom(value)} />
@@ -116,10 +115,17 @@ export function PasteDialog({ items, onFill, onClose }: { items: SoldItem[]; onF
               </li>
             ))}
           </Lines>
-          <Lines title="Listed more than once. The last line is used.">
+          <Lines title="Please check">
+            {result.notes.map((note) => (
+              <li key={note.line}>
+                Line {note.line}: {note.text}
+              </li>
+            ))}
+          </Lines>
+          <Lines title="Listed more than once. The later value is used.">
             {result.replaced.map((row) => (
               <li key={`${row.line}-${row.by}`}>
-                Line {row.by} replaces line {row.line} for {count(row.products, "product")}.
+                Line {row.by} changes values from line {row.line} for {count(row.products, "product")}.
               </li>
             ))}
           </Lines>

@@ -3,7 +3,11 @@ import type { SoldItem } from "@/modules/ai-accountant/items";
 
 /** The text in each box that was touched, with the product as it was at the first touch. */
 export type ItemFields = { cost?: string; rate?: string; hsn?: string };
-export type ItemEdit = ItemFields & { item: SoldItem };
+export type ItemEdit = ItemFields & {
+  item: SoldItem;
+  /** A save of this row has no answer yet, so `item` may be old and every value counts as a change. */
+  unsure?: true;
+};
 /** By item key. */
 export type Edits = Record<string, ItemEdit>;
 export type ItemChanges = { unitCostPaise?: number; rateBps?: number | null; hsnSac?: string | null };
@@ -83,16 +87,16 @@ export function checkEdit(edit: ItemEdit): CheckedEdit {
   const errors: CheckedEdit["errors"] = {};
   const cost = parseCost(edit.cost ?? "");
   if ("error" in cost) errors.cost = cost.error;
-  else if (cost.value !== null && cost.value !== item.unitCostPaise) changes.unitCostPaise = cost.value;
+  else if (cost.value !== null && (edit.unsure || cost.value !== item.unitCostPaise)) changes.unitCostPaise = cost.value;
   if (edit.rate !== undefined) {
     const rate = parseRate(edit.rate);
     if ("error" in rate) errors.rate = rate.error;
-    else if (rate.value !== item.rateBps) changes.rateBps = rate.value;
+    else if (edit.unsure || rate.value !== item.rateBps) changes.rateBps = rate.value;
   }
   if (edit.hsn !== undefined) {
     const hsn = parseHsn(edit.hsn);
     if ("error" in hsn) errors.hsn = hsn.error;
-    else if (hsn.value !== item.hsnSac) changes.hsnSac = hsn.value;
+    else if (edit.unsure || hsn.value !== item.hsnSac) changes.hsnSac = hsn.value;
   }
   // The server would refuse it, and every product sent with it.
   const tooLong = item.itemKey.length > MAX_KEY || [item.title, item.variant, item.sku].some((text) => (text?.length ?? 0) > MAX_TEXT);
@@ -112,9 +116,9 @@ export function setFields(edits: Edits, item: SoldItem, fields: ItemFields): Edi
 export function leaveRow(edits: Edits, key: string): Edits {
   const edit = edits[key];
   if (!edit) return edits;
-  const kept = FIELDS.filter((field) => edit[field] !== undefined && isUnsaved(checkEdit({ item: edit.item, [field]: edit[field] })));
+  const kept = FIELDS.filter((field) => edit[field] !== undefined && isUnsaved(checkEdit({ item: edit.item, unsure: edit.unsure, [field]: edit[field] })));
   if (kept.length === FIELDS.filter((field) => edit[field] !== undefined).length) return edits;
-  return keepFields(edits, key, edit.item, kept);
+  return keepFields(edits, key, { item: edit.item, unsure: edit.unsure }, kept);
 }
 
 /** Like setFields, for values that were not typed in the row itself. */
@@ -123,16 +127,23 @@ export function fillFields(edits: Edits, item: SoldItem, fields: ItemFields): Ed
 }
 
 /** Forgets what was saved, but not what was typed in the row since it was sent. */
-export function dropSaved(edits: Edits, key: string, sent: ItemEdit, saved: SoldItem): Edits {
+export function dropSaved(edits: Edits, sent: ItemEdit, saved: SoldItem): Edits {
+  const key = sent.item.itemKey;
   const edit = edits[key];
   if (!edit) return edits;
-  return keepFields(edits, key, saved, FIELDS.filter((field) => edit[field] !== undefined && edit[field] !== sent[field]));
+  return leaveRow(keepFields(edits, key, { item: saved }, FIELDS.filter((field) => edit[field] !== undefined && edit[field] !== sent[field])), key);
 }
 
-function keepFields(edits: Edits, key: string, item: SoldItem, fields: ReadonlyArray<keyof ItemFields>): Edits {
+/** Compares a row with what is stored now, once that is known. */
+export function rebaseRow(edits: Edits, key: string, stored: SoldItem): Edits {
+  const edit = edits[key];
+  return edit ? leaveRow(keepFields(edits, key, { item: stored }, FIELDS.filter((field) => edit[field] !== undefined)), key) : edits;
+}
+
+function keepFields(edits: Edits, key: string, base: Pick<ItemEdit, "item" | "unsure">, fields: ReadonlyArray<keyof ItemFields>): Edits {
   const { [key]: edit, ...others } = edits;
   if (!fields.length) return others;
-  const kept: ItemEdit = { item };
+  const kept: ItemEdit = { ...base };
   for (const field of fields) kept[field] = edit![field];
   return { ...edits, [key]: kept };
 }

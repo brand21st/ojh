@@ -1,42 +1,28 @@
 "use client";
 
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
 import { ClipboardPaste, PackageOpen, Search } from "lucide-react";
-import { ChangedCostDialog, count, PasteDialog, ReplaceCostsDialog, type AppliesFrom } from "@/components/ai-accountant/item-cost-dialogs";
+import { ChangedCostDialog, count, PasteDialog, ReplaceCostsDialog } from "@/components/ai-accountant/item-cost-dialogs";
 import {
   checkEdit,
-  dropSaved,
   fillFields,
   groupBy,
-  isUnsaved,
   itemLabel,
   leaveRow,
   parseCost,
-  savedItem,
   setFields,
   storedText,
-  toPayload,
-  type Edits,
-  type ItemChanges,
   type ItemEdit,
   type ItemFields,
 } from "@/components/ai-accountant/item-cost-edits";
+import { saveItemCosts, tellUnsaved, unsavedRows, updateEdits, useItemCosts, type AppliesFrom } from "@/components/ai-accountant/item-cost-store";
 import { td, th } from "@/components/ai-accountant/shared";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
-import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 import type { SoldItem } from "@/modules/ai-accountant/items";
-
-export const ITEMS_URL = "/api/v1/ai-accountant/items";
-export const ITEMS_KEY = ["ai-accountant", "items"];
-/** saveItemsSchema takes no more in one call. */
-const SAVE_AT_ONCE = 500;
-
-type ToSave = { edit: ItemEdit; changes: ItemChanges };
 
 const nameKey = (item: SoldItem) => item.title.trim().toLowerCase();
 const cell = cn(td, "max-md:block max-md:min-w-0 max-md:border-0 max-md:p-0");
@@ -86,21 +72,22 @@ function Box({ label, title, value, error, note, className, ...input }: {
 }
 
 /** Memoised, so typing in one row leaves the hundreds of others alone. */
-const ItemRow = memo(function ItemRow({ item, edit, hasVariants, readOnly, onEdit, onLeave, onSameCost }: {
+const ItemRow = memo(function ItemRow({ item, edit, restored, hasVariants, readOnly, onEdit, onLeave, onSameCost }: {
   item: SoldItem;
   edit: ItemEdit | undefined;
+  /** Its emptied cost was just put back. */
+  restored: boolean;
   hasVariants: boolean;
   readOnly: boolean;
   onEdit: (item: SoldItem, fields: ItemFields) => void;
-  onLeave: (key: string) => void;
+  onLeave: (item: SoldItem, costEmptied: boolean) => void;
   onSameCost: (item: SoldItem, cost: string) => void;
 }) {
-  const [restored, setRestored] = useState(false);
   const label = itemLabel(item);
   const shown = { ...storedText(item), ...edit };
   const errors = edit ? checkEdit(edit).errors : {};
   const cost = parseCost(shown.cost);
-  const leave = () => onLeave(item.itemKey);
+  const leave = () => onLeave(item, edit?.cost?.trim() === "" && item.unitCostPaise !== null);
   const box = (field: keyof ItemFields) => ({ value: shown[field], error: errors[field], disabled: readOnly, onBlur: leave, onChange: (value: string) => onEdit(item, { [field]: value }) });
   return (
     <tr className="max-md:grid max-md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.2fr)] max-md:gap-x-2 max-md:gap-y-3 max-md:rounded-xl max-md:border max-md:border-border max-md:bg-card max-md:p-3">
@@ -121,18 +108,10 @@ const ItemRow = memo(function ItemRow({ item, edit, hasVariants, readOnly, onEdi
           data-cost
           title="Cost each (₹)"
           label={`Cost each for ${label}`}
-          note={restored && edit?.cost === undefined ? "A cost can be changed but not removed." : undefined}
+          note={restored ? "A cost can be changed but not removed." : undefined}
           className="md:w-28"
           inputMode="decimal"
           placeholder="0.00"
-          onChange={(value) => {
-            setRestored(false);
-            onEdit(item, { cost: value });
-          }}
-          onBlur={() => {
-            if (edit?.cost?.trim() === "" && item.unitCostPaise !== null) setRestored(true);
-            leave();
-          }}
         />
       </td>
       <td className={cell}>
@@ -154,17 +133,20 @@ const ItemRow = memo(function ItemRow({ item, edit, hasVariants, readOnly, onEdi
   );
 });
 
-/** Everything sold in the last 90 days with its cost, GST rate and HSN. Edits stay here until they are saved. */
-export function ItemCostTable({ items, readOnly }: { items: SoldItem[]; readOnly: boolean }) {
+/** Everything sold in the last 90 days with its cost, GST rate and HSN. `owner` is whose edits to show. */
+export function ItemCostTable({ owner, items, readOnly }: { owner: string; items: SoldItem[]; readOnly: boolean }) {
   const client = useQueryClient();
   const table = useRef<HTMLTableSectionElement>(null);
-  const [edits, setEdits] = useState<Edits>({});
-  const [onlyMissing, setOnlyMissing] = useState(true);
+  const { edits, saving, failure, appliesFrom } = useItemCosts(owner);
+  const missing = useMemo(() => items.filter((item) => item.unitCostPaise === null).length, [items]);
+  const [onlyMissing, setOnlyMissing] = useState(missing > 0);
+  // It switches itself off when nothing is missing, but only the seller switches it on again.
+  if (onlyMissing && !missing) setOnlyMissing(false);
+  const [restored, setRestored] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [pasting, setPasting] = useState(false);
   const [asking, setAsking] = useState(false);
   const [sameCost, setSameCost] = useState<{ item: SoldItem; cost: string; empty: SoldItem[]; costed: SoldItem[] } | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
 
   // A product can drop out of the 90 days while its row has edits.
   const rows = useMemo(() => {
@@ -173,17 +155,14 @@ export function ItemCostTable({ items, readOnly }: { items: SoldItem[]; readOnly
     return gone.length ? [...items, ...gone] : items;
   }, [items, edits]);
   const byName = useMemo(() => groupBy(rows, nameKey), [rows]);
-  const missing = useMemo(() => items.filter((item) => item.unitCostPaise === null).length, [items]);
-  const filtering = onlyMissing && missing > 0;
   const query = search.trim().toLowerCase();
   const visible = rows.filter(
     (item) =>
-      (!filtering || item.unitCostPaise === null || edits[item.itemKey]) &&
+      (!onlyMissing || item.unitCostPaise === null || edits[item.itemKey] || restored === item.itemKey) &&
       (!query || [item.title, item.variant, item.sku].some((text) => text?.toLowerCase().includes(query)))
   );
 
-  const checked = useMemo(() => Object.values(edits).map((edit) => ({ edit, ...checkEdit(edit) })), [edits]);
-  const unsaved = checked.filter(isUnsaved);
+  const unsaved = useMemo(() => unsavedRows(edits), [edits]);
   const ready = unsaved.filter((row) => !Object.keys(row.errors).length);
   const toFix = unsaved.filter((row) => row.errors.cost || row.errors.rate || row.errors.hsn).length;
   const tooLong = unsaved.filter((row) => row.errors.item);
@@ -194,22 +173,27 @@ export function ItemCostTable({ items, readOnly }: { items: SoldItem[]; readOnly
   const changedCosts = newCosts.filter((row) => costed.get(row.edit.item.itemKey) ?? row.edit.item.unitCostPaise !== null).length;
 
   const hasUnsaved = unsaved.length > 0;
-  useEffect(() => {
-    if (!hasUnsaved) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [hasUnsaved]);
+  useEffect(() => () => tellUnsaved(owner), [owner]);
 
   const latest = useRef({ edits, byName });
   useEffect(() => {
     latest.current = { edits, byName };
   });
-  const edit = useCallback((item: SoldItem, fields: ItemFields) => setEdits((now) => setFields(now, item, fields)), []);
-  const leave = useCallback((key: string) => setEdits((now) => leaveRow(now, key)), []);
-  const fillCost = useCallback((targets: SoldItem[], cost: string) => {
-    setEdits((now) => targets.reduce((next, item) => fillFields(next, item, { cost }), now));
-  }, []);
+  const edit = useCallback(
+    (item: SoldItem, fields: ItemFields) => {
+      if (fields.cost !== undefined) setRestored(null);
+      updateEdits(owner, (now) => setFields(now, item, fields));
+    },
+    [owner]
+  );
+  const leave = useCallback(
+    (item: SoldItem, costEmptied: boolean) => {
+      if (costEmptied) setRestored(item.itemKey);
+      updateEdits(owner, (now) => leaveRow(now, item.itemKey));
+    },
+    [owner]
+  );
+  const fillCost = useCallback((targets: SoldItem[], cost: string) => updateEdits(owner, (now) => targets.reduce((next, item) => fillFields(next, item, { cost }), now)), [owner]);
   const askSameCost = useCallback(
     (item: SoldItem, cost: string) => {
       const costNow = (other: SoldItem) => (latest.current.edits[other.itemKey]?.cost ?? storedText(other).cost).trim();
@@ -227,36 +211,9 @@ export function ItemCostTable({ items, readOnly }: { items: SoldItem[]; readOnly
     [fillCost]
   );
 
-  const save = useMutation({
-    /** Sends the rows in parts. Each part that is saved leaves the edits, so a retry sends only the rest. */
-    mutationFn: async ({ rows: toSave, appliesFrom }: { rows: ToSave[]; appliesFrom: AppliesFrom }) => {
-      let saved = 0;
-      try {
-        for (; saved < toSave.length; saved += SAVE_AT_ONCE) {
-          const part = toSave.slice(saved, saved + SAVE_AT_ONCE);
-          await api(ITEMS_URL, { method: "POST", body: JSON.stringify({ items: part.map((row) => toPayload(row.edit, row.changes)), appliesFrom }) });
-          const changes = new Map(part.map((row) => [row.edit.item.itemKey, row.changes]));
-          client.setQueryData<{ items: SoldItem[] }>(ITEMS_KEY, (now) =>
-            now && { ...now, items: now.items.map((item) => (changes.has(item.itemKey) ? savedItem(item, changes.get(item.itemKey)!) : item)) }
-          );
-          setEdits((now) => part.reduce((next, row) => dropSaved(next, row.edit.item.itemKey, row.edit, savedItem(row.edit.item, row.changes)), now));
-        }
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : "Could not save your products. Please try again.";
-        throw new Error(saved ? `Saved ${saved} of ${toSave.length} products. The rest are still here. ${reason}` : reason);
-      }
-    },
-    onMutate: () => setFailure(null),
-    onSuccess: () => toast.success("Saved. Your books are updating."),
-    onError: (error: Error) => setFailure(error.message),
-    onSettled: () => {
-      // Not awaited: the save is done, and the list may take a while.
-      void client.invalidateQueries({ queryKey: ["ai-accountant"] });
-    },
-  });
-  const startSave = (appliesFrom: AppliesFrom) => {
+  const startSave = (choice: AppliesFrom) => {
     setAsking(false);
-    save.mutate({ rows: ready, appliesFrom });
+    void saveItemCosts(client, owner, ready, choice);
   };
 
   const moveOnEnter = (event: KeyboardEvent<HTMLElement>) => {
@@ -280,7 +237,7 @@ export function ItemCostTable({ items, readOnly }: { items: SoldItem[]; readOnly
           <Input type="search" aria-label="Search products" placeholder="Search by name or SKU" className="h-10 pl-9" value={search} onChange={(event) => setSearch(event.target.value)} />
         </div>
         <label className="flex items-center gap-2 text-sm text-ink">
-          <input type="checkbox" aria-label="Missing cost" className="size-4 accent-brand" checked={filtering} disabled={!missing} onChange={(event) => setOnlyMissing(event.target.checked)} />
+          <input type="checkbox" aria-label="Missing cost" className="size-4 accent-brand" checked={onlyMissing} disabled={!missing} onChange={(event) => setOnlyMissing(event.target.checked)} />
           Missing cost <span className="tabular-nums text-muted">{missing}</span>
         </label>
         <Button size="sm" variant="secondary" className="md:ml-auto" disabled={readOnly} onClick={() => setPasting(true)}>
@@ -309,6 +266,7 @@ export function ItemCostTable({ items, readOnly }: { items: SoldItem[]; readOnly
                   key={item.itemKey}
                   item={item}
                   edit={edits[item.itemKey]}
+                  restored={restored === item.itemKey}
                   hasVariants={Boolean(nameKey(item)) && byName.get(nameKey(item))!.length > 1}
                   readOnly={readOnly}
                   onEdit={edit}
@@ -321,7 +279,7 @@ export function ItemCostTable({ items, readOnly }: { items: SoldItem[]; readOnly
         </div>
       ) : (
         <p className="rounded-xl border border-border px-4 py-10 text-center text-sm text-muted">
-          No product matches “{search.trim()}”{filtering ? " among those with costs missing" : ""}.
+          No product matches “{search.trim()}”{onlyMissing ? " among those with costs missing" : ""}.
         </p>
       )}
 
@@ -348,14 +306,14 @@ export function ItemCostTable({ items, readOnly }: { items: SoldItem[]; readOnly
                 </p>
               ) : null}
             </div>
-            <Button size="sm" disabled={readOnly || save.isPending || !ready.length} onClick={() => (changedCosts ? setAsking(true) : startSave("today"))}>
-              {save.isPending ? "Saving…" : "Save changes"}
+            <Button size="sm" disabled={readOnly || saving || !ready.length} onClick={() => (changedCosts ? setAsking(true) : startSave("today"))}>
+              {saving ? "Saving…" : "Save changes"}
             </Button>
           </div>
         </div>
       ) : null}
 
-      {asking ? <ChangedCostDialog changed={changedCosts} first={newCosts.length - changedCosts} onSave={startSave} onClose={() => setAsking(false)} /> : null}
+      {asking ? <ChangedCostDialog initial={appliesFrom} changed={changedCosts} first={newCosts.length - changedCosts} onSave={startSave} onClose={() => setAsking(false)} /> : null}
       {sameCost ? (
         <ReplaceCostsDialog
           name={sameCost.item.title.trim()}
@@ -372,7 +330,7 @@ export function ItemCostTable({ items, readOnly }: { items: SoldItem[]; readOnly
         <PasteDialog
           items={rows}
           onFill={(fills) => {
-            setEdits((now) => fills.reduce((next, fill) => fillFields(next, fill.item, fill.fields), now));
+            updateEdits(owner, (now) => fills.reduce((next, fill) => fillFields(next, fill.item, fill.fields), now));
             setPasting(false);
           }}
           onClose={() => setPasting(false)}

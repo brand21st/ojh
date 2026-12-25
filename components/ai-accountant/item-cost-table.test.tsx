@@ -4,13 +4,16 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProductsPage from "@/app/(site)/dashboard/ai-accountant/products/page";
+import { clearItemCosts } from "@/components/ai-accountant/item-cost-store";
 import { ItemCostTable } from "@/components/ai-accountant/item-cost-table";
+import { signOutTo } from "@/lib/auth/leave-session";
 import type { SoldItem } from "@/modules/ai-accountant/items";
 
 const api = vi.fn();
-vi.mock("@/lib/hooks/use-api", () => ({ api: (...args: unknown[]) => api(...args) }));
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("@/lib/hooks/use-api", async (original) => ({ ...(await original<object>()), api: (...args: unknown[]) => api(...args) }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
+vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth: { signOut: async () => ({ error: null }) } }) }));
 
 const item = (key: string, title: string, extra: Partial<SoldItem> = {}): SoldItem => ({
   itemKey: key, title, variant: null, sku: null, orders: 3, quantity: 4, lastSold: "2026-12-20", hsnSac: null, rateBps: null, unitCostPaise: null, ...extra,
@@ -25,6 +28,8 @@ type Save = { items: Array<Record<string, unknown> & { itemKey: string }>; appli
 /** What the server has now, and every save it was sent. */
 let server: SoldItem[];
 let saves: Save[];
+/** Who the server says is signed in. */
+let me: { user: { id: string }; organization: { id: string }; role: string; permissions?: string[] };
 let onSave: (save: Save, call: number) => void;
 let client: QueryClient;
 let host: HTMLDivElement;
@@ -35,6 +40,17 @@ async function open(items: SoldItem[]) {
   server = items;
   await act(async () => root.render(<QueryClientProvider client={client}><ProductsPage /></QueryClientProvider>));
   await settle();
+}
+const goAway = async () => { await act(async () => root.render(<p>Orders</p>)); await settle(); };
+/** Holds every save until it is let through. */
+function holdSaves() {
+  const answer = api.getMockImplementation()!;
+  const waiting: Array<() => void> = [];
+  api.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (init?.method) await new Promise<void>((resolve) => waiting.push(resolve));
+    return answer(path, init);
+  });
+  return async () => { await act(async () => waiting.shift()!()); await settle(); };
 }
 const all = <T extends Element>(selector: string) => [...document.querySelectorAll<T>(selector)];
 const text = () => document.body.textContent!.replace(/\s+/g, " ");
@@ -71,10 +87,14 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   toast.success.mockReset();
   toast.error.mockReset();
+  toast.warning.mockReset();
+  clearItemCosts();
+  me = { user: { id: "user-1" }, organization: { id: "org-1" }, role: "OWNER" };
   saves = [];
   onSave = () => undefined;
   api.mockReset();
   api.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === "/api/v1/me") return me;
     expect(path).toBe("/api/v1/ai-accountant/items");
     if (!init?.method) return { items: server.map((row) => ({ ...row })), missingCost: 0, missingRate: 0 };
     const save = JSON.parse(String(init.body)) as Save;
@@ -187,19 +207,13 @@ describe("saving", () => {
   }, 30_000);
 
   it("keeps what is typed while a save runs", async () => {
-    let finish = () => undefined as void;
     await open([TEE_M, CAP]);
-    const answer = api.getMockImplementation()!;
-    api.mockImplementation(async (path: string, init?: RequestInit) => {
-      if (init?.method) await new Promise<void>((resolve) => { finish = resolve; });
-      return answer(path, init);
-    });
+    const finish = holdSaves();
     await type(cost("Tee, M"), "75");
     await click("Save changes");
     expect(find("Save changes") ?? find("Saving…")).toHaveProperty("disabled", true);
     await type(cost("Cap, SKU CAP"), "20");
-    await act(async () => finish());
-    await settle();
+    await finish();
     expect(saves[0]!.items).toHaveLength(1);
     expect(cost("Cap, SKU CAP")!.value).toBe("20");
     expect(text()).toContain("1 unsaved product");
@@ -287,7 +301,7 @@ describe("paste from Excel", () => {
     const dialog = document.querySelector("[role=dialog]")!.textContent!;
     expect(dialog).toContain("Line 3: Hat");
     expect(dialog).toContain("Line 4: Mug. Cost must be more than zero.");
-    expect(dialog).toContain("Line 5 replaces line 2 for 2 products.");
+    expect(dialog).toContain("Line 5 changes values from line 2 for 2 products.");
     expect(cost("Tee, M")!.value).toBe("");
     await click("Fill 2 products");
     expect([cost("Tee, M")!.value, cost("tee, L")!.value]).toEqual(["85", "85"]);
@@ -348,6 +362,7 @@ describe("keeping edits", () => {
     await settle();
     expect(cost("Tee, M")!.value).toBe("7");
     expect(text()).toContain("99");
+    expect(missingFilter().checked).toBe(true);
     server = [CAP];
     await act(async () => client.invalidateQueries());
     await settle();
@@ -370,7 +385,7 @@ describe("keeping edits", () => {
     let draws = 0;
     const watched = { ...CAP, get orders() { draws += 1; return 3; } };
     const items = [TEE_M, watched];
-    await act(async () => root.render(<QueryClientProvider client={client}><ItemCostTable items={items} readOnly={false} /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><ItemCostTable owner="user-1:org-1" items={items} readOnly={false} /></QueryClientProvider>));
     const before = draws;
     expect(before).toBeGreaterThan(0);
     await type(cost("Tee, M"), "7");
@@ -381,7 +396,7 @@ describe("keeping edits", () => {
 
 describe("states", () => {
   it("a lapsed add-on can only look", async () => {
-    await act(async () => root.render(<QueryClientProvider client={client}><ItemCostTable items={[TEE_M, TEE_L, MUG]} readOnly /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><ItemCostTable owner="user-1:org-1" items={[TEE_M, TEE_L, MUG]} readOnly /></QueryClientProvider>));
     await showAll();
     const inputs = [...costs().map(cost), box("GST rate for Mug"), box("HSN for Mug")];
     expect(inputs).toHaveLength(5);
@@ -398,12 +413,245 @@ describe("states", () => {
 
   it("shows a failed load with a way to retry", async () => {
     const answer = api.getMockImplementation()!;
-    api.mockImplementation(async () => { throw new Error("The server is busy."); });
+    api.mockImplementation(async (path: string) => { if (path === "/api/v1/me") return me; throw new Error("The server is busy."); });
     await open([CAP]);
     expect(document.querySelector("[role=alert]")!.textContent).toContain("The server is busy.");
     expect(text()).not.toContain("Nothing shipped");
     api.mockImplementation(answer);
     await click("Try again");
     expect(costs()).toEqual(["Cap, SKU CAP"]);
+  });
+});
+
+describe("while a save runs", () => {
+  it("a value put back is still an unsaved edit afterwards", async () => {
+    await open([MUG]);
+    const finish = holdSaves();
+    await type(cost("Mug"), "500");
+    await type(box("GST rate for Mug"), "5");
+    await type(box("HSN for Mug"), "6911");
+    await click("Save changes");
+    await click("Save");
+    await type(cost("Mug"), "50");
+    await type(box("GST rate for Mug"), "18");
+    await type(box("HSN for Mug"), "6912");
+    await leave();
+    await finish();
+    expect(saves[0]!.items).toMatchObject([{ unitCostPaise: 50000, rateBps: 500, hsnSac: "6911" }]);
+    expect([cost("Mug")!.value, box("GST rate for Mug")!.value, box("HSN for Mug")!.value]).toEqual(["50", "18", "6912"]);
+    expect(text()).toContain("1 unsaved product");
+    await click("Save changes");
+    await click("Save");
+    await finish();
+    expect(saves[1]!.items).toMatchObject([{ unitCostPaise: 5000, rateBps: 1800, hsnSac: "6912" }]);
+    expect(text()).not.toContain("unsaved");
+  });
+
+  it("a value put back is dropped when the save failed and the old value is still stored", async () => {
+    await open([MUG]);
+    const finish = holdSaves();
+    onSave = () => { throw new Error("Network problem."); };
+    await type(box("HSN for Mug"), "6911");
+    await click("Save changes");
+    await type(box("HSN for Mug"), "6912");
+    await leave();
+    await finish();
+    expect(text()).not.toContain("unsaved");
+  });
+
+  it("a value put back stays when the failed save was stored after all", async () => {
+    await open([MUG]);
+    const finish = holdSaves();
+    onSave = () => { server = [{ ...MUG, hsnSac: "6911" }]; throw new Error("Network problem."); };
+    await type(box("HSN for Mug"), "6911");
+    await click("Save changes");
+    await type(box("HSN for Mug"), "6912");
+    await leave();
+    await finish();
+    expect(box("HSN for Mug")!.value).toBe("6912");
+    expect(text()).toContain("1 unsaved product");
+  });
+
+  it("keeps everything unsaved when it cannot find out what is stored", async () => {
+    await open([MUG]);
+    const answer = api.getMockImplementation()!;
+    await type(box("HSN for Mug"), "6911");
+    const finish = holdSaves();
+    await click("Save changes");
+    await type(box("HSN for Mug"), "6912");
+    await leave();
+    api.mockImplementation(async (path: string) => { if (path === "/api/v1/me") return me; throw new Error("Offline."); });
+    onSave = () => { throw new Error("Offline."); };
+    await finish();
+    expect(document.querySelector("[role=alert]")!.textContent).toBe("Offline.");
+    expect(text()).toContain("1 unsaved product");
+    api.mockImplementation(answer);
+    onSave = () => undefined;
+    await click("Save changes");
+    expect(saves.at(-1)!.items).toMatchObject([{ hsnSac: "6912" }]);
+    expect(text()).not.toContain("unsaved");
+  });
+
+  it("an older list that arrives late does not overwrite saved values", async () => {
+    const many = Array.from({ length: 501 }, (_, i) => item(`s:p${i}`, `P${i}`, { sku: `P${i}` }));
+    await open(many);
+    await showAll();
+    await click("Paste from Excel");
+    await type(document.querySelector("textarea"), many.map((row) => `${row.sku}\t10`).join("\n"));
+    await click("Fill 501 products");
+    let old = () => undefined as void;
+    api.mockImplementationOnce(async () => { await new Promise<void>((resolve) => { old = resolve; }); return { items: many }; });
+    await act(async () => { void client.invalidateQueries({ queryKey: ["ai-accountant", "items"] }); });
+    const finish = holdSaves();
+    await click("Save changes");
+    await finish();
+    await act(async () => old());
+    await settle();
+    expect(cost("P0, SKU P0")!.value).toBe("10");
+    await finish();
+  }, 30_000);
+});
+
+describe("leaving the page", () => {
+  it("keeps edits for the way back, says so once and still warns before the tab closes", async () => {
+    await open([TEE_M, CAP]);
+    await type(cost("Tee, M"), "75");
+    await type(cost("Cap, SKU CAP"), "x");
+    await goAway();
+    expect(toast.warning.mock.calls).toEqual([["2 products are not saved yet. They are kept until you close this tab."]]);
+    expect(wouldWarn()).toBe(true);
+    expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain("75");
+    await open([TEE_M, CAP]);
+    expect([cost("Tee, M")!.value, cost("Cap, SKU CAP")!.value]).toEqual(["75", "x"]);
+    expect(text()).toContain("2 unsaved products");
+  });
+
+  it("says nothing when everything is saved", async () => {
+    await open([TEE_M]);
+    await goAway();
+    expect(toast.warning).not.toHaveBeenCalled();
+    expect(wouldWarn()).toBe(false);
+  });
+
+  it("a running save goes on, and a part that fails is there on return", async () => {
+    const many = Array.from({ length: 510 }, (_, i) => item(`s:p${i}`, `P${i}`, { sku: `P${i}` }));
+    await open(many);
+    await click("Paste from Excel");
+    await type(document.querySelector("textarea"), many.map((row) => `${row.sku}\t10`).join("\n"));
+    await click("Fill 510 products");
+    const finish = holdSaves();
+    onSave = (_save, call) => { if (call === 2) throw new Error("Network problem."); };
+    await click("Save changes");
+    await goAway();
+    await finish();
+    await finish();
+    expect(toast.error).toHaveBeenCalledWith("Saved 500 of 510 products. The rest are still here. Network problem.");
+    expect(wouldWarn()).toBe(true);
+    await open(server);
+    expect(text()).toContain("10 unsaved products");
+    expect(document.querySelector("[role=alert]")!.textContent).toContain("Network problem.");
+    expect(costs()).toHaveLength(10);
+  }, 30_000);
+
+  it("a running save that finishes elsewhere leaves nothing behind", async () => {
+    await open([TEE_M]);
+    const finish = holdSaves();
+    await type(cost("Tee, M"), "75");
+    await click("Save changes");
+    await goAway();
+    await finish();
+    expect(toast.success).toHaveBeenCalledWith("Saved. Your books are updating.");
+    expect(wouldWarn()).toBe(false);
+  });
+
+  it("another workspace or account never sees the edits", async () => {
+    await open([TEE_M]);
+    await type(cost("Tee, M"), "75");
+    await goAway();
+    for (const other of [{ user: { id: "user-1" }, organization: { id: "org-2" } }, { user: { id: "user-2" }, organization: { id: "org-1" } }]) {
+      me = { ...me, ...other };
+      client.clear();
+      await open([TEE_M]);
+      expect(cost("Tee, M")!.value).toBe("");
+      expect(text()).not.toContain("unsaved");
+      await goAway();
+    }
+  });
+
+  it("saves nothing when another tab changed the account or workspace", async () => {
+    await open([TEE_M]);
+    await type(cost("Tee, M"), "75");
+    me = { ...me, organization: { id: "org-2" } };
+    await click("Save changes");
+    expect(saves).toEqual([]);
+    expect(document.querySelector("[role=alert]")!.textContent).toContain("different account or workspace");
+    expect(cost("Tee, M")!.value).toBe("75");
+  });
+
+  it("signing out clears the edits before the next page loads", async () => {
+    await open([TEE_M]);
+    await type(cost("Tee, M"), "75");
+    let warned = true;
+    const assign = vi.spyOn(window.location, "assign").mockImplementation(() => { warned = wouldWarn(); });
+    await act(async () => signOutTo("/login"));
+    assign.mockRestore();
+    expect(warned).toBe(false);
+    expect(cost("Tee, M")!.value).toBe("");
+  });
+});
+
+describe("smaller things", () => {
+  it("the note about a restored cost stays while only missing costs are shown", async () => {
+    await open([TEE_M, MUG]);
+    await showAll();
+    await type(cost("Mug"), "60");
+    await showAll();
+    await type(cost("Mug"), "");
+    await leave();
+    expect(costs()).toEqual(["Tee, M", "Mug"]);
+    expect(cost("Mug")!.value).toBe("50");
+    expect(text()).toContain("A cost can be changed but not removed.");
+  });
+
+  it("the filter never switches itself on", async () => {
+    await open([TEE_M, MUG]);
+    await type(cost("Tee, M"), "75");
+    await click("Save changes");
+    expect(missingFilter().checked).toBe(false);
+    server = [...server, CAP];
+    await act(async () => client.invalidateQueries());
+    await settle();
+    expect(missingFilter()).toMatchObject({ checked: false, disabled: false });
+    expect(costs()).toHaveLength(3);
+  });
+
+  it("after a failure the question starts with the choice made before, until a save succeeds", async () => {
+    const chosen = () => all<HTMLInputElement>("input[type=radio]").findIndex((choice) => choice.checked);
+    await open([MUG]);
+    await type(cost("Mug"), "60");
+    onSave = () => { throw new Error("Network problem."); };
+    await click("Save changes");
+    await act(async () => all<HTMLInputElement>("input[type=radio]")[1]!.click());
+    await click("Save");
+    await click("Save changes");
+    expect(chosen()).toBe(1);
+    onSave = () => undefined;
+    await click("Save");
+    await type(cost("Mug"), "70");
+    await click("Save changes");
+    expect(chosen()).toBe(0);
+  });
+
+  it("someone without edit access can only look, and is told why", async () => {
+    me = { ...me, role: "MANAGER", permissions: ["accounting.read"] };
+    await open([TEE_M]);
+    expect(cost("Tee, M")!.disabled).toBe(true);
+    expect(text()).toContain("You can see costs but not change them.");
+    me = { ...me, permissions: ["accounting.read", "accounting.write"] };
+    client.clear();
+    await goAway();
+    await open([TEE_M]);
+    expect(cost("Tee, M")!.disabled).toBe(false);
+    expect(text()).not.toContain("not change them");
   });
 });
