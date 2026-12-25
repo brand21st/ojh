@@ -1,7 +1,10 @@
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { publicAppOrigin } from "@/lib/auth/urls";
 
-/** The only file that calls Meta. It never retries: callers decide from the error's kind. */
+/**
+ * The only file that calls Meta. It never retries: callers decide from the error's kind.
+ * Reading posts and their numbers may ask again for less, when Meta refuses a field or a metric.
+ */
 const GRAPH = "https://graph.instagram.com";
 const API = `${GRAPH}/v27.0`;
 const SCOPES =
@@ -11,6 +14,7 @@ const TIMEOUT_MS = 10_000;
 const MAX_TEXT_BYTES = 1000;
 const MAX_CARD_CHARS = 80;
 const MAX_CARDS = 5;
+const POSTS_PER_PAGE = 24;
 
 /**
  * auth: the seller must connect again. rate_limit: wait. window: the 24-hour window is closed.
@@ -24,7 +28,8 @@ export class InstagramError extends Error {
   constructor(
     message: string,
     readonly kind: InstagramErrorKind,
-    readonly code: number | null = null
+    readonly code: number | null = null,
+    readonly subcode: number | null = null
   ) {
     super(message);
     this.name = "InstagramError";
@@ -33,6 +38,16 @@ export class InstagramError extends Error {
 
 export type Recipient = { igsid: string } | { commentId: string };
 export type Card = { title: string; subtitle: string; imageUrl: string | null; url: string };
+export type Post = {
+  id: string;
+  permalink: string | null;
+  thumbnailUrl: string | null;
+  caption: string | null;
+  isReel: boolean;
+  postedAt: string | null;
+};
+/** Null: Meta did not give the number. It is never 0 for that reason. */
+export type PostNumbers = Record<"views" | "reach" | "likes" | "comments" | "saves" | "shares", number | null>;
 
 type Json = Record<string, unknown>;
 type Failure = { status: number; code: number | null; subcode: number | null; transient: boolean };
@@ -42,6 +57,8 @@ const RATE_LIMIT_CODES = new Set([4, 17, 32, 341, 368, 613, 80002, 80006]);
 const WINDOW_SUBCODES = new Set([2534022, 2018278, 2018065]);
 /** Under code 200: the owner turned off access to Instagram messages. */
 const ACCESS_WITHDRAWN_SUBCODE = 2534041;
+/** Under code 100: "Object with ID does not exist, cannot be loaded due to missing permissions". */
+const MISSING_SUBCODE = 33;
 
 /** Missing capability, bad input, no permission, person unavailable, sending switched off. */
 const isRefusal = (code: number) => code === 3 || code === 100 || (code >= 200 && code <= 299) || code === 551 || code === 2022;
@@ -70,7 +87,7 @@ const asText = (value: unknown) => (typeof value === "string" && value ? value :
 /** Null unless `raw` is a JSON object. Meta may send ids as numbers too long for JavaScript, which would change their last digits. */
 export function parseJson(raw: string): Json | null {
   try {
-    const json: unknown = JSON.parse(raw.replace(/"(id|user_id|comment_id|parent_id)"\s*:\s*(\d+)/g, '"$1":"$2"'));
+    const json: unknown = JSON.parse(raw.replace(/"(id|user_id|recipient_id|comment_id|parent_id)"\s*:\s*(\d+)/g, '"$1":"$2"'));
     return json && typeof json === "object" ? (json as Json) : null;
   } catch {
     return null;
@@ -111,7 +128,7 @@ async function request({ url, action, method = "GET", token, json, form, sending
     transient: error.is_transient === true,
   };
   const codes = `HTTP ${status}, code ${failure.code ?? "none"}, subcode ${failure.subcode ?? "none"}`;
-  throw new InstagramError(`Instagram refused: ${action} (${codes}).`, errorKind(failure, sending), failure.code);
+  throw new InstagramError(`Instagram refused: ${action} (${codes}).`, errorKind(failure, sending), failure.code, failure.subcode);
 }
 
 /** Some answers arrive as `{ data: [value] }`, some as the value itself. */
@@ -218,7 +235,119 @@ async function changeSubscription(token: string, igUserId: string, method: "POST
 export const subscribe = (token: string, igUserId: string): Promise<void> => changeSubscription(token, igUserId, "POST");
 export const unsubscribe = (token: string, igUserId: string): Promise<void> => changeSubscription(token, igUserId, "DELETE");
 
-async function send(token: string, igUserId: string, to: Recipient, message: Json): Promise<{ messageId: string }> {
+const isMissing = (error: unknown) => error instanceof InstagramError && error.code === 100 && error.subcode === MISSING_SUBCODE;
+/** Code 100 is "invalid parameter": here, a field or metric this login or this kind of post does not have. */
+const isRefusedField = (error: unknown) => error instanceof InstagramError && error.code === 100 && !isMissing(error);
+
+function toPost(row: Json): Post | null {
+  const id = asText(row.id);
+  if (!id) return null;
+  const permalink = asText(row.permalink);
+  const posted = new Date(asText(row.timestamp) ?? NaN);
+  return {
+    id,
+    permalink,
+    // For a video, media_url is the video file, not a picture.
+    thumbnailUrl: asText(row.thumbnail_url) ?? (row.media_type === "VIDEO" ? null : asText(row.media_url)),
+    caption: asText(row.caption),
+    isReel: permalink?.includes("/reel/") ?? false,
+    postedAt: Number.isNaN(posted.getTime()) ? null : posted.toISOString(),
+  };
+}
+
+/** Meta lists `caption` for another login type, so a refusal of it must not hide the posts. */
+async function readPosts(token: string, path: string, action: string, params: Record<string, string> = {}): Promise<Json> {
+  const fields = "id,permalink,media_type,media_url,thumbnail_url,timestamp";
+  const read = (names: string) => request({ url: `${API}/${path}?${new URLSearchParams({ fields: names, ...params })}`, action, token });
+  try {
+    return await read(`${fields},caption`);
+  } catch (error) {
+    if (!isRefusedField(error)) throw error;
+    return read(fields);
+  }
+}
+
+/** Newest first, 24 a page, without stories. Pass `next` as `after` for the following page. */
+export async function listPosts(token: string, igUserId: string, after?: string): Promise<{ posts: Post[]; next: string | null }> {
+  const action = "list posts";
+  const body = await readPosts(token, `${encodeURIComponent(igUserId)}/media`, action, {
+    limit: String(POSTS_PER_PAGE),
+    ...(after ? { after } : {}),
+  });
+  if (!Array.isArray(body.data)) throw unreadable(action);
+  const posts = body.data
+    .map((row: unknown) => (row && typeof row === "object" ? toPost(row as Json) : null))
+    .filter((post): post is Post => post !== null && !post.permalink?.includes("/stories/"));
+  // Meta gives a cursor on the last page too; only `next` says that more follows.
+  const paging = body.paging as { next?: unknown; cursors?: { after?: unknown } } | undefined;
+  return { posts, next: paging?.next ? asText(paging.cursors?.after) : null };
+}
+
+/** Null only when Meta says the post does not exist or cannot be seen. Any other failure throws. */
+export async function getPost(token: string, mediaId: string): Promise<Post | null> {
+  const action = "read post";
+  let body: Json;
+  try {
+    body = await readPosts(token, encodeURIComponent(mediaId), action);
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+  const post = toPost(firstRow(body));
+  if (!post) throw unreadable(action);
+  return post;
+}
+
+async function readMetrics(token: string, mediaId: string, metrics: string): Promise<Map<unknown, number | null>> {
+  const url = `${API}/${encodeURIComponent(mediaId)}/insights?metric=${metrics}`;
+  const body = await request({ url, action: "read post numbers", token });
+  const rows = (Array.isArray(body.data) ? body.data : []) as ({ name?: unknown; values?: { value?: unknown }[] } | null)[];
+  return new Map(rows.map((row) => [row?.name, asNumber(row?.values?.[0]?.value)]));
+}
+
+/**
+ * Needs the insights permission; without it Meta's refusal reads as `auth`, so check the permission first.
+ * If Meta refuses the whole request over one metric, each is asked for alone and only the refused ones stay null.
+ */
+export async function getPostNumbers(token: string, mediaId: string): Promise<PostNumbers> {
+  const metrics = ["views", "reach", "likes", "comments", "saved", "shares"];
+  let found: Map<unknown, number | null>;
+  try {
+    found = await readMetrics(token, mediaId, metrics.join());
+  } catch (error) {
+    if (!isRefusedField(error)) throw error;
+    found = new Map();
+    for (const metric of metrics) {
+      try {
+        for (const [name, value] of await readMetrics(token, mediaId, metric)) found.set(name, value);
+      } catch (refusal) {
+        if (!isRefusedField(refusal)) throw refusal;
+      }
+    }
+  }
+  const number = (name: string) => found.get(name) ?? null;
+  return {
+    views: number("views"),
+    reach: number("reach"),
+    likes: number("likes"),
+    comments: number("comments"),
+    saves: number("saved"),
+    shares: number("shares"),
+  };
+}
+
+/** A public reply under the comment. It is a send: never repeat one that ends as `unknown`. */
+export async function replyToComment(token: string, commentId: string, text: string): Promise<void> {
+  if (!text.trim()) throw new InstagramError("The reply is empty.", "rejected");
+  const action = "reply to comment";
+  const url = `${API}/${encodeURIComponent(commentId)}/replies`;
+  const body = await request({ url, action, method: "POST", token, json: { message: text }, sending: true });
+  if (!asText(body.id)) throw unreadable(action, "unknown");
+}
+
+type Sent = { messageId: string; recipientId: string | null };
+
+async function send(token: string, igUserId: string, to: Recipient, message: Json): Promise<Sent> {
   const action = "send message";
   const body = await request({
     url: `${API}/${encodeURIComponent(igUserId)}/messages`,
@@ -230,14 +359,15 @@ async function send(token: string, igUserId: string, to: Recipient, message: Jso
   });
   const messageId = asText(body.message_id);
   if (!messageId) throw unreadable(action, "unknown");
-  return { messageId };
+  return { messageId, recipientId: asText(body.recipient_id) };
 }
 
 /**
  * Text over 1000 bytes is refused before any call, not cut: a blind cut could end inside a price
  * or a link. Callers shorten it first. Malayalam and Hindi letters take 3 bytes each.
+ * `recipientId` is the person's id, which a private reply to a comment does not know beforehand.
  */
-export async function sendText(token: string, igUserId: string, to: Recipient, text: string): Promise<{ messageId: string }> {
+export async function sendText(token: string, igUserId: string, to: Recipient, text: string): Promise<Sent> {
   if (!text.trim()) throw new InstagramError("The message is empty.", "rejected");
   if (Buffer.byteLength(text, "utf8") > MAX_TEXT_BYTES) {
     throw new InstagramError(`The message is over ${MAX_TEXT_BYTES} bytes.`, "rejected");
@@ -267,7 +397,8 @@ export async function sendCards(token: string, igUserId: string, igsid: string, 
     ...(card.imageUrl ? { image_url: card.imageUrl } : {}),
     buttons: [{ type: "web_url", title: "Buy now", url: card.url }],
   }));
-  return send(token, igUserId, { igsid }, {
+  const { messageId } = await send(token, igUserId, { igsid }, {
     attachment: { type: "template", payload: { template_type: "generic", elements } },
   });
+  return { messageId };
 }

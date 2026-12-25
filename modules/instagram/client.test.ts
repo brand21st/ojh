@@ -5,7 +5,11 @@ import {
   exchangeCode,
   getAccount,
   getCustomer,
+  getPost,
+  getPostNumbers,
+  listPosts,
   refreshToken,
+  replyToComment,
   sendCards,
   sendText,
   subscribe,
@@ -169,7 +173,7 @@ describe("connecting", () => {
 describe("sending", () => {
   it("sends the token in the header, never in the message URL", async () => {
     reply(SENT);
-    expect(await send()).toEqual({ messageId: "mid-1" });
+    expect(await send()).toEqual({ messageId: "mid-1", recipientId: PERSON.igsid });
     const { url, init, headers } = call();
     expect(url).toBe(`https://graph.instagram.com/v27.0/${IG}/messages`);
     expect(url).not.toContain("access_token");
@@ -183,6 +187,29 @@ describe("sending", () => {
     reply(SENT);
     await sendText(TOKEN, IG, { commentId: "c-1" }, "Hello");
     expect(sentBody().recipient).toEqual({ comment_id: "c-1" });
+  });
+
+  it("returns the recipient id of a private reply", async () => {
+    const answer = () => sendText(TOKEN, IG, { commentId: "c-1" }, "Hello");
+    reply(SENT);
+    expect(await answer()).toEqual({ messageId: "mid-1", recipientId: PERSON.igsid });
+    reply(`{"recipient_id":${IG},"message_id":"mid-2"}`);
+    expect(await answer()).toEqual({ messageId: "mid-2", recipientId: IG });
+    // The message went out, so a missing person id must not look like a failed send.
+    reply({ message_id: "mid-3" });
+    expect(await answer()).toEqual({ messageId: "mid-3", recipientId: null });
+  });
+
+  it("answers a comment in public", async () => {
+    reply({ id: "17870913679156914" });
+    expect(await replyToComment(TOKEN, "c-1", "Sent! Check your message requests.")).toBeUndefined();
+    const { url, init, headers } = call();
+    expect(url).toBe("https://graph.instagram.com/v27.0/c-1/replies");
+    expect(init.method).toBe("POST");
+    expect(headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+    expect(sentBody()).toEqual({ message: "Sent! Check your message requests." });
+    expect(await failure(replyToComment(TOKEN, "c-1", "  "))).toMatchObject({ kind: "rejected" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("counts text in bytes and refuses long text without sending it", async () => {
@@ -229,6 +256,167 @@ describe("sending", () => {
       expect(await failure(sendCards(TOKEN, IG, PERSON.igsid, Array(count).fill(CARD)))).toMatchObject({ kind: "rejected" });
     }
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("posts", () => {
+  const POST = {
+    id: "17900000000000001",
+    permalink: "https://www.instagram.com/p/abc/",
+    media_type: "IMAGE",
+    media_url: "https://cdn.test/a.jpg",
+    caption: "Onam sarees",
+    timestamp: "2026-12-20T18:10:00+0000",
+  };
+  const MISSING = { code: 100, error_subcode: 33 };
+  const fieldsOf = (index: number) => new URL(call(index).url).searchParams.get("fields");
+
+  it("lists 24 posts a page and gives the next page's cursor", async () => {
+    reply({ data: [POST], paging: { cursors: { before: "b", after: "next-1" }, next: "https://graph.instagram.com/next" } });
+    expect(await listPosts(TOKEN, IG)).toEqual({
+      posts: [
+        {
+          id: POST.id,
+          permalink: POST.permalink,
+          thumbnailUrl: POST.media_url,
+          caption: "Onam sarees",
+          isReel: false,
+          postedAt: "2026-12-20T18:10:00.000Z",
+        },
+      ],
+      next: "next-1",
+    });
+    const first = new URL(call(0).url);
+    expect(first.origin + first.pathname).toBe(`https://graph.instagram.com/v27.0/${IG}/media`);
+    expect(Object.fromEntries(first.searchParams)).toEqual({
+      fields: "id,permalink,media_type,media_url,thumbnail_url,timestamp,caption",
+      limit: "24",
+    });
+    expect(call(0).headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+
+    // Meta gives a cursor on the last page too; only `next` says that more follows.
+    reply({ data: [], paging: { cursors: { after: "end" } } });
+    expect(await listPosts(TOKEN, IG, "next-1")).toEqual({ posts: [], next: null });
+    expect(new URL(call(1).url).searchParams.get("after")).toBe("next-1");
+  });
+
+  it("leaves stories out", async () => {
+    reply({ data: [{ ...POST, id: "s-1", permalink: "https://www.instagram.com/stories/shop/1/" }, POST] });
+    expect((await listPosts(TOKEN, IG)).posts.map((post) => post.id)).toEqual([POST.id]);
+  });
+
+  it("marks a post as a reel from its link", async () => {
+    reply({ ...POST, permalink: "https://www.instagram.com/reel/abc/" });
+    expect(await getPost(TOKEN, POST.id)).toMatchObject({ isReel: true });
+    reply({ ...POST, media_type: "VIDEO" });
+    expect(await getPost(TOKEN, POST.id)).toMatchObject({ isReel: false });
+  });
+
+  it("works when Meta leaves out caption, media_url and thumbnail_url", async () => {
+    const empty = { permalink: null, thumbnailUrl: null, caption: null, isReel: false, postedAt: null };
+    reply({ data: [{ id: "1" }, { id: "2", media_type: "VIDEO" }] });
+    expect((await listPosts(TOKEN, IG)).posts).toEqual([{ id: "1", ...empty }, { id: "2", ...empty }]);
+    reply({ id: "1", timestamp: "not a date" });
+    expect(await getPost(TOKEN, "1")).toEqual({ id: "1", ...empty });
+  });
+
+  it("uses thumbnail_url for video and media_url for an image", async () => {
+    const video = { ...POST, media_type: "VIDEO", media_url: "https://cdn.test/a.mp4" };
+    reply({ data: [{ ...video, thumbnail_url: "https://cdn.test/cover.jpg" }, video, POST, { ...POST, media_type: "CAROUSEL_ALBUM" }] });
+    expect((await listPosts(TOKEN, IG)).posts.map((post) => post.thumbnailUrl)).toEqual([
+      "https://cdn.test/cover.jpg",
+      null, // a video file is not a picture
+      POST.media_url,
+      POST.media_url,
+    ]);
+  });
+
+  it("reads posts without the caption when Meta refuses that field", async () => {
+    const plain = { ...POST, caption: undefined };
+    refuse({ code: 100 });
+    reply({ data: [plain] });
+    expect((await listPosts(TOKEN, IG)).posts).toMatchObject([{ id: POST.id, caption: null }]);
+    refuse({ code: 100 });
+    reply(plain);
+    expect(await getPost(TOKEN, POST.id)).toMatchObject({ id: POST.id, caption: null });
+    for (const index of [1, 3]) expect(fieldsOf(index)).toBe("id,permalink,media_type,media_url,thumbnail_url,timestamp");
+  });
+
+  it("returns null only for a post that Meta says does not exist", async () => {
+    refuse(MISSING);
+    expect(await getPost(TOKEN, POST.id)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    for (const [error, kind] of [
+      [{ code: 190 }, "auth"],
+      [{ code: 10 }, "auth"],
+      [{ code: 4 }, "rate_limit"],
+      [{ code: 2 }, "temporary"],
+      [{ code: 200 }, "rejected"],
+    ] as const) {
+      refuse(error);
+      expect(await failure(getPost(TOKEN, POST.id))).toMatchObject({ kind });
+    }
+    reply("<html>", 404);
+    expect(await failure(getPost(TOKEN, POST.id))).toMatchObject({ kind: "rejected" });
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    expect(await failure(getPost(TOKEN, POST.id))).toMatchObject({ kind: "temporary" });
+    refuse({ code: 100 });
+    refuse({ code: 100 });
+    expect(await failure(getPost(TOKEN, POST.id))).toMatchObject({ kind: "rejected", code: 100 });
+  });
+
+  it("does not take an unknown answer as no posts or a deleted post", async () => {
+    reply({});
+    expect(await failure(listPosts(TOKEN, IG))).toMatchObject({ kind: "temporary" });
+    reply({});
+    expect(await failure(getPost(TOKEN, POST.id))).toMatchObject({ kind: "temporary" });
+  });
+
+  describe("numbers", () => {
+    const NONE = { views: null, reach: null, likes: null, comments: null, saves: null, shares: null };
+    const metric = (name: string, value: unknown) => ({ name, period: "lifetime", values: [{ value }] });
+    const numbers = () => getPostNumbers(TOKEN, POST.id);
+
+    it("reads all six numbers and keeps a real 0", async () => {
+      reply({ data: [metric("views", 900), metric("reach", 700), metric("likes", 50), metric("comments", 9), metric("saved", 4), metric("shares", 0)] });
+      expect(await numbers()).toEqual({ views: 900, reach: 700, likes: 50, comments: 9, saves: 4, shares: 0 });
+      expect(call().url).toBe(`https://graph.instagram.com/v27.0/${POST.id}/insights?metric=views,reach,likes,comments,saved,shares`);
+      expect(call().headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+    });
+
+    it("returns null, not 0, for a number Meta leaves out", async () => {
+      reply({ data: [metric("views", 900), { name: "reach", values: [] }, { name: "likes" }, metric("comments", "9"), metric("saved", null), null] });
+      expect(await numbers()).toEqual({ ...NONE, views: 900 });
+      for (const answer of [{ data: [] }, {}, { data: "none" }]) {
+        reply(answer);
+        expect(await numbers()).toEqual(NONE);
+      }
+    });
+
+    it("keeps the other numbers when Meta refuses one metric for this kind of post", async () => {
+      const values: Record<string, number> = { views: 900, reach: 700, likes: 50, comments: 9, saved: 4 };
+      fetchMock.mockImplementation(async (url) => {
+        const name = new URL(String(url)).searchParams.get("metric")!;
+        const known = name in values;
+        return new Response(JSON.stringify(known ? { data: [metric(name, values[name])] } : { error: { code: 100 } }), { status: known ? 200 : 400 });
+      });
+      expect(await numbers()).toEqual({ views: 900, reach: 700, likes: 50, comments: 9, saves: 4, shares: null });
+      expect(fetchMock).toHaveBeenCalledTimes(7);
+    });
+
+    it("reports a limit, a lost login or a missing post instead of empty numbers", async () => {
+      for (const [error, kind] of [[{ code: 4 }, "rate_limit"], [{ code: 190 }, "auth"], [{ code: 2 }, "temporary"], [MISSING, "rejected"]] as const) {
+        refuse(error);
+        expect(await failure(numbers())).toMatchObject({ kind });
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      // The limit is reached while asking one by one.
+      refuse({ code: 100 });
+      reply({ data: [metric("views", 900)] });
+      refuse({ code: 4 });
+      expect(await failure(numbers())).toMatchObject({ kind: "rate_limit" });
+      expect(fetchMock).toHaveBeenCalledTimes(7);
+    });
   });
 });
 
@@ -353,6 +541,30 @@ describe("errors", () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
+  it("treats an unclear public reply as unknown", async () => {
+    const answer = () => replyToComment(TOKEN, "c-1", "Sent!");
+    reply({});
+    expect(await failure(answer())).toMatchObject({ kind: "unknown" });
+    reply("<html>", 502);
+    expect(await failure(answer())).toMatchObject({ kind: "unknown" });
+    refuse({ code: 2 }, 500);
+    expect(await failure(answer())).toMatchObject({ kind: "unknown", code: 2 });
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    expect(await failure(answer())).toMatchObject({ kind: "unknown" });
+    refuse({ code: 100, error_subcode: 33 });
+    expect(await failure(answer())).toMatchObject({ kind: "rejected" });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it("keeps a limit recognisable on public and private replies", async () => {
+    for (const code of [4, 613, 80002, 80006]) {
+      for (const run of [() => replyToComment(TOKEN, "c-1", "Sent!"), () => sendText(TOKEN, IG, { commentId: "c-1" }, "Hello")]) {
+        refuse({ code });
+        expect(await failure(run())).toMatchObject({ kind: "rate_limit", code });
+      }
+    }
+  });
+
   it("reports a connection lost while reading the answer to a send as unknown", async () => {
     const broken = new ReadableStream({ start: (controller) => controller.error(new TypeError("terminated")) });
     fetchMock.mockResolvedValueOnce(new Response(broken));
@@ -361,7 +573,9 @@ describe("errors", () => {
 
   it("never shows a token, secret, address or message text", async () => {
     const leak = `${TOKEN} ${SECRET} https://graph.instagram.com/x?access_token=${TOKEN} Private words`;
-    const runs = [() => send("Private words"), () => refreshToken(TOKEN), () => exchangeCode("abc"), () => getAccount(TOKEN)];
+    const runs: (() => Promise<unknown>)[] = [() => send("Private words"), () => refreshToken(TOKEN), () => exchangeCode("abc"), () => getAccount(TOKEN)];
+    runs.push(() => replyToComment(TOKEN, "c-1", "Private words"));
+    runs.push(() => listPosts(TOKEN, IG), () => getPost(TOKEN, "1"), () => getPostNumbers(TOKEN, "1"));
     for (const run of runs) {
       refuse({ code: 190, message: leak, error_user_msg: leak });
       const refused = await failure(run());
