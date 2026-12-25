@@ -88,11 +88,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("labels messages AI, Rule and Seller, and locks the box when the window is closed", async () => {
+it("labels messages AI, Campaign and Seller, and locks the box when the window is closed", async () => {
   await show();
   const rows = [...host.querySelectorAll("li")].map((row) => row.textContent);
   expect(rows[1]).toContain("AI");
-  expect(rows[2]).toContain("Rule");
+  expect(rows[2]).toContain("Campaign");
   expect(rows[3]).toContain("Seller");
   expect(box()).not.toBeNull();
 

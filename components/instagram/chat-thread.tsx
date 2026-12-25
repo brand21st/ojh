@@ -19,7 +19,7 @@ import type { AiState, SendStatus } from "@/modules/instagram/types";
 const MAX_BYTES = 1000;
 const encoder = new TextEncoder();
 
-const SENDER = { ai: "AI", rule: "Rule", seller: "Seller" };
+const SENDER = { ai: "AI", rule: "Campaign", seller: "Seller" };
 const MEDIA: Record<string, string> = {
   photo: "Sent a photo. Open it in the Instagram app.",
   voice: "Sent a voice note. Play it in the Instagram app.",

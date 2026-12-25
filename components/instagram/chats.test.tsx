@@ -55,6 +55,14 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("says who wrote the last message, and names a campaign's DM", async () => {
+  const last = (sender: string) => ({ ...chat(sender, 50), preview: { sender, text: "Hello", media: null } });
+  server.chats = [last("rule"), { ...last("seller"), lastMessageAt: at(49) }];
+  await pass(10_100);
+  expect(host.textContent).toContain("Campaign: Hello");
+  expect(host.textContent).toContain("You: Hello");
+});
+
 it("refreshes only the first page, and loses or doubles no row", async () => {
   await press("Show more chats");
   await pass(50);
