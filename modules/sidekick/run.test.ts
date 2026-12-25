@@ -3,15 +3,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { TenantContext } from "@/lib/api/context";
 import { ERROR_CODES } from "@/lib/api/errors";
-import type { ChatFetch } from "@/modules/agent-core/loop";
+import { OpenRouterError, type ChatFetch } from "@/modules/agent-core/loop";
+import { memoryDb } from "@/modules/sidekick/memory-db.test-util";
 import type { Permission } from "@/types/domain";
 
 const mocks = vi.hoisted(() => ({
   config: { enabled: true, apiKey: "or-key", model: "test/model" } as Record<string, unknown>,
+  logError: vi.fn(),
+  logInfo: vi.fn(),
 }));
 
+vi.mock("@/lib/logger", () => ({ logError: mocks.logError, logInfo: mocks.logInfo }));
 vi.mock("@/modules/openrouter/platform-config", () => ({
-  DEFAULT_OPENROUTER_MODEL: "default/model",
   getPlatformOpenRouterConfig: vi.fn(async () => mocks.config),
 }));
 vi.mock("@/modules/sidekick/help", () => ({ helpForPrompt: vi.fn(async () => "<help_page slug=\"x\">Help body</help_page>") }));
@@ -38,6 +41,7 @@ vi.mock("@/modules/sidekick/actions/propose", async () => {
 });
 
 const { askSidekick } = await import("@/modules/sidekick/run");
+const { sidekickModels } = await import("@/modules/sidekick/models");
 const { getThread, listThreads, unreadCount } = await import("@/modules/sidekick/threads");
 
 const ORG = "11111111-1111-4111-8111-111111111111";
@@ -46,63 +50,8 @@ const USER = "66666666-6666-4666-8666-666666666666";
 const OTHER_USER = "77777777-7777-4777-8777-777777777777";
 const THREAD = "55555555-5555-4555-8555-555555555555";
 const THREAD_2 = "55555555-5555-4555-8555-000000000002";
+const [MAIN_MODEL, BACKUP_MODEL] = sidekickModels();
 const PAGE = { path: "/dashboard/orders" };
-
-type Row = Record<string, unknown>;
-type Filter = (row: Row) => boolean;
-
-/** In-memory PostgREST stand-in with the filters these modules use. */
-function memoryDb(tables: Record<string, Row[]> = {}) {
-  let seq = 0;
-  function from(table: string) {
-    const rows = (tables[table] ??= []);
-    const filters: Filter[] = [];
-    let op: "select" | "insert" | "update" = "select";
-    let inserted: Row[] = [];
-    let patch: Row = {};
-    let sort: { col: string; asc: boolean } | null = null;
-    let limit = Infinity;
-    const run = () => {
-      if (op === "insert") {
-        const created = inserted.map((row) => ({
-          id: `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`,
-          created_at: new Date(Date.now() + seq).toISOString(),
-          ...row,
-        }));
-        rows.push(...created);
-        return { data: created, error: null };
-      }
-      let hits = rows.filter((row) => filters.every((f) => f(row)));
-      if (op === "update") {
-        for (const row of hits) Object.assign(row, patch);
-        return { data: hits, error: null };
-      }
-      if (sort) {
-        const { col, asc } = sort;
-        hits = [...hits].sort((a, b) => (String(a[col]) < String(b[col]) ? -1 : String(a[col]) > String(b[col]) ? 1 : 0) * (asc ? 1 : -1));
-      }
-      return { data: hits.slice(0, limit).map((row) => ({ ...row })), error: null };
-    };
-    const builder: Record<string, unknown> = {
-      select: () => builder,
-      insert: (value: Row | Row[]) => ((op = "insert"), (inserted = Array.isArray(value) ? value : [value]), builder),
-      update: (value: Row) => ((op = "update"), (patch = value), builder),
-      eq: (col: string, v: unknown) => (filters.push((r) => r[col] === v), builder),
-      in: (col: string, v: unknown[]) => (filters.push((r) => v.includes(r[col])), builder),
-      not: (col: string, _op: string, v: unknown) => (filters.push((r) => (r[col] ?? null) !== v), builder),
-      order: (col: string, opts?: { ascending?: boolean }) => ((sort = { col, asc: opts?.ascending !== false }), builder),
-      limit: (n: number) => ((limit = n), builder),
-      maybeSingle: async () => ({ data: (run().data as Row[])[0] ?? null, error: null }),
-      single: async () => {
-        const row = (run().data as Row[])[0] ?? null;
-        return { data: row, error: row ? null : { message: "no rows" } };
-      },
-      then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => Promise.resolve(run()).then(resolve, reject),
-    };
-    return builder;
-  }
-  return { client: { from: vi.fn(from) } as unknown as SupabaseClient, tables };
-}
 
 function tenantOf(opts: { userId?: string; org?: string } = {}): TenantContext {
   return {
@@ -127,6 +76,8 @@ beforeEach(() => {
   mocks.config = { enabled: true, apiKey: "or-key", model: "test/model" };
   db = memoryDb();
   user = memoryDb().client;
+  mocks.logError.mockClear();
+  mocks.logInfo.mockClear();
 });
 
 function ask(raw: unknown, chat: ReturnType<typeof vi.fn>, tenant = tenantOf()) {
@@ -148,13 +99,13 @@ describe("askSidekick", () => {
     expect(messages[0]).toMatchObject({ organization_id: ORG, thread_id: out.threadId, content: { text: "How are my orders?" }, page_context: PAGE });
     expect(messages[1]).toMatchObject({
       content: { text: "Your orders are fine." },
-      model: "test/model",
+      model: MAIN_MODEL,
       tokens_in: 100,
       tokens_out: 20,
     });
 
     const body = chat.mock.calls[0][0] as { messages: Array<{ role: string; content: string }>; model: string };
-    expect(body.model).toBe("test/model");
+    expect(body.model).toBe(MAIN_MODEL);
     expect(body.messages[0].role).toBe("system");
     expect(body.messages[0].content).toContain("PostBus Sidekick");
     expect(body.messages[0].content).toContain("Help body");
@@ -166,10 +117,43 @@ describe("askSidekick", () => {
     ]);
   });
 
-  it("falls back to the default model", async () => {
-    mocks.config = { enabled: true, apiKey: "or-key", model: "" };
-    await ask({ question: "Hi there", page: PAGE }, answerOnly("Hello"));
-    expect(db.tables.sidekick_messages[1].model).toBe("default/model");
+  it("uses Sidekick's own model whatever the admin setting holds", async () => {
+    mocks.config = { enabled: true, apiKey: "or-key", model: "openai/o1" };
+    const chat = answerOnly("Hello");
+    await ask({ question: "Hi there", page: PAGE }, chat);
+    expect(chat.mock.calls[0][0]).toMatchObject({ model: MAIN_MODEL });
+  });
+
+  it("answers from the backup model when the main one fails, and stores the backup's name", async () => {
+    const chat = vi
+      .fn()
+      .mockRejectedValueOnce(new OpenRouterError("OpenRouter 404", "http", 404))
+      .mockResolvedValueOnce({ choices: [{ message: { content: "Backup here." } }] });
+    expect((await ask({ question: "Hi there", page: PAGE }, chat)).answer).toBe("Backup here.");
+    expect(db.tables.sidekick_messages[1].model).toBe(BACKUP_MODEL);
+    expect(mocks.logError).toHaveBeenCalledWith("sidekick.ai_call_failed", expect.objectContaining({ model: MAIN_MODEL, kind: "http", status: 404 }));
+  });
+
+  it("logs sidekick.ask_done with ms, model, failedCalls and failedTools, and no question text", async () => {
+    await ask({ question: "Private words here", page: PAGE }, answerOnly("Secret answer"));
+    expect(mocks.logInfo).toHaveBeenCalledWith("sidekick.ask_done", {
+      organizationId: ORG,
+      threadId: expect.any(String),
+      ms: expect.any(Number),
+      model: MAIN_MODEL,
+      failedCalls: 0,
+      failedTools: [],
+    });
+    expect(JSON.stringify(mocks.logInfo.mock.calls)).not.toMatch(/Private|Secret/);
+  });
+
+  it("does not save the question when earlier messages cannot be loaded", async () => {
+    db.tables.sidekick_threads = [{ id: THREAD, organization_id: ORG, created_by: USER, title: "Mine" }];
+    db.failSelects.add("sidekick_messages");
+    const chat = answerOnly("x");
+    await expect(ask({ question: "And now?", threadId: THREAD, page: PAGE }, chat)).rejects.toMatchObject({ code: ERROR_CODES.JOB_FAILED });
+    expect(db.tables.sidekick_messages).toHaveLength(0);
+    expect(chat).not.toHaveBeenCalled();
   });
 
   it("returns action cards created during the loop", async () => {
@@ -300,6 +284,102 @@ describe("askSidekick", () => {
     mocks.config = { enabled: false, apiKey: "" };
     await expect(ask({ question: "Hello", page: PAGE }, answerOnly("x"))).rejects.toMatchObject({ code: ERROR_CODES.INTEGRATION_NOT_CONNECTED });
     expect(db.tables.sidekick_threads ?? []).toHaveLength(0);
+  });
+});
+
+describe("memory of lookups", () => {
+  it("replays only the latest two lookups, each before its answer", async () => {
+    db.tables.sidekick_threads = [{ id: THREAD, organization_id: ORG, created_by: USER, title: "Orders" }];
+    db.tables.sidekick_messages = [1, 2, 3].flatMap((n) => [
+      { id: `u${n}`, organization_id: ORG, thread_id: THREAD, role: "user", content: { text: `Q${n}` }, created_at: `2026-12-25T0${n}:00:00.000Z` },
+      {
+        id: `a${n}`, organization_id: ORG, thread_id: THREAD, role: "assistant", content: { text: `A${n}` },
+        tool_calls: [{ name: "get_order", arguments: "{}", ok: true, result: `data${n}` }], created_at: `2026-12-25T0${n}:00:01.000Z`,
+      },
+    ]);
+    const chat = answerOnly("ok");
+    await ask({ question: "And its PIN?", threadId: THREAD, page: PAGE }, chat);
+    const sent = (chat.mock.calls[0][0] as { messages: Array<{ role: string; content: string }> }).messages.slice(1, -2).map((m) => m.content);
+    expect(sent).toEqual([
+      "Q1", "A1",
+      "Q2", "[Data looked up at 2026-12-25 07:30 IST. It may have changed.]\nget_order {}: data2", "A2",
+      "Q3", "[Data looked up at 2026-12-25 08:30 IST. It may have changed.]\nget_order {}: data3", "A3",
+    ]);
+  });
+});
+
+describe("repeated questions", () => {
+  const REQUEST = "88888888-8888-4888-8888-888888888888";
+  const raw = { question: "Where is my parcel?", page: PAGE, requestId: REQUEST };
+  const users = () => db.tables.sidekick_messages.filter((m) => m.role === "user");
+
+  it("returns the saved answer and cards for a repeated requestId without calling the AI", async () => {
+    const first = vi
+      .fn()
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "create_support_ticket", arguments: JSON.stringify({ summary: "Parcel is lost" }) } }] } }],
+      })
+      .mockResolvedValueOnce({ choices: [{ message: { content: "Tap Confirm." } }] });
+    const saved = await ask(raw, first);
+    const again = answerOnly("a different answer");
+    expect(await ask(raw, again)).toEqual(saved);
+    expect(saved.actions).toHaveLength(1);
+    expect(again).not.toHaveBeenCalled();
+    expect(db.tables.sidekick_threads).toHaveLength(1);
+    expect(db.tables.sidekick_messages).toHaveLength(3);
+  });
+
+  it("answers CONFLICT while the first run is active", async () => {
+    let finish: (value: unknown) => void = () => {};
+    const slow = vi.fn(() => new Promise((resolve) => (finish = resolve)));
+    const running = ask(raw, slow);
+    await vi.waitFor(() => expect(slow).toHaveBeenCalled());
+    const second = answerOnly("x");
+    await expect(ask(raw, second)).rejects.toMatchObject({ code: ERROR_CODES.CONFLICT, message: "Sidekick is still working on this question." });
+    expect(second).not.toHaveBeenCalled();
+    finish({ choices: [{ message: { content: "Done." } }] });
+    expect((await running).answer).toBe("Done.");
+  });
+
+  it("runs again after a failed run, in the same thread, with one user message", async () => {
+    await expect(ask(raw, vi.fn().mockRejectedValue(new OpenRouterError("OpenRouter 401", "http", 401)))).rejects.toMatchObject({ code: ERROR_CODES.PROVIDER_ERROR });
+    expect(users()[0].content).toMatchObject({ failedAt: expect.any(String) });
+    const out = await ask(raw, answerOnly("Here it is."));
+    expect(out.answer).toBe("Here it is.");
+    expect(db.tables.sidekick_threads).toHaveLength(1);
+    expect(users()).toHaveLength(1);
+    expect(users()[0].content).not.toHaveProperty("failedAt");
+  });
+
+  it("runs again when a run started more than 80 s ago and never finished", async () => {
+    await expect(ask(raw, vi.fn().mockRejectedValue(new OpenRouterError("OpenRouter 401", "http", 401)))).rejects.toThrow();
+    const stuck = (age: number) => {
+      users()[0].content = { text: raw.question, requestId: REQUEST, startedAt: new Date(Date.now() - age).toISOString() };
+    };
+    stuck(79_000);
+    await expect(ask(raw, answerOnly("x"))).rejects.toMatchObject({ code: ERROR_CODES.CONFLICT });
+    stuck(81_000);
+    expect((await ask(raw, answerOnly("Recovered."))).answer).toBe("Recovered.");
+  });
+
+  it("sends the question to the AI once on a rerun", async () => {
+    await expect(ask(raw, vi.fn().mockRejectedValue(new OpenRouterError("OpenRouter 401", "http", 401)))).rejects.toThrow();
+    const chat = answerOnly("ok");
+    await ask(raw, chat);
+    const sent = (chat.mock.calls[0][0] as { messages: Array<{ content: string }> }).messages;
+    expect(sent.filter((m) => m.content === raw.question)).toHaveLength(1);
+  });
+
+  it("treats another user's requestId as not found", async () => {
+    await ask(raw, answerOnly("Mine."));
+    const chat = answerOnly("x");
+    await expect(ask(raw, chat, tenantOf({ userId: OTHER_USER }))).rejects.toMatchObject({ code: ERROR_CODES.RESOURCE_NOT_FOUND });
+    expect(chat).not.toHaveBeenCalled();
+  });
+
+  it("does not match a requestId from another organization", async () => {
+    await ask(raw, answerOnly("Mine."));
+    expect((await ask(raw, answerOnly("Separate."), tenantOf({ org: OTHER_ORG }))).answer).toBe("Separate.");
   });
 });
 

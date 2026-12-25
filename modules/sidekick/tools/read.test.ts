@@ -146,6 +146,14 @@ describe("get_order", () => {
     });
   });
 
+  it("reads the booked parcel, in Indian time, when the order also has a newer draft", async () => {
+    const parcel = { status: "BOOKED", barcode: "EK123456789IN", booked_at: "2026-12-24T19:30:00Z", created_at: "2026-12-24T00:00:00Z" };
+    const draft = { status: "DRAFT", barcode: null, created_at: "2026-12-25T00:00:00Z" };
+    mocks.getOrder.mockResolvedValue(orderRow({ shipment: draft, shipments: [draft, parcel] }));
+    const out = await call(makeCtx(fakeSupabase().client), "get_order", { order: ORDER_ID });
+    expect(out.value).toMatchObject({ bookedAt: "2026-12-25 01:00 IST", barcode: "EK123456789IN" });
+  });
+
   it('returns { error: "Order not found" } for a foreign id without searching', async () => {
     const db = fakeSupabase();
     mocks.getOrder.mockRejectedValue(new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Order not found."));

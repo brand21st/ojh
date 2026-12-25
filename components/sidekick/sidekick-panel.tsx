@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { SidekickActionResult, SidekickCardStatus } from "@/components/sidekick/action-card";
+import { sendQuestion, type AskBody, type AskResponse } from "@/components/sidekick/ask-client";
 import { withLocalAnswer, type AskedAction, type LocalAnswer } from "@/components/sidekick/local-answer";
 import { MessageList, type SidekickMessage } from "@/components/sidekick/message-list";
 import {
@@ -21,12 +22,15 @@ import {
 } from "@/components/sidekick/sidekick-launcher";
 import { suggestionsFor } from "@/components/sidekick/suggestions";
 import { usePageContext } from "@/components/sidekick/use-page-context";
-import { api } from "@/lib/hooks/use-api";
+import { ApiError, api } from "@/lib/hooks/use-api";
 import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { RechargeLimits } from "@/modules/wallet/recharge-quote";
 
-export const TALK_TO_TEAM_QUESTION = "Please create a support ticket for my issue.";
+const TEAM_HINT = "Type your problem here, then tap Talk to PostBus team.";
+const TEAM_SUMMARY_MIN = 10;
+/** The open chat, kept per browser tab so a reload returns to it. */
+const THREAD_STORAGE_KEY = "postbus.sidekick.thread";
 const QUESTION_MAX = 1000;
 const NOW_TICK_MS = 30_000;
 
@@ -36,7 +40,8 @@ type ThreadDetail = {
   ticket: { publicNumber: string; status: string } | null;
   messages: SidekickMessage[];
 };
-type AskResponse = { threadId: string; answer: string; actions: AskedAction[]; tools: unknown[] };
+type TicketResponse = { threadId: string; actions: AskedAction[] };
+type FailedQuestion = { text: string; requestId: string };
 type ConfirmResponse = {
   status: "done" | "failed" | "running";
   result: SidekickActionResult;
@@ -63,6 +68,23 @@ function useNow() {
   return now;
 }
 
+function savedThreadId() {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage.getItem(THREAD_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveThreadId(id: string | null) {
+  try {
+    if (id) window.sessionStorage.setItem(THREAD_STORAGE_KEY, id);
+    else window.sessionStorage.removeItem(THREAD_STORAGE_KEY);
+  } catch {
+    // the chat still works; it just does not survive a reload
+  }
+}
+
 function closePanel() {
   setSidekickOpen(false);
   document.querySelector<HTMLElement>("[data-sidekick-launcher]")?.focus();
@@ -82,17 +104,22 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
   const now = useNow();
 
   const [view, setView] = useState<"chat" | "threads">("chat");
-  const [threadId, setThreadIdState] = useState<string | null>(null);
+  const [threadId, setThreadIdState] = useState<string | null>(savedThreadId);
   // The thread on screen, read after an ask resolves so a switch made meanwhile is not undone.
-  const currentThread = useRef<string | null>(null);
+  const currentThread = useRef<string | null>(threadId);
   const setThreadId = (id: string | null) => {
     currentThread.current = id;
     setThreadIdState(id);
+    saveThreadId(id);
   };
   const [announcement, setAnnouncement] = useState("");
   const [draft, setDraft] = useState("");
   const [asking, setAsking] = useState<string | null>(null);
   const [askError, setAskError] = useState<string | null>(null);
+  // The question behind askError. Sending it again keeps its requestId, so it is never asked twice.
+  const [failed, setFailed] = useState<FailedQuestion | null>(null);
+  const [teamHint, setTeamHint] = useState(false);
+  const [contactingTeam, setContactingTeam] = useState(false);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [decided, setDecided] = useState<Record<string, { status: SidekickCardStatus; result: SidekickActionResult | null }>>({});
   // The last answer, shown from here while the saved thread does not have it (save failed).
@@ -102,7 +129,14 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
   const bottom = useRef<HTMLDivElement>(null);
 
   const fetchThread = async (id: string) => {
-    const data = await api<ThreadDetail>(`/api/v1/sidekick/threads/${id}`);
+    let data: ThreadDetail;
+    try {
+      data = await api<ThreadDetail>(`/api/v1/sidekick/threads/${id}`);
+    } catch (error) {
+      // A saved chat of another user or workspace: start fresh instead of showing an error.
+      if (error instanceof ApiError && error.status === 404 && currentThread.current === id) setThreadId(null);
+      throw error;
+    }
     // Opening a thread marks a PostBus team reply as seen.
     void client.invalidateQueries({ queryKey: SIDEKICK_UNREAD_KEY });
     return data;
@@ -144,43 +178,83 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
     if (visible) bottom.current?.scrollIntoView({ block: "end" });
   }, [visible, messages.length, asking]);
 
+  function clearNotices() {
+    setAskError(null);
+    setFailed(null);
+    setTeamHint(false);
+  }
+
+  /** Shows a server reply in the chat it belongs to, unless the merchant moved to another chat. */
+  async function showReply(startedIn: string | null, reply: { threadId: string; answer: string; actions: AskedAction[] }) {
+    setLocalAnswer({ ...reply, createdAt: new Date().toISOString() });
+    try {
+      await client.fetchQuery({ queryKey: threadKey(reply.threadId), queryFn: () => fetchThread(reply.threadId), staleTime: 0 });
+    } catch {
+      // the thread query retries once it is shown; the answer stays on screen meanwhile
+    }
+    if (currentThread.current === startedIn) {
+      setThreadId(reply.threadId);
+      setAnnouncement(reply.answer);
+    }
+    void client.invalidateQueries({ queryKey: THREADS_KEY });
+  }
+
   async function ask(question: string) {
     const text = question.trim().slice(0, QUESTION_MAX);
-    if (text.length < 2 || asking) return;
+    if (text.length < 2 || asking || contactingTeam) return;
+    const requestId = failed && failed.text === text ? failed.requestId : crypto.randomUUID();
     setAsking(text);
-    setAskError(null);
+    clearNotices();
     setDraft("");
     setView("chat");
     const startedIn = currentThread.current;
     try {
-      const data = await api<AskResponse>("/api/v1/sidekick/ask", {
-        method: "POST",
-        body: JSON.stringify({ question: text, ...(threadId ? { threadId } : {}), page }),
+      const data = await sendQuestion({
+        body: { question: text, requestId, ...(startedIn ? { threadId: startedIn } : {}), page },
+        post: (body: AskBody) => api<AskResponse>("/api/v1/sidekick/ask", { method: "POST", body: JSON.stringify(body) }),
       });
-      setLocalAnswer({
+      await showReply(startedIn, {
         threadId: data.threadId,
         answer: data.answer,
         actions: Array.isArray(data.actions) ? data.actions : [],
-        createdAt: new Date().toISOString(),
       });
-      try {
-        await client.fetchQuery({ queryKey: threadKey(data.threadId), queryFn: () => fetchThread(data.threadId), staleTime: 0 });
-      } catch {
-        // the thread query retries once it is shown; the answer stays on screen meanwhile
-      }
-      // Only follow the answer if the merchant is still on the thread they asked from.
-      if (currentThread.current === startedIn) {
-        setThreadId(data.threadId);
-        setAnnouncement(data.answer);
-      }
-      void client.invalidateQueries({ queryKey: THREADS_KEY });
     } catch (error) {
       setAskError(error instanceof Error ? error.message : "Sidekick could not answer. Try again.");
-      if (currentThread.current === startedIn) setDraft((current) => current || text);
+      setDraft((current) => current || text);
+      // Trying again belongs to the chat it was asked in; elsewhere the text goes out as a new question.
+      if (currentThread.current === startedIn) setFailed({ text, requestId });
       // The question is saved before the model runs, so an existing thread shows it.
       if (startedIn) void client.invalidateQueries({ queryKey: threadKey(startedIn) });
     } finally {
       setAsking(null);
+    }
+  }
+
+  /** Opens a ticket card without the AI, from the typed text or else the merchant's last question. */
+  async function talkToTeam() {
+    if (asking || contactingTeam) return;
+    const lastQuestion = [...messages].reverse().find((message) => message.role === "user");
+    const summary = (draft.trim() || failed?.text || (lastQuestion?.role === "user" ? lastQuestion.content.text : "") || "").trim();
+    clearNotices();
+    setView("chat");
+    if (summary.length < TEAM_SUMMARY_MIN) {
+      setTeamHint(true);
+      input.current?.focus();
+      return;
+    }
+    const startedIn = currentThread.current;
+    setContactingTeam(true);
+    try {
+      const data = await api<TicketResponse>("/api/v1/sidekick/tickets", {
+        method: "POST",
+        body: JSON.stringify({ summary, ...(startedIn ? { threadId: startedIn } : {}), page }),
+      });
+      setDraft((current) => (current.trim() === summary ? "" : current));
+      await showReply(startedIn, { threadId: data.threadId, answer: "", actions: data.actions });
+    } catch (error) {
+      setAskError(error instanceof Error ? error.message : "Could not prepare the ticket. Try again.");
+    } finally {
+      setContactingTeam(false);
     }
   }
 
@@ -220,7 +294,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
 
   function newChat() {
     setThreadId(null);
-    setAskError(null);
+    clearNotices();
     showChat();
   }
 
@@ -237,6 +311,9 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
   }
 
   const suggestions = suggestionsFor(page);
+  // On a second try the open chat already shows the saved question.
+  const lastMessage = messages.at(-1);
+  const askingIsShown = lastMessage?.role === "user" && lastMessage.content.text === asking;
   const showWelcome = view === "chat" && !asking && messages.length === 0 && !(threadId && thread.isLoading);
   const ticket = threadId ? thread.data?.ticket ?? null : null;
 
@@ -305,7 +382,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
                         type="button"
                         onClick={() => {
                           setThreadId(item.id);
-                          setAskError(null);
+                          clearNotices();
                           showChat();
                         }}
                         className={cn(
@@ -365,20 +442,27 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
               />
               {asking ? (
                 <div className="mt-4 space-y-4">
-                  <div className="flex justify-end">
-                    <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-brand px-3 py-2 text-sm text-white">
-                      {asking}
-                    </p>
-                  </div>
+                  {askingIsShown ? null : (
+                    <div className="flex justify-end">
+                      <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-brand px-3 py-2 text-sm text-white">
+                        {asking}
+                      </p>
+                    </div>
+                  )}
                   <p className="flex items-center gap-2 text-sm text-muted" aria-hidden>
                     <Loader2 className="size-4 animate-spin" /> Thinking…
                   </p>
                 </div>
               ) : null}
               {askError ? (
-                <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50/60 px-3 py-2 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-300">
-                  {askError}
-                </p>
+                <div role="alert" className="mt-3 space-y-2 rounded-lg border border-red-200 bg-red-50/60 px-3 py-2 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-300">
+                  <p>{askError}</p>
+                  {failed ? (
+                    <Button type="button" size="xs" variant="secondary" onClick={() => void ask(failed.text)}>
+                      Try again
+                    </Button>
+                  ) : null}
+                </div>
               ) : null}
               <p className="sr-only" role="status" aria-live="polite">
                 {asking ? "Thinking…" : announcement}
@@ -404,21 +488,26 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
                 type="submit"
                 size="icon-xs"
                 aria-label="Send"
-                disabled={Boolean(asking) || draft.trim().length < 2}
+                disabled={Boolean(asking) || contactingTeam || draft.trim().length < 2}
                 className="absolute bottom-2 right-2"
               >
                 {asking ? <Loader2 className="animate-spin" /> : <ArrowUp />}
               </Button>
             </div>
+            {teamHint ? (
+              <p role="status" className="text-xs text-muted">
+                {TEAM_HINT}
+              </p>
+            ) : null}
             <div className="flex items-center gap-2">
               <Button
                 type="button"
                 variant="ghost"
                 size="xs"
-                disabled={Boolean(asking)}
-                onClick={() => void ask(TALK_TO_TEAM_QUESTION)}
+                disabled={Boolean(asking) || contactingTeam}
+                onClick={() => void talkToTeam()}
               >
-                <Headset /> Talk to PostBus team
+                {contactingTeam ? <Loader2 className="animate-spin" /> : <Headset />} Talk to PostBus team
               </Button>
             </div>
           </form>

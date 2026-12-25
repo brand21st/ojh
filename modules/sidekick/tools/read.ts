@@ -1,3 +1,5 @@
+import { indianTime } from "@/modules/sidekick/indian-time";
+import { parcelShipment } from "@/modules/sidekick/tools/parcel";
 import { z } from "zod";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { getQuotaSnapshot } from "@/modules/billing/usage";
@@ -74,7 +76,7 @@ async function getOrderSummary(ctx: SidekickCtx, input: string) {
   const order = resolved.order;
 
   const id = String(order.id);
-  const shipment = (order.shipment as Row | null) ?? null;
+  const shipment = parcelShipment(order);
   const address = (order.shippingAddress as Row | null) ?? null;
   const queue = await queueItemForOrder(ctx, id);
   return {
@@ -84,7 +86,7 @@ async function getOrderSummary(ctx: SidekickCtx, input: string) {
     queueState: text(queue?.state),
     lastError: text(queue?.last_error) ?? text(shipment?.last_error),
     lastErrorCode: text(queue?.last_error_code) ?? text(shipment?.last_error_code),
-    bookedAt: text(shipment?.booked_at),
+    bookedAt: indianTime(shipment?.booked_at),
     barcode: text(shipment?.barcode) ?? text(shipment?.tracking_number),
     address: {
       pincode: text(address?.pincode),
@@ -250,7 +252,7 @@ export const READ_TOOLS = {
           queueState: item.state,
           lastError: text(item.lastError),
           lastErrorCode: item.lastErrorCode,
-          bookedAt: item.bookedAt,
+          bookedAt: indianTime(item.bookedAt),
           barcode: item.barcode,
           link: orderLink(item.orderId),
         })),

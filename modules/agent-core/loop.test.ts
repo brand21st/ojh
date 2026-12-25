@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { runAgentLoop, type ChatFetch, type ChatMessage } from "@/modules/agent-core/loop";
+import { openRouterFetch, runAgentLoop, type ChatFetch, type ChatMessage } from "@/modules/agent-core/loop";
 import { defineTool } from "@/modules/agent-core/tools";
 
 type Ctx = { calls: string[] };
@@ -105,5 +105,59 @@ describe("runAgentLoop", () => {
   it("throws on empty answer", async () => {
     const chat = vi.fn().mockResolvedValueOnce({ choices: [{ message: { content: "   " } }] });
     await expect(runAgentLoop(base(chat as unknown as ChatFetch))).rejects.toThrow("empty answer");
+  });
+
+  it("still throws 'empty answer' without retryEmpty", async () => {
+    const chat = vi.fn().mockResolvedValue({ choices: [{ message: { content: "" } }] });
+    await expect(runAgentLoop(base(chat as unknown as ChatFetch))).rejects.toThrow("empty answer");
+    expect(chat).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks once more with tool_choice none when retryEmpty is set and the answer is empty", async () => {
+    const chat = vi
+      .fn()
+      .mockResolvedValueOnce({ choices: [{ message: { content: "" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } })
+      .mockResolvedValueOnce({ choices: [{ message: { content: "Here." } }], usage: { prompt_tokens: 2, completion_tokens: 2 } });
+    const result = await runAgentLoop({ ...base(chat as unknown as ChatFetch), retryEmpty: true });
+    expect(result).toMatchObject({ answer: "Here.", tokensIn: 3, tokensOut: 3 });
+    expect(chat.mock.calls[1][0]).toMatchObject({ tool_choice: "none" });
+  });
+
+  it("forces the final answer when under 20 s remain before deadlineAt", async () => {
+    const chat = vi.fn().mockResolvedValue({ choices: [{ message: { content: "Short on time." } }] });
+    await runAgentLoop({ ...base(chat as unknown as ChatFetch), deadlineAt: Date.now() + 19_000 });
+    expect(chat.mock.calls[0][0]).toMatchObject({ tool_choice: "none" });
+    await runAgentLoop({ ...base(chat as unknown as ChatFetch), deadlineAt: Date.now() + 60_000 });
+    expect(chat.mock.calls[1][0]).toMatchObject({ tool_choice: "auto" });
+  });
+
+  it("reports the model that answered", async () => {
+    const chat = vi.fn().mockResolvedValueOnce({ model: "backup/model", choices: [{ message: { content: "ok" } }] });
+    expect((await runAgentLoop(base(chat as unknown as ChatFetch))).model).toBe("backup/model");
+    chat.mockResolvedValueOnce({ choices: [{ message: { content: "ok" } }] });
+    expect((await runAgentLoop(base(chat as unknown as ChatFetch))).model).toBe("test/model");
+  });
+});
+
+describe("openRouterFetch", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const send = () => openRouterFetch("Test")({ model: "m" }, "k");
+
+  it("types every failure", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("busy", { status: 503 })));
+    await expect(send()).rejects.toMatchObject({ message: "OpenRouter 503", kind: "http", status: 503 });
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new DOMException("late", "TimeoutError"); }));
+    await expect(send()).rejects.toMatchObject({ kind: "timeout", status: null });
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
+    await expect(send()).rejects.toMatchObject({ kind: "network" });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "upstream" } })));
+    await expect(send()).rejects.toMatchObject({ kind: "bad_response" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>")));
+    await expect(send()).rejects.toMatchObject({ kind: "bad_response" });
+  });
+
+  it("returns a good completion", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ choices: [{ message: { content: "hi" } }] })));
+    expect(await send()).toMatchObject({ choices: [{ message: { content: "hi" } }] });
   });
 });

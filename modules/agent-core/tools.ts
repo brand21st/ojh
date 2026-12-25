@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { logError } from "@/lib/logger";
 
 /** A tool the agent loop may call. `run` receives the caller's context and validated arguments. */
 export type AgentToolDef<S extends z.ZodTypeAny, C> = {
@@ -47,7 +48,8 @@ export async function runTool<C>(
     let text = JSON.stringify(result);
     if (text.length > MAX_TOOL_RESULT_CHARS) text = `${text.slice(0, MAX_TOOL_RESULT_CHARS)}…(truncated)`;
     return { ok: true, result: text };
-  } catch {
+  } catch (error) {
+    logError("agent.tool_failed", { tool: name, message: error instanceof Error ? error.message : "unknown" });
     return { ok: false, error: "The data for this question could not be loaded." };
   }
 }
