@@ -102,7 +102,7 @@ export default function WebhooksDocsPage() {
             ["shipment.booked", "India Post confirmed. AWB is in data.awb. Do not treat QUEUED as this event."],
             [
               "shipment.booking_failed",
-              "Booking failed. Alias shipment.failed. Inspect data.error_code / data.status.",
+              "Booking failed for good, or PostBus used every automatic try. Temporary errors that will be retried do not emit. A later shipment.booked can still follow. Alias shipment.failed. Inspect data.error_code / data.status.",
             ],
             ["tracking.updated", "A new cached scan was stored. Prefer this over polling India Post."],
             ["shipment.out_for_delivery", "Status transitioned to OUT_FOR_DELIVERY."],

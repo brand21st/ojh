@@ -9,6 +9,7 @@ import {
 import { isIndiaPostDuplicateArticleMessage } from "@/modules/india-post/error-text";
 import { runIndiaPostBooking } from "@/modules/india-post/booking-run";
 import { resolveIndiaPostOrigin } from "@/modules/india-post/origin";
+import { revalidateShopifyBooking } from "@/modules/shopify/booking-guard";
 import { markShipmentBookingFailed } from "@/modules/india-post/booking-run";
 import { metadataWithFirstBarcodeProof } from "@/modules/india-post/booking-provenance";
 import { formatBarcode } from "@/modules/india-post/barcode";
@@ -17,6 +18,12 @@ import { FIRST_BARCODE_NO_RETRY_CODES } from "@/modules/india-post/booking-recov
 import { evaluateBookingRetryEligibility } from "@/modules/india-post/booking-retry-eligibility";
 import { bookingFailureShipmentUpdate } from "@/modules/india-post/booking-failure-state";
 import { classifyProviderError } from "@/lib/jobs/retry";
+
+const { publishBookingFailedMock } = vi.hoisted(() => ({ publishBookingFailedMock: vi.fn() }));
+vi.mock("@/modules/webhooks/publish", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/modules/webhooks/publish")>()),
+  publishBookingFailed: publishBookingFailedMock,
+}));
 
 const bookShipmentMock = vi.fn();
 const trackShipmentMock = vi.fn();
@@ -1189,5 +1196,51 @@ describe("booking an order that has more than one shipment", () => {
     expect(
       evaluateBookingRetryEligibility({ shipment: { id: "ship-1", status: "FAILED", last_error_code: "ORDER_ALREADY_BOOKED" } })
     ).toMatchObject({ eligible: true });
+  });
+});
+
+describe("booking failed webhook from the booking run", () => {
+  const run = (rows: Record<string, unknown>[]) => {
+    const { supabase, store } = memoryDb(rows);
+    const outcome = runIndiaPostBooking(supabase as never, {
+      organizationId: "org-1",
+      shipmentIds: rows.map((row) => String(row.id)),
+    });
+    return { outcome, store };
+  };
+
+  beforeEach(() => {
+    publishBookingFailedMock.mockReset();
+    bookShipmentMock.mockReset();
+  });
+
+  it("is not sent for a temporary failure the job will retry", async () => {
+    vi.mocked(resolveIndiaPostOrigin).mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
+    const { outcome, store } = run([baseShipment()]);
+    await expect(outcome).rejects.toMatchObject({ code: "PRE_POST_TRANSIENT" });
+    expect(store[0]?.last_error_code).toBe("PRE_POST_TRANSIENT");
+    expect(publishBookingFailedMock).not.toHaveBeenCalled();
+  });
+
+  it("is sent for a permanent failure", async () => {
+    const { outcome } = run([baseShipment({ payment_mode: "COD", cod_amount: 0 })]);
+    await outcome.catch(() => undefined);
+    expect(publishBookingFailedMock).toHaveBeenCalledTimes(1);
+    expect(publishBookingFailedMock.mock.calls[0]?.[1]).toMatchObject({ shipmentId: "ship-1", errorCode: "VALIDATION_ERROR" });
+  });
+
+  it("retries a single shipment whose Shopify check failed for now, without the webhook", async () => {
+    vi.mocked(revalidateShopifyBooking).mockResolvedValueOnce({ ok: false, reason: "Shopify is busy.", retryable: true });
+    const { outcome } = run([baseShipment()]);
+    await expect(outcome).rejects.toMatchObject({ code: "PRE_POST_TRANSIENT" });
+    expect(publishBookingFailedMock).not.toHaveBeenCalled();
+  });
+
+  it("still sends it when Shopify permanently blocks the order", async () => {
+    vi.mocked(revalidateShopifyBooking).mockResolvedValueOnce({ ok: false, reason: "Order was cancelled." });
+    const { outcome } = run([baseShipment()]);
+    await outcome.catch(() => undefined);
+    expect(publishBookingFailedMock).toHaveBeenCalledTimes(1);
+    expect(publishBookingFailedMock.mock.calls[0]?.[1]).toMatchObject({ errorCode: "SHOPIFY_FULFILLMENT_BLOCKED" });
   });
 });

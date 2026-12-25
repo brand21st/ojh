@@ -1,5 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { saveBookingFailureOnShipments } from "@/modules/india-post/booking-failure-state";
+
+const { publishBookingFailed } = vi.hoisted(() => ({ publishBookingFailed: vi.fn() }));
+vi.mock("@/modules/webhooks/publish", () => ({ publishBookingFailed }));
 
 type Row = Record<string, unknown>;
 let shipments: Row[];
@@ -10,12 +13,14 @@ const db = {
     const filters: Array<(row: Row) => boolean> = [];
     const query: Record<string, unknown> = {
       update: (value: Row) => ((patch = value), query),
+      select: () => query,
       eq: (column: string, value: unknown) => (filters.push((row) => row[column] === value), query),
       is: (column: string, value: unknown) => (filters.push((row) => (row[column] ?? null) === value), query),
       in: (column: string, values: unknown[]) => (filters.push((row) => values.includes(row[column])), query),
       then: (resolve: (value: unknown) => unknown) => {
-        shipments.filter((row) => filters.every((match) => match(row))).forEach((row) => Object.assign(row, patch));
-        return Promise.resolve({ error: null }).then(resolve);
+        const found = shipments.filter((row) => filters.every((match) => match(row)));
+        found.forEach((row) => Object.assign(row, patch));
+        return Promise.resolve({ data: found.map((row) => ({ ...row })), error: null }).then(resolve);
       },
     };
     return query;
@@ -39,6 +44,7 @@ const save = (ids: string[], retryable = true) =>
 describe("saving a failed booking job on its shipments", () => {
   beforeEach(() => {
     shipments = [];
+    publishBookingFailed.mockReset();
   });
 
   it("shows Queued while a retry is scheduled, even if the booking run already wrote Failed", async () => {
@@ -72,5 +78,63 @@ describe("saving a failed booking job on its shipments", () => {
     const before = structuredClone(shipments);
     await save(["booked", "cancelled", "review", "other-org"]);
     expect(shipments).toEqual(before);
+  });
+});
+
+describe("booking failed webhook when a job ends", () => {
+  beforeEach(() => {
+    publishBookingFailed.mockReset();
+  });
+  const sentFor = () => publishBookingFailed.mock.calls.map((call) => call[1].shipmentId);
+
+  it("is not sent while a retry is scheduled", async () => {
+    shipments = [row("ship-1"), row("ship-2", { status: "QUEUED", last_error_code: null })];
+    await save(["ship-1", "ship-2"]);
+    expect(sentFor()).toEqual([]);
+  });
+
+  it("is sent once per shipment when the retries run out", async () => {
+    shipments = [row("ship-1", { order_id: "ord-1" }), row("ship-2", { status: "QUEUED", last_error_code: null })];
+    await save(["ship-1", "ship-2"], false);
+    expect(sentFor()).toEqual(["ship-1", "ship-2"]);
+    expect(publishBookingFailed.mock.calls[0]?.[1]).toEqual({
+      organizationId: "org-1",
+      shipmentId: "ship-1",
+      orderId: "ord-1",
+      errorCode: "PRE_POST_TRANSIENT",
+    });
+  });
+
+  it("is not repeated for a failure the booking run already reported", async () => {
+    shipments = [row("ship-1", { last_error_code: "INDIA_POST_VALIDATION" })];
+    await save(["ship-1"], false);
+    expect(sentFor()).toEqual([]);
+  });
+
+  it("is sent when the plan limit stopped the booking, which the booking run never reports", async () => {
+    shipments = [row("ship-1", { last_error_code: "BILLING_LIMIT" })];
+    await save(["ship-1"], false);
+    expect(sentFor()).toEqual(["ship-1"]);
+  });
+
+  it("is not sent for booked or review shipments, or when the outcome is unknown", async () => {
+    shipments = [row("booked", { status: "BOOKED", booked_at: "2026-12-25T05:00:00.000Z" }), row("review", { status: "RECOVERY_REQUIRED" })];
+    await save(["booked", "review"], false);
+    shipments = [row("ship-1", { status: "BOOKING", last_error_code: null })];
+    await saveBookingFailureOnShipments(db, {
+      organizationId: "org-1",
+      shipmentIds: ["ship-1"],
+      classified: { retryable: true, code: "ETIMEDOUT", message: "timeout" },
+      retryable: false,
+    });
+    expect(shipments[0].status).toBe("RECOVERY_REQUIRED");
+    expect(sentFor()).toEqual([]);
+  });
+
+  it("does not lose the saved failure when the webhook cannot be recorded", async () => {
+    publishBookingFailed.mockRejectedValue(new Error("outbox down"));
+    shipments = [row("ship-1")];
+    await save(["ship-1"], false);
+    expect(shipments[0].status).toBe("FAILED");
   });
 });

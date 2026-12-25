@@ -86,7 +86,9 @@ export async function markShipmentBookingFailed(
   shipmentId: string,
   message: string,
   code = "VALIDATION_ERROR",
-  organizationId?: string
+  organizationId?: string,
+  /** The job decides whether this failure is final, and sends the webhook then. */
+  options: { retryable?: boolean } = {}
 ) {
   let query = supabase
     .from("shipments")
@@ -96,7 +98,7 @@ export async function markShipmentBookingFailed(
     .in("status", [...BOOKING_CLAIMABLE_STATUSES, "BOOKING"]);
   if (organizationId) query = query.eq("organization_id", organizationId);
   const { data } = await query.select("id, organization_id, order_id, last_error_code").maybeSingle();
-  if (data?.organization_id) {
+  if (data?.organization_id && !options.retryable) {
     try {
       const { publishBookingFailed } = await import("@/modules/webhooks/publish");
       await publishBookingFailed(supabase, {
@@ -681,8 +683,11 @@ async function runIndiaPostBookingAttempt(
       if (!shopifyGuard.ok) {
         const message = shopifyGuard.reason || "Shopify fulfillment is not currently permitted.";
         const code = shopifyGuard.retryable ? "PRE_POST_TRANSIENT" : "SHOPIFY_FULFILLMENT_BLOCKED";
-        await markShipmentBookingFailed(supabase, shipment.id, message, code, input.organizationId);
+        // Other shipments in a bulk job still go out, and the job then ends without retrying this one.
+        const jobRetries = Boolean(shopifyGuard.retryable) && input.shipmentIds.length === 1;
+        await markShipmentBookingFailed(supabase, shipment.id, message, code, input.organizationId, { retryable: jobRetries });
         failedIds.push(shipment.id);
+        if (jobRetries) throw tagPrePostBookingError(Object.assign(new Error(message), { code }));
         continue;
       }
 
@@ -715,14 +720,16 @@ async function runIndiaPostBookingAttempt(
       // Nothing was sent to India Post yet, so the job retries on its own.
       const detail = error instanceof Error ? error.message : String(error);
       const message = `Address check could not run (${detail}). Booking will retry automatically.`;
-      await markShipmentBookingFailed(supabase, shipment.id, message, "PRE_POST_TRANSIENT", input.organizationId);
+      await markShipmentBookingFailed(supabase, shipment.id, message, "PRE_POST_TRANSIENT", input.organizationId, { retryable: true });
       failedIds.push(shipment.id);
       throw Object.assign(new Error(message), { code: "PRE_POST_TRANSIENT", bookingPhase: "PRE_POST" });
     }
     const address = addressGate.address;
     if (!addressGate.ok) {
       const code = addressGate.retryable ? "PRE_POST_TRANSIENT" : "VALIDATION_ERROR";
-      await markShipmentBookingFailed(supabase, shipment.id, addressGate.message, code, input.organizationId);
+      await markShipmentBookingFailed(supabase, shipment.id, addressGate.message, code, input.organizationId, {
+        retryable: addressGate.retryable,
+      });
       failedIds.push(shipment.id);
       if (addressGate.retryable) {
         throw tagPrePostBookingError(Object.assign(new Error(addressGate.message), { code }));
@@ -748,7 +755,9 @@ async function runIndiaPostBookingAttempt(
       const classified = classifyProviderError(error);
       const message = classified.message || "India Post origin could not be resolved.";
       const code = classified.retryable ? "PRE_POST_TRANSIENT" : classified.code || "VALIDATION_ERROR";
-      await markShipmentBookingFailed(supabase, shipment.id, message, code, input.organizationId);
+      await markShipmentBookingFailed(supabase, shipment.id, message, code, input.organizationId, {
+        retryable: classified.retryable,
+      });
       failedIds.push(shipment.id);
       if (classified.retryable || code === "PRE_POST_TRANSIENT") {
         throw tagPrePostBookingError(stampCaughtError(error, { code }, message));
@@ -820,7 +829,7 @@ async function runIndiaPostBookingAttempt(
         if (isDatabaseInfraError(error)) {
           const detail = error instanceof Error ? error.message : String(error);
           const message = `Address check could not run (${detail}). Booking will retry automatically.`;
-          await markShipmentBookingFailed(supabase, shipment.id, message, "PRE_POST_TRANSIENT", input.organizationId);
+          await markShipmentBookingFailed(supabase, shipment.id, message, "PRE_POST_TRANSIENT", input.organizationId, { retryable: true });
           if (!failedIds.includes(shipment.id)) failedIds.push(shipment.id);
           throw tagPrePostBookingError(Object.assign(new Error(message), { code: "PRE_POST_TRANSIENT" }));
         }
