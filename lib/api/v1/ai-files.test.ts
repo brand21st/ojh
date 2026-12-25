@@ -49,6 +49,7 @@ it("opens each file from the workspace in the link, not the one in use, and swit
     "india-post-label": [`labels/${FILE}/latest`, ""],
     "manifest-excel": [`manifests/${FILE}/export`, "?format=xlsx"],
     "manifest-india-post-excel": [`manifests/${FILE}/india-post-excel`, ""],
+    "manifest-csv": [`manifests/${FILE}/export`, "?format=csv"],
     "manifest-pdf": [`manifests/${FILE}/export`, "?format=pdf"],
     "sales-invoice": [`sales-invoices/${FILE}/download`, ""],
     "shipping-invoice": [`invoices/${FILE}/download`, ""],
@@ -64,6 +65,15 @@ it("opens each file from the workspace in the link, not the one in use, and swit
     expect(request.headers.get("x-label-download")).toBe("1");
   }
   expect(updates).toBe(0);
+});
+
+it("opens a report from the workspace in the link", async () => {
+  const report = "orders_2026-12-01_2026-12-25_all_csv";
+  await open(`ai-files/${LINKED}/report/${report}`);
+  const [, , ctx, route] = mocks.dispatch.mock.calls[0];
+  expect(route.path).toBe(`ai-reports/${report}`);
+  expect(ctx.organizationId).toBe(LINKED);
+  await expect(open(`ai-files/${LINKED}/report/orders_x`)).rejects.toBeInstanceOf(AppError);
 });
 
 it("refuses people outside the workspace, paused members and signed-out visitors", async () => {

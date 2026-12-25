@@ -5,6 +5,7 @@ import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { handleAddonRoutes } from "@/lib/api/v1/addons";
 import { handleAiAccountantRoutes } from "@/lib/api/v1/ai-accountant";
+import { handleAiReportRoutes } from "@/lib/api/v1/ai-reports";
 import { handleAiConnectionRoutes } from "@/lib/api/v1/ai-connections";
 import { handleAutoPackRoutes } from "@/lib/api/v1/autopack";
 import { handleBillingRoutes } from "@/lib/api/v1/billing";
@@ -62,6 +63,7 @@ export async function dispatchTenantRoutes(
     (await handleWalletRoutes(request, ctx, key)) ??
     (await handleAiAccountantRoutes(request, supabase, ctx, key, method, slugs)) ??
     (await handleAiConnectionRoutes(request, ctx, method, slugs)) ??
+    (await handleAiReportRoutes(supabase, ctx, method, slugs)) ??
     (await handleSidekickRoutes(request, supabase, ctx, method, slugs)) ??
     (await handleOnboardingRoutes(request, supabase, ctx, method, slugs)) ??
     (await handleTeamRoutes(request, supabase, ctx, method, slugs)) ??

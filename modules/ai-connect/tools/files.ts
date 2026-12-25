@@ -79,7 +79,7 @@ export const listManifestsTool = defineAiTool({
   name: "list_manifests",
   title: "List manifests",
   description:
-    `Manifests, newest first, by manifest date (Indian) or status, with links to the handover Excel, the India Post Excel and the PDF. DRAFT is still open. ${LINK_NOTE}`,
+    `Manifests, newest first, by manifest date (Indian) or status, with links to the handover Excel, the India Post Excel, the PDF and the CSV. DRAFT is still open. ${LINK_NOTE}`,
   input: z.object({
     from: dateArg.optional(),
     to: dateArg.optional(),
@@ -114,6 +114,7 @@ export const listManifestsTool = defineAiTool({
         excel: fileLink(tenant.organizationId, "manifest-excel", row.id),
         india_post_excel: fileLink(tenant.organizationId, "manifest-india-post-excel", row.id),
         pdf: fileLink(tenant.organizationId, "manifest-pdf", row.id),
+        csv: fileLink(tenant.organizationId, "manifest-csv", row.id),
       })),
     };
   },

@@ -112,12 +112,12 @@ it("offers the India Post label only on the plan that has it", async () => {
   expect(first.label).toBe(`${FILES}/shipping-label/l1`);
 });
 
-it("lists manifests with their three files", async () => {
+it("lists manifests with their four files", async () => {
   const answer = await run("list_manifests", { from: "2026-12-01", to: "2026-12-31", status: "CLOSED", page: 2 });
   expect(answer).toMatchObject({ page: 2, total: 41, has_more: true });
   expect(answer.manifests).toEqual([{
     number: "MAN-1", date: "2026-12-24", office: "Kochi HO", parcels: 3, status: "CLOSED",
-    excel: `${FILES}/manifest-excel/m1`, india_post_excel: `${FILES}/manifest-india-post-excel/m1`, pdf: `${FILES}/manifest-pdf/m1`,
+    excel: `${FILES}/manifest-excel/m1`, india_post_excel: `${FILES}/manifest-india-post-excel/m1`, pdf: `${FILES}/manifest-pdf/m1`, csv: `${FILES}/manifest-csv/m1`,
   }]);
   expect(calls).toEqual(expect.arrayContaining([
     ["eq", "status", "CLOSED"], ["gte", "manifest_date", "2026-12-01"], ["lte", "manifest_date", "2026-12-31"], ["range", 20, 39],

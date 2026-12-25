@@ -36,7 +36,7 @@ The **Webhooks** tab sends shipment events to your HTTPS URL.
 
 ## ChatGPT and Claude
 
-Open [ChatGPT and Claude](/dashboard/integrations/ai) to ask about your orders, parcels, tracking, rates and revenue from ChatGPT or Claude. It is view-only: the app cannot book, edit or cancel anything. If the page says "Not open for this workspace yet": Ask the PostBus team.
+Open [ChatGPT and Claude](/dashboard/integrations/ai) to ask about your orders, parcels, tracking, rates and revenue from ChatGPT or Claude, or to get a list of orders, parcels, revenue or invoices as a PDF, Excel or CSV file. It is view-only: the app cannot book, edit or cancel anything. If the page says "Not open for this workspace yet": Ask the PostBus team.
 
 1. Click **Copy link**.
 2. In ChatGPT or Claude, add it as shown under **Connect ChatGPT** or **Connect Claude**.
