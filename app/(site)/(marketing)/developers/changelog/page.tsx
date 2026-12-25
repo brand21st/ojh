@@ -18,6 +18,16 @@ export default function ChangelogPage() {
       />
 
       <article className="mb-6 rounded-2xl border border-border bg-white p-6">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand">2026-12-25</p>
+        <h2 className="mt-1 text-lg font-semibold text-ink">MCP server for ChatGPT and Claude</h2>
+        <ul className="mt-4 list-disc space-y-2 pl-5 text-[15px] leading-7 text-zinc-600">
+          <li>Ask about orders, parcels, revenue and rates from ChatGPT or Claude, or export a report. View-only.</li>
+          <li>It is open to every workspace. You do not need an API key.</li>
+          <li>The MCP server page lists every tool, the limits and what the AI app can see.</li>
+        </ul>
+      </article>
+
+      <article className="mb-6 rounded-2xl border border-border bg-white p-6">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand">2026-12-24</p>
         <h2 className="mt-1 text-lg font-semibold text-ink">Live access for everyone and a skill file for AI tools</h2>
         <ul className="mt-4 list-disc space-y-2 pl-5 text-[15px] leading-7 text-zinc-600">

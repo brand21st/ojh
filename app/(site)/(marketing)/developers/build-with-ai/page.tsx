@@ -68,6 +68,14 @@ export default function BuildWithAiPage() {
         </a>
       </div>
 
+      <p className="mt-6 text-[15px] leading-7 text-zinc-600">
+        Only want to ask questions about your orders? Connect ChatGPT or Claude to the{" "}
+        <a className={LINK} href="/developers/mcp">
+          PostBus MCP server
+        </a>{" "}
+        instead. You do not need any code.
+      </p>
+
       <DocsSection id="install" title="1. Add the skill to your tool">
         <p>For a coding tool, run this in your project folder. In Windows PowerShell, type curl.exe instead of curl.</p>
         <CodeBlock samples={INSTALL} />
