@@ -1,7 +1,6 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
-import { trackPurchase } from "@/lib/analytics/posthog";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/hooks/use-api";
@@ -28,7 +27,7 @@ declare global {
   }
 }
 
-function loadCheckoutScript() {
+export function loadCheckoutScript() {
   return new Promise<void>((resolve, reject) => {
     if (window.Razorpay) {
       resolve();
@@ -59,7 +58,7 @@ export function CheckoutButton({
   planId: string;
   billingCycle: "monthly" | "yearly";
   label: string;
-  variant?: "primary" | "secondary";
+  variant?: "primary" | "secondary" | "ghost";
   disabled?: boolean;
 }) {
   const start = useMutation({
@@ -94,7 +93,6 @@ export function CheckoutButton({
                   razorpaySignature: response.razorpay_signature,
                 }),
               });
-              trackPurchase("plan", data.amountPaise);
               toast.success("Payment received. Your plan is active.");
               window.location.reload();
             } catch (error) {

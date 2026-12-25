@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
 import { StoreImage } from "./store-image";
 import type { StoreProduct } from "./store-types";
 import { formatStorePrice } from "@/modules/storefront/pricing";
+import { cardInStock, cardName, priceLabel, priceRange } from "@/modules/storefront/variants";
 import s from "./marketplace.module.css";
 
 export function savingsPercent(product: Pick<StoreProduct, "price" | "compareAtPrice" | "discountPercent">) {
@@ -35,28 +36,36 @@ export function ProductTile({
   onDecrease: () => void;
   href?: string;
 }) {
-  const off = savingsPercent(product);
-  const note = stockNote(product);
+  const name = cardName(product);
+  const { min, max } = priceRange(product);
+  // A saving or "Only 3 left" is true of one variant, not of every size and colour on the card.
+  const off = min < max ? null : savingsPercent(product);
+  const inStock = cardInStock(product);
+  const note = product.group && inStock ? null : stockNote(product);
   const open = (event: React.MouseEvent) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return;
     event.preventDefault();
     onOpen();
   };
   return (
-    <article className={s.product} data-soldout={!product.inStock || undefined}>
-      <a className={s.productImage} href={href ?? "#"} onClick={open} aria-label={`View ${product.name}`}>
-        <StoreImage src={product.imageUrls[0]} alt={product.name} sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" />
+    <article className={s.product} data-soldout={!inStock || undefined}>
+      <a className={s.productImage} href={href ?? "#"} onClick={open} aria-label={`View ${name}`}>
+        <StoreImage src={product.imageUrls[0]} alt={name} sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" />
         {off ? <span className={s.offTag}>{off}% off</span> : null}
         {product.bestSeller ? <span className={s.label}>Best seller</span> : null}
       </a>
       <div className={s.productBody}>
-        <a className={s.productName} href={href ?? "#"} onClick={open}>{product.name}</a>
+        <a className={s.productName} href={href ?? "#"} onClick={open}>{name}</a>
         <div className={s.price}>
-          {formatStorePrice(product.price)}
-          {product.compareAtPrice && product.compareAtPrice > product.price ? <del>{formatStorePrice(product.compareAtPrice)}</del> : null}
+          {priceLabel(product)}
+          {min === max && product.compareAtPrice && product.compareAtPrice > product.price ? <del>{formatStorePrice(product.compareAtPrice)}</del> : null}
         </div>
-        <div className={s.saving} data-tone={!product.inStock ? "muted" : note ? "warn" : undefined}>{note ?? ""}</div>
-        {quantity > 0 ? (
+        <div className={s.saving} data-tone={!inStock ? "muted" : note ? "warn" : undefined}>{note ?? ""}</div>
+        {product.group ? (
+          <button type="button" className={s.add} disabled={!inStock} aria-label={inStock ? `Choose options for ${name}` : undefined} onClick={onAdd}>
+            {inStock ? "Choose options" : "Sold out"}
+          </button>
+        ) : quantity > 0 ? (
           <div className={s.stepper}>
             <button type="button" aria-label={`Decrease ${product.name}`} onClick={onDecrease}><Minus size={15} /></button>
             <span aria-live="polite">{quantity} in cart</span>

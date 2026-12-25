@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TenantContext } from "@/lib/api/context";
-import { checkStoreAddress, storefrontPublicPath, updateStoreAddress } from "@/modules/storefront/service";
+import { storefrontSettingsSchema } from "@/modules/storefront/schema";
+import { checkStoreAddress, getStorefrontSettings, storefrontPublicPath, updateStoreAddress, updateStorefrontSettings } from "@/modules/storefront/service";
 
 vi.mock("@/modules/customer-order-links/service", () => ({
   getMerchantCollectionLink: vi.fn(async () => ({
@@ -138,5 +139,33 @@ describe("store address", () => {
     const { client, calls } = fakeSupabase({});
     await updateStoreAddress(client as never, ctx, "samanga");
     expect(calls.some((call) => call.method === "update")).toBe(false);
+  });
+});
+
+describe("delivery settings", () => {
+  const delivery = { version: 1, charge: 60, freeAbove: 999, codFee: 40 };
+  const upserted = (calls: Call[]) => calls.find((call) => call.table === "storefront_settings" && call.method === "upsert")?.args[0];
+
+  it("saves the delivery charges that were sent", async () => {
+    const { client, calls } = fakeSupabase({});
+    await updateStorefrontSettings(client as never, ctx, storefrontSettingsSchema.parse({ delivery }));
+    expect(upserted(calls)).toEqual({ organization_id: "org-1", delivery });
+  });
+
+  it("leaves delivery alone when another setting is saved", async () => {
+    const { client, calls } = fakeSupabase({});
+    await updateStorefrontSettings(client as never, ctx, storefrontSettingsSchema.parse({ storeName: "Kala" }));
+    expect(upserted(calls)).toEqual({ organization_id: "org-1", store_name: "Kala" });
+  });
+
+  it("refuses charges out of range", () => {
+    expect(storefrontSettingsSchema.safeParse({ delivery: { ...delivery, charge: 5001 } }).success).toBe(false);
+  });
+
+  it("returns saved charges, and none for a store that never set them", async () => {
+    const saved = fakeSupabase({ storefront_settings: () => ({ data: { delivery }, error: null }) });
+    expect((await getStorefrontSettings(saved.client as never, ctx)).delivery).toEqual(delivery);
+    const empty = fakeSupabase({ storefront_settings: () => ({ data: { delivery: {} }, error: null }) });
+    expect((await getStorefrontSettings(empty.client as never, ctx)).delivery).toEqual({ version: 1, charge: 0, freeAbove: null, codFee: 0 });
   });
 });

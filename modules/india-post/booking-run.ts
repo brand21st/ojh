@@ -13,9 +13,8 @@ import {
 } from "@/modules/india-post/booking-apply";
 import { indiaPostBookingServiceCode, indiaPostMobile } from "@/modules/india-post/endpoints";
 import type { StoredShippingFields } from "@/modules/shopify/shipping-contact";
-import { isAiAddressCheckEnabled } from "@/modules/automation/service";
 import {
-  gateAddressForBooking,
+  assessPrebookingAddress,
   isIndiaPostAddressError,
   recordProviderAddressRejection,
 } from "@/modules/orders/prebooking-validation";
@@ -36,10 +35,17 @@ import { DEFAULT_INDIA_POST_SERVICE } from "@/types/domain";
 import { shopifyPendingBookingBlocked } from "@/lib/dashboard/records";
 import { markShopifyAllocationsBooked } from "@/modules/shopify/allocations";
 import { confirmHistoryForBookedShipment } from "@/modules/autopack/history";
+import {
+  loadBlockingShipments,
+  ORDER_ALREADY_BOOKED,
+  siblingBookedMessage,
+  type SiblingShipment,
+} from "@/modules/india-post/sibling-booking";
+import { databaseFunctionMissing } from "@/modules/shipments/create-once";
 import { revalidateShopifyBooking } from "@/modules/shopify/booking-guard";
 import { indiaPostBookingLockTtlSeconds, withIndiaPostBookingLock } from "@/modules/india-post/booking-lock";
 import { indiaPostBookingTimeoutMs } from "@/modules/india-post/http";
-import { classifyProviderError, GETTER_TIMEOUT_MESSAGE, isDatabaseInfraError, isReadOnlyCodeGetterError } from "@/lib/jobs/retry";
+import { classifyProviderError, GETTER_TIMEOUT_MESSAGE, isReadOnlyCodeGetterError } from "@/lib/jobs/retry";
 import { markCeptNotCalled, stampCaughtError, tagPrePostBookingError } from "@/modules/india-post/booking-failure-state";
 import { existingBarcodeMayBeSubmitted, shipmentNeedsSameBarcodeRecovery } from "@/modules/india-post/booking-retry-eligibility";
 import { trustedFirstBarcodeProof } from "@/modules/india-post/booking-provenance";
@@ -79,7 +85,9 @@ export async function markShipmentBookingFailed(
   shipmentId: string,
   message: string,
   code = "VALIDATION_ERROR",
-  organizationId?: string
+  organizationId?: string,
+  /** The job decides whether this failure is final, and sends the webhook then. */
+  options: { retryable?: boolean } = {}
 ) {
   let query = supabase
     .from("shipments")
@@ -89,7 +97,7 @@ export async function markShipmentBookingFailed(
     .in("status", [...BOOKING_CLAIMABLE_STATUSES, "BOOKING"]);
   if (organizationId) query = query.eq("organization_id", organizationId);
   const { data } = await query.select("id, organization_id, order_id, last_error_code").maybeSingle();
-  if (data?.organization_id) {
+  if (data?.organization_id && !options.retryable) {
     try {
       const { publishBookingFailed } = await import("@/modules/webhooks/publish");
       await publishBookingFailed(supabase, {
@@ -277,11 +285,27 @@ async function reloadShipmentForSubmit(supabase: Admin, shipmentId: string, orga
   }
 }
 
+type ClaimedShipment = { id: string; barcode: string | null; status: string; booked_at: string | null };
+
+/** `sibling` is set when another shipment of the order is, or may be, at India Post. */
 async function claimShipmentForBooking(
   supabase: Admin,
   input: { organizationId: string; shipmentId: string; barcode?: string | null }
-) {
+): Promise<{ claimed: ClaimedShipment | null; sibling?: SiblingShipment }> {
   const barcode = shipmentBarcode(input.barcode) || null;
+  // Checks the order's other shipments and claims this one under a per-order lock.
+  const locked = await supabase.rpc("claim_order_shipment_booking", {
+    p_organization_id: input.organizationId,
+    p_shipment_id: input.shipmentId,
+    p_barcode: barcode,
+  });
+  if (locked.error && !databaseFunctionMissing(locked.error)) throw locked.error;
+  const result = locked.data as { claimed?: boolean; shipment?: ClaimedShipment; sibling?: SiblingShipment } | null;
+  if (!locked.error && result) {
+    return { claimed: (result.claimed && result.shipment) || null, sibling: result.sibling };
+  }
+
+  // The migration is not applied yet: claim this row alone.
   const patch: Record<string, unknown> = { status: "BOOKING" };
   if (barcode) patch.barcode = barcode;
   const { data, error } = await supabase
@@ -294,7 +318,7 @@ async function claimShipmentForBooking(
     .select("id, barcode, status, booked_at")
     .maybeSingle();
   if (error) throw error;
-  return data as { id: string; barcode: string | null; status: string; booked_at: string | null } | null;
+  return { claimed: data as ClaimedShipment | null };
 }
 
 export function assertShipmentsClassified(input: {
@@ -561,7 +585,6 @@ async function runIndiaPostBookingAttempt(
     await persistIndiaPostTokens(supabase, connection, session.tokens);
   }
 
-  const aiAddressCheck = await isAiAddressCheckEnabled(supabase, input.organizationId);
 
   const prepared: Array<{
     shipment: (typeof pending)[number];
@@ -573,8 +596,38 @@ async function runIndiaPostBookingAttempt(
   }> = [];
   const reviewIds: string[] = [];
   const claimLostIds: string[] = [];
+  const blockingByOrder = await loadBlockingShipments(supabase, {
+    organizationId: input.organizationId,
+    orderIds: pending.map((row) => String(row.order_id ?? "")),
+  }).catch((error) => {
+    throw tagPrePostBookingError(stampCaughtError(error, { code: "PRE_POST_TRANSIENT" }));
+  });
+  const failAsAlreadyBooked = async (shipmentId: string, sibling: SiblingShipment) => {
+    await markShipmentBookingFailed(
+      supabase,
+      shipmentId,
+      siblingBookedMessage(sibling),
+      ORDER_ALREADY_BOOKED,
+      input.organizationId
+    );
+    failedIds.push(shipmentId);
+    logInfo("booking.order_already_booked", {
+      organizationId: input.organizationId,
+      shipmentId,
+      siblingId: sibling.id,
+      jobId: input.jobId,
+    });
+  };
 
   for (const shipment of pending) {
+    const orderId = String(shipment.order_id ?? "");
+    const sibling =
+      blockingByOrder.get(orderId)?.find((row) => row.id !== shipment.id) ??
+      prepared.find((item) => String(item.shipment.order_id ?? "") === orderId)?.shipment;
+    if (sibling) {
+      await failAsAlreadyBooked(shipment.id, sibling);
+      continue;
+    }
     const requestedService = (shipment.service_code as string) || DEFAULT_INDIA_POST_SERVICE;
     const loadedBarcode = shipmentBarcode(shipment.barcode);
     const provenFirstBarcode = Boolean(loadedBarcode) && trustedFirstBarcodeProof(shipment);
@@ -627,8 +680,12 @@ async function runIndiaPostBookingAttempt(
       });
       if (!shopifyGuard.ok) {
         const message = shopifyGuard.reason || "Shopify fulfillment is not currently permitted.";
-        await markShipmentBookingFailed(supabase, shipment.id, message, "SHOPIFY_FULFILLMENT_BLOCKED", input.organizationId);
+        const code = shopifyGuard.retryable ? "PRE_POST_TRANSIENT" : "SHOPIFY_FULFILLMENT_BLOCKED";
+        // Other shipments in a bulk job still go out, and the job then ends without retrying this one.
+        const jobRetries = Boolean(shopifyGuard.retryable) && input.shipmentIds.length === 1;
+        await markShipmentBookingFailed(supabase, shipment.id, message, code, input.organizationId, { retryable: jobRetries });
         failedIds.push(shipment.id);
+        if (jobRetries) throw tagPrePostBookingError(Object.assign(new Error(message), { code }));
         continue;
       }
 
@@ -645,34 +702,12 @@ async function runIndiaPostBookingAttempt(
       }
     }
 
-    const rawAddress = shipment.addresses as StoredShippingFields | null;
-    const bookingOrder = shipment.orders as { source?: string | null } | null;
-    let addressGate: Awaited<ReturnType<typeof gateAddressForBooking>>;
-    try {
-      addressGate = await gateAddressForBooking(supabase, {
-        organizationId: input.organizationId,
-        address: rawAddress,
-        searchPostOffices: (pin) => provider.searchPostOffices(pin),
-        allowAi: aiAddressCheck,
-        orderSource: bookingOrder?.source ?? null,
-      });
-    } catch (error) {
-      if (!isDatabaseInfraError(error)) throw error;
-      // Nothing was sent to India Post yet, so the job retries on its own.
-      const detail = error instanceof Error ? error.message : String(error);
-      const message = `Address check could not run (${detail}). Booking will retry automatically.`;
-      await markShipmentBookingFailed(supabase, shipment.id, message, "PRE_POST_TRANSIENT", input.organizationId);
+    // The address goes to India Post as entered. India Post decides whether the PIN is serviceable.
+    const address = shipment.addresses as StoredShippingFields | null;
+    if (!address) {
+      const message = "Missing shipping address. Add the shipping address before India Post booking.";
+      await markShipmentBookingFailed(supabase, shipment.id, message, "VALIDATION_ERROR", input.organizationId);
       failedIds.push(shipment.id);
-      throw Object.assign(new Error(message), { code: "PRE_POST_TRANSIENT", bookingPhase: "PRE_POST" });
-    }
-    const address = addressGate.address;
-    if (!addressGate.ok) {
-      const code = addressGate.retryable ? "PRE_POST_TRANSIENT" : "VALIDATION_ERROR";
-      await markShipmentBookingFailed(supabase, shipment.id, addressGate.message, code, input.organizationId);
-      failedIds.push(shipment.id);
-      if (addressGate.retryable) {
-        throw tagPrePostBookingError(Object.assign(new Error(addressGate.message), { code }));
-      }
       continue;
     }
 
@@ -694,7 +729,9 @@ async function runIndiaPostBookingAttempt(
       const classified = classifyProviderError(error);
       const message = classified.message || "India Post origin could not be resolved.";
       const code = classified.retryable ? "PRE_POST_TRANSIENT" : classified.code || "VALIDATION_ERROR";
-      await markShipmentBookingFailed(supabase, shipment.id, message, code, input.organizationId);
+      await markShipmentBookingFailed(supabase, shipment.id, message, code, input.organizationId, {
+        retryable: classified.retryable,
+      });
       failedIds.push(shipment.id);
       if (classified.retryable || code === "PRE_POST_TRANSIENT") {
         throw tagPrePostBookingError(stampCaughtError(error, { code }, message));
@@ -745,37 +782,12 @@ async function runIndiaPostBookingAttempt(
     const addressLengthFailure = previewIssues.some(
       (issue) => /_add(?:ress)?_line_\d/i.test(issue.field) || /must be between 3 and \d+ characters/i.test(issue.error)
     );
-    if (addressLengthFailure && address) {
-      try {
-        const { refreshAddressPrebooking } = await import("@/modules/orders/prebooking-validation");
-        const repaired = await refreshAddressPrebooking(supabase, {
-          organizationId: input.organizationId,
-          address,
-          searchPostOffices: (pin) => provider.searchPostOffices(pin),
-          allowAi: aiAddressCheck,
-          force: true,
-          forceAi: aiAddressCheck,
-        });
-        address.line1 = repaired.line1;
-        address.line2 = repaired.line2;
-        address.line3 = repaired.line3;
-        address.city = repaired.city;
-        address.state = repaired.state;
-        previewIssues = validateIndiaPostArticle(articleDraft());
-      } catch (error) {
-        if (isDatabaseInfraError(error)) {
-          const detail = error instanceof Error ? error.message : String(error);
-          const message = `Address check could not run (${detail}). Booking will retry automatically.`;
-          await markShipmentBookingFailed(supabase, shipment.id, message, "PRE_POST_TRANSIENT", input.organizationId);
-          if (!failedIds.includes(shipment.id)) failedIds.push(shipment.id);
-          throw tagPrePostBookingError(Object.assign(new Error(message), { code: "PRE_POST_TRANSIENT" }));
-        }
-        logInfo("booking.address_repair_skipped", {
-          organizationId: input.organizationId,
-          shipmentId: shipment.id,
-          reason: error instanceof Error ? error.name : "unknown",
-        });
-      }
+    if (addressLengthFailure) {
+      const fitted = assessPrebookingAddress(address).address;
+      address.line1 = fitted.line1;
+      address.line2 = fitted.line2;
+      address.line3 = fitted.line3;
+      previewIssues = validateIndiaPostArticle(articleDraft());
     }
     if (previewIssues.length) {
       const message = previewIssues.map((issue) => issue.error).filter(Boolean).join(" ") || "Validation failed.";
@@ -797,7 +809,7 @@ async function runIndiaPostBookingAttempt(
       allocatedThisRun = true;
     }
 
-    const claimed = await claimShipmentForBooking(supabase, {
+    const { claimed, sibling: claimedSibling } = await claimShipmentForBooking(supabase, {
       organizationId: input.organizationId,
       shipmentId: shipment.id,
       barcode,
@@ -809,6 +821,10 @@ async function runIndiaPostBookingAttempt(
       barcodeRef: barcodeLogRef(barcode),
       claimed: Boolean(claimed),
     });
+    if (claimedSibling) {
+      await failAsAlreadyBooked(shipment.id, claimedSibling);
+      continue;
+    }
     if (!claimed) {
       logInfo("booking.guard", {
         organizationId: input.organizationId,

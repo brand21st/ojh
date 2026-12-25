@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import type { ChatMessage } from "@/modules/agent-core/loop";
+import { lookupMessage } from "@/modules/sidekick/memory";
 import type { ActionCard, ActionResult, CardStatus, PendingCardContent } from "@/modules/sidekick/messages";
 
 /**
@@ -13,6 +14,8 @@ import type { ActionCard, ActionResult, CardStatus, PendingCardContent } from "@
 type Row = Record<string, unknown>;
 
 const HISTORY_MESSAGES = 10;
+/** Answers whose saved lookups are given back to the model. */
+const HISTORY_LOOKUPS = 2;
 /** Outcome rows (role 'action' without a preview) are skipped, so read a few extra. */
 const HISTORY_FETCH = 30;
 const THREAD_MESSAGES_MAX = 200;
@@ -48,7 +51,7 @@ export async function ownedThread(admin: SupabaseClient, tenant: TenantContext, 
 }
 
 /** Current status and result of each action id, for this user in this org. */
-async function actionStates(admin: SupabaseClient, tenant: TenantContext, actionIds: string[]) {
+export async function actionStates(admin: SupabaseClient, tenant: TenantContext, actionIds: string[]) {
   const states = new Map<string, { status: CardStatus; result: ActionResult | null; expiresAt: string | null }>();
   if (!actionIds.length) return states;
   const { data } = await admin
@@ -74,32 +77,52 @@ async function actionStates(admin: SupabaseClient, tenant: TenantContext, action
  * The last HISTORY_MESSAGES user/assistant/admin turns for the model. Proposal cards become a short
  * assistant line with their current status, so the model knows what it already proposed; a
  * PostBus team reply becomes an assistant line prefixed "[PostBus team reply] ".
+ * The latest HISTORY_LOOKUPS answers that used data are preceded by that data (lookupMessage).
+ * excludeRequestId leaves out a question that is about to be asked again.
  */
-export async function threadHistory(admin: SupabaseClient, tenant: TenantContext, threadId: string): Promise<ChatMessage[]> {
-  const { data } = await admin
+export async function threadHistory(
+  admin: SupabaseClient,
+  tenant: TenantContext,
+  threadId: string,
+  options: { excludeRequestId?: string } = {}
+): Promise<ChatMessage[]> {
+  const { data, error } = await admin
     .from("sidekick_messages")
-    .select("role, content, created_at")
+    .select("role, content, tool_calls, created_at")
     .eq("organization_id", tenant.organizationId)
     .eq("thread_id", threadId)
     .in("role", ["user", "assistant", "action", "admin"])
     .order("created_at", { ascending: false })
     .limit(HISTORY_FETCH);
+  // Answering without the earlier messages would look like Sidekick forgot them.
+  if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not load the conversation. Try again.");
   const rows = ((data ?? []) as Row[])
     .filter((row) => row.role !== "action" || isPendingCard(row.content))
+    .filter((row) => !options.excludeRequestId || (row.content as { requestId?: string } | null)?.requestId !== options.excludeRequestId)
     .slice(0, HISTORY_MESSAGES)
     .reverse();
   const cardIds = rows.flatMap((row) => (row.role === "action" ? [(row.content as PendingCardContent).actionId] : []));
   const states = await actionStates(admin, tenant, cardIds);
+  const lookups = new Map<Row, ChatMessage>();
+  for (const row of [...rows].reverse()) {
+    if (lookups.size === HISTORY_LOOKUPS) break;
+    const message = row.role === "assistant" ? lookupMessage(String(row.created_at), row.tool_calls) : null;
+    if (message) lookups.set(row, message);
+  }
+  const toMessage = (row: Row): ChatMessage => {
+    if (row.role === "action") {
+      const card = row.content as PendingCardContent;
+      const status = states.get(card.actionId)?.status ?? "expired";
+      return { role: "assistant", content: `[Proposed: ${card.preview.title} — status ${status}]` };
+    }
+    const text = String((row.content as { text?: unknown } | null)?.text ?? "");
+    if (row.role === "admin") return { role: "assistant", content: text ? `${ADMIN_REPLY_PREFIX}${text}` : "" };
+    return { role: row.role as "user" | "assistant", content: text };
+  };
   return rows
-    .map((row): ChatMessage => {
-      if (row.role === "action") {
-        const card = row.content as PendingCardContent;
-        const status = states.get(card.actionId)?.status ?? "expired";
-        return { role: "assistant", content: `[Proposed: ${card.preview.title} — status ${status}]` };
-      }
-      const text = String((row.content as { text?: unknown } | null)?.text ?? "");
-      if (row.role === "admin") return { role: "assistant", content: text ? `${ADMIN_REPLY_PREFIX}${text}` : "" };
-      return { role: row.role as "user" | "assistant", content: text };
+    .flatMap((row) => {
+      const lookup = lookups.get(row);
+      return lookup ? [lookup, toMessage(row)] : [toMessage(row)];
     })
     .filter((message) => Boolean(message.content));
 }

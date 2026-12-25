@@ -1,7 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
-import { captureOnboardingAnalytics } from "@/modules/onboarding/analytics";
 import { logError } from "@/lib/logger";
 import { recordOnboardingEvent } from "@/modules/onboarding/events";
 import { loadOnboardingFacts } from "@/modules/onboarding/facts";
@@ -166,8 +165,7 @@ async function upsertRow(admin: SupabaseClient, organizationId: string, patch: P
 async function recordCompletions(
   admin: SupabaseClient,
   organizationId: string,
-  steps: EvaluatedStep[],
-  options: { capture: boolean }
+  steps: EvaluatedStep[]
 ) {
   const rows = steps
     .filter((step) => step.status === "completed")
@@ -184,15 +182,6 @@ async function recordCompletions(
       .upsert(rows, { onConflict: "dedupe_key", ignoreDuplicates: true })
       .select("event, properties");
     if (error || !data) return 0;
-    if (options.capture) {
-      for (const row of data as Array<{ event: string; properties: Record<string, unknown> }>) {
-        void captureOnboardingAnalytics({
-          distinctId: `org:${organizationId}`,
-          event: row.event,
-          properties: { ...row.properties, organization_id: organizationId },
-        });
-      }
-    }
     return data.length;
   } catch {
     return 0;
@@ -309,7 +298,7 @@ export async function syncOnboardingProgress(
     }
   }
   const plan = planProgressSync({ row: loaded.row, steps: loaded.steps, now, firstBookedAt: booked });
-  const newCompletions = await recordCompletions(admin, organizationId, loaded.steps, { capture: !plan.backfill });
+  const newCompletions = await recordCompletions(admin, organizationId, loaded.steps);
   const patch = { ...plan.patch };
   if (newCompletions > 0 && !plan.backfill) patch.last_step_change_at = now;
   if (plan.backfill) patch.last_step_change_at = plan.activatedAt;
@@ -319,8 +308,7 @@ export async function syncOnboardingProgress(
       organizationId,
       "onboarding_activated",
       `${organizationId}:onboarding_activated`,
-      { progress: progressPercent(loaded.steps), backfill: plan.backfill },
-      { capture: !plan.backfill }
+      { progress: progressPercent(loaded.steps), backfill: plan.backfill }
     );
   }
   if (Object.keys(patch).length > 0) {

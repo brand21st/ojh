@@ -12,3 +12,6 @@ export function safeAuthNext(value?: string | null) {
   if (/[\u0000-\u001f\u007f]/.test(value)) return DEFAULT_AFTER_AUTH;
   return value;
 }
+
+/** First stop after a new signup: the autopay offer, which forwards to the dashboard when there is nothing to offer. */
+export const AFTER_SIGNUP = "/onboarding/plan";

@@ -149,6 +149,17 @@ export async function listTickets(admin: SupabaseClient, raw: { status?: TicketS
   };
 }
 
+/** Tool calls without the looked-up data, which is kept only for Sidekick's own memory. */
+function withoutResults(toolCalls: unknown) {
+  if (!Array.isArray(toolCalls)) return toolCalls ?? null;
+  return toolCalls.map((call) => {
+    if (!call || typeof call !== "object") return call;
+    const shown: Row = { ...(call as Row) };
+    delete shown.result;
+    return shown;
+  });
+}
+
 /**
  * One ticket with its org, creator and the whole thread oldest first: every role, tool calls and
  * page context included. A proposal card carries `action`, the live status and result of its
@@ -207,7 +218,7 @@ export async function getTicket(admin: SupabaseClient, id: string) {
         id: String(row.id),
         role: String(row.role),
         content: row.content,
-        toolCalls: row.tool_calls ?? null,
+        toolCalls: withoutResults(row.tool_calls),
         pageContext: row.page_context ?? null,
         model: row.model ?? null,
         tokensIn: row.tokens_in ?? null,

@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { classifyProviderError, type ClassifiedError } from "@/lib/jobs/retry";
 
 const BOOKING_FAILURE_EXEMPT_QUEUES = new Set([
@@ -131,4 +132,74 @@ export function bookingFailureShipmentUpdate(classified: ClassifiedError, retrya
     status: "FAILED" as const,
     allowedStatuses: ["QUEUED", "VALIDATING", "DRAFT", "FAILED", "BOOKING"] as const,
   };
+}
+
+/** Failed rows with these codes were saved without a booking_failed webhook. */
+const UNREPORTED_FAILURE_CODES = new Set(["PRE_POST_TRANSIENT", "BILLING_LIMIT"]);
+
+/** Send booking_failed for shipments whose job ended as Failed. */
+async function reportFinalBookingFailures(
+  supabase: SupabaseClient,
+  organizationId: string,
+  errorCode: string,
+  rows: Array<{ id: string; order_id?: string | null }>
+) {
+  if (!rows.length) return;
+  try {
+    const { publishBookingFailed } = await import("@/modules/webhooks/publish");
+    for (const row of rows) {
+      await publishBookingFailed(supabase, { organizationId, shipmentId: row.id, orderId: row.order_id, errorCode });
+    }
+  } catch {
+    // The failure is already saved. Webhook fan-out must not break it.
+  }
+}
+
+/** Save a failed booking job's outcome on its shipments. */
+export async function saveBookingFailureOnShipments(
+  supabase: SupabaseClient,
+  input: { organizationId: string; shipmentIds: string[]; classified: ClassifiedError; retryable: boolean }
+) {
+  const patch = bookingFailureShipmentUpdate(input.classified, input.retryable);
+  // The booking run already sent the webhook for a permanent failure. Read which ones before the update
+  // below replaces their code.
+  const reported = new Set<string>();
+  if (patch.status === "FAILED") {
+    const { data } = await supabase
+      .from("shipments")
+      .select("id, last_error_code")
+      .eq("organization_id", input.organizationId)
+      .in("id", input.shipmentIds)
+      .eq("status", "FAILED");
+    for (const row of (data ?? []) as Array<{ id: string; last_error_code?: string | null }>) {
+      if (!UNREPORTED_FAILURE_CODES.has(row.last_error_code ?? "")) reported.add(row.id);
+    }
+  }
+  const { data: saved } = await supabase
+    .from("shipments")
+    .update({
+      status: patch.status,
+      last_error: input.classified.message,
+      last_error_code: input.classified.code,
+    })
+    .eq("organization_id", input.organizationId)
+    .in("id", input.shipmentIds)
+    .is("booked_at", null)
+    .in("status", [...patch.allowedStatuses])
+    .select("id, order_id");
+  if (patch.status === "FAILED") {
+    const rows = ((saved ?? []) as Array<{ id: string; order_id?: string | null }>).filter((row) => !reported.has(row.id));
+    await reportFinalBookingFailures(supabase, input.organizationId, input.classified.code, rows);
+  }
+  if (patch.status !== "QUEUED") return;
+  // The booking run writes Failed as soon as a pre-booking check cannot run, before the job schedules its
+  // retry. Only that temporary code goes back to Queued: a real failure in the same batch stays Failed.
+  await supabase
+    .from("shipments")
+    .update({ status: "QUEUED" })
+    .eq("organization_id", input.organizationId)
+    .in("id", input.shipmentIds)
+    .is("booked_at", null)
+    .eq("status", "FAILED")
+    .eq("last_error_code", "PRE_POST_TRANSIENT");
 }

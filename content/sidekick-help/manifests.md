@@ -26,7 +26,7 @@ The **Not scanned by India Post** card counts parcels handed over 24+ hours ago 
 
 ## Downloads
 
-**Export** has **Export India Post Excel**, **Handover list (.xlsx)**, **CSV** and **PDF handover sheet**.
+**Export** has **Export India Post Excel**, **Handover Excel**, **CSV** and **PDF**. All four use the same 49 ArticleDetails columns.
 
 If **Handover check** lists shipments that need correction, the handover Excel and CSV are blocked until you fix them. Warnings do not block. If you see **Sender Details Incomplete**, click **Update Sender Details** and complete your sender address in [Settings](/dashboard/settings).
 

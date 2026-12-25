@@ -18,7 +18,7 @@ const steps = [
     number: "02",
     title: "Bring orders into one workspace",
     description:
-      "Import Shopify orders or add manual shipments. You do not need to change courier or rebuild your store.",
+      "Import Shopify and WooCommerce orders or add manual shipments. You do not need to change courier or rebuild your store.",
     icon: ShoppingBag,
   },
   {

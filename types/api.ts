@@ -10,6 +10,8 @@ import type {
   ProviderEnvironment,
   ShipmentStatus,
 } from "@/types/domain";
+import type { PlanEnding } from "@/modules/billing/plan-ending";
+import type { ProductOption } from "@/modules/products/variant-options";
 
 export type MeUser = {
   id: string;
@@ -47,6 +49,8 @@ export type MeSubscription = {
   trialEnd?: string | null;
   trialCohort?: string | null;
   coverageEnded?: boolean;
+  /** Set while a paid plan has an end date and nothing renews it. */
+  planEnding?: PlanEnding | null;
 };
 
 export type MeResponse = {
@@ -59,7 +63,7 @@ export type MeResponse = {
   organizations?: MeMembership[];
   memberships?: MeMembership[];
   subscription?: MeSubscription | null;
-  merchantApi?: { enabled: boolean };
+  merchantApi?: { enabled: boolean; sandbox?: boolean; webhooks?: boolean };
   wallet?: { enabled: boolean; lowBalance?: boolean; frozen?: boolean };
   addons?: Array<{ slug: string; accessMode: "FULL" | "READ_ONLY" | "NONE"; status: string }>;
 };
@@ -244,6 +248,10 @@ export type ProductRecord = {
   createdAt?: string;
   updatedAt?: string;
   movementId?: string | null;
+  group?: { id: string; name: string; options: ProductOption[] } | null;
+  /** This variant's choice for each option of its group; empty without a group. */
+  optionValues: Record<string, string>;
+  variantPosition: number;
 };
 
 export type InventoryMovementRecord = {
@@ -374,6 +382,8 @@ export type OrderRecord = {
   orderNumber?: string;
   order_number?: string;
   source?: OrderSource | string;
+  /** For display only: "STORE" for online store orders, otherwise the source. */
+  sourceLabel?: string;
   status?: OrderStatus | string;
   paymentStatus?: PaymentStatus | string;
   payment_status?: PaymentStatus | string;
@@ -381,6 +391,8 @@ export type OrderRecord = {
   fulfillment_status?: FulfillmentStatus | string;
   totalAmount?: number | string;
   total_amount?: number | string;
+  shipping_amount?: number | string | null;
+  metadata?: Record<string, unknown> | null;
   amountPaid?: number | string;
   amount_paid?: number | string;
   codAmount?: number | string;
@@ -434,68 +446,6 @@ export type BulkBookingIssue = {
   error: string;
   status: "Failed";
   category: string;
-};
-
-export type PrebookingUiStatus =
-  | "not_checked"
-  | "checking"
-  | "ready"
-  | "needs_review"
-  | "fix_required"
-  | "validation_unavailable";
-
-export type PrebookingIssue = {
-  code: string;
-  field?: string;
-  message: string;
-  blocking?: boolean;
-  suggestion?: {
-    line1?: string;
-    line2?: string;
-    line3?: string;
-    city?: string;
-    state?: string;
-    pincode?: string;
-  };
-  offices?: Array<{ officeId: string; name: string; city: string; state: string }>;
-};
-
-export type PrebookingOrderResult = {
-  orderId: string;
-  orderNumber: string;
-  customerName: string;
-  source: string;
-  status: PrebookingUiStatus;
-  blocking: boolean;
-  fingerprint: string;
-  issues: PrebookingIssue[];
-  address: {
-    name: string;
-    phone: string;
-    line1: string;
-    line2: string;
-    line3: string;
-    city: string;
-    state: string;
-    pincode: string;
-    country: string;
-  };
-  parcel: {
-    weightGrams: number;
-    lengthCm: number;
-    widthCm: number;
-    heightCm: number;
-  } | null;
-  autoCorrected?: boolean;
-};
-
-export type PrebookingCheckResult = {
-  total: number;
-  ready: number;
-  fixRequired: number;
-  needsReview: number;
-  unavailable: number;
-  orders: PrebookingOrderResult[];
 };
 
 export type BulkBookingResult = {

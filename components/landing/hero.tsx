@@ -10,7 +10,7 @@ export function Hero() {
         <div className="relative z-20 w-full px-5 sm:px-6 lg:px-8 xl:col-span-5 xl:pl-[max(1.25rem,calc((100vw-80rem)/2+2rem))] xl:pr-6">
           <HeroContent />
         </div>
-        <div className="relative z-0 hidden min-w-0 xl:col-span-7 xl:block xl:h-[640px] xl:-ml-28 xl:w-[calc(100%+7rem)]">
+        <div className="relative z-0 min-w-0 px-5 sm:px-6 lg:px-8 xl:col-span-7 xl:px-0 xl:h-[640px] xl:-ml-28 xl:w-[calc(100%+7rem)]">
           <HeroVisual />
         </div>
       </div>

@@ -36,7 +36,7 @@ vi.mock("@/modules/billing/entitlements", async (importOriginal) => ({
   assertPlanFeature: mocks.assertPlanFeature,
 }));
 
-import { READ_TOOLS } from "@/modules/sidekick/tools/read";
+import { QUEUE_OFF_NOTE, READ_TOOLS } from "@/modules/sidekick/tools/read";
 import { NAV_DESTINATIONS, NAV_LINKS } from "@/modules/sidekick/tools/navigate";
 import { pageContextSchema, type SidekickCtx } from "@/modules/sidekick/context";
 import { sidebarNav, walletNav } from "@/lib/dashboard/nav";
@@ -48,7 +48,7 @@ const FOREIGN_ID = "33333333-3333-4333-8333-333333333333";
 type Call = { table: string; method: string; args: unknown[] };
 
 /** Chainable PostgREST stand-in: every call is recorded; awaiting gives the table's canned result. */
-function fakeSupabase(results: Record<string, { data: unknown; error?: unknown }> = {}) {
+function fakeSupabase(results: Record<string, { data: unknown; error?: unknown; count?: number }> = {}) {
   const calls: Call[] = [];
   const from = vi.fn((table: string) => {
     const result = { data: null, error: null, ...(results[table] ?? {}) };
@@ -144,6 +144,14 @@ describe("get_order", () => {
       address: { pincode: "682001", city: "Kochi", state: "Kerala" },
       link: `/dashboard/orders/${ORDER_ID}`,
     });
+  });
+
+  it("reads the booked parcel, in Indian time, when the order also has a newer draft", async () => {
+    const parcel = { status: "BOOKED", barcode: "EK123456789IN", booked_at: "2026-12-24T19:30:00Z", created_at: "2026-12-24T00:00:00Z" };
+    const draft = { status: "DRAFT", barcode: null, created_at: "2026-12-25T00:00:00Z" };
+    mocks.getOrder.mockResolvedValue(orderRow({ shipment: draft, shipments: [draft, parcel] }));
+    const out = await call(makeCtx(fakeSupabase().client), "get_order", { order: ORDER_ID });
+    expect(out.value).toMatchObject({ bookedAt: "2026-12-25 01:00 IST", barcode: "EK123456789IN" });
   });
 
   it('returns { error: "Order not found" } for a foreign id without searching', async () => {
@@ -288,8 +296,28 @@ describe("get_india_post_setup", () => {
   });
 });
 
+describe("get_india_post_setup ready orders without the booking queue", () => {
+  it("counts the orders marked Ready", async () => {
+    mocks.listContracts.mockResolvedValue([]);
+    mocks.getQuotaSnapshot.mockResolvedValue({ remaining: 5 });
+    const db = fakeSupabase({ india_post_connections: { data: null }, orders: { data: null, count: 36 } });
+    expect((await call(makeCtx(db.client), "get_india_post_setup", {})).value.readyToBook).toBe(36);
+    expect(db.calls).toContainEqual({ table: "orders", method: "eq", args: ["organization_id", ORG] });
+    expect(db.calls).toContainEqual({ table: "orders", method: "eq", args: ["status", "READY"] });
+  });
+
+  it("does not count orders for a member who cannot read them", async () => {
+    mocks.listContracts.mockResolvedValue([]);
+    mocks.getQuotaSnapshot.mockResolvedValue({ remaining: 5 });
+    const db = fakeSupabase({ india_post_connections: { data: null } });
+    expect((await call(makeCtx(db.client, undefined, ["shipments.read"]), "get_india_post_setup", {})).value.readyToBook).toBeNull();
+    expect(db.calls.some((c) => c.table === "orders")).toBe(false);
+  });
+});
+
 describe("find_orders", () => {
   it("caps limit at 20 and maps status to queue buckets", async () => {
+    mocks.bookingQueueEnabledFor.mockReturnValue(true);
     const db = fakeSupabase();
     mocks.listQueueItems.mockResolvedValue({
       enabled: true,
@@ -416,7 +444,8 @@ describe("other read tools", () => {
   it("get_plan_usage and get_booking_queue_summary pass the tenant", async () => {
     const db = fakeSupabase();
     mocks.getQuotaSnapshot.mockResolvedValue({ organizationId: ORG, subscriptionId: "s", planName: "Pro", remaining: 3 });
-    mocks.queueSummary.mockResolvedValue({ enabled: false });
+    mocks.bookingQueueEnabledFor.mockReturnValue(true);
+    mocks.queueSummary.mockResolvedValue({ enabled: true, counts: { ready: 2 } });
 
     const plan = await call(makeCtx(db.client), "get_plan_usage", {});
     const queue = await call(makeCtx(db.client), "get_booking_queue_summary", {});
@@ -424,7 +453,16 @@ describe("other read tools", () => {
     expect(mocks.getQuotaSnapshot).toHaveBeenCalledWith(db.client, ORG);
     expect(plan.value).toMatchObject({ planName: "Pro", remaining: 3 });
     expect(plan.value).not.toHaveProperty("subscriptionId");
-    expect(queue.value).toEqual({ enabled: false });
+    expect(queue.value).toEqual({ enabled: true, counts: { ready: 2 } });
+  });
+
+  it("gives no zero counts for a booking queue that is off", async () => {
+    const ctx = makeCtx(fakeSupabase().client);
+    const off = { enabled: false, note: QUEUE_OFF_NOTE };
+    expect((await call(ctx, "get_booking_queue_summary", {})).value).toEqual(off);
+    expect((await call(ctx, "find_orders", { status: "ready" })).value).toEqual(off);
+    expect(mocks.queueSummary).not.toHaveBeenCalled();
+    expect(mocks.listQueueItems).not.toHaveBeenCalled();
   });
 
   it("search_help forwards the query", async () => {

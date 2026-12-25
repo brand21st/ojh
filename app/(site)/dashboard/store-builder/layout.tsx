@@ -11,13 +11,14 @@ import { cn } from "@/lib/utils";
 
 export default function StoreBuilderLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  // The visual editor needs the full width for its preview, so its nav sits on top.
-  const wide = pathname.startsWith("/dashboard/store-builder/customize");
+  // The visual editors need the full width for their preview, so the nav sits on top.
+  const wide = pathname.startsWith("/dashboard/store-builder/customize") || pathname.startsWith("/dashboard/store-builder/pages/");
   return (
     <div className={cn(styles.builder, "w-full min-w-0 space-y-3")}>
       <PageHeader title="Store Builder" description="Design, publish and grow your online store." icon={<Store className="size-6 text-brand" />} />
       <StoreStatusBar />
-      <div className={cn("grid min-w-0 gap-4", !wide && "lg:grid-cols-[220px_minmax(0,1fr)]")}>
+      {/* Without a width of its own the column grows to fit the one-line nav, and the buttons on the right leave the screen. */}
+      <div className={cn("grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4", !wide && "lg:grid-cols-[220px_minmax(0,1fr)]")}>
         <div className={cn(!wide && "lg:sticky lg:top-4 lg:self-start")}>
           <BuilderNav horizontal={wide} />
         </div>

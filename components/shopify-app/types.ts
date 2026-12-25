@@ -1,3 +1,6 @@
+import type { CheckoutRatesConfig } from "@/modules/shopify/checkout-rates";
+import type { BarcodeStock } from "@/modules/india-post/barcode";
+
 /** Client-side shapes of the PostBus v1 responses the embedded app reads (only the fields it uses). */
 
 export type ShipmentSummary = {
@@ -46,6 +49,8 @@ export type OrderListItem = {
   totalAmount: number | string | null;
   currency?: string | null;
   createdAt: string;
+  /** When the customer ordered in Shopify; createdAt is when PostBus imported it. */
+  sourceCreatedAt?: string | null;
   customerName: string | null;
   shipping_address?: { pincode?: string | null } | null;
   items: number;
@@ -74,6 +79,8 @@ export type IndiaPostSettings = {
   lastVerifiedAt?: string | null;
   lastError?: string | null;
   contracts: ContractSummary[];
+  /** Allotted barcode series: one per service, plus COD (EZ) and an older shared series with no service. */
+  barcodeRanges?: BarcodeStock[];
   defaultServiceCode: string;
   defaultLengthCm: number | null;
   defaultWidthCm: number | null;
@@ -83,6 +90,17 @@ export type IndiaPostSettings = {
   pickupOfficeName?: string | null;
   pickupOfficePincode?: string | null;
 };
+
+/** GET/PUT checkout-rates. `live` is what Shopify is really doing, not just the saved switch. */
+export type CheckoutRatesSettings =
+  | { available: false }
+  | {
+      available: true;
+      config: CheckoutRatesConfig;
+      live: boolean;
+      permissionGranted: boolean;
+      setup: { account: boolean; pickup: boolean; parcel: boolean };
+    };
 
 export type KpiMetric = { key: string; label: string; value: number };
 export type Kpis = Record<"readyToShip" | "booked" | "inTransit" | "delivered" | "failed", KpiMetric>;
@@ -120,3 +138,51 @@ export type AutomationSettings = {
 };
 
 export type IndiaPostOffice = { officeId?: string; id?: string; officeName?: string; name?: string; pincode?: string };
+
+export type ManifestSummary = {
+  id: string;
+  name: string | null;
+  number: string | null;
+  status: string;
+  date: string | null;
+  officeName: string | null;
+  shipmentCount: number;
+};
+
+export type ManifestList = {
+  items: ManifestSummary[];
+  page: number;
+  pageSize: number;
+  total: number;
+  summary: { openDrafts: number; awaitingManifest: number; unscannedAfterHandover: number };
+};
+
+/** One shipment's labels, grouped the way GET labels returns them. */
+export type LabelRow = {
+  id: string;
+  shipmentId: string;
+  orderNumber: string | null;
+  barcode: string | null;
+  createdAt: string | null;
+  downloadedAt: string | null;
+  indiaPostLabelId?: string | null;
+  barcodeStatus?: string | null;
+};
+
+export type LabelList = { items: LabelRow[]; page: number; pageSize: number; total: number };
+
+/** Mirrors ShopifyBillingPage in lib/shopify-app/billing.ts. */
+export type BillingPlan = { slug: string; name: string; price: number; currency: "INR" | "USD"; orderLimit: number };
+
+export type BillingPageData = {
+  state: "none" | "trial" | "active" | "cancelled" | "frozen" | "ended" | "direct";
+  testStore: boolean;
+  planSlug: string | null;
+  planName: string | null;
+  trialEndsAt: string | null;
+  periodEndsAt: string | null;
+  usage: { used: number; limit: number | null };
+  plans: BillingPlan[];
+};
+
+export type PlanSummary = { state: BillingPageData["state"]; trialEndsAt: string | null; planChosen: boolean };

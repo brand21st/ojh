@@ -47,7 +47,14 @@ async function loadSubscription(supabase: SupabaseClient, razorpaySubscriptionId
     .select("*, plans!plan_id(*)")
     .eq("razorpay_subscription_id", razorpaySubscriptionId)
     .maybeSingle();
-  return data as SubscriptionRow | null;
+  if (data) return data as SubscriptionRow;
+  // Approved but not charged yet.
+  const { data: byAutopay } = await supabase
+    .from("subscriptions")
+    .select("*, plans!plan_id(*)")
+    .eq("autopay_subscription_id", razorpaySubscriptionId)
+    .maybeSingle();
+  return (byAutopay as SubscriptionRow | null) ?? null;
 }
 
 async function loadSubscriptionByOrderId(supabase: SupabaseClient, razorpayOrderId?: string | null) {
@@ -245,6 +252,29 @@ async function syncPlanFromRazorpay(
   await supabase.from("subscriptions").update(patch).eq("id", subscription.id);
 }
 
+async function finishRazorpayEvent(
+  supabase: SupabaseClient,
+  input: { event: string; eventId: string; subscription: SubscriptionRow | null; razorpaySubscriptionId: string }
+) {
+  const { event, eventId, subscription, razorpaySubscriptionId } = input;
+  await writeBillingAudit(supabase, {
+    actorType: "WEBHOOK",
+    action: `razorpay.${event}`,
+    targetType: "subscription",
+    targetId: subscription?.id ?? razorpaySubscriptionId,
+    organizationId: subscription?.organization_id ?? null,
+    metadata: { eventId, event },
+  });
+
+  if (subscription?.organization_id) {
+    const { scheduleSheetsCrmEvent } = await import("@/modules/sheets-crm/enqueue");
+    scheduleSheetsCrmEvent({
+      eventType: "subscription.updated",
+      organizationId: subscription.organization_id,
+    });
+  }
+}
+
 export async function processRazorpayEvent(
   supabase: SupabaseClient,
   payload: RazorpayPayload,
@@ -278,6 +308,22 @@ export async function processRazorpayEvent(
   if (!subscription && (event.startsWith("subscription.") || event === "invoice.paid")) {
     logError("razorpay.webhook_unmatched_subscription", { event, razorpaySubscriptionId });
     return { ignored: true };
+  }
+
+  const autopayEvent =
+    Boolean(subscription?.autopay_subscription_id) &&
+    subscription?.autopay_subscription_id === razorpaySubscriptionId &&
+    (event.startsWith("subscription.") || event === "invoice.paid");
+  if (autopayEvent && subscription) {
+    const { handleAutopayEvent } = await import("@/modules/billing/autopay");
+    await handleAutopayEvent(supabase, subscription, {
+      event,
+      subscription: subscriptionEntity,
+      payment: paymentEntity,
+      invoice: invoiceEntity,
+    });
+    await finishRazorpayEvent(supabase, { event, eventId, subscription, razorpaySubscriptionId });
+    return { processed: true };
   }
 
   if (event === "subscription.authenticated" && subscription) {
@@ -478,7 +524,8 @@ export async function processRazorpayEvent(
         supabase,
         paid,
         orderId,
-        paymentEntity.amount != null ? Number(paymentEntity.amount) : null
+        paymentEntity.amount != null ? Number(paymentEntity.amount) : null,
+        unixToDateOrNull(paymentEntity.created_at)
       );
     }
     if (domain === "ADDON") {
@@ -524,6 +571,8 @@ export async function processRazorpayEvent(
           razorpayInvoiceId: paymentEntity.invoice_id ? String(paymentEntity.invoice_id) : null,
           actor: "WEBHOOK",
           reason: "payment.captured",
+          oneTime: !razorpaySubscriptionId,
+          paidAt: unixToDateOrNull(paymentEntity.created_at),
         });
       } else if (paid) {
         await upsertPayment(supabase, {
@@ -569,22 +618,7 @@ export async function processRazorpayEvent(
     }
   }
 
-  await writeBillingAudit(supabase, {
-    actorType: "WEBHOOK",
-    action: `razorpay.${event}`,
-    targetType: "subscription",
-    targetId: subscription?.id ?? razorpaySubscriptionId,
-    organizationId: subscription?.organization_id ?? null,
-    metadata: { eventId, event },
-  });
-
-  if (subscription?.organization_id) {
-    const { scheduleSheetsCrmEvent } = await import("@/modules/sheets-crm/enqueue");
-    scheduleSheetsCrmEvent({
-      eventType: "subscription.updated",
-      organizationId: subscription.organization_id,
-    });
-  }
+  await finishRazorpayEvent(supabase, { event, eventId, subscription, razorpaySubscriptionId });
 
   return { processed: true };
 }

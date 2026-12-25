@@ -99,7 +99,7 @@ export function ShopifyStatusDashboard() {
           {data.nextSteps.map((step) => (
             <s-list-item key={step.id}>
               {step.label}
-              {step.status === "upcoming" ? " (coming later)" : ""}
+              {step.status === "current" ? " (next)" : ""}
             </s-list-item>
           ))}
         </s-unordered-list>

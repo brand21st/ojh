@@ -38,6 +38,7 @@ import { AddressReviewPanel } from "@/components/orders/address-review-panel";
 import { api, bookingConflictDetails, isUnknownBookingConflict } from "@/lib/hooks/use-api";
 import { isIndiaPostBookingInFlight } from "@/modules/india-post/booking-status";
 import { usePlanEntitlements } from "@/lib/hooks/use-plan-entitlements";
+import { orderDeliveryLines } from "@/modules/orders/delivery-lines";
 import { FEATURE } from "@/modules/billing/entitlements";
 import type { LineItem, OrderRecord, ShipmentRecord } from "@/types/api";
 
@@ -389,16 +390,19 @@ export default function OrderDetailPage() {
             <Row
               label="Source"
               value={
-                String(record.source ?? "").toUpperCase() === "WHATSAPP" ? (
+                (record.sourceLabel ?? record.source) === "WHATSAPP" ? (
                   <span className="inline-flex items-center gap-2">
                     <WhatsAppLogo />
                     WhatsApp Order
                   </span>
                 ) : (
-                  <StatusBadge value={record.source} />
+                  <StatusBadge value={record.sourceLabel ?? record.source} />
                 )
               }
             />
+            {orderDeliveryLines(record).map((line) => (
+              <Row key={line.label} label={line.label} value={formatCurrency(line.amount, record.currency)} />
+            ))}
             <Row
               label={showExtraCod ? "Product / base amount" : "Total"}
               value={formatCurrency(codBreakdown.baseOrderAmount, record.currency)}

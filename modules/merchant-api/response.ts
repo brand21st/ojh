@@ -92,6 +92,9 @@ function mapAppError(error: AppError) {
   if (error.code === ERROR_CODES.RESOURCE_NOT_FOUND) {
     return { code: MERCHANT_ERROR_CODES.RESOURCE_NOT_FOUND, message: "Resource not found.", details: [], status: 404 };
   }
+  if (error.code === ERROR_CODES.FORBIDDEN) {
+    return { code: MERCHANT_ERROR_CODES.MERCHANT_API_DISABLED, message: error.message, details: [], status: 403 };
+  }
   if (error.code === ERROR_CODES.RATE_LIMITED) {
     return {
       code: MERCHANT_ERROR_CODES.RATE_LIMIT_EXCEEDED,

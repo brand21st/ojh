@@ -1,8 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { parseStepOverrideBody, parseWelcomeBody, parsePreferencesBody, planProgressSync } from "@/modules/onboarding/service";
 import { emptyFacts, evaluateSteps } from "@/modules/onboarding/steps";
 
-vi.mock("@/modules/onboarding/analytics", () => ({ captureOnboardingAnalytics: async () => undefined }));
 
 describe("parseStepOverrideBody", () => {
   it("accepts skipped, needs_assistance and clearing", () => {

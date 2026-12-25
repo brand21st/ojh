@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TenantContext } from "@/lib/api/context";
 import { DEFAULT_FOOTER_CONFIG } from "./footer";
-import { defaultSections, storeLayoutSchema } from "./layout/schema";
+import { defaultSections, makeSection, storeLayoutSchema } from "./layout/schema";
 import { buildStorefrontPreview, type StorefrontPreviewSettings } from "./preview";
 import { getStoreBuilderState, layoutFromLegacy, legacyColumnsFromDraft, parseDraft, publishStoreDraft, saveStoreDraft } from "./builder";
 import { storeBuilderLegacyRedirects } from "@/lib/dashboard/legacy-redirects";
@@ -84,6 +84,27 @@ describe("store builder draft helpers", () => {
   it("refuses featured products from another merchant", async () => {
     const { client } = fakeSupabase({}, { count: 0 });
     await expect(saveStoreDraft(client, ctx, { layout: { sections: [] }, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: ["20000000-0000-4000-8000-000000000002"] })).rejects.toThrow(/not found/);
+  });
+
+  it.each([
+    ["video product", makeSection("video_shopping", "a", { videos: [{ url: "https://youtu.be/x", caption: "", productIds: [org] }] }), /products were not found/],
+    ["collection", makeSection("collection", "a", { categoryId: org }), /categories were not found/],
+    ["category grid", makeSection("category_grid", "a", { categoryIds: [org] }), /categories were not found/],
+  ])("refuses a %s that is gone, on save and on publish", async (_name, section, message) => {
+    const layout = storeLayoutSchema.parse({ sections: [section] });
+    const { client, calls, rpc } = fakeSupabase({ draft_layout: { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] } }, { count: 0 });
+    await expect(saveStoreDraft(client, ctx, { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] })).rejects.toThrow(message);
+    await expect(publishStoreDraft(client, ctx, {})).rejects.toThrow(message);
+    expect(calls.some((call) => call.op === "upsert")).toBe(false);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("does not look at the pages-only product list of featured products, on save or on publish", async () => {
+    const layout = storeLayoutSchema.parse({ sections: [makeSection("featured_products", "a", { productIds: [org] })] });
+    const { client, calls } = fakeSupabase({ draft_layout: { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] } }, { count: 0 });
+    await saveStoreDraft(client, ctx, { layout, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] });
+    await publishStoreDraft(client, ctx, {});
+    expect(calls.some((call) => call.table === "products")).toBe(false);
   });
 
   it("publishes through the RPC with tenant-scoped arguments", async () => {

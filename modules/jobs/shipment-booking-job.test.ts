@@ -55,4 +55,16 @@ describe("enqueueShipmentBookingJob", () => {
     });
     expect(job.id).toBe("job-2");
   });
+
+  it("sends null, not an empty string, when an import has no signed-in user", async () => {
+    const rpc = vi.fn(async () => ({ data: { id: "job-3" }, error: null }));
+    await enqueueShipmentBookingJob({ rpc } as never, {
+      organizationId: "org-1",
+      jobType: "shipment-booking",
+      entityType: "shipment",
+      entityId: "ship-3",
+      userId: "",
+    });
+    expect(rpc).toHaveBeenCalledWith("enqueue_shipment_booking_job", expect.objectContaining({ p_user_id: null }));
+  });
 });

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { orIlike } from "@/lib/api/filters";
+import { displayOrderSource, STORE_ORDER_COLUMN } from "@/lib/orders/store-order";
 import type { OrderStatus } from "@/types/domain";
 import type { TenantContext } from "@/lib/api/context";
 import type { z } from "zod";
@@ -42,6 +43,7 @@ import {
   classifyStoredShippingAddress,
   validationPatchPendingPinCheck,
 } from "@/modules/shopify/shipping-contact";
+import { storefrontQuoteFromMetadata } from "@/modules/orders/whatsapp-meta";
 
 type CreateInput = z.infer<typeof createOrderSchema> & { status?: OrderStatus };
 type OrderActor = Pick<TenantContext, "organizationId"> & { userId?: string | null };
@@ -51,7 +53,8 @@ export const OPEN_WEIGHT_SHIPMENT_STATUSES = new Set(["DRAFT", "QUEUED", "FAILED
 
 // Fingerprint stays off this query until the migration is applied. The other address fields already exist.
 const ORDER_LIST_SELECT =
-  "id, order_number, source, status, payment_status, total_amount, currency, created_at, india_post_service, india_post_estimate_amount, india_post_estimated_at, india_post_estimate_key, parcel_weight_mode, parcel_weight_grams, customers(name, phone), shipping_address:addresses!shipping_address_id(name, phone, line1, line2, line3, city, state, pincode, country, address_validation_status, address_validation_errors), order_line_items(id, title, quantity, weight_grams, image_url, length_cm, width_cm, height_cm, dimension_status), shipments(id, status, barcode, tracking_number, weight_grams, length_cm, width_cm, height_cm, service_code, created_at, updated_at, metadata, last_error, last_error_code)";
+  `storefront_payment:${STORE_ORDER_COLUMN}, ` +
+  "id, order_number, source, status, payment_status, total_amount, currency, created_at, source_created_at:metadata->>source_created_at, india_post_service, india_post_estimate_amount, india_post_estimated_at, india_post_estimate_key, parcel_weight_mode, parcel_weight_grams, customers(name, phone), shipping_address:addresses!shipping_address_id(name, phone, line1, line2, line3, city, state, pincode, country, address_validation_status, address_validation_errors), order_line_items(id, title, quantity, weight_grams, image_url, length_cm, width_cm, height_cm, dimension_status), shipments(id, status, barcode, tracking_number, weight_grams, length_cm, width_cm, height_cm, service_code, booked_at, created_at, updated_at, metadata, last_error, last_error_code)";
 
 function wantsOrderCounts(query: OrderListQuery) {
   const value = (query.includeCounts ?? "").toLowerCase();
@@ -99,6 +102,15 @@ async function nextOrderNumber(supabase: SupabaseClient, organizationId: string,
   return whatsapp ? nextWaPbOrderNumber(numbers) : nextPbOrderNumber(numbers);
 }
 
+/** Store orders are saved as WHATSAPP, so STORE and WHATSAPP split that source between them. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function applyOrderSourceFilter(builder: any, source: OrderListQuery["source"]) {
+  if (!source) return builder;
+  if (source === "STORE") return builder.eq("source", "WHATSAPP").not(STORE_ORDER_COLUMN, "is", null);
+  if (source === "WHATSAPP") return builder.eq("source", "WHATSAPP").is(STORE_ORDER_COLUMN, null);
+  return builder.eq("source", source);
+}
+
 type OrderDateRange = "list" | "none" | { from?: string; to?: string };
 
 function applyOrderListFilters(
@@ -111,8 +123,10 @@ function applyOrderListFilters(
 ) {
   builder = builder.eq("organization_id", ctx.organizationId);
   if (query.status) builder = builder.eq("status", query.status);
-  if (query.source) builder = builder.eq("source", query.source);
+  if (query.statuses?.length) builder = builder.in("status", query.statuses);
+  builder = applyOrderSourceFilter(builder, query.source);
   if (query.paymentStatus) builder = builder.eq("payment_status", query.paymentStatus);
+  if (query.fulfillment === "unfulfilled") builder = builder.in("fulfillment_status", ["UNFULFILLED", "PARTIAL"]);
   const from = dates === "list" ? query.from : dates === "none" ? undefined : dates.from;
   const to = dates === "list" ? query.to : dates === "none" ? undefined : dates.to;
   if (from) builder = builder.gte("created_at", orderDateBoundary(from, false));
@@ -162,10 +176,14 @@ async function countOrders(
   return count ?? 0;
 }
 
+/** Reads normally also save missing Shopify product images. View-only callers turn that off. */
+type OrderReadOptions = { fillImages?: boolean };
+
 export async function listOrders(
   supabase: SupabaseClient,
   ctx: TenantContext,
-  query: OrderListQuery
+  query: OrderListQuery,
+  { fillImages = true }: OrderReadOptions = {}
 ) {
   const from = (query.page - 1) * query.pageSize;
   const to = from + query.pageSize - 1;
@@ -191,8 +209,10 @@ export async function listOrders(
   if (listed.error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, listed.error.message);
 
   const items = (listed.data ?? []).map(mapOrder);
-  enrichShopifyLineItemImagesFromCache(supabase, ctx.organizationId, items);
-  void enrichShopifyLineItemImagesInOrders(supabase, ctx.organizationId, items);
+  if (fillImages) {
+    enrichShopifyLineItemImagesFromCache(supabase, ctx.organizationId, items);
+    void enrichShopifyLineItemImagesInOrders(supabase, ctx.organizationId, items);
+  }
 
   return {
     items,
@@ -219,7 +239,12 @@ async function canonicalOrderId(supabase: SupabaseClient, ctx: TenantContext, id
   return String(data.id);
 }
 
-export async function getOrder(supabase: SupabaseClient, ctx: TenantContext, id: string) {
+export async function getOrder(
+  supabase: SupabaseClient,
+  ctx: TenantContext,
+  id: string,
+  { fillImages = true }: OrderReadOptions = {}
+) {
   const lookup = orderLookup(id);
   if (!lookup) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Order not found.");
   const { data, error } = await supabase
@@ -233,8 +258,10 @@ export async function getOrder(supabase: SupabaseClient, ctx: TenantContext, id:
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
   if (!data) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Order not found.");
   const order = mapOrder(data);
-  enrichShopifyLineItemImagesFromCache(supabase, ctx.organizationId, [order]);
-  void enrichShopifyLineItemImagesInOrders(supabase, ctx.organizationId, [order]);
+  if (fillImages) {
+    enrichShopifyLineItemImagesFromCache(supabase, ctx.organizationId, [order]);
+    void enrichShopifyLineItemImagesInOrders(supabase, ctx.organizationId, [order]);
+  }
   return order;
 }
 
@@ -242,7 +269,8 @@ export async function createManualOrder(
   supabase: SupabaseClient,
   ctx: OrderActor,
   input: CreateInput,
-  serverResolvedLines?: ResolvedOrderLine[]
+  serverResolvedLines?: ResolvedOrderLine[],
+  options: { shippingAmount?: number } = {}
 ) {
   const { data: customer, error: customerError } = await supabase
     .from("customers")
@@ -288,12 +316,14 @@ export async function createManualOrder(
     return resolveLineFromCatalog(product, item.quantity);
   });
   const subtotal = resolvedLines.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+  const shippingAmount = roundMoney(options.shippingAmount ?? 0);
   const payment = applyManualExtraCodCharge({
     requestedPaymentStatus: input.paymentStatus,
     settled: settleResolvedOrderPayment({
       lines: resolvedLines,
       paymentStatus: input.paymentStatus,
       amountPaid: input.amountPaid,
+      shippingAmount,
     }),
     extraCodCharge: input.extraCodCharge,
   });
@@ -314,7 +344,8 @@ export async function createManualOrder(
         shipping_address_id: shipping.id,
         billing_address_id: billing.id,
         subtotal,
-        total_amount: subtotal,
+        shipping_amount: shippingAmount,
+        total_amount: roundMoney(subtotal + shippingAmount),
         payment_status: payment.paymentStatus,
         amount_paid: payment.amountPaid,
         cod_amount: payment.codAmount,
@@ -943,6 +974,7 @@ function mapOrder(row: Record<string, unknown>) {
       : [];
   return {
     ...row,
+    sourceLabel: displayOrderSource(row),
     orderNumber: row.order_number,
     paymentStatus: row.payment_status,
     fulfillmentStatus: row.fulfillment_status,
@@ -956,6 +988,8 @@ function mapOrder(row: Record<string, unknown>) {
     codAmountMode: isManualCodAmount(row.cod_amount_mode) ? "manual" : "auto",
     cod_amount_mode: isManualCodAmount(row.cod_amount_mode) ? "manual" : "auto",
     createdAt: row.created_at,
+    // When the customer ordered in the source store; null until the order is next imported.
+    sourceCreatedAt: row.source_created_at ?? null,
     indiaPostService: row.india_post_service ?? null,
     indiaPostEstimateAmount: row.india_post_estimate_amount ?? null,
     india_post_estimate_amount: row.india_post_estimate_amount ?? null,
@@ -1011,7 +1045,7 @@ export async function exportOrdersCsv(
     query.sort
   ).limit(5000);
   if (query.status) builder = builder.eq("status", query.status);
-  if (query.source) builder = builder.eq("source", query.source);
+  builder = applyOrderSourceFilter(builder, query.source);
   if (query.paymentStatus) builder = builder.eq("payment_status", query.paymentStatus);
   if (query.from) builder = builder.gte("created_at", orderDateBoundary(query.from, false));
   if (query.to) builder = builder.lte("created_at", orderDateBoundary(query.to, true));
@@ -1059,7 +1093,7 @@ export async function confirmWhatsAppOrder(
   orderId = await canonicalOrderId(supabase, ctx, orderId);
   const { data: order, error } = await supabase
     .from("orders")
-    .select("id, source, status, payment_status, customer_id, shipping_address_id, metadata, total_amount")
+    .select("id, source, status, payment_status, customer_id, shipping_address_id, metadata, total_amount, shipping_amount")
     .eq("organization_id", ctx.organizationId)
     .eq("id", orderId)
     .maybeSingle();
@@ -1072,18 +1106,23 @@ export async function confirmWhatsAppOrder(
     throw new AppError(ERROR_CODES.CONFLICT, "This WhatsApp order has already been confirmed.");
   }
 
-  const { data: existingLines } = await supabase
+  const { data: existingLines, error: linesError } = await supabase
     .from("order_line_items")
     .select("id, product_id, title, sku, quantity, unit_price, weight_grams, image_url")
     .eq("organization_id", ctx.organizationId)
     .eq("order_id", orderId);
-  const catalogLines = (existingLines ?? []).filter((line) => line.product_id);
+  if (linesError) throw new AppError(ERROR_CODES.VALIDATION_ERROR, linesError.message);
+  const savedShipping = roundMoney(Number(order.shipping_amount ?? 0));
+  // Checkout saves the ordered items on every store order. metadata.storefront alone is not enough:
+  // a customer replying YES to a collection link order adds that key too (mergeWhatsappLifecycle).
+  const isStoreOrder = savedShipping > 0 || Boolean(storefrontQuoteFromMetadata(order.metadata).items?.length);
+  // Store order lines stay even if a product was deleted since.
+  const catalogLines = (existingLines ?? []).filter((line) => line.product_id || isStoreOrder);
   const keepCatalog = catalogLines.length > 0;
 
   const lineItems =
     keepCatalog
       ? catalogLines.map((line) => ({
-          productId: String(line.product_id),
           title: String(line.title),
           sku: (line.sku as string | null) ?? undefined,
           quantity: Number(line.quantity),
@@ -1094,16 +1133,17 @@ export async function confirmWhatsAppOrder(
         ? input.lineItems
         : [{ title: "WhatsApp order", quantity: 1, unitPrice: input.amount }];
 
-  const subtotal = keepCatalog
-    ? lineItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
-    : lineItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+  const subtotal = lineItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+  // Lines typed by the merchant are the whole total, so delivery is only added to the saved ones.
+  const shippingAmount = keepCatalog ? savedShipping : 0;
+  const total = roundMoney(subtotal + shippingAmount);
 
   const payment =
-    input.amount >= subtotal && subtotal > 0
-      ? settleOrderPayment({ paymentStatus: "PAID", totalAmount: subtotal })
+    input.amount >= total && total > 0
+      ? settleOrderPayment({ paymentStatus: "PAID", totalAmount: total })
       : settleOrderPayment({
           paymentStatus: input.amount > 0 ? "PARTIAL" : "COD",
-          totalAmount: subtotal,
+          totalAmount: total,
           amountPaid: input.amount > 0 ? input.amount : undefined,
         });
 
@@ -1111,7 +1151,8 @@ export async function confirmWhatsAppOrder(
     .from("orders")
     .update({
       subtotal,
-      total_amount: subtotal,
+      shipping_amount: shippingAmount,
+      total_amount: total,
       payment_status: payment.paymentStatus,
       amount_paid: payment.amountPaid,
       cod_amount: payment.codAmount,

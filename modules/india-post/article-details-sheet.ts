@@ -5,9 +5,11 @@ import type { DraftArticle } from "@/modules/india-post/article-types";
 import { INDIA_POST_FILE_BOOKING_MAX, INDIA_POST_JSON_BOOKING_MAX } from "@/modules/india-post/spec";
 
 /**
- * India Post bulk-customer upload workbook ("ArticleDetails" + "Information").
- * Column order and header spelling follow the India Post template exactly,
- * including the trailing space in "LENGTH ", so the file uploads unchanged.
+ * India Post bulk-customer upload workbook.
+ * ArticleDetails has the 49-column header order from the December 2026 post-office file
+ * (07-12-2026 POST_UPDATED), including DECLARED VALUE and the trailing space in "LENGTH ".
+ * That file is a single ArticleDetails sheet. Pins, mobiles, weight and declared value are
+ * numbers; ALT ADDRESS FLAG is a boolean; other text is an inline string.
  */
 
 export const ARTICLE_DETAILS_SHEET = "ArticleDetails";
@@ -32,6 +34,7 @@ export const ARTICLE_DETAILS_HEADERS = [
   "VALUE OF PREPAYMENT",
   "CODR/COD",
   "VALUE FOR CODR/COD",
+  "DECLARED VALUE",
   "INSURANCE TYPE",
   "VALUE OF INSURANCE",
   "SHAPE OF ARTICLE",
@@ -97,7 +100,20 @@ function cell(value: string | undefined | null) {
   return (value ?? "").trim();
 }
 
-/** One ArticleDetails row. Booleans stay booleans; PINs and mobiles stay text. */
+/** India Post sample fills sender line 3 as `{CITY} - {PIN}` when no third street line is stored. */
+export function indiaPostSenderAddLine3(sender: {
+  line3?: string | null;
+  city?: string | null;
+  pincode?: string | null;
+}) {
+  const stored = cell(sender.line3);
+  if (stored) return stored;
+  const city = cell(sender.city);
+  const pin = cell(sender.pincode);
+  return city && pin ? `${city} - ${pin}` : "";
+}
+
+/** One ArticleDetails row. Booleans stay booleans; receiver PIN and mobiles are numbers in the workbook. */
 export function articleDetailsRow(article: DraftArticle, serial: number): SheetCell[] {
   const cod = article.paymentMode === "COD" && article.codAmount > 0;
   const values: Record<(typeof ARTICLE_DETAILS_HEADERS)[number], SheetCell> = {
@@ -119,6 +135,8 @@ export function articleDetailsRow(article: DraftArticle, serial: number): SheetC
     "VALUE OF PREPAYMENT": amount(article.prepaymentValue),
     "CODR/COD": cod ? (article.codKind === "CODR" ? "codr" : "cod") : "",
     "VALUE FOR CODR/COD": cod ? article.codAmount : null,
+    "DECLARED VALUE":
+      amount(article.declaredValue ?? (article.insuranceType === "DOP" ? article.insuranceValue : undefined)) ?? 1,
     "INSURANCE TYPE": cell(article.insuranceType),
     "VALUE OF INSURANCE": amount(article.insuranceValue),
     "SHAPE OF ARTICLE": cell(article.shape).toUpperCase(),
@@ -130,7 +148,8 @@ export function articleDetailsRow(article: DraftArticle, serial: number): SheetC
     "DELIVERY SLOT": cell(article.deliverySlot),
     "INSTRUCTION RTS": cell(article.instructionRts),
     "SENDER NAME": cell(article.sender.name),
-    "SENDER COMPANY NAME": cell(article.sender.company),
+    "SENDER COMPANY NAME":
+      cell(article.sender.company) === cell(article.sender.name) ? "" : cell(article.sender.company),
     "SENDER CITY": cell(article.sender.city),
     "SENDER STATE/UT": cell(article.sender.state),
     "SENDER PINCODE": cell(article.sender.pincode),
@@ -144,11 +163,11 @@ export function articleDetailsRow(article: DraftArticle, serial: number): SheetC
     "RECEIVER ALT CONTACT": cell(article.receiver.altContact),
     "RECEIVER KYC": cell(article.receiver.kyc),
     "RECEIVER TAX REF": cell(article.receiver.taxReference),
-    "ALT ADDRESS FLAG": article.altAddressEnabled ? true : null,
+    "ALT ADDRESS FLAG": Boolean(article.altAddressEnabled),
     "BULK REFERENCE": cell(article.bulkReference),
     "SENDER ADD LINE 1": cell(article.sender.line1),
     "SENDER ADD LINE 2": cell(article.sender.line2),
-    "SENDER ADD LINE 3": cell(article.sender.line3),
+    "SENDER ADD LINE 3": indiaPostSenderAddLine3(article.sender),
   };
   return ARTICLE_DETAILS_HEADERS.map((header) => values[header]);
 }
@@ -198,29 +217,30 @@ export function renumberArticleDetailsRows(rows: SheetCell[][]) {
 }
 
 /**
- * Cell kind per column, as the India Post template stores its own sample row: serial and
- * dimensions are numbers, weight and COD value use the template's "0" number format, flags are
- * booleans, everything else (PIN codes, mobiles, barcodes, prepayment and insurance values) is text.
+ * Cell kind per column, as the December 2026 sample stores its own rows: serial, weight,
+ * receiver PIN, mobiles, COD amount, declared value and dimensions are numbers; flags are
+ * booleans; sender PIN and remaining fields are inline strings. Empty optionals are omitted.
  */
 export const ARTICLE_DETAILS_COLUMN_KINDS: Record<(typeof ARTICLE_DETAILS_HEADERS)[number], TemplateCellKind> = {
   "SERIAL NUMBER": "number",
   "BARCODE NO": "text",
-  "PHYSICAL WEIGHT": "styledNumber",
+  "PHYSICAL WEIGHT": "number",
   REG: "bool",
   OTP: "bool",
   "RECEIVER CITY": "text",
-  "RECEIVER PINCODE": "text",
+  "RECEIVER PINCODE": "number",
   "RECEIVER NAME": "text",
   "RECEIVER ADD LINE 1": "text",
   "RECEIVER ADD LINE 2": "text",
   "RECEIVER ADD LINE 3": "text",
   ACK: "bool",
-  "SENDER MOBILE NO": "text",
-  "RECEIVER MOBILE NO": "text",
+  "SENDER MOBILE NO": "number",
+  "RECEIVER MOBILE NO": "number",
   "PREPAYMENT CODE": "text",
   "VALUE OF PREPAYMENT": "text",
   "CODR/COD": "text",
-  "VALUE FOR CODR/COD": "styledNumber",
+  "VALUE FOR CODR/COD": "number",
+  "DECLARED VALUE": "number",
   "INSURANCE TYPE": "text",
   "VALUE OF INSURANCE": "text",
   "SHAPE OF ARTICLE": "text",
@@ -246,7 +266,7 @@ export const ARTICLE_DETAILS_COLUMN_KINDS: Record<(typeof ARTICLE_DETAILS_HEADER
   "RECEIVER ALT CONTACT": "text",
   "RECEIVER KYC": "text",
   "RECEIVER TAX REF": "text",
-  "ALT ADDRESS FLAG": "text",
+  "ALT ADDRESS FLAG": "bool",
   "BULK REFERENCE": "text",
   "SENDER ADD LINE 1": "text",
   "SENDER ADD LINE 2": "text",
@@ -254,8 +274,9 @@ export const ARTICLE_DETAILS_COLUMN_KINDS: Record<(typeof ARTICLE_DETAILS_HEADER
 };
 
 /**
- * The India Post workbook itself (sample rows removed) with these rows filled in. Every other part
- * of the file - the Information sheet, styles, theme, sheet names and order - is the template's own.
+ * The December 2026 India Post workbook (sample rows removed) with these rows filled in.
+ * Styles, theme and the ArticleDetails header stay as that file has them. It has no style
+ * index for formatted numbers, so weight, COD value, pins and mobiles are plain numbers.
  */
 export async function articleDetailsWorkbook(rows: SheetCell[][]) {
   return fillSheetTemplate({

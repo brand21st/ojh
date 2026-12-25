@@ -30,6 +30,8 @@ export type Storefront = StorefrontPreviewSettings & {
   whatsappPhone?: string | null;
 };
 
+/** How long the editors wait after the last edit before saving the draft. */
+export const AUTOSAVE_MS = 1200;
 export const STOREFRONT_KEY = ["inventory-storefront"] as const;
 export const BUILDER_KEY = ["store-builder"] as const;
 export const VERSIONS_KEY = ["store-builder", "versions"] as const;
@@ -41,6 +43,9 @@ export function useCanEditStore() {
     canWrite: hasPermission(role, "products.write"),
     isAdmin: role === "OWNER" || role === "ADMIN",
     loading: me.isPending,
+    /** The role is not known, so nothing can be said about rights. */
+    failed: me.isError && !me.data,
+    retry: () => me.refetch(),
   };
 }
 
@@ -58,6 +63,13 @@ export function useStorefrontSave() {
     onSuccess: (data) => queryClient.setQueryData(STOREFRONT_KEY, data),
     onError: (error: Error) => toast.error(error.message),
   });
+}
+
+/** Saves a photo for a section and returns its web address. */
+export async function uploadSectionImage(file: File): Promise<string> {
+  const body = new FormData();
+  body.append("image", file);
+  return (await api<{ url: string }>("/api/v1/inventory/storefront/pages/image", { method: "POST", body })).url;
 }
 
 export function useStoreBuilder() {

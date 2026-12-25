@@ -3,17 +3,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { useShopifyApi, useShopifyAppRoute } from "@/components/shopify-app/api";
 import { useAppNavigate } from "@/components/shopify-app/app-bridge";
+import { homePlanBanner } from "@/components/shopify-app/billing";
 import { setupChecklist } from "@/components/shopify-app/setup";
 import type { IndiaPostSettings, Kpis } from "@/components/shopify-app/types";
 import { ErrorBanner, SectionSkeleton } from "@/components/shopify-app/ui";
 import type { ShopifyBootstrapPayload } from "@/lib/shopify-app/bootstrap";
 
-const KPI_CARDS: Array<{ key: keyof Kpis; label: string }> = [
-  { key: "readyToShip", label: "Ready to ship" },
-  { key: "booked", label: "Booked" },
-  { key: "inTransit", label: "In transit" },
-  { key: "delivered", label: "Delivered" },
-  { key: "failed", label: "Needs attention" },
+/** Each stat opens the Orders view that lists those orders. "Needs attention" turns red when above zero. */
+const KPI_CARDS: Array<{ key: keyof Kpis; label: string; href: string; alert?: boolean }> = [
+  { key: "readyToShip", label: "Ready to ship", href: "/shopify/orders?show=unfulfilled" },
+  { key: "booked", label: "Booked", href: "/shopify/orders?show=booked" },
+  { key: "inTransit", label: "In transit", href: "/shopify/orders?show=all" },
+  { key: "delivered", label: "Delivered", href: "/shopify/orders?show=all" },
+  { key: "failed", label: "Needs attention", href: "/shopify/orders?show=all", alert: true },
 ];
 
 export function ShopifyHomePage() {
@@ -47,12 +49,22 @@ export function ShopifyHomePage() {
   }
 
   const needsReauth = bootstrap.data?.shippingReadiness === "authorization_required";
+  const planBanner = homePlanBanner(bootstrap.data?.plan);
   const steps = indiaPost.data ? setupChecklist(indiaPost.data, kpis.data?.booked.value ?? 0) : null;
   const done = steps?.filter((step) => step.done).length ?? 0;
+  const setupDone = Boolean(steps) && done === steps!.length;
+  // Only the next open step gets a primary button, so the merchant always knows what to do now.
+  const nextStep = steps?.find((step) => !step.done);
 
   return (
     <s-page heading="PostBus">
-      <s-button slot="primary-action" variant="primary" onClick={() => navigate("/shopify/orders")}>
+      {/* The title bar always draws primary-action dark, so during setup Book orders moves to a
+          secondary action and the guide's next step stays the one primary button on the page. */}
+      <s-button
+        slot={setupDone ? "primary-action" : "secondary-actions"}
+        variant={setupDone ? "primary" : "secondary"}
+        onClick={() => navigate("/shopify/orders")}
+      >
         Book orders
       </s-button>
 
@@ -65,28 +77,44 @@ export function ShopifyHomePage() {
         </s-banner>
       ) : null}
 
+      {planBanner ? (
+        <s-banner tone={planBanner.tone} heading={planBanner.heading}>
+          <s-paragraph>{planBanner.text}</s-paragraph>
+          <s-button slot="secondary-actions" onClick={() => navigate("/shopify/billing")}>
+            See plans
+          </s-button>
+        </s-banner>
+      ) : null}
+
       {!steps ? (
-        <SectionSkeleton heading="Get ready to ship" lines={4} />
-      ) : done < steps.length ? (
-        <s-section heading="Get ready to ship">
-          <s-paragraph color="subdued">
-            {done} of {steps.length} steps done
-          </s-paragraph>
-          <s-stack gap="small-300">
-            {steps.map((step) => (
-              <s-box key={step.id} padding="small-200" borderRadius="base" background={step.done ? "transparent" : "subdued"}>
-                <s-stack direction="inline" gap="base" alignItems="center" justifyContent="space-between">
-                  <s-stack direction="inline" gap="small-200" alignItems="center">
+        <SectionSkeleton heading="Setup guide" lines={4} />
+      ) : !setupDone ? (
+        <s-section heading="Setup guide">
+          <s-text slot="supplemental" color="subdued">{`${done} of ${steps.length} steps completed`}</s-text>
+          <s-stack gap="small">
+            <s-paragraph color="subdued">Finish these steps to book India Post shipments from Shopify.</s-paragraph>
+            {steps.map((step, index) => {
+              const current = step.id === nextStep?.id;
+              return (
+                <s-stack key={step.id} gap="small">
+                  {index > 0 ? <s-divider /> : null}
+                  <s-grid gridTemplateColumns="auto 1fr auto" gap="small-200" alignItems="center">
                     <s-icon type={step.done ? "check-circle" : "circle"} tone={step.done ? "success" : "neutral"} />
                     <s-stack gap="small-500">
-                      <s-text type={step.done ? "generic" : "strong"}>{step.label}</s-text>
-                      {!step.done ? <s-text color="subdued">{step.help}</s-text> : null}
+                      <s-text type={current ? "strong" : "generic"} color={step.done ? "subdued" : "base"}>
+                        {step.label}
+                      </s-text>
+                      {current ? <s-text color="subdued">{step.help}</s-text> : null}
                     </s-stack>
-                  </s-stack>
-                  {!step.done ? <s-button onClick={() => navigate(step.href)}>{step.action}</s-button> : null}
+                    {step.done ? null : (
+                      <s-button variant={current ? "primary" : "tertiary"} onClick={() => navigate(step.href)}>
+                        {step.action}
+                      </s-button>
+                    )}
+                  </s-grid>
                 </s-stack>
-              </s-box>
-            ))}
+              );
+            })}
           </s-stack>
         </s-section>
       ) : null}
@@ -95,15 +123,28 @@ export function ShopifyHomePage() {
         <ErrorBanner heading="Couldn't load shipping stats" error={kpis.error} onRetry={() => kpis.refetch()} />
       ) : (
         <s-section heading="Last 30 days">
-          <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="base">
-            {KPI_CARDS.map((card) => (
-              <s-box key={card.key} padding="base" border="base" borderRadius="base">
-                <s-stack gap="small-300">
-                  <s-text color="subdued">{card.label}</s-text>
-                  <s-heading>{kpis.data ? String(kpis.data[card.key]?.value ?? 0) : "–"}</s-heading>
-                </s-stack>
-              </s-box>
-            ))}
+          <s-grid gridTemplateColumns="repeat(auto-fit, minmax(140px, 1fr))" gap="small">
+            {KPI_CARDS.map((card) => {
+              const value = kpis.data?.[card.key]?.value ?? 0;
+              return (
+                <s-clickable
+                  key={card.key}
+                  onClick={() => navigate(card.href)}
+                  accessibilityLabel={`${card.label}: ${value}. View orders`}
+                  padding="small-100"
+                  border="base"
+                  borderRadius="base"
+                >
+                  <s-stack gap="small-300">
+                    <s-text color="subdued">{card.label}</s-text>
+                    <s-stack direction="inline" gap="small-200" alignItems="center">
+                      <s-heading>{kpis.data ? String(value) : "–"}</s-heading>
+                      {card.alert && value > 0 ? <s-badge tone="critical">Check</s-badge> : null}
+                    </s-stack>
+                  </s-stack>
+                </s-clickable>
+              );
+            })}
           </s-grid>
         </s-section>
       )}

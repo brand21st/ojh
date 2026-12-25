@@ -3,38 +3,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const searchPostOffices = vi.hoisted(() => vi.fn());
 const createBackgroundJob = vi.hoisted(() => vi.fn(async () => ({ id: "job-1" })));
 const enqueueShipmentBookingJob = vi.hoisted(() => vi.fn(async () => ({ id: "book-1" })));
-const openRouterEnabled = vi.hoisted(() => vi.fn(async () => ({ enabled: false, apiKey: "", model: "" })));
-const requestAiAddressSuggestion = vi.hoisted(() => vi.fn());
 
 vi.mock("@/modules/india-post/provider", () => ({
   indiaPostFromRow: () => ({ searchPostOffices }),
 }));
 vi.mock("@/modules/jobs/service", () => ({ createBackgroundJob }));
 vi.mock("@/modules/jobs/shipment-booking-job", () => ({ enqueueShipmentBookingJob }));
-vi.mock("@/modules/openrouter/platform-config", () => ({
-  getPlatformOpenRouterConfig: openRouterEnabled,
-}));
-vi.mock("@/modules/shopify/address-ai", () => ({ requestAiAddressSuggestion }));
 
 import {
   correctShopifyShippingAddress,
   enqueueShopifyAddressCorrection,
   runShopifyAddressCorrectionJob,
   shopifyAddressUpdateIsStale,
-  shopifyBookingWaitsForAddressCorrection,
   shouldRequeueCorrectedShopifyShipment,
 } from "@/modules/shopify/address-corrector";
-import { clearDestinationPinCache } from "@/modules/orders/prebooking-validation";
 
-const deliveryOffice = {
-  office_id: "56000101",
-  office_name: "Bengaluru GPO",
-  city_name: "Bengaluru",
-  state_name: "Karnataka",
-  delivery_office_flag: true,
-  office_type_code: "HO",
-  pincode: "560001",
-};
+const REPEATED = "House 22, Main Road, Main Road";
 
 function address(overrides: Record<string, unknown> = {}) {
   return {
@@ -62,7 +46,6 @@ function supabaseFor(options: {
   shipments?: Array<Record<string, unknown>>;
   connection?: Record<string, unknown> | null;
   activeJob?: { id: string } | null;
-  aiAddressCheck?: boolean;
 }) {
   const updates: Array<{ table: string; payload: Record<string, unknown> }> = [];
   const addressRow = options.address === undefined ? address() : options.address;
@@ -87,12 +70,6 @@ function supabaseFor(options: {
         if (table === "addresses") return { data: addressRow, error: null };
         if (table === "india_post_connections") return { data: connection, error: null };
         if (table === "background_jobs") return { data: options.activeJob ?? null, error: null };
-        if (table === "automation_settings") {
-          return {
-            data: options.aiAddressCheck === undefined ? null : { auto_ai_address_check: options.aiAddressCheck },
-            error: null,
-          };
-        }
         return { data: null, error: null };
       };
       api.then = (resolve: (value: unknown) => unknown) =>
@@ -105,115 +82,26 @@ function supabaseFor(options: {
 
 describe("shopify address corrector", () => {
   beforeEach(() => {
-    clearDestinationPinCache();
     searchPostOffices.mockReset();
-    searchPostOffices.mockResolvedValue([deliveryOffice]);
     createBackgroundJob.mockClear();
     enqueueShipmentBookingJob.mockClear();
-    openRouterEnabled.mockReset();
-    openRouterEnabled.mockResolvedValue({ enabled: false, apiKey: "", model: "" });
-    requestAiAddressSuggestion.mockReset();
   });
 
-  it("sets the city from the delivery office when the typed city does not match", async () => {
-    const { client, updates } = supabaseFor({});
+  it("tidies the street lines without a PIN lookup and never defers the booking", async () => {
+    const { client, updates } = supabaseFor({ address: address({ line1: REPEATED }) });
     const result = await correctShopifyShippingAddress(client as never, {
       organizationId: "org-1",
       orderId: "ord-1",
       addressId: "addr-1",
       sourceUpdatedAt: "2026-11-02T10:00:00Z",
+      bookingIntent: { enqueueBooking: true, enrollInQueue: false },
     });
     expect(result.outcome).toBe("updated");
     expect(result.deferBooking).toBe(false);
-    expect(updates.find((row) => row.table === "addresses")?.payload.city).toBe("Bengaluru");
-    expect(requestAiAddressSuggestion).not.toHaveBeenCalled();
-  });
-
-  it("leaves a city that already matches the delivery office", async () => {
-    const { client, updates } = supabaseFor({ address: address({ city: "Bengaluru" }) });
-    const result = await correctShopifyShippingAddress(client as never, {
-      organizationId: "org-1",
-      orderId: "ord-1",
-      addressId: "addr-1",
-      sourceUpdatedAt: "2026-11-02T10:00:00Z",
-    });
-    expect(result.changed).toBe(false);
-    expect(updates.find((row) => row.table === "addresses")?.payload.city).toBeUndefined();
-  });
-
-  it("defers booking when the street still needs AI and does not call the model inline", async () => {
-    openRouterEnabled.mockResolvedValue({ enabled: true, apiKey: "k", model: "m" });
-    const messy = address({
-      line1: "House 12, Temple Road, Near Market, Opposite School, Behind Bank, Cross 4, Stage 2, Layout West",
-    });
-    const { client } = supabaseFor({ address: messy, aiAddressCheck: true });
-    const result = await correctShopifyShippingAddress(client as never, {
-      organizationId: "org-1",
-      orderId: "ord-1",
-      addressId: "addr-1",
-      sourceUpdatedAt: "2026-11-02T10:00:00Z",
-      bookingIntent: { enqueueBooking: true, enrollInQueue: false },
-    });
-    expect(result.deferBooking).toBe(true);
-    expect(shopifyBookingWaitsForAddressCorrection(result.deferBooking)).toBe(true);
-    expect(requestAiAddressSuggestion).not.toHaveBeenCalled();
-    expect(enqueueShipmentBookingJob).not.toHaveBeenCalled();
-  });
-
-  it("skips AI when the workspace address check is off", async () => {
-    openRouterEnabled.mockResolvedValue({ enabled: true, apiKey: "k", model: "m" });
-    const messy = address({
-      line1: "House 12, Temple Road, Near Market, Opposite School, Behind Bank, Cross 4, Stage 2, Layout West",
-    });
-    const { client } = supabaseFor({ address: messy, aiAddressCheck: false });
-    const deferred = await correctShopifyShippingAddress(client as never, {
-      organizationId: "org-1",
-      orderId: "ord-1",
-      addressId: "addr-1",
-      sourceUpdatedAt: "2026-11-02T10:00:00Z",
-      bookingIntent: { enqueueBooking: true, enrollInQueue: false },
-    });
-    const forced = await correctShopifyShippingAddress(client as never, {
-      organizationId: "org-1",
-      orderId: "ord-1",
-      addressId: "addr-1",
-      sourceUpdatedAt: "2026-11-02T10:00:00Z",
-      phase: "ai",
-    });
-    expect(deferred.deferBooking).toBe(false);
-    expect(forced.outcome).not.toBe("failed");
-    expect(requestAiAddressSuggestion).not.toHaveBeenCalled();
-  });
-
-  it("keeps the deterministic address when AI times out", async () => {
-    requestAiAddressSuggestion.mockRejectedValue(Object.assign(new Error("timeout"), { name: "TimeoutError" }));
-    const messy = address({
-      line1: "House 12, Temple Road, Near Market, Opposite School, Behind Bank, Cross 4, Stage 2, Layout West",
-    });
-    const { client, updates } = supabaseFor({ address: messy, aiAddressCheck: true });
-    const result = await correctShopifyShippingAddress(client as never, {
-      organizationId: "org-1",
-      orderId: "ord-1",
-      addressId: "addr-1",
-      sourceUpdatedAt: "2026-11-02T10:00:00Z",
-      phase: "ai",
-    });
-    expect(result.outcome).not.toBe("failed");
-    expect(updates.find((row) => row.table === "addresses")?.payload.city).toBe("Bengaluru");
-    expect(requestAiAddressSuggestion).toHaveBeenCalled();
-  });
-
-  it("still imports when the PIN lookup fails", async () => {
-    searchPostOffices.mockRejectedValue(new Error("timeout"));
-    const { client } = supabaseFor({});
-    const result = await correctShopifyShippingAddress(client as never, {
-      organizationId: "org-1",
-      orderId: "ord-1",
-      addressId: "addr-1",
-      sourceUpdatedAt: "2026-11-02T10:00:00Z",
-    });
-    expect(result.outcome).not.toBe("failed");
-    expect(result.changed).toBe(false);
+    const saved = updates.find((row) => row.table === "addresses")?.payload;
+    expect(saved?.line1).toBe("House 22, Main Road");
+    expect(saved?.city).toBeUndefined();
+    expect(searchPostOffices).not.toHaveBeenCalled();
   });
 
   it("does not change a hand-edited address", async () => {
@@ -252,8 +140,9 @@ describe("shopify address corrector", () => {
     expect(updates).toEqual([]);
   });
 
-  it("requeues a failed address shipment when auto-booking is on and the city changed", async () => {
+  it("requeues a failed address shipment when auto-booking is on and the address changed", async () => {
     const { client } = supabaseFor({
+      address: address({ line1: REPEATED }),
       shipments: [
         {
           id: "shp-1",
@@ -273,6 +162,34 @@ describe("shopify address corrector", () => {
     });
     expect(result.requeued).toBe(true);
     expect(enqueueShipmentBookingJob).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts the shipment back to Failed, still retryable, when its booking job cannot be created", async () => {
+    enqueueShipmentBookingJob.mockRejectedValueOnce(new Error("canceling statement due to statement timeout"));
+    const { client, updates } = supabaseFor({
+      address: address({ line1: REPEATED }),
+      shipments: [
+        {
+          id: "shp-1",
+          status: "FAILED",
+          last_error_code: "VALIDATION_ERROR",
+          last_error: "The city does not match the post offices for the provided PIN code.",
+        },
+      ],
+    });
+    const result = await correctShopifyShippingAddress(client as never, {
+      organizationId: "org-1",
+      orderId: "ord-1",
+      addressId: "addr-1",
+      sourceUpdatedAt: "2026-11-02T10:00:00Z",
+      allowRequeue: true,
+      bookingIntent: { enqueueBooking: true, enrollInQueue: false },
+    });
+    expect(result.outcome).toBe("failed");
+    expect(updates.filter((item) => item.table === "shipments").at(-1)?.payload).toMatchObject({
+      status: "FAILED",
+      last_error_code: "PRE_POST_TRANSIENT",
+    });
   });
 
   it("does not requeue a payment failure", () => {
@@ -365,9 +282,8 @@ describe("shopify address corrector", () => {
     expect(updates).toEqual([]);
   });
 
-  it("enqueues the first booking only after the AI job runs", async () => {
-    requestAiAddressSuggestion.mockResolvedValue(null);
-    const { client } = supabaseFor({ shipments: [{ id: "shp-1", status: "DRAFT" }], aiAddressCheck: true });
+  it("still books an order whose correction job was queued before the check was removed", async () => {
+    const { client } = supabaseFor({ shipments: [{ id: "shp-1", status: "DRAFT" }] });
     await runShopifyAddressCorrectionJob(client as never, {
       organizationId: "org-1",
       addressId: "addr-1",

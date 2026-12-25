@@ -1,375 +1,2607 @@
-openapi: 3.1.0
+openapi: "3.1.0"
 info:
-  title: PostBus Merchant API
-  version: v1
-  description: >
-    Public merchant API for PostBus. Authenticate with a scoped organization API key.
-    Creating an order does not book India Post. Booking is a separate operation and may
-    return queued/processing rather than BOOKED.
+  title: "PostBus Merchant API"
+  version: "v1"
+  description: "Create India Post orders, book them, print labels and follow tracking. Start with a pb_test_ key: test orders are never sent to India Post. Creating an order does not book it. The same webhook can arrive more than once, so ignore event ids you have already handled."
 servers:
-  - url: https://www.postbus.in/api/merchant/v1
-    description: Production
+  - url: "https://www.postbus.in/api/merchant/v1"
+    description: "Production"
 security:
   - bearerAuth: []
 tags:
-  - name: Discovery
-  - name: Orders
-  - name: Shipments
+  - name: "Discovery"
+  - name: "Orders"
+  - name: "Shipments"
+  - name: "Rates"
+  - name: "Webhooks"
+  - name: "Test mode"
 paths:
-  /me:
+  "/me":
     get:
-      tags: [Discovery]
-      summary: API identity
+      tags:
+        - "Discovery"
+      operationId: "getMe"
+      summary: "Shows the key's mode, workspace name, permissions and capabilities. Never returns the secret."
+      description: "Works with any valid key."
       responses:
         "200":
-          description: Key prefix, organization display name, scopes, capabilities
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/Identity"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
         "401":
-          description: Invalid, revoked, or expired key
-  /meta/schema:
-    get:
-      tags: [Discovery]
-      summary: Curated public field contract
-      responses:
-        "200":
-          description: Resources, fields, limits, scopes
-  /orders:
-    get:
-      tags: [Orders]
-      summary: List orders
-      parameters:
-        - in: query
-          name: updated_since
-          schema: { type: string, format: date-time }
-        - in: query
-          name: status
-          schema: { type: string }
-        - in: query
-          name: limit
-          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
-        - in: query
-          name: cursor
-          schema: { type: string }
-      responses:
-        "200":
-          description: items and next_cursor
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
         "403":
-          description: Missing orders:read
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/meta/schema":
+    get:
+      tags:
+        - "Discovery"
+      operationId: "getMetaSchema"
+      summary: "Lists fields, limits and allowed values."
+      description: "Works with any valid key."
+      responses:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data: {}
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/orders":
     post:
-      tags: [Orders]
-      summary: Create an order
-      description: Requires Idempotency-Key. Source is always API. Does not book India Post.
+      tags:
+        - "Orders"
+      operationId: "postOrders"
+      summary: "Creates an order. Does not book it with India Post."
+      description: "Needs the orders:write permission."
       parameters:
-        - in: header
-          name: Idempotency-Key
+        - in: "header"
+          name: "Idempotency-Key"
           required: true
-          schema: { type: string, maxLength: 128 }
+          description: "Your unique ID for this request. Send the same value when you retry."
+          schema:
+            type: "string"
+            maxLength: 128
       requestBody:
         required: true
         content:
-          application/json:
+          "application/json":
             schema:
-              $ref: "#/components/schemas/CreateOrder"
+              type: "object"
+              properties:
+                external_order_id:
+                  type: "string"
+                  minLength: 1
+                  maxLength: 120
+                customer:
+                  type: "object"
+                  properties:
+                    name:
+                      type: "string"
+                      minLength: 2
+                    phone:
+                      type: "string"
+                      minLength: 10
+                    email:
+                      anyOf:
+                        - type: "string"
+                          format: "email"
+                          pattern: "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                        - type: "string"
+                          const: ""
+                  required:
+                    - "name"
+                    - "phone"
+                shipping_address:
+                  type: "object"
+                  properties:
+                    name:
+                      type: "string"
+                      minLength: 2
+                    phone:
+                      type: "string"
+                    line1:
+                      type: "string"
+                      minLength: 3
+                    line2:
+                      type: "string"
+                    city:
+                      type: "string"
+                      minLength: 2
+                    state:
+                      type: "string"
+                      minLength: 2
+                    pincode:
+                      type: "string"
+                      pattern: "^\\d{6}$"
+                    country:
+                      type: "string"
+                      minLength: 2
+                  required:
+                    - "line1"
+                    - "city"
+                    - "state"
+                    - "pincode"
+                billing_same_as_shipping:
+                  type: "boolean"
+                billing_address:
+                  type: "object"
+                  properties:
+                    name:
+                      type: "string"
+                      minLength: 2
+                    phone:
+                      type: "string"
+                    line1:
+                      type: "string"
+                      minLength: 3
+                    line2:
+                      type: "string"
+                    city:
+                      type: "string"
+                      minLength: 2
+                    state:
+                      type: "string"
+                      minLength: 2
+                    pincode:
+                      type: "string"
+                      pattern: "^\\d{6}$"
+                    country:
+                      type: "string"
+                      minLength: 2
+                  required:
+                    - "line1"
+                    - "city"
+                    - "state"
+                    - "pincode"
+                payment_status:
+                  type: "string"
+                  enum:
+                    - "PENDING"
+                    - "PAID"
+                    - "PARTIAL"
+                    - "COD"
+                    - "REFUNDED"
+                    - "FAILED"
+                amount_paid:
+                  type: "number"
+                  minimum: 0
+                extra_cod_charge: {}
+                metadata:
+                  type: "object"
+                  propertyNames:
+                    type: "string"
+                  additionalProperties: {}
+                line_items:
+                  minItems: 1
+                  type: "array"
+                  items:
+                    type: "object"
+                    properties:
+                      product_id:
+                        type: "string"
+                        format: "uuid"
+                        pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      title:
+                        type: "string"
+                        minLength: 1
+                      sku:
+                        type: "string"
+                      quantity:
+                        type: "integer"
+                        minimum: 1
+                      unit_price:
+                        type: "number"
+                        minimum: 0
+                      weight_grams:
+                        type: "integer"
+                        minimum: 0
+                    required:
+                      - "quantity"
+                india_post_service:
+                  type: "string"
+                  enum:
+                    - "SP_INLAND_PARCEL"
+                    - "BUSINESS_PARCEL"
+              required:
+                - "customer"
+                - "shipping_address"
+                - "line_items"
       responses:
         "201":
-          description: Created
-        "200":
-          description: Idempotent replay
-        "409":
-          description: Idempotency conflict
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/Order"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
         "422":
-          description: Validation error
-  /orders/bulk:
-    post:
-      tags: [Orders]
-      summary: Import up to 25 orders
+          description: "Something in the request is not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    get:
+      tags:
+        - "Orders"
+      operationId: "getOrders"
+      summary: "Lists orders, oldest change first."
+      description: "Needs the orders:read permission."
       parameters:
-        - in: header
-          name: Idempotency-Key
+        - in: "query"
+          name: "updated_since"
+          required: false
+          schema:
+            type: "string"
+            minLength: 1
+        - in: "query"
+          name: "status"
+          required: false
+          schema:
+            type: "string"
+            enum:
+              - "IMPORTED"
+              - "READY"
+              - "PROCESSING"
+              - "BOOKED"
+              - "SHIPPED"
+              - "IN_TRANSIT"
+              - "DELIVERED"
+              - "FAILED"
+              - "CANCELLED"
+        - in: "query"
+          name: "limit"
+          required: false
+          schema:
+            default: 20
+            type: "integer"
+            minimum: 1
+            maximum: 100
+        - in: "query"
+          name: "cursor"
+          required: false
+          schema:
+            type: "string"
+            minLength: 1
+      responses:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/OrderList"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/orders/bulk":
+    post:
+      tags:
+        - "Orders"
+      operationId: "postOrdersBulk"
+      summary: "Creates up to 25 orders. Each row reports its own success or error."
+      description: "Needs the orders:write permission."
+      parameters:
+        - in: "header"
+          name: "Idempotency-Key"
           required: true
-          schema: { type: string }
+          description: "Your unique ID for this request. Send the same value when you retry."
+          schema:
+            type: "string"
+            maxLength: 128
       requestBody:
         required: true
         content:
-          application/json:
+          "application/json":
             schema:
-              type: object
-              required: [orders]
+              type: "object"
               properties:
                 orders:
-                  type: array
                   minItems: 1
                   maxItems: 25
+                  type: "array"
                   items:
-                    $ref: "#/components/schemas/CreateOrder"
+                    type: "object"
+                    properties:
+                      external_order_id:
+                        type: "string"
+                        minLength: 1
+                        maxLength: 120
+                      customer:
+                        type: "object"
+                        properties:
+                          name:
+                            type: "string"
+                            minLength: 2
+                          phone:
+                            type: "string"
+                            minLength: 10
+                          email:
+                            anyOf:
+                              - type: "string"
+                                format: "email"
+                                pattern: "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                              - type: "string"
+                                const: ""
+                        required:
+                          - "name"
+                          - "phone"
+                      shipping_address:
+                        type: "object"
+                        properties:
+                          name:
+                            type: "string"
+                            minLength: 2
+                          phone:
+                            type: "string"
+                          line1:
+                            type: "string"
+                            minLength: 3
+                          line2:
+                            type: "string"
+                          city:
+                            type: "string"
+                            minLength: 2
+                          state:
+                            type: "string"
+                            minLength: 2
+                          pincode:
+                            type: "string"
+                            pattern: "^\\d{6}$"
+                          country:
+                            type: "string"
+                            minLength: 2
+                        required:
+                          - "line1"
+                          - "city"
+                          - "state"
+                          - "pincode"
+                      billing_same_as_shipping:
+                        type: "boolean"
+                      billing_address:
+                        type: "object"
+                        properties:
+                          name:
+                            type: "string"
+                            minLength: 2
+                          phone:
+                            type: "string"
+                          line1:
+                            type: "string"
+                            minLength: 3
+                          line2:
+                            type: "string"
+                          city:
+                            type: "string"
+                            minLength: 2
+                          state:
+                            type: "string"
+                            minLength: 2
+                          pincode:
+                            type: "string"
+                            pattern: "^\\d{6}$"
+                          country:
+                            type: "string"
+                            minLength: 2
+                        required:
+                          - "line1"
+                          - "city"
+                          - "state"
+                          - "pincode"
+                      payment_status:
+                        type: "string"
+                        enum:
+                          - "PENDING"
+                          - "PAID"
+                          - "PARTIAL"
+                          - "COD"
+                          - "REFUNDED"
+                          - "FAILED"
+                      amount_paid:
+                        type: "number"
+                        minimum: 0
+                      extra_cod_charge: {}
+                      metadata:
+                        type: "object"
+                        propertyNames:
+                          type: "string"
+                        additionalProperties: {}
+                      line_items:
+                        minItems: 1
+                        type: "array"
+                        items:
+                          type: "object"
+                          properties:
+                            product_id:
+                              type: "string"
+                              format: "uuid"
+                              pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            title:
+                              type: "string"
+                              minLength: 1
+                            sku:
+                              type: "string"
+                            quantity:
+                              type: "integer"
+                              minimum: 1
+                            unit_price:
+                              type: "number"
+                              minimum: 0
+                            weight_grams:
+                              type: "integer"
+                              minimum: 0
+                          required:
+                            - "quantity"
+                      india_post_service:
+                        type: "string"
+                        enum:
+                          - "SP_INLAND_PARCEL"
+                          - "BUSINESS_PARCEL"
+                    required:
+                      - "customer"
+                      - "shipping_address"
+                      - "line_items"
+              required:
+                - "orders"
       responses:
         "200":
-          description: Per-row results; failed rows are never dropped silently
-  /orders/{orderId}:
-    get:
-      tags: [Orders]
-      parameters:
-        - $ref: "#/components/parameters/OrderId"
-      responses:
-        "200": { description: Order }
-        "404": { description: Not found in this organization }
-    patch:
-      tags: [Orders]
-      parameters:
-        - $ref: "#/components/parameters/OrderId"
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/PatchOrder"
-      responses:
-        "200": { description: Updated }
-        "409": { description: Locked after booking }
-  /orders/{orderId}/book:
-    post:
-      tags: [Shipments]
-      summary: Request India Post booking
-      description: Requires shipments:book and Idempotency-Key. Returns queued state; BOOKED only after India Post confirmation.
-      parameters:
-        - $ref: "#/components/parameters/OrderId"
-        - in: header
-          name: Idempotency-Key
-          required: true
-          schema: { type: string }
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/BookOrder"
-      responses:
-        "202": { description: Booking accepted for processing }
-        "409": { description: Booking not allowed }
-  /shipments:
-    get:
-      tags: [Shipments]
-      parameters:
-        - in: query
-          name: updated_since
-          schema: { type: string }
-        - in: query
-          name: status
-          schema: { type: string }
-        - in: query
-          name: order_id
-          schema: { type: string, format: uuid }
-        - in: query
-          name: limit
-          schema: { type: integer, maximum: 100 }
-        - in: query
-          name: cursor
-          schema: { type: string }
-      responses:
-        "200": { description: items and next_cursor }
-  /shipments/{shipmentId}:
-    get:
-      tags: [Shipments]
-      parameters:
-        - $ref: "#/components/parameters/ShipmentId"
-      responses:
-        "200": { description: Shipment }
-  /shipments/{shipmentId}/tracking:
-    get:
-      tags: [Shipments]
-      parameters:
-        - $ref: "#/components/parameters/ShipmentId"
-      responses:
-        "200":
-          description: Cached PostBus tracking; may enqueue a background refresh when stale
-  /shipments/{shipmentId}/label:
-    get:
-      tags: [Shipments]
-      parameters:
-        - $ref: "#/components/parameters/ShipmentId"
-      responses:
-        "200":
-          description: PDF bytes
+          description: "Success."
           content:
-            application/pdf:
+            "application/json":
               schema:
-                type: string
-                format: binary
-        "404": { description: Label not generated yet }
-  /webhook-subscriptions:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/BulkResult"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Something in the request is not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/orders/{orderId}":
     get:
-      tags: [Webhooks]
-      summary: List webhook subscriptions
+      tags:
+        - "Orders"
+      operationId: "getOrdersOrderId"
+      summary: "Gets one order."
+      description: "Needs the orders:read permission."
+      parameters:
+        - in: "path"
+          name: "orderId"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
       responses:
-        "200": { description: Subscriptions for the authenticated organization }
-    post:
-      tags: [Webhooks]
-      summary: Create a webhook subscription
-      description: Returns the signing secret once. URL must be public HTTPS.
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/Order"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    patch:
+      tags:
+        - "Orders"
+      operationId: "patchOrdersOrderId"
+      summary: "Changes the delivery address or weights before booking."
+      description: "Needs the orders:write permission."
+      parameters:
+        - in: "path"
+          name: "orderId"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
       requestBody:
         required: true
         content:
-          application/json:
+          "application/json":
             schema:
-              type: object
-              required: [url]
+              type: "object"
               properties:
-                url: { type: string, format: uri }
-                description: { type: string }
+                shipping_address:
+                  type: "object"
+                  properties:
+                    name:
+                      type: "string"
+                      minLength: 2
+                    phone:
+                      type: "string"
+                    line1:
+                      type: "string"
+                      minLength: 3
+                    line2:
+                      type: "string"
+                    city:
+                      type: "string"
+                      minLength: 2
+                    state:
+                      type: "string"
+                      minLength: 2
+                    pincode:
+                      type: "string"
+                      pattern: "^\\d{6}$"
+                    country:
+                      type: "string"
+                      minLength: 2
+                  required:
+                    - "line1"
+                    - "city"
+                    - "state"
+                    - "pincode"
+                parcel_weight_mode:
+                  type: "string"
+                  enum:
+                    - "auto"
+                    - "manual"
+                parcel_weight_grams:
+                  type: "integer"
+                  minimum: 1
+                line_items:
+                  minItems: 1
+                  type: "array"
+                  items:
+                    type: "object"
+                    properties:
+                      id:
+                        type: "string"
+                        format: "uuid"
+                        pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      weight_grams:
+                        type: "integer"
+                        minimum: 0
+                      weight_mode:
+                        type: "string"
+                        enum:
+                          - "auto"
+                          - "manual"
+                    required:
+                      - "id"
+                      - "weight_grams"
+      responses:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/Order"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Something in the request is not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/orders/{orderId}/book":
+    post:
+      tags:
+        - "Shipments"
+      operationId: "postOrdersOrderIdBook"
+      summary: "Asks India Post to book the order. QUEUED means the request was accepted, not that it is booked."
+      description: "Needs the shipments:book permission."
+      parameters:
+        - in: "path"
+          name: "orderId"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+        - in: "header"
+          name: "Idempotency-Key"
+          required: true
+          description: "Your unique ID for this request. Send the same value when you retry."
+          schema:
+            type: "string"
+            maxLength: 128
+      requestBody:
+        required: false
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                weight_grams:
+                  type: "integer"
+                  minimum: 1
+                length_cm:
+                  type: "number"
+                  minimum: 0
+                  maximum: 150
+                width_cm:
+                  type: "number"
+                  minimum: 0
+                  maximum: 150
+                height_cm:
+                  type: "number"
+                  minimum: 0
+                  maximum: 150
+                service_code:
+                  type: "string"
+                  enum:
+                    - "SP_INLAND_PARCEL"
+                    - "BUSINESS_PARCEL"
+      responses:
+        "202":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/Booking"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Something in the request is not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/shipments":
+    get:
+      tags:
+        - "Shipments"
+      operationId: "getShipments"
+      summary: "Lists shipments, oldest change first."
+      description: "Needs the shipments:read permission."
+      parameters:
+        - in: "query"
+          name: "updated_since"
+          required: false
+          schema:
+            type: "string"
+        - in: "query"
+          name: "status"
+          required: false
+          schema:
+            type: "string"
+        - in: "query"
+          name: "order_id"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        - in: "query"
+          name: "limit"
+          required: false
+          schema:
+            default: 20
+            type: "integer"
+            minimum: 1
+            maximum: 100
+        - in: "query"
+          name: "cursor"
+          required: false
+          schema:
+            type: "string"
+            minLength: 1
+      responses:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/ShipmentList"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/shipments/{shipmentId}":
+    get:
+      tags:
+        - "Shipments"
+      operationId: "getShipmentsShipmentId"
+      summary: "Gets one shipment, with its barcode once booked."
+      description: "Needs the shipments:read permission."
+      parameters:
+        - in: "path"
+          name: "shipmentId"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/Shipment"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/shipments/{shipmentId}/tracking":
+    get:
+      tags:
+        - "Shipments"
+      operationId: "getShipmentsShipmentIdTracking"
+      summary: "Gets saved tracking events. May start a refresh if they are old."
+      description: "Needs the tracking:read permission."
+      parameters:
+        - in: "path"
+          name: "shipmentId"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/Tracking"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/shipments/{shipmentId}/label":
+    get:
+      tags:
+        - "Shipments"
+      operationId: "getShipmentsShipmentIdLabel"
+      summary: "Downloads the label PDF. Returns 404 until the label exists."
+      description: "Needs the labels:read permission."
+      parameters:
+        - in: "path"
+          name: "shipmentId"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Label PDF."
+          content:
+            "application/pdf":
+              schema:
+                type: "string"
+                format: "binary"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/rates":
+    post:
+      tags:
+        - "Rates"
+      operationId: "postRates"
+      summary: "Gets India Post's estimated price for a parcel. A test key returns made-up prices."
+      description: "Needs the rates:read permission."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                destination_pincode:
+                  type: "string"
+                  pattern: "^[1-9]\\d{5}$"
+                service:
+                  default: "SP_INLAND_PARCEL"
+                  type: "string"
+                  enum:
+                    - "SP_INLAND_DOC"
+                    - "SP_INLAND_PARCEL"
+                    - "BUSINESS_PARCEL"
+                weight_grams:
+                  type: "integer"
+                  exclusiveMinimum: 0
+                length_cm:
+                  type: "number"
+                  exclusiveMinimum: 0
+                width_cm:
+                  type: "number"
+                  exclusiveMinimum: 0
+                height_cm:
+                  type: "number"
+                  exclusiveMinimum: 0
+                cod_amount:
+                  type: "number"
+                  minimum: 0
+                insurance_value:
+                  type: "number"
+                  minimum: 0
+                proof_of_delivery:
+                  type: "boolean"
+                sender_office:
+                  type: "string"
+                  enum:
+                    - "pickup"
+                    - "dropoff"
+              required:
+                - "destination_pincode"
+                - "weight_grams"
+                - "length_cm"
+                - "width_cm"
+                - "height_cm"
+      responses:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/Rate"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Something in the request is not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/pincodes/{pincode}":
+    get:
+      tags:
+        - "Rates"
+      operationId: "getPincodesPincode"
+      summary: "Finds the city, state and post offices for a PIN code."
+      description: "Needs the rates:read permission."
+      parameters:
+        - in: "path"
+          name: "pincode"
+          required: true
+          schema:
+            type: "string"
+            pattern: "^[1-9]\\d{5}$"
+      responses:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/Pincode"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/webhook-subscriptions":
+    get:
+      tags:
+        - "Webhooks"
+      operationId: "getWebhookSubscriptions"
+      summary: "Lists webhook endpoints in the key's mode."
+      description: "Needs the webhooks:read permission."
+      responses:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data: {}
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+    post:
+      tags:
+        - "Webhooks"
+      operationId: "postWebhookSubscriptions"
+      summary: "Adds an HTTPS endpoint in the key's mode. The signing secret is shown once."
+      description: "Needs the webhooks:manage permission."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                url:
+                  type: "string"
+                  format: "uri"
+                  description: "Public HTTPS address."
+                description:
+                  type: "string"
                 events:
-                  type: array
-                  items: { type: string }
+                  type: "array"
+                  items:
+                    type: "string"
+                  description: "Leave out to receive every event."
+              required:
+                - "url"
       responses:
-        "201": { description: Subscription plus one-time secret }
-  /webhook-subscriptions/{subscriptionId}:
+        "201":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data: {}
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Something in the request is not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/webhook-subscriptions/{subscriptionId}":
     get:
-      tags: [Webhooks]
+      tags:
+        - "Webhooks"
+      operationId: "getWebhookSubscriptionsSubscriptionId"
+      summary: "Gets one endpoint, without its secret."
+      description: "Needs the webhooks:read permission."
       parameters:
-        - in: path
-          name: subscriptionId
+        - in: "path"
+          name: "subscriptionId"
           required: true
-          schema: { type: string, format: uuid }
+          schema:
+            type: "string"
+            format: "uuid"
       responses:
-        "200": { description: Subscription without the secret }
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data: {}
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
     patch:
-      tags: [Webhooks]
+      tags:
+        - "Webhooks"
+      operationId: "patchWebhookSubscriptionsSubscriptionId"
+      summary: "Changes the URL, events, description or on/off state."
+      description: "Needs the webhooks:manage permission."
       parameters:
-        - in: path
-          name: subscriptionId
+        - in: "path"
+          name: "subscriptionId"
           required: true
-          schema: { type: string, format: uuid }
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                url:
+                  type: "string"
+                  format: "uri"
+                  description: "Public HTTPS address."
+                description:
+                  type: "string"
+                events:
+                  type: "array"
+                  items:
+                    type: "string"
+                  description: "Leave out to receive every event."
+                enabled:
+                  type: "boolean"
       responses:
-        "200": { description: Updated subscription }
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data: {}
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Something in the request is not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
     delete:
-      tags: [Webhooks]
-      summary: Disable the subscription and keep delivery history
+      tags:
+        - "Webhooks"
+      operationId: "deleteWebhookSubscriptionsSubscriptionId"
+      summary: "Turns the endpoint off. Delivery history is kept."
+      description: "Needs the webhooks:manage permission."
       parameters:
-        - in: path
-          name: subscriptionId
+        - in: "path"
+          name: "subscriptionId"
           required: true
-          schema: { type: string, format: uuid }
+          schema:
+            type: "string"
+            format: "uuid"
       responses:
-        "200": { description: Disabled }
-  /webhook-subscriptions/{subscriptionId}/deliveries:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data: {}
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/webhook-subscriptions/{subscriptionId}/deliveries":
     get:
-      tags: [Webhooks]
+      tags:
+        - "Webhooks"
+      operationId: "getWebhookSubscriptionsSubscriptionIdDeliveries"
+      summary: "Lists recent delivery attempts."
+      description: "Needs the webhooks:read permission."
       parameters:
-        - in: path
-          name: subscriptionId
+        - in: "path"
+          name: "subscriptionId"
           required: true
-          schema: { type: string, format: uuid }
+          schema:
+            type: "string"
+            format: "uuid"
       responses:
-        "200": { description: Delivery attempts }
-  /webhook-subscriptions/{subscriptionId}/test:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data: {}
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/webhook-subscriptions/{subscriptionId}/test":
     post:
-      tags: [Webhooks]
-      summary: Queue a webhook.test event
+      tags:
+        - "Webhooks"
+      operationId: "postWebhookSubscriptionsSubscriptionIdTest"
+      summary: "Sends a webhook.test event."
+      description: "Needs the webhooks:manage permission."
+      parameters:
+        - in: "path"
+          name: "subscriptionId"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
       responses:
-        "202": { description: Test event recorded }
-  /webhook-subscriptions/{subscriptionId}/rotate-secret:
+        "202":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data: {}
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/webhook-subscriptions/{subscriptionId}/rotate-secret":
     post:
-      tags: [Webhooks]
-      summary: Rotate the signing secret
+      tags:
+        - "Webhooks"
+      operationId: "postWebhookSubscriptionsSubscriptionIdRotateSecret"
+      summary: "Creates a new signing secret, shown once."
+      description: "Needs the webhooks:manage permission."
+      parameters:
+        - in: "path"
+          name: "subscriptionId"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
       responses:
-        "200": { description: New secret returned once }
-  /webhook-subscriptions/{subscriptionId}/deliveries/{deliveryId}/retry:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data: {}
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/webhook-subscriptions/{subscriptionId}/deliveries/{deliveryId}/retry":
     post:
-      tags: [Webhooks]
-      summary: Requeue a delivery
+      tags:
+        - "Webhooks"
+      operationId: "postWebhookSubscriptionsSubscriptionIdDeliveriesDeliveryIdRetry"
+      summary: "Sends a failed delivery again."
+      description: "Needs the webhooks:manage permission."
+      parameters:
+        - in: "path"
+          name: "subscriptionId"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+        - in: "path"
+          name: "deliveryId"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
       responses:
-        "202": { description: Delivery set back to PENDING }
+        "202":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data: {}
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/sandbox/shipments/{shipmentId}/advance":
+    post:
+      tags:
+        - "Test mode"
+      operationId: "postSandboxShipmentsShipmentIdAdvance"
+      summary: "Test keys only. Moves a test shipment to its next tracking status and sends test webhooks."
+      description: "Needs the shipments:book permission."
+      parameters:
+        - in: "path"
+          name: "shipmentId"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              properties:
+                status:
+                  type: "string"
+                  enum:
+                    - "IN_TRANSIT"
+                    - "OUT_FOR_DELIVERY"
+                    - "DELIVERED"
+                    - "NDR"
+                    - "RTO"
+              required:
+                - "status"
+      responses:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data:
+                    "$ref": "#/components/schemas/Shipment"
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Something in the request is not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+  "/sandbox/data":
+    delete:
+      tags:
+        - "Test mode"
+      operationId: "deleteSandboxData"
+      summary: "Test keys only. Deletes all test orders and test shipments in the workspace."
+      description: "Needs the orders:write permission."
+      responses:
+        "200":
+          description: "Success."
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "success"
+                  - "data"
+                  - "meta"
+                properties:
+                  success:
+                    const: true
+                  data: {}
+                  meta:
+                    type: "object"
+                    properties:
+                      request_id:
+                        type: "string"
+                      api_version:
+                        const: "v1"
+        "401":
+          description: "The API key is missing or not valid."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The key lacks this permission, or access is off for this workspace."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "Not found in this workspace and mode."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests. Wait for the number of seconds in Retry-After."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ErrorEnvelope"
 components:
   securitySchemes:
     bearerAuth:
-      type: http
-      scheme: bearer
-  parameters:
-    OrderId:
-      in: path
-      name: orderId
-      required: true
-      schema: { type: string, format: uuid }
-    ShipmentId:
-      in: path
-      name: shipmentId
-      required: true
-      schema: { type: string, format: uuid }
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "pb_test_… or pb_live_…"
   schemas:
-    Address:
-      type: object
-      required: [line1, city, state, pincode]
+    Identity:
+      type: "object"
       properties:
-        name: { type: string }
-        phone: { type: string }
-        line1: { type: string }
-        line2: { type: string }
-        city: { type: string }
-        state: { type: string }
-        pincode: { type: string, pattern: "^\\d{6}$" }
-        country: { type: string, default: IN }
-    CreateOrder:
-      type: object
-      required: [customer, shipping_address, line_items]
-      properties:
-        external_order_id: { type: string, maxLength: 120 }
-        customer:
-          type: object
-          required: [name, phone]
+        api_key:
+          type: "object"
           properties:
-            name: { type: string }
-            phone: { type: string }
-            email: { type: string }
-        shipping_address:
-          $ref: "#/components/schemas/Address"
-        billing_same_as_shipping: { type: boolean }
-        billing_address:
-          $ref: "#/components/schemas/Address"
+            id:
+              type:
+                - "string"
+                - "null"
+            prefix:
+              type: "string"
+        organization:
+          type: "object"
+          properties:
+            name:
+              type: "string"
+        api_version:
+          const: "v1"
+        mode:
+          type: "string"
+          enum:
+            - "live"
+            - "test"
+        scopes:
+          type: "array"
+          items:
+            type: "string"
+        capabilities:
+          type: "array"
+          items:
+            type: "string"
+    Address:
+      type: "object"
+      properties:
+        name:
+          type:
+            - "string"
+            - "null"
+        phone:
+          type:
+            - "string"
+            - "null"
+        line1:
+          type:
+            - "string"
+            - "null"
+        line2:
+          type:
+            - "string"
+            - "null"
+        city:
+          type:
+            - "string"
+            - "null"
+        state:
+          type:
+            - "string"
+            - "null"
+        pincode:
+          type:
+            - "string"
+            - "null"
+        country:
+          type:
+            - "string"
+            - "null"
+    Order:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        order_number:
+          type:
+            - "string"
+            - "null"
+        external_order_id:
+          type:
+            - "string"
+            - "null"
+          description: "Your own order number."
+        source:
+          type: "string"
+        status:
+          type:
+            - "string"
+            - "null"
+          description: "IMPORTED, READY, PROCESSING, BOOKED, SHIPPED, IN_TRANSIT, DELIVERED, FAILED or CANCELLED."
         payment_status:
-          type: string
-          enum: [PENDING, PAID, PARTIAL, COD, REFUNDED, FAILED]
-        amount_paid: { type: number }
-        extra_cod_charge: {}
-        metadata: { type: object, additionalProperties: true }
-        line_items:
-          type: array
-          minItems: 1
-          items:
-            type: object
-            required: [quantity]
-            properties:
-              product_id: { type: string, format: uuid }
-              title: { type: string }
-              sku: { type: string }
-              quantity: { type: integer, minimum: 1 }
-              unit_price: { type: number }
-              weight_grams: { type: integer }
+          type:
+            - "string"
+            - "null"
+        fulfillment_status:
+          type:
+            - "string"
+            - "null"
+        total_amount:
+          type:
+            - "number"
+            - "null"
+        amount_paid:
+          type:
+            - "number"
+            - "null"
+        cod_amount:
+          type:
+            - "number"
+            - "null"
+        extra_cod_charge:
+          type:
+            - "number"
+            - "null"
         india_post_service:
-          type: string
-          enum: [SP_INLAND_PARCEL, BUSINESS_PARCEL]
-    PatchOrder:
-      type: object
-      properties:
-        shipping_address:
-          $ref: "#/components/schemas/Address"
+          type:
+            - "string"
+            - "null"
         parcel_weight_mode:
-          type: string
-          enum: [auto, manual]
-        parcel_weight_grams: { type: integer }
+          type:
+            - "string"
+            - "null"
+        parcel_weight_grams:
+          type:
+            - "number"
+            - "null"
+        customer:
+          type: "object"
+          properties:
+            name:
+              type:
+                - "string"
+                - "null"
+            phone:
+              type:
+                - "string"
+                - "null"
+            email:
+              type:
+                - "string"
+                - "null"
+        shipping_address:
+          "$ref": "#/components/schemas/Address"
+        billing_address:
+          "$ref": "#/components/schemas/Address"
         line_items:
-          type: array
+          type: "array"
           items:
-            type: object
-            required: [id, weight_grams]
+            type: "object"
             properties:
-              id: { type: string, format: uuid }
-              weight_grams: { type: integer }
-              weight_mode:
-                type: string
-                enum: [auto, manual]
-    BookOrder:
-      type: object
+              id:
+                type:
+                  - "string"
+                  - "null"
+              title:
+                type:
+                  - "string"
+                  - "null"
+              sku:
+                type:
+                  - "string"
+                  - "null"
+              quantity:
+                type:
+                  - "number"
+                  - "null"
+              unit_price:
+                type:
+                  - "number"
+                  - "null"
+              weight_grams:
+                type:
+                  - "number"
+                  - "null"
+        shipments:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type:
+                  - "string"
+                  - "null"
+              status:
+                type:
+                  - "string"
+                  - "null"
+              barcode:
+                type:
+                  - "string"
+                  - "null"
+              tracking_number:
+                type:
+                  - "string"
+                  - "null"
+        test:
+          type: "boolean"
+          description: "Present and true on test data only."
+        created_at:
+          type:
+            - "string"
+            - "null"
+          format: "date-time"
+        updated_at:
+          type:
+            - "string"
+            - "null"
+          format: "date-time"
+    Shipment:
+      type: "object"
       properties:
-        weight_grams: { type: integer }
-        length_cm: { type: number }
-        width_cm: { type: number }
-        height_cm: { type: number }
+        id:
+          type: "string"
+          format: "uuid"
+        order_id:
+          type:
+            - "string"
+            - "null"
+        order_number:
+          type:
+            - "string"
+            - "null"
+        status:
+          type:
+            - "string"
+            - "null"
+          description: "QUEUED and BOOKING mean booking was requested. BOOKED means India Post confirmed it."
+        barcode:
+          type:
+            - "string"
+            - "null"
+          description: "India Post article number."
+        tracking_number:
+          type:
+            - "string"
+            - "null"
+        tracking_url:
+          type:
+            - "string"
+            - "null"
         service_code:
-          type: string
-          enum: [SP_INLAND_PARCEL, BUSINESS_PARCEL]
+          type:
+            - "string"
+            - "null"
+        payment_mode:
+          type:
+            - "string"
+            - "null"
+        cod_amount:
+          type:
+            - "number"
+            - "null"
+        weight_grams:
+          type:
+            - "number"
+            - "null"
+        length_cm:
+          type:
+            - "number"
+            - "null"
+        width_cm:
+          type:
+            - "number"
+            - "null"
+        height_cm:
+          type:
+            - "number"
+            - "null"
+        booked_at:
+          type:
+            - "string"
+            - "null"
+          format: "date-time"
+        delivered_at:
+          type:
+            - "string"
+            - "null"
+          format: "date-time"
+        last_event_at:
+          type:
+            - "string"
+            - "null"
+          format: "date-time"
+        last_event_description:
+          type:
+            - "string"
+            - "null"
+        test:
+          type: "boolean"
+          description: "Present and true on test data only."
+        created_at:
+          type:
+            - "string"
+            - "null"
+          format: "date-time"
+        updated_at:
+          type:
+            - "string"
+            - "null"
+          format: "date-time"
+    OrderList:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/Order"
+        next_cursor:
+          type:
+            - "string"
+            - "null"
+          description: "Pass this as cursor to get the next page."
+    ShipmentList:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/Shipment"
+        next_cursor:
+          type:
+            - "string"
+            - "null"
+          description: "Pass this as cursor to get the next page."
+    BulkResult:
+      type: "object"
+      properties:
+        results:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              index:
+                type: "integer"
+              success:
+                type: "boolean"
+              duplicate:
+                type: "boolean"
+              order:
+                "$ref": "#/components/schemas/Order"
+              error:
+                type: "object"
+                properties:
+                  code:
+                    type: "string"
+                  message:
+                    type: "string"
+    Booking:
+      type: "object"
+      properties:
+        accepted:
+          type: "boolean"
+        state:
+          type: "string"
+        queued:
+          type: "integer"
+        skipped:
+          type: "array"
+          items: {}
+        shipments:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/Shipment"
+    Tracking:
+      type: "object"
+      properties:
+        shipment_id:
+          type: "string"
+          format: "uuid"
+        awb:
+          type:
+            - "string"
+            - "null"
+        status:
+          type: "string"
+        tracking_url:
+          type:
+            - "string"
+            - "null"
+        delivered:
+          type: "boolean"
+        last_updated_at:
+          type:
+            - "string"
+            - "null"
+          format: "date-time"
+        events:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              event_code:
+                type:
+                  - "string"
+                  - "null"
+              event_description:
+                type:
+                  - "string"
+                  - "null"
+              office_name:
+                type:
+                  - "string"
+                  - "null"
+              occurred_at:
+                type:
+                  - "string"
+                  - "null"
+                format: "date-time"
+              classification:
+                type:
+                  - "string"
+                  - "null"
+        test:
+          type: "boolean"
+          description: "Present and true on test data only."
+    Rate:
+      type: "object"
+      properties:
+        provider:
+          const: "INDIA_POST"
+        mode:
+          type: "string"
+          enum:
+            - "live"
+            - "test"
+        service:
+          type: "string"
+        source_pincode:
+          type: "string"
+        destination_pincode:
+          type: "string"
+        weight_grams:
+          type: "number"
+        chargeable_weight_grams:
+          type:
+            - "number"
+            - "null"
+        currency:
+          const: "INR"
+        base_amount:
+          type:
+            - "number"
+            - "null"
+        cod_charges:
+          type:
+            - "number"
+            - "null"
+        tax_amount:
+          type:
+            - "number"
+            - "null"
+        total_amount:
+          type:
+            - "number"
+            - "null"
+        is_estimate:
+          const: true
+        calculated_at:
+          type: "string"
+          format: "date-time"
+    Pincode:
+      type: "object"
+      properties:
+        pincode:
+          type: "string"
+        found:
+          type: "boolean"
+        city:
+          type:
+            - "string"
+            - "null"
+        state:
+          type:
+            - "string"
+            - "null"
+        offices:
+          type: "array"
+          items:
+            type: "object"
+    ErrorEnvelope:
+      type: "object"
+      required:
+        - "success"
+        - "error"
+        - "meta"
+      properties:
+        success:
+          const: false
+        error:
+          type: "object"
+          required:
+            - "code"
+            - "message"
+          properties:
+            code:
+              type: "string"
+              enum:
+                - "INVALID_API_KEY"
+                - "API_KEY_REVOKED"
+                - "API_KEY_EXPIRED"
+                - "INSUFFICIENT_SCOPE"
+                - "MERCHANT_API_DISABLED"
+                - "RESOURCE_NOT_FOUND"
+                - "VALIDATION_ERROR"
+                - "DUPLICATE_ORDER"
+                - "IDEMPOTENCY_CONFLICT"
+                - "BOOKING_NOT_ALLOWED"
+                - "RATE_LIMIT_EXCEEDED"
+                - "UPSTREAM_SERVICE_UNAVAILABLE"
+                - "INTERNAL_ERROR"
+            message:
+              type: "string"
+        meta:
+          type: "object"
+          properties:
+            request_id:
+              type: "string"
+            api_version:
+              const: "v1"
+    WebhookEnvelope:
+      type: "object"
+      required:
+        - "id"
+        - "type"
+        - "api_version"
+        - "created_at"
+        - "data"
+      properties:
+        id:
+          type: "string"
+          examples:
+            - "evt_00000000-0000-4000-8000-000000000000"
+        type:
+          type: "string"
+          enum:
+            - "order.created"
+            - "order.updated"
+            - "shipment.booking_requested"
+            - "shipment.booked"
+            - "shipment.booking_failed"
+            - "tracking.updated"
+            - "shipment.out_for_delivery"
+            - "shipment.delivered"
+            - "shipment.exception"
+            - "webhook.test"
+        api_version:
+          const: "2026-10-18"
+        livemode:
+          type: "boolean"
+          description: "false on test events. Not sent on live events."
+        created_at:
+          type: "string"
+          format: "date-time"
+        data:
+          type: "object"
+          additionalProperties:
+            type: "string"
+webhooks:
+  postbusEvent:
+    post:
+      summary: "Signed PostBus event"
+      description: "PostBus POSTs the WebhookEnvelope. Signature is hex HMAC-SHA256 of timestamp + '.' + event id + '.' + raw body, sent as X-PostBus-Signature: v1=<hex>. Compare in constant time. Reject timestamps older than 5 minutes. Deduplicate on id."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/WebhookEnvelope"
+      responses:
+        "200":
+          description: "Acknowledge receipt."

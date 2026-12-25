@@ -101,4 +101,46 @@ describe("tracking side effects isolation", () => {
     expect(enqueueWatiNotify).not.toHaveBeenCalled();
     expect(syncShopifyOrderStage).not.toHaveBeenCalled();
   });
+
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
+  const enqueue = (notices: Array<{ event: "in_transit" | "delivered"; eventCode: string; occurredAt: string }>) =>
+    enqueueTrackingStageSideEffects({} as never, {
+      organizationId: "org-a",
+      shipmentId: "ship-a",
+      orderId: "order-a",
+      orderStatus: null,
+      events: [...new Set(notices.map((notice) => notice.event))],
+      notices,
+    });
+
+  it("sends one WhatsApp for the newest scan when a sync brings several", async () => {
+    const newest = hoursAgo(1);
+    await enqueue([
+      { event: "in_transit", eventCode: "Item bagged", occurredAt: hoursAgo(5) },
+      { event: "in_transit", eventCode: "Bag Received", occurredAt: newest },
+      { event: "in_transit", eventCode: "Item Dispatched", occurredAt: hoursAgo(3) },
+    ]);
+    for (const send of [enqueueVachatNotify, enqueueWatiNotify]) {
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledWith({}, "org-a", "in_transit", expect.objectContaining({ eventCode: "Bag Received", occurredAt: newest }));
+    }
+  });
+
+  it("sends nothing when the sync only brings old scans", async () => {
+    await enqueue([
+      { event: "in_transit", eventCode: "Bag Received", occurredAt: hoursAgo(200) },
+      { event: "delivered", eventCode: "ITEM_DELIVERED", occurredAt: hoursAgo(30) },
+    ]);
+    expect(enqueueVachatNotify).not.toHaveBeenCalled();
+    expect(enqueueWatiNotify).not.toHaveBeenCalled();
+  });
+
+  it("keeps the delivered message over other scans in the same sync", async () => {
+    await enqueue([
+      { event: "delivered", eventCode: "ITEM_DELIVERED", occurredAt: hoursAgo(2) },
+      { event: "in_transit", eventCode: "Bag Received", occurredAt: hoursAgo(1) },
+    ]);
+    expect(enqueueVachatNotify).toHaveBeenCalledTimes(1);
+    expect(enqueueVachatNotify).toHaveBeenCalledWith({}, "org-a", "delivered", expect.anything());
+  });
 });

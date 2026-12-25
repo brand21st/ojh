@@ -18,7 +18,7 @@ const ENTITY_SUGGESTIONS: Record<NonNullable<PageContext["entityType"]>, string[
 const PAGE_SUGGESTIONS: Array<{ prefix: string; questions: string[] }> = [
   {
     prefix: "/dashboard/orders",
-    questions: ["Book my ready orders", "Retry my failed bookings", "Why did my order fail?"],
+    questions: ["Which bookings failed today?", "Book my ready orders", "Retry my failed bookings"],
   },
   {
     prefix: "/dashboard/shipments",

@@ -3,15 +3,12 @@ import { logError, logInfo } from "@/lib/logger";
 import { createBackgroundJob } from "@/modules/jobs/service";
 import { enqueueShipmentBookingJob } from "@/modules/jobs/shipment-booking-job";
 import { isIndiaPostAcceptedStatus } from "@/modules/india-post/booking-status";
-import { indiaPostFromRow } from "@/modules/india-post/provider";
 import { isUnknownBookingError } from "@/modules/orders/error-facts";
 import {
-  addressLinesNeedAi,
   addressValidationFingerprint,
   isIndiaPostAddressError,
   refreshAddressPrebooking,
 } from "@/modules/orders/prebooking-validation";
-import { isAiAddressCheckEnabled } from "@/modules/automation/service";
 import type { StoredShippingFields } from "@/modules/shopify/shipping-contact";
 
 const ACTIVE_JOB = ["PENDING", "QUEUED", "RUNNING", "RETRYING"] as const;
@@ -99,35 +96,6 @@ function logCorrection(
   logInfo("shopify.address_correction", { outcome, ...fields });
 }
 
-async function openRouterEnabled() {
-  try {
-    const { getPlatformOpenRouterConfig } = await import("@/modules/openrouter/platform-config");
-    return (await getPlatformOpenRouterConfig()).enabled;
-  } catch {
-    return false;
-  }
-}
-
-async function pinLookup(supabase: SupabaseClient, organizationId: string) {
-  const { data } = await supabase
-    .from("india_post_connections")
-    .select("*")
-    .eq("organization_id", organizationId)
-    .maybeSingle();
-  if (!data || text((data as { status?: string }).status).toUpperCase() !== "CONNECTED") {
-    return { search: undefined, result: "skipped" as const };
-  }
-  try {
-    const provider = indiaPostFromRow(data as never);
-    return {
-      search: (pin: string) => provider.searchPostOffices(pin),
-      result: "ready" as const,
-    };
-  } catch {
-    return { search: undefined, result: "unavailable" as const };
-  }
-}
-
 function asAddress(row: Record<string, unknown> | null, addressId: string): StoredShippingFields | null {
   if (!row) return null;
   return { ...(row as StoredShippingFields), id: addressId };
@@ -157,7 +125,7 @@ function shipmentIsBooked(shipments: ShipmentRow[]) {
 }
 
 /**
- * Deterministic PIN alignment, then AI only when the lines still need it.
+ * Tidies the street lines. It does not look up the PIN and never holds back a booking.
  * A failure here keeps the address already saved from Shopify.
  */
 export async function correctShopifyShippingAddress(
@@ -251,43 +219,8 @@ export async function correctShopifyShippingAddress(
       addressId: input.addressId,
       phase,
     });
-    const lookup = await pinLookup(supabase, input.organizationId);
-    const beforeCity = collapse(address.city);
-    const beforeState = collapse(address.state);
-    const aiAddressCheck = await isAiAddressCheckEnabled(supabase, input.organizationId);
-    const refreshed = await refreshAddressPrebooking(supabase, {
-      organizationId: input.organizationId,
-      address,
-      searchPostOffices: lookup.search,
-      allowAi: phase === "ai" && aiAddressCheck,
-      force: phase === "ai",
-    });
-    const pinResult =
-      String(refreshed.address_validation_status ?? "").toUpperCase() === "VALIDATION_UNAVAILABLE"
-        ? "unavailable"
-        : lookup.result;
-    logCorrection("pin", {
-      organizationId: input.organizationId,
-      orderId: input.orderId,
-      addressId: input.addressId,
-      pinResult,
-    });
+    const refreshed = await refreshAddressPrebooking(supabase, { organizationId: input.organizationId, address });
     const changed = addressChanged(address, refreshed);
-    if (collapse(refreshed.city) !== beforeCity || collapse(refreshed.state) !== beforeState) {
-      logCorrection("city_aligned", {
-        organizationId: input.organizationId,
-        orderId: input.orderId,
-        addressId: input.addressId,
-      });
-    }
-    if (phase === "ai") {
-      logCorrection("ai", {
-        organizationId: input.organizationId,
-        orderId: input.orderId,
-        addressId: input.addressId,
-        used: text(refreshed.address_normalization_source).toLowerCase() === "ai",
-      });
-    }
     const fingerprint = addressValidationFingerprint(refreshed);
     logCorrection(changed ? "updated" : "unchanged", {
       organizationId: input.organizationId,
@@ -296,18 +229,6 @@ export async function correctShopifyShippingAddress(
     });
 
     const intent = input.bookingIntent ?? { enqueueBooking: false, enrollInQueue: false };
-    const needsAi =
-      phase === "deterministic" && aiAddressCheck && addressLinesNeedAi(refreshed) && (await openRouterEnabled());
-    if (needsAi) {
-      return {
-        outcome: changed ? "updated" : "unchanged",
-        changed,
-        deferBooking: true,
-        requeued: false,
-        fingerprint,
-      };
-    }
-
     let requeued = false;
     if (input.resumeBooking && (intent.enqueueBooking || intent.enrollInQueue)) {
       requeued = await resumeShopifyBooking(supabase, {
@@ -380,14 +301,32 @@ async function requeueFailedAddressShipment(
     .eq("organization_id", input.organizationId)
     .is("booked_at", null)
     .is("barcode", null);
-  await enqueueShipmentBookingJob(supabase, {
-    organizationId: input.organizationId,
-    jobType: "shipment-booking",
-    entityType: "shipment",
-    entityId: shipmentId,
-    shipmentIds: [shipmentId],
-    userId: input.userId,
-  });
+  try {
+    await enqueueShipmentBookingJob(supabase, {
+      organizationId: input.organizationId,
+      jobType: "shipment-booking",
+      entityType: "shipment",
+      entityId: shipmentId,
+      shipmentIds: [shipmentId],
+      userId: input.userId,
+    });
+  } catch (error) {
+    // The address is fixed but no job will run. PRE_POST_TRANSIENT lets booking recovery retry it;
+    // the old address error would keep it Failed.
+    await supabase
+      .from("shipments")
+      .update({
+        status: "FAILED",
+        last_error: "The address was corrected, but booking could not start. PostBus will try again.",
+        last_error_code: "PRE_POST_TRANSIENT",
+      })
+      .eq("id", shipmentId)
+      .eq("organization_id", input.organizationId)
+      .eq("status", "QUEUED")
+      .is("booked_at", null)
+      .is("barcode", null);
+    throw error;
+  }
   logCorrection("requeued", {
     organizationId: input.organizationId,
     orderId: input.orderId,

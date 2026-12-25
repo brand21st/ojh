@@ -1,0 +1,1791 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`is unchanged with a published design 1`] = `
+"<link rel="preload" as="image" href="/cover.jpg" fetchPriority="high"/>
+<div class="_store_945f53" data-font="geist" data-heading-font="geist" data-radius="rounded" data-card="bordered" data-header="classic" data-density="comfortable" data-theme="classic" data-mobile-nav="true" style="--accent:#0f766e;--accent-text:#ffffff;--secondary:#0f766e;--page:#ffffff;--ink:#18181b;padding-bottom:0">
+<div class="_announcement_945f53" role="region" aria-label="Announcement">
+<a href="/store/kala/shipping">Free delivery this week</a>
+</div>
+<header class="_header_945f53">
+<div class="_inner_945f53 _topbar_945f53">
+<a class="_brand_945f53" href="/store/kala">
+<span class="_logo_945f53">
+<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="36px" srcSet="/_next/image?url=%2Flogo.png&amp;w=32&amp;q=75 32w, /_next/image?url=%2Flogo.png&amp;w=48&amp;q=75 48w, /_next/image?url=%2Flogo.png&amp;w=64&amp;q=75 64w, /_next/image?url=%2Flogo.png&amp;w=96&amp;q=75 96w, /_next/image?url=%2Flogo.png&amp;w=128&amp;q=75 128w, /_next/image?url=%2Flogo.png&amp;w=256&amp;q=75 256w, /_next/image?url=%2Flogo.png&amp;w=384&amp;q=75 384w, /_next/image?url=%2Flogo.png&amp;w=640&amp;q=75 640w, /_next/image?url=%2Flogo.png&amp;w=750&amp;q=75 750w, /_next/image?url=%2Flogo.png&amp;w=828&amp;q=75 828w, /_next/image?url=%2Flogo.png&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Flogo.png&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Flogo.png&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Flogo.png&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Flogo.png&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Flogo.png&amp;w=3840&amp;q=75"/>
+</span>
+<span>Kala Ghar</span>
+</a>
+<nav class="_inlineMenu_945f53" aria-label="Store menu">
+<a href="#all-products">Lamps</a>
+<a href="/store/kala/returns">Returns</a>
+<a href="#section-promo">Offer</a>
+<a href="https://kala.example/blog" target="_blank" rel="noopener noreferrer">Blog</a>
+</nav>
+<div class="_search_945f53" role="search">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search" aria-hidden="true">
+<path d="m21 21-4.34-4.34">
+</path>
+<circle cx="11" cy="11" r="8">
+</circle>
+</svg>
+<input aria-label="Search products" type="search" placeholder="Search Kala Ghar" enterKeyHint="search" value=""/>
+</div>
+<button type="button" class="_icon_945f53" aria-label="Open cart, 0 items">
+<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-shopping-bag" aria-hidden="true">
+<path d="M16 10a4 4 0 0 1-8 0">
+</path>
+<path d="M3.103 6.034h17.794">
+</path>
+<path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z">
+</path>
+</svg>
+</button>
+</div>
+<nav class="_inner_945f53 _menu_945f53" aria-label="Store menu">
+<a href="#all-products">Lamps</a>
+<a href="/store/kala/returns">Returns</a>
+<a href="#section-promo">Offer</a>
+<a href="https://kala.example/blog" target="_blank" rel="noopener noreferrer">Blog</a>
+</nav>
+</header>
+<div class="_inner_945f53">
+<nav class="_categories_945f53" aria-label="Product categories">
+<button type="button" aria-pressed="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-grid-2x2 lucide-grid-2-x-2" aria-hidden="true">
+<path d="M12 3v18">
+</path>
+<path d="M3 12h18">
+</path>
+<rect x="3" y="3" width="18" height="18" rx="2">
+</rect>
+</svg>All products</button>
+<button type="button" aria-pressed="false">
+<span class="_categoryImage_945f53">
+<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="26px" srcSet="/_next/image?url=%2Flamps.jpg&amp;w=32&amp;q=75 32w, /_next/image?url=%2Flamps.jpg&amp;w=48&amp;q=75 48w, /_next/image?url=%2Flamps.jpg&amp;w=64&amp;q=75 64w, /_next/image?url=%2Flamps.jpg&amp;w=96&amp;q=75 96w, /_next/image?url=%2Flamps.jpg&amp;w=128&amp;q=75 128w, /_next/image?url=%2Flamps.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Flamps.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Flamps.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Flamps.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Flamps.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Flamps.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Flamps.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Flamps.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Flamps.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75"/>
+</span>Lamps</button>
+<button type="button" aria-pressed="false">Sweets</button>
+</nav>
+<section class="_heroSplit_945f53" aria-labelledby="hero-title">
+<div class="_heroSplitMedia_945f53">
+<img src="/cover.jpg" alt="" fetchPriority="high"/>
+</div>
+<div class="_heroSplitCopy_945f53">
+<h1 id="hero-title">Light up your home</h1>
+<p>Lamps and sweets from Kochi</p>
+<button type="button" class="_primary_945f53">Shop all</button>
+</div>
+</section>
+<nav class="_profileTabs_945f53" aria-label="Store sections" style="--tab-count:4">
+<button type="button" aria-current="page">
+<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-house lucide-home" aria-hidden="true">
+<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8">
+</path>
+<path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z">
+</path>
+</svg>
+<span>Home</span>
+</button>
+<button type="button">
+<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-store" aria-hidden="true">
+<path d="M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5">
+</path>
+<path d="M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244">
+</path>
+<path d="M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05">
+</path>
+</svg>
+<span>Shop</span>
+</button>
+<button type="button">
+<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-layout-grid" aria-hidden="true">
+<rect width="7" height="7" x="3" y="3" rx="1">
+</rect>
+<rect width="7" height="7" x="14" y="3" rx="1">
+</rect>
+<rect width="7" height="7" x="14" y="14" rx="1">
+</rect>
+<rect width="7" height="7" x="3" y="14" rx="1">
+</rect>
+</svg>
+<span>Categories</span>
+</button>
+<button type="button">
+<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-mail" aria-hidden="true">
+<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7">
+</path>
+<rect x="2" y="4" width="20" height="16" rx="2">
+</rect>
+</svg>
+<span>Contact</span>
+</button>
+</nav>
+<ul class="_promises_945f53" aria-label="Why shop here" style="--promise-cols:4">
+<li>
+<span class="_promiseIcon_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-truck" aria-hidden="true">
+<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2">
+</path>
+<path d="M15 18H9">
+</path>
+<path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14">
+</path>
+<circle cx="17" cy="18" r="2">
+</circle>
+<circle cx="7" cy="18" r="2">
+</circle>
+</svg>
+</span>
+<span>
+<strong>Delivery across India</strong>
+<span>Shipped by India Post with tracking</span>
+</span>
+</li>
+<li>
+<span class="_promiseIcon_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-banknote" aria-hidden="true">
+<rect width="20" height="12" x="2" y="6" rx="2">
+</rect>
+<circle cx="12" cy="12" r="2">
+</circle>
+<path d="M6 12h.01M18 12h.01">
+</path>
+</svg>
+</span>
+<span>
+<strong>Cash on delivery</strong>
+<span>Pay when your parcel arrives</span>
+</span>
+</li>
+<li>
+<span class="_promiseIcon_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-wallet" aria-hidden="true">
+<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1">
+</path>
+<path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4">
+</path>
+</svg>
+</span>
+<span>
+<strong>Prepaid orders</strong>
+<span>Pay before dispatch and skip the cash</span>
+</span>
+</li>
+<li>
+<span class="_promiseIcon_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-rotate-ccw" aria-hidden="true">
+<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8">
+</path>
+<path d="M3 3v5h5">
+</path>
+</svg>
+</span>
+<span>
+<strong>Returns accepted</strong>
+<span>On items marked returnable</span>
+</span>
+</li>
+</ul>
+<section class="_section_945f53" id="section-categories" data-category-grid="" aria-labelledby="cat-head-categories">
+<div class="_sectionHead_945f53">
+<div>
+<h2 id="cat-head-categories">Shop by category</h2>
+</div>
+<button type="button" class="_viewAll_945f53">All products<span aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right" aria-hidden="true">
+<path d="M7 7h10v10">
+</path>
+<path d="M7 17 17 7">
+</path>
+</svg>
+</span>
+</button>
+</div>
+<div class="_categoryRow_945f53">
+<div class="_categoryRowHead_945f53">
+<h3>Lamps</h3>
+<button type="button" class="_textButton_945f53">View all</button>
+</div>
+<div class="_categoryRowBody_945f53">
+<button type="button" class="_categoryBanner_945f53" aria-label="Shop Lamps">
+<span class="_categoryBannerArt_945f53">
+<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 45vw, 240px" srcSet="/_next/image?url=%2Flamps.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Flamps.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Flamps.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Flamps.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Flamps.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Flamps.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Flamps.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Flamps.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75"/>
+</span>
+<span class="_categoryBannerLabel_945f53">
+<strong>Lamps</strong>
+<span>Shop now →</span>
+</span>
+</button>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-1" aria-label="View Brass lamp">
+<img alt="Brass lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp1.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp1.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp1.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp1.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp1.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp1.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp1.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp1.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp1.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75"/>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-1">Brass lamp</a>
+<div class="_price_945f53">₹100</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-2" aria-label="View Clay lamp">
+<img alt="Clay lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp2.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp2.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp2.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp2.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp2.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp2.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp2.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp2.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp2.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75"/>
+<span class="_offTag_945f53">20% off</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-2">Clay lamp</a>
+<div class="_price_945f53">₹200<del>₹250</del>
+</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-3" aria-label="View Wall lamp">
+<img alt="Wall lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp3.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp3.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp3.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp3.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp3.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp3.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp3.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp3.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp3.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75"/>
+<span class="_label_945f53">Best seller</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-3">Wall lamp</a>
+<div class="_price_945f53">₹300</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+</div>
+</div>
+<div class="_categoryRow_945f53">
+<div class="_categoryRowHead_945f53">
+<h3>Sweets</h3>
+<button type="button" class="_textButton_945f53">View all</button>
+</div>
+<div class="_categoryRowBody_945f53">
+<button type="button" class="_categoryBanner_945f53" aria-label="Shop Sweets">
+<span class="_categoryBannerArt_945f53">
+<span aria-hidden="true">S</span>
+</span>
+<span class="_categoryBannerLabel_945f53">
+<strong>Sweets</strong>
+<span>Shop now →</span>
+</span>
+</button>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-4" aria-label="View Milk sweets">
+<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
+<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
+</path>
+<path d="M12 22V12">
+</path>
+<polyline points="3.29 7 12 12 20.71 7">
+</polyline>
+<path d="m7.5 4.27 9 5.15">
+</path>
+</svg>
+</span>
+<span class="_label_945f53">Best seller</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-4">Milk sweets</a>
+<div class="_price_945f53">₹400</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53" data-soldout="true">
+<a class="_productImage_945f53" href="/store/kala/products/product-5" aria-label="View Coconut sweets">
+<img alt="Coconut sweets" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp5.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp5.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp5.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp5.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp5.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp5.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp5.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp5.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp5.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75"/>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-5">Coconut sweets</a>
+<div class="_price_945f53">₹500</div>
+<div class="_saving_945f53" data-tone="muted">Out of stock</div>
+<button type="button" class="_add_945f53" disabled="">Sold out</button>
+</div>
+</article>
+</div>
+</div>
+</section>
+<section id="section-featured" class="_section_945f53 _productGridSection_945f53" aria-labelledby="featured-head">
+<div class="_sectionHead_945f53">
+<h2 id="featured-head">Featured picks</h2>
+<span>
+<button type="button" class="_textButton_945f53">View all</button>
+</span>
+</div>
+<div class="_grid_945f53">
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-2" aria-label="View Clay lamp">
+<img alt="Clay lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp2.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp2.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp2.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp2.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp2.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp2.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp2.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp2.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp2.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75"/>
+<span class="_offTag_945f53">20% off</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-2">Clay lamp</a>
+<div class="_price_945f53">₹200<del>₹250</del>
+</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-1" aria-label="View Brass lamp">
+<img alt="Brass lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp1.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp1.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp1.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp1.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp1.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp1.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp1.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp1.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp1.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75"/>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-1">Brass lamp</a>
+<div class="_price_945f53">₹100</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+</div>
+</section>
+<section id="section-collection" class="_section_945f53" aria-labelledby="col-collection">
+<div class="_sectionHead_945f53">
+<h2 id="col-collection">Sweets</h2>
+<span>
+<button type="button" class="_textButton_945f53">View all</button>
+</span>
+</div>
+<div class="_railWrap_945f53">
+<div class="_rail_945f53" role="region" aria-label="Sweets" tabindex="0">
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-4" aria-label="View Milk sweets">
+<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
+<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
+</path>
+<path d="M12 22V12">
+</path>
+<polyline points="3.29 7 12 12 20.71 7">
+</polyline>
+<path d="m7.5 4.27 9 5.15">
+</path>
+</svg>
+</span>
+<span class="_label_945f53">Best seller</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-4">Milk sweets</a>
+<div class="_price_945f53">₹400</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53" data-soldout="true">
+<a class="_productImage_945f53" href="/store/kala/products/product-5" aria-label="View Coconut sweets">
+<img alt="Coconut sweets" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp5.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp5.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp5.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp5.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp5.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp5.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp5.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp5.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp5.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75"/>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-5">Coconut sweets</a>
+<div class="_price_945f53">₹500</div>
+<div class="_saving_945f53" data-tone="muted">Out of stock</div>
+<button type="button" class="_add_945f53" disabled="">Sold out</button>
+</div>
+</article>
+</div>
+</div>
+</section>
+<section id="section-promo" class="_section_945f53 _promo_945f53" data-tone="accent" aria-labelledby="promo-promo">
+<div class="_promoCopy_945f53">
+<h2 id="promo-promo">Limited time offer</h2>
+<p>This week only</p>
+<a class="_primary_945f53" href="/store/kala/category/lamps">See lamps</a>
+</div>
+</section>
+<section id="section-videos" class="_section_945f53" aria-labelledby="video-videos">
+<div class="_sectionHead_945f53">
+<h2 id="video-videos">Watch and shop</h2>
+</div>
+<div class="_videoGrid_945f53">
+<div class="_videoItem_945f53">
+<figure class="_video_945f53">
+<div class="_videoFrame_945f53">
+<button type="button" class="_videoPoster_945f53" aria-label="Play video: How it is made">
+<img src="https://i.ytimg.com/vi/aaaaaaaaaaa/hqdefault.jpg" alt="" loading="lazy" decoding="async"/>
+<span class="_playIcon_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-play" aria-hidden="true">
+<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z">
+</path>
+</svg>
+</span>
+</button>
+</div>
+<figcaption>How it is made</figcaption>
+</figure>
+<div class="_videoProducts_945f53">
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-3" aria-label="View Wall lamp">
+<img alt="Wall lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp3.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp3.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp3.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp3.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp3.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp3.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp3.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp3.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp3.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75"/>
+<span class="_label_945f53">Best seller</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-3">Wall lamp</a>
+<div class="_price_945f53">₹300</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+</div>
+</div>
+</div>
+</section>
+<section class="_section_945f53" aria-labelledby="bundle-head">
+<div class="_sectionHead_945f53">
+<h2 id="bundle-head">Better together</h2>
+<span>Save when you buy these as a set</span>
+</div>
+<div class="_railWrap_945f53">
+<div class="_rail_945f53" data-wide="true" role="region" aria-label="Bundle offers" tabindex="0">
+<article class="_bundle_945f53">
+<div class="_bundleImages_945f53">
+<span>
+<span class="_bundleImage_945f53">
+<img alt="Brass lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="64px" srcSet="/_next/image?url=%2Fp1.jpg&amp;w=32&amp;q=75 32w, /_next/image?url=%2Fp1.jpg&amp;w=48&amp;q=75 48w, /_next/image?url=%2Fp1.jpg&amp;w=64&amp;q=75 64w, /_next/image?url=%2Fp1.jpg&amp;w=96&amp;q=75 96w, /_next/image?url=%2Fp1.jpg&amp;w=128&amp;q=75 128w, /_next/image?url=%2Fp1.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp1.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp1.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp1.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp1.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp1.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp1.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp1.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp1.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75"/>
+</span>
+</span>
+<span>
+<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus _bundlePlus_945f53" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>
+<span class="_bundleImage_945f53">
+<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
+<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
+</path>
+<path d="M12 22V12">
+</path>
+<polyline points="3.29 7 12 12 20.71 7">
+</polyline>
+<path d="m7.5 4.27 9 5.15">
+</path>
+</svg>
+</span>
+</span>
+</span>
+</div>
+<h3>Gift set</h3>
+<p class="_bundleItems_945f53">1 × Brass lamp, 2 × Milk sweets</p>
+<div class="_price_945f53">₹810<del>₹900</del>
+</div>
+<p class="_saving_945f53">You save ₹90</p>
+<button type="button" class="_add_945f53 w-full">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add set to cart</button>
+</article>
+</div>
+</div>
+</section>
+<section class="_section_945f53" id="best-sellers" aria-labelledby="best-head">
+<div class="_sectionHead_945f53">
+<h2 id="best-head">Best sellers</h2>
+</div>
+<div class="_railWrap_945f53">
+<div class="_rail_945f53" role="region" aria-label="Best sellers" tabindex="0">
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-3" aria-label="View Wall lamp">
+<img alt="Wall lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp3.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp3.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp3.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp3.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp3.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp3.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp3.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp3.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp3.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75"/>
+<span class="_label_945f53">Best seller</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-3">Wall lamp</a>
+<div class="_price_945f53">₹300</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-4" aria-label="View Milk sweets">
+<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
+<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
+</path>
+<path d="M12 22V12">
+</path>
+<polyline points="3.29 7 12 12 20.71 7">
+</polyline>
+<path d="m7.5 4.27 9 5.15">
+</path>
+</svg>
+</span>
+<span class="_label_945f53">Best seller</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-4">Milk sweets</a>
+<div class="_price_945f53">₹400</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+</div>
+</div>
+</section>
+<section id="section-testimonials" class="_section_945f53" aria-labelledby="reviews-testimonials">
+<div class="_sectionHead_945f53">
+<h2 id="reviews-testimonials">What customers say</h2>
+</div>
+<ul class="_testimonials_945f53">
+<li>
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-quote _quoteMark_945f53" aria-hidden="true">
+<path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z">
+</path>
+<path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z">
+</path>
+</svg>
+<p class="_stars_945f53" aria-label="Rated 5 out of 5">
+<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-star" aria-hidden="true">
+<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z">
+</path>
+</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-star" aria-hidden="true">
+<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z">
+</path>
+</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-star" aria-hidden="true">
+<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z">
+</path>
+</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-star" aria-hidden="true">
+<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z">
+</path>
+</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-star" aria-hidden="true">
+<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z">
+</path>
+</svg>
+</p>
+<blockquote>Lovely lamps</blockquote>
+<p class="_reviewer_945f53">
+<strong>Asha</strong>
+<span>Kochi</span>
+</p>
+</li>
+</ul>
+</section>
+<section id="section-text" class="_section_945f53 _richText_945f53" aria-label="Our story">
+<h2>Our story</h2>
+<p>We make lamps.</p>
+</section>
+<section id="section-countdown" class="_section_945f53 _countdown_945f53" aria-labelledby="cd-countdown">
+<div class="_countdownTitle_945f53">
+<p class="_eyebrow_945f53">Limited drop</p>
+<h2 id="cd-countdown">Ends soon</h2>
+</div>
+<div class="_countdownClock_945f53" role="timer" aria-label="Offer timer">
+<span>
+<strong>--</strong>
+<small>Days</small>
+</span>
+<span>
+<strong>--</strong>
+<small>Hours</small>
+</span>
+<span>
+<strong>--</strong>
+<small>Mins</small>
+</span>
+<span>
+<strong>--</strong>
+<small>Secs</small>
+</span>
+</div>
+<div class="_countdownCta_945f53">
+<a class="_primary_945f53" href="#all-products">Shop the drop</a>
+</div>
+</section>
+<section class="_section_945f53 _catalogSection_945f53" id="all-products" aria-labelledby="catalog-head">
+<div class="_sectionHead_945f53">
+<h2 id="catalog-head">All products</h2>
+<span role="status">5 products</span>
+</div>
+<div class="_catalog_945f53">
+<aside class="_filters_945f53" aria-label="Filter products">
+<div class="_filterFields_945f53">
+<fieldset class="_priceRange_945f53">
+<legend>Price (₹)</legend>
+<label>
+<span class="sr-only">Minimum price</span>
+<input type="number" min="0" inputMode="numeric" placeholder="Min" value=""/>
+</label>
+<span aria-hidden="true">to</span>
+<label>
+<span class="sr-only">Maximum price</span>
+<input type="number" min="0" inputMode="numeric" placeholder="Max" value=""/>
+</label>
+</fieldset>
+<label class="_check_945f53">
+<input type="checkbox"/>Hide sold-out items</label>
+</div>
+</aside>
+<div class="min-w-0">
+<div class="_toolbar_945f53">
+<button type="button" class="_filterButton_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-sliders-horizontal" aria-hidden="true">
+<path d="M10 5H3">
+</path>
+<path d="M12 19H3">
+</path>
+<path d="M14 3v4">
+</path>
+<path d="M16 17v4">
+</path>
+<path d="M21 12h-9">
+</path>
+<path d="M21 19h-5">
+</path>
+<path d="M21 5h-7">
+</path>
+<path d="M8 10v4">
+</path>
+<path d="M8 12H3">
+</path>
+</svg>Filters</button>
+<label class="_sortLabel_945f53">
+<span>Sort by</span>
+<select class="_sort_945f53">
+<option value="newest" selected="">Newest</option>
+<option value="priceAsc">Price: low to high</option>
+<option value="priceDesc">Price: high to low</option>
+<option value="name">Name: A to Z</option>
+</select>
+</label>
+</div>
+<div class="_grid_945f53" aria-busy="false">
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-1" aria-label="View Brass lamp">
+<img alt="Brass lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp1.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp1.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp1.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp1.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp1.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp1.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp1.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp1.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp1.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75"/>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-1">Brass lamp</a>
+<div class="_price_945f53">₹100</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-2" aria-label="View Clay lamp">
+<img alt="Clay lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp2.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp2.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp2.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp2.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp2.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp2.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp2.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp2.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp2.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75"/>
+<span class="_offTag_945f53">20% off</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-2">Clay lamp</a>
+<div class="_price_945f53">₹200<del>₹250</del>
+</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-3" aria-label="View Wall lamp">
+<img alt="Wall lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp3.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp3.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp3.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp3.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp3.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp3.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp3.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp3.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp3.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75"/>
+<span class="_label_945f53">Best seller</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-3">Wall lamp</a>
+<div class="_price_945f53">₹300</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-4" aria-label="View Milk sweets">
+<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
+<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
+</path>
+<path d="M12 22V12">
+</path>
+<polyline points="3.29 7 12 12 20.71 7">
+</polyline>
+<path d="m7.5 4.27 9 5.15">
+</path>
+</svg>
+</span>
+<span class="_label_945f53">Best seller</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-4">Milk sweets</a>
+<div class="_price_945f53">₹400</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53" data-soldout="true">
+<a class="_productImage_945f53" href="/store/kala/products/product-5" aria-label="View Coconut sweets">
+<img alt="Coconut sweets" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp5.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp5.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp5.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp5.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp5.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp5.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp5.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp5.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp5.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75"/>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-5">Coconut sweets</a>
+<div class="_price_945f53">₹500</div>
+<div class="_saving_945f53" data-tone="muted">Out of stock</div>
+<button type="button" class="_add_945f53" disabled="">Sold out</button>
+</div>
+</article>
+</div>
+</div>
+</div>
+</section>
+</div>
+<footer class="mt-6 w-full min-w-0 border-t" style="background-color:#18181b;color:#d4d4d8;border-color:#3f3f46">
+<div class="mx-auto w-full max-w-7xl min-w-0 px-4 py-5 sm:px-5 lg:py-6">
+<div class="grid min-w-0 gap-x-8 gap-y-5 grid-cols-1 md:grid-cols-4 xl:grid-cols-5">
+<div class="min-w-0 lg:col-span-1">
+<div class="flex min-w-0 items-center gap-3">
+<span class="relative size-11 shrink-0 overflow-hidden rounded-full bg-white/10">
+<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="44px" srcSet="/_next/image?url=%2Flogo.png&amp;w=32&amp;q=75 32w, /_next/image?url=%2Flogo.png&amp;w=48&amp;q=75 48w, /_next/image?url=%2Flogo.png&amp;w=64&amp;q=75 64w, /_next/image?url=%2Flogo.png&amp;w=96&amp;q=75 96w, /_next/image?url=%2Flogo.png&amp;w=128&amp;q=75 128w, /_next/image?url=%2Flogo.png&amp;w=256&amp;q=75 256w, /_next/image?url=%2Flogo.png&amp;w=384&amp;q=75 384w, /_next/image?url=%2Flogo.png&amp;w=640&amp;q=75 640w, /_next/image?url=%2Flogo.png&amp;w=750&amp;q=75 750w, /_next/image?url=%2Flogo.png&amp;w=828&amp;q=75 828w, /_next/image?url=%2Flogo.png&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Flogo.png&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Flogo.png&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Flogo.png&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Flogo.png&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Flogo.png&amp;w=3840&amp;q=75"/>
+</span>
+<p class="min-w-0 truncate text-base font-bold" style="color:#fafafa">Kala Ghar</p>
+</div>
+<p class="mt-3 max-w-sm break-words text-sm leading-relaxed opacity-90">Lamps and sweets from Kochi</p>
+<ul class="mt-4 flex flex-wrap gap-2">
+<li>
+<a href="https://instagram.com/kala" target="_blank" rel="noopener noreferrer" aria-label="Instagram" class="flex size-11 items-center justify-center rounded-full border transition-opacity duration-200 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" style="border-color:#3f3f46;color:#fafafa">
+<svg viewBox="0 0 24 24" aria-hidden="true" class="size-4">
+<path fill="currentColor" d="M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4Zm10 2H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Zm-5 3.2A3.8 3.8 0 1 1 8.2 12 3.8 3.8 0 0 1 12 8.2Zm0 1.6A2.2 2.2 0 1 0 14.2 12 2.2 2.2 0 0 0 12 9.8ZM17.4 6.6a1 1 0 1 1-1 1 1 1 0 0 1 1-1Z">
+</path>
+</svg>
+</a>
+</li>
+</ul>
+</div>
+<div class="min-w-0 md:hidden">
+<div class="divide-border divide-y-0 border-0">
+<div class="border-b py-0" data-value="shop">
+<button type="button" id="accordion-trigger-shop" aria-expanded="false" aria-controls="accordion-panel-shop" class="flex w-full items-center justify-between gap-4 text-left text-ink transition-colors hover:text-brand sm:text-lg min-h-11 py-3 text-sm font-semibold">
+<span>
+<span style="color:#fafafa">Shop</span>
+</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down size-5 shrink-0 text-muted transition-transform duration-200" aria-hidden="true">
+<path d="m6 9 6 6 6-6">
+</path>
+</svg>
+</button>
+<div id="accordion-panel-shop" role="region" aria-labelledby="accordion-trigger-shop" hidden="" class="grid transition-[grid-template-rows] duration-300 ease-out grid-rows-[0fr]">
+<div class="overflow-hidden">
+<div class="pb-5 text-base leading-relaxed text-[inherit]">
+<div class="flex flex-col items-start pb-2">
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala#all-products">
+<span class="break-words">All Products</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/category/lamps">
+<span class="break-words">Lamps</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/category/sweets">
+<span class="break-words">Sweets</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala#best-sellers">
+<span class="break-words">Best Sellers</span>
+</a>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="border-b py-0" data-value="support">
+<button type="button" id="accordion-trigger-support" aria-expanded="false" aria-controls="accordion-panel-support" class="flex w-full items-center justify-between gap-4 text-left text-ink transition-colors hover:text-brand sm:text-lg min-h-11 py-3 text-sm font-semibold">
+<span>
+<span style="color:#fafafa">Customer support</span>
+</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down size-5 shrink-0 text-muted transition-transform duration-200" aria-hidden="true">
+<path d="m6 9 6 6 6-6">
+</path>
+</svg>
+</button>
+<div id="accordion-panel-support" role="region" aria-labelledby="accordion-trigger-support" hidden="" class="grid transition-[grid-template-rows] duration-300 ease-out grid-rows-[0fr]">
+<div class="overflow-hidden">
+<div class="pb-5 text-base leading-relaxed text-[inherit]">
+<div class="flex flex-col items-start pb-2">
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="tel:9876543210">
+<span class="break-words">9876543210</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="mailto:hello@kala.example">
+<span class="break-words">hello@kala.example</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" target="_blank" rel="noopener noreferrer" href="https://wa.me/919876543210">
+<span class="break-words">WhatsApp</span>
+</a>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="border-b py-0" data-value="policies">
+<button type="button" id="accordion-trigger-policies" aria-expanded="false" aria-controls="accordion-panel-policies" class="flex w-full items-center justify-between gap-4 text-left text-ink transition-colors hover:text-brand sm:text-lg min-h-11 py-3 text-sm font-semibold">
+<span>
+<span style="color:#fafafa">Policies</span>
+</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down size-5 shrink-0 text-muted transition-transform duration-200" aria-hidden="true">
+<path d="m6 9 6 6 6-6">
+</path>
+</svg>
+</button>
+<div id="accordion-panel-policies" role="region" aria-labelledby="accordion-trigger-policies" hidden="" class="grid transition-[grid-template-rows] duration-300 ease-out grid-rows-[0fr]">
+<div class="overflow-hidden">
+<div class="pb-5 text-base leading-relaxed text-[inherit]">
+<div class="flex flex-col items-start pb-2">
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/shipping">
+<span class="break-words">Shipping Policy</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/returns">
+<span class="break-words">Return / Refund Policy</span>
+</a>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="border-b py-0" data-value="business">
+<button type="button" id="accordion-trigger-business" aria-expanded="false" aria-controls="accordion-panel-business" class="flex w-full items-center justify-between gap-4 text-left text-ink transition-colors hover:text-brand sm:text-lg min-h-11 py-3 text-sm font-semibold">
+<span>
+<span style="color:#fafafa">Business information</span>
+</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down size-5 shrink-0 text-muted transition-transform duration-200" aria-hidden="true">
+<path d="m6 9 6 6 6-6">
+</path>
+</svg>
+</button>
+<div id="accordion-panel-business" role="region" aria-labelledby="accordion-trigger-business" hidden="" class="grid transition-[grid-template-rows] duration-300 ease-out grid-rows-[0fr]">
+<div class="overflow-hidden">
+<div class="pb-5 text-base leading-relaxed text-[inherit]">
+<div class="flex flex-col items-start pb-2">
+<div class="min-w-0 space-y-0.5 text-sm leading-5">
+<p class="break-words font-medium" style="color:#fafafa">Kala Traders</p>
+<p class="break-words">12 Temple Road</p>
+<p class="break-words">Kochi, Kerala, 682001</p>
+<p class="break-words">India</p>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="hidden min-w-0 md:block">
+<div class="min-w-0">
+<h2 class="text-sm font-semibold" style="color:#fafafa">Shop</h2>
+<div class="mt-2 flex flex-col items-start">
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala#all-products">
+<span class="break-words">All Products</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/category/lamps">
+<span class="break-words">Lamps</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/category/sweets">
+<span class="break-words">Sweets</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala#best-sellers">
+<span class="break-words">Best Sellers</span>
+</a>
+</div>
+</div>
+</div>
+<div class="hidden min-w-0 md:block">
+<div class="min-w-0">
+<h2 class="text-sm font-semibold" style="color:#fafafa">Customer support</h2>
+<div class="mt-2 flex flex-col items-start">
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="tel:9876543210">
+<span class="break-words">9876543210</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="mailto:hello@kala.example">
+<span class="break-words">hello@kala.example</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" target="_blank" rel="noopener noreferrer" href="https://wa.me/919876543210">
+<span class="break-words">WhatsApp</span>
+</a>
+</div>
+</div>
+</div>
+<div class="hidden min-w-0 md:block">
+<div class="min-w-0">
+<h2 class="text-sm font-semibold" style="color:#fafafa">Policies</h2>
+<div class="mt-2 flex flex-col items-start">
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/shipping">
+<span class="break-words">Shipping Policy</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/returns">
+<span class="break-words">Return / Refund Policy</span>
+</a>
+</div>
+</div>
+</div>
+<div class="hidden min-w-0 md:block">
+<div class="min-w-0">
+<h2 class="text-sm font-semibold" style="color:#fafafa">Business information</h2>
+<div class="mt-2 flex flex-col items-start">
+<div class="min-w-0 space-y-0.5 text-sm leading-5">
+<p class="break-words font-medium" style="color:#fafafa">Kala Traders</p>
+<p class="break-words">12 Temple Road</p>
+<p class="break-words">Kochi, Kerala, 682001</p>
+<p class="break-words">India</p>
+</div>
+</div>
+</div>
+</div>
+</div>
+<ul class="mt-5 flex min-w-0 flex-wrap gap-2">
+<li>
+<span class="inline-flex min-h-9 items-center rounded-full border px-3 text-xs font-semibold" style="border-color:#3f3f46">Secure Checkout</span>
+</li>
+<li>
+<span class="inline-flex min-h-9 items-center rounded-full border px-3 text-xs font-semibold" style="border-color:#3f3f46">Prepaid</span>
+</li>
+<li>
+<span class="inline-flex min-h-9 items-center rounded-full border px-3 text-xs font-semibold" style="border-color:#3f3f46">COD</span>
+</li>
+<li>
+<span class="inline-flex min-h-9 items-center rounded-full border px-3 text-xs font-semibold" style="border-color:#3f3f46">Partial Payment</span>
+</li>
+<li>
+<a class="inline-flex min-w-0 items-center py-1 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none min-h-9 rounded-full border px-3 text-xs font-semibold" href="/track">
+<span class="break-words">Order Tracking</span>
+</a>
+</li>
+</ul>
+</div>
+<div class="border-t" style="border-color:#3f3f46">
+<div class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-1 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-5">
+<p class="min-w-0 break-words">© 2026 Kala Ghar. All rights reserved.</p>
+<p class="min-w-0">Powered by <a class="font-semibold underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70" href="https://www.postbus.in">Postbus</a>
+</p>
+</div>
+</div>
+</footer>
+<nav class="_tabBar_945f53" aria-label="Quick navigation">
+<button type="button">
+<svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-house lucide-home" aria-hidden="true">
+<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8">
+</path>
+<path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z">
+</path>
+</svg>
+<span>Home</span>
+</button>
+<button type="button">
+<svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-store" aria-hidden="true">
+<path d="M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5">
+</path>
+<path d="M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244">
+</path>
+<path d="M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05">
+</path>
+</svg>
+<span>Shop</span>
+</button>
+<button type="button">
+<svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-layout-grid" aria-hidden="true">
+<rect width="7" height="7" x="3" y="3" rx="1">
+</rect>
+<rect width="7" height="7" x="14" y="3" rx="1">
+</rect>
+<rect width="7" height="7" x="14" y="14" rx="1">
+</rect>
+<rect width="7" height="7" x="3" y="14" rx="1">
+</rect>
+</svg>
+<span>Categories</span>
+</button>
+<button type="button" aria-label="Cart, 0 items">
+<span class="_tabIcon_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-shopping-bag" aria-hidden="true">
+<path d="M16 10a4 4 0 0 1-8 0">
+</path>
+<path d="M3.103 6.034h17.794">
+</path>
+<path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z">
+</path>
+</svg>
+</span>
+<span aria-hidden="true">Cart</span>
+</button>
+</nav>
+<a class="_whatsappFloat_945f53" data-position="right" href="https://wa.me/919876543210?text=Hi%2C%20I%20have%20a%20question%20about%20your%20products." target="_blank" rel="noopener noreferrer" aria-label="Chat with Kala Ghar on WhatsApp">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-message-circle" aria-hidden="true">
+<path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719">
+</path>
+</svg>
+</a>
+<div data-store-tracking="kala">
+</div>
+</div>"
+`;
+
+exports[`is unchanged without a published design 1`] = `
+"<div class="_store_945f53" data-font="geist" style="--accent:#9f1239;--accent-text:#ffffff;--secondary:#0f766e;padding-bottom:0">
+<header class="_header_945f53">
+<div class="_inner_945f53 _topbar_945f53">
+<a class="_brand_945f53" href="/store/kala">
+<span class="_logo_945f53">
+<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="36px" srcSet="/_next/image?url=%2Flogo.png&amp;w=32&amp;q=75 32w, /_next/image?url=%2Flogo.png&amp;w=48&amp;q=75 48w, /_next/image?url=%2Flogo.png&amp;w=64&amp;q=75 64w, /_next/image?url=%2Flogo.png&amp;w=96&amp;q=75 96w, /_next/image?url=%2Flogo.png&amp;w=128&amp;q=75 128w, /_next/image?url=%2Flogo.png&amp;w=256&amp;q=75 256w, /_next/image?url=%2Flogo.png&amp;w=384&amp;q=75 384w, /_next/image?url=%2Flogo.png&amp;w=640&amp;q=75 640w, /_next/image?url=%2Flogo.png&amp;w=750&amp;q=75 750w, /_next/image?url=%2Flogo.png&amp;w=828&amp;q=75 828w, /_next/image?url=%2Flogo.png&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Flogo.png&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Flogo.png&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Flogo.png&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Flogo.png&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Flogo.png&amp;w=3840&amp;q=75"/>
+</span>
+<span>Kala Ghar</span>
+</a>
+<div class="_search_945f53" role="search">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search" aria-hidden="true">
+<path d="m21 21-4.34-4.34">
+</path>
+<circle cx="11" cy="11" r="8">
+</circle>
+</svg>
+<input aria-label="Search products" type="search" placeholder="Search Kala Ghar" enterKeyHint="search" value=""/>
+</div>
+<button type="button" class="_icon_945f53" aria-label="Open cart, 0 items">
+<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-shopping-bag" aria-hidden="true">
+<path d="M16 10a4 4 0 0 1-8 0">
+</path>
+<path d="M3.103 6.034h17.794">
+</path>
+<path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z">
+</path>
+</svg>
+</button>
+</div>
+</header>
+<div class="_inner_945f53">
+<nav class="_categories_945f53" aria-label="Product categories">
+<button type="button" aria-pressed="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-grid-2x2 lucide-grid-2-x-2" aria-hidden="true">
+<path d="M12 3v18">
+</path>
+<path d="M3 12h18">
+</path>
+<rect x="3" y="3" width="18" height="18" rx="2">
+</rect>
+</svg>All products</button>
+<button type="button" aria-pressed="false">
+<span class="_categoryImage_945f53">
+<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="26px" srcSet="/_next/image?url=%2Flamps.jpg&amp;w=32&amp;q=75 32w, /_next/image?url=%2Flamps.jpg&amp;w=48&amp;q=75 48w, /_next/image?url=%2Flamps.jpg&amp;w=64&amp;q=75 64w, /_next/image?url=%2Flamps.jpg&amp;w=96&amp;q=75 96w, /_next/image?url=%2Flamps.jpg&amp;w=128&amp;q=75 128w, /_next/image?url=%2Flamps.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Flamps.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Flamps.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Flamps.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Flamps.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Flamps.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Flamps.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Flamps.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Flamps.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75"/>
+</span>Lamps</button>
+<button type="button" aria-pressed="false">Sweets</button>
+</nav>
+<h1 class="sr-only">Kala Ghar</h1>
+<section class="_banner_945f53" aria-label="Store offer">
+<article class="relative h-full w-full min-w-full shrink-0 snap-center snap-always overflow-hidden" aria-roledescription="slide" aria-label="Festival lamps">
+<picture>
+<img src="/cover.jpg" alt="Festival lamps" class="absolute inset-0 h-full w-full object-cover" style="object-position:50% 50%" loading="eager" fetchPriority="high"/>
+</picture>
+<div class="pointer-events-none absolute inset-0" style="background:linear-gradient(to right, rgb(0 0 0 / 0.4) 0%, rgb(0 0 0 / 0.14285714285714285) 55%, transparent 100%)">
+</div>
+<div class="absolute inset-x-4 bottom-7 flex max-w-[88%] flex-col sm:inset-x-5 sm:bottom-8 sm:max-w-[60%] items-start text-left" style="color:#ffffff">
+<h2 class="text-lg font-bold leading-tight drop-shadow sm:text-3xl">Festival lamps</h2>
+<p class="mt-1 line-clamp-2 text-[11px] text-current/90 drop-shadow sm:text-sm">Made by hand</p>
+<a href="/store/kala/category/lamps" class="pointer-events-auto mt-3 inline-flex min-h-10 items-center rounded-full bg-white px-4 py-2 text-xs font-bold text-zinc-900 shadow transition active:scale-95">Shop lamps</a>
+</div>
+<span class="sr-only" style="object-position:50% 50%">
+</span>
+</article>
+</section>
+<ul class="_promises_945f53" aria-label="Why shop here" style="--promise-cols:4">
+<li>
+<span class="_promiseIcon_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-truck" aria-hidden="true">
+<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2">
+</path>
+<path d="M15 18H9">
+</path>
+<path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14">
+</path>
+<circle cx="17" cy="18" r="2">
+</circle>
+<circle cx="7" cy="18" r="2">
+</circle>
+</svg>
+</span>
+<span>
+<strong>Delivery across India</strong>
+<span>Shipped by India Post with tracking</span>
+</span>
+</li>
+<li>
+<span class="_promiseIcon_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-banknote" aria-hidden="true">
+<rect width="20" height="12" x="2" y="6" rx="2">
+</rect>
+<circle cx="12" cy="12" r="2">
+</circle>
+<path d="M6 12h.01M18 12h.01">
+</path>
+</svg>
+</span>
+<span>
+<strong>Cash on delivery</strong>
+<span>Pay when your parcel arrives</span>
+</span>
+</li>
+<li>
+<span class="_promiseIcon_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-wallet" aria-hidden="true">
+<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1">
+</path>
+<path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4">
+</path>
+</svg>
+</span>
+<span>
+<strong>Prepaid orders</strong>
+<span>Pay before dispatch and skip the cash</span>
+</span>
+</li>
+<li>
+<span class="_promiseIcon_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-rotate-ccw" aria-hidden="true">
+<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8">
+</path>
+<path d="M3 3v5h5">
+</path>
+</svg>
+</span>
+<span>
+<strong>Returns accepted</strong>
+<span>On items marked returnable</span>
+</span>
+</li>
+</ul>
+<section class="_section_945f53" id="section-categories" data-category-grid="" aria-labelledby="cat-head-categories">
+<div class="_sectionHead_945f53">
+<h2 id="cat-head-categories">Shop by category</h2>
+</div>
+<div class="_categoryGrid_945f53">
+<button type="button" class="_categoryTile_945f53">
+<span class="_categoryArt_945f53">
+<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 45vw, 280px" srcSet="/_next/image?url=%2Flamps.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Flamps.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Flamps.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Flamps.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Flamps.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Flamps.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Flamps.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Flamps.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Flamps.jpg&amp;w=3840&amp;q=75"/>
+</span>
+<span class="_categoryName_945f53">Lamps</span>
+</button>
+<button type="button" class="_categoryTile_945f53">
+<span class="_categoryArt_945f53">
+<span aria-hidden="true">S</span>
+</span>
+<span class="_categoryName_945f53">Sweets</span>
+</button>
+</div>
+</section>
+<section class="_section_945f53" aria-labelledby="featured-head">
+<div class="_sectionHead_945f53">
+<h2 id="featured-head">Featured picks</h2>
+</div>
+<div class="_railWrap_945f53">
+<div class="_rail_945f53" role="region" aria-label="Featured picks" tabindex="0">
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-2" aria-label="View Clay lamp">
+<img alt="Clay lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp2.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp2.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp2.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp2.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp2.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp2.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp2.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp2.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp2.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75"/>
+<span class="_offTag_945f53">20% off</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-2">Clay lamp</a>
+<div class="_price_945f53">₹200<del>₹250</del>
+</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-1" aria-label="View Brass lamp">
+<img alt="Brass lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp1.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp1.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp1.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp1.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp1.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp1.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp1.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp1.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp1.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75"/>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-1">Brass lamp</a>
+<div class="_price_945f53">₹100</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+</div>
+</div>
+</section>
+<section class="_section_945f53" aria-labelledby="bundle-head">
+<div class="_sectionHead_945f53">
+<h2 id="bundle-head">Better together</h2>
+<span>Save when you buy these as a set</span>
+</div>
+<div class="_railWrap_945f53">
+<div class="_rail_945f53" data-wide="true" role="region" aria-label="Bundle offers" tabindex="0">
+<article class="_bundle_945f53">
+<div class="_bundleImages_945f53">
+<span>
+<span class="_bundleImage_945f53">
+<img alt="Brass lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="64px" srcSet="/_next/image?url=%2Fp1.jpg&amp;w=32&amp;q=75 32w, /_next/image?url=%2Fp1.jpg&amp;w=48&amp;q=75 48w, /_next/image?url=%2Fp1.jpg&amp;w=64&amp;q=75 64w, /_next/image?url=%2Fp1.jpg&amp;w=96&amp;q=75 96w, /_next/image?url=%2Fp1.jpg&amp;w=128&amp;q=75 128w, /_next/image?url=%2Fp1.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp1.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp1.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp1.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp1.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp1.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp1.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp1.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp1.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75"/>
+</span>
+</span>
+<span>
+<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus _bundlePlus_945f53" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>
+<span class="_bundleImage_945f53">
+<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
+<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
+</path>
+<path d="M12 22V12">
+</path>
+<polyline points="3.29 7 12 12 20.71 7">
+</polyline>
+<path d="m7.5 4.27 9 5.15">
+</path>
+</svg>
+</span>
+</span>
+</span>
+</div>
+<h3>Gift set</h3>
+<p class="_bundleItems_945f53">1 × Brass lamp, 2 × Milk sweets</p>
+<div class="_price_945f53">₹810<del>₹900</del>
+</div>
+<p class="_saving_945f53">You save ₹90</p>
+<button type="button" class="_add_945f53 w-full">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add set to cart</button>
+</article>
+</div>
+</div>
+</section>
+<section class="_section_945f53" id="best-sellers" aria-labelledby="best-head">
+<div class="_sectionHead_945f53">
+<h2 id="best-head">Best sellers</h2>
+</div>
+<div class="_railWrap_945f53">
+<div class="_rail_945f53" role="region" aria-label="Best sellers" tabindex="0">
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-3" aria-label="View Wall lamp">
+<img alt="Wall lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp3.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp3.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp3.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp3.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp3.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp3.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp3.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp3.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp3.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75"/>
+<span class="_label_945f53">Best seller</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-3">Wall lamp</a>
+<div class="_price_945f53">₹300</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-4" aria-label="View Milk sweets">
+<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
+<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
+</path>
+<path d="M12 22V12">
+</path>
+<polyline points="3.29 7 12 12 20.71 7">
+</polyline>
+<path d="m7.5 4.27 9 5.15">
+</path>
+</svg>
+</span>
+<span class="_label_945f53">Best seller</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-4">Milk sweets</a>
+<div class="_price_945f53">₹400</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+</div>
+</div>
+</section>
+<section class="_section_945f53 _catalogSection_945f53" id="all-products" aria-labelledby="catalog-head">
+<div class="_sectionHead_945f53">
+<h2 id="catalog-head">All products</h2>
+<span role="status">5 products</span>
+</div>
+<div class="_catalog_945f53">
+<aside class="_filters_945f53" aria-label="Filter products">
+<div class="_filterFields_945f53">
+<fieldset class="_priceRange_945f53">
+<legend>Price (₹)</legend>
+<label>
+<span class="sr-only">Minimum price</span>
+<input type="number" min="0" inputMode="numeric" placeholder="Min" value=""/>
+</label>
+<span aria-hidden="true">to</span>
+<label>
+<span class="sr-only">Maximum price</span>
+<input type="number" min="0" inputMode="numeric" placeholder="Max" value=""/>
+</label>
+</fieldset>
+<label class="_check_945f53">
+<input type="checkbox"/>Hide sold-out items</label>
+</div>
+</aside>
+<div class="min-w-0">
+<div class="_toolbar_945f53">
+<button type="button" class="_filterButton_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-sliders-horizontal" aria-hidden="true">
+<path d="M10 5H3">
+</path>
+<path d="M12 19H3">
+</path>
+<path d="M14 3v4">
+</path>
+<path d="M16 17v4">
+</path>
+<path d="M21 12h-9">
+</path>
+<path d="M21 19h-5">
+</path>
+<path d="M21 5h-7">
+</path>
+<path d="M8 10v4">
+</path>
+<path d="M8 12H3">
+</path>
+</svg>Filters</button>
+<label class="_sortLabel_945f53">
+<span>Sort by</span>
+<select class="_sort_945f53">
+<option value="newest" selected="">Newest</option>
+<option value="priceAsc">Price: low to high</option>
+<option value="priceDesc">Price: high to low</option>
+<option value="name">Name: A to Z</option>
+</select>
+</label>
+</div>
+<div class="_grid_945f53" aria-busy="false">
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-1" aria-label="View Brass lamp">
+<img alt="Brass lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp1.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp1.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp1.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp1.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp1.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp1.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp1.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp1.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp1.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp1.jpg&amp;w=3840&amp;q=75"/>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-1">Brass lamp</a>
+<div class="_price_945f53">₹100</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-2" aria-label="View Clay lamp">
+<img alt="Clay lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp2.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp2.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp2.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp2.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp2.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp2.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp2.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp2.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp2.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp2.jpg&amp;w=3840&amp;q=75"/>
+<span class="_offTag_945f53">20% off</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-2">Clay lamp</a>
+<div class="_price_945f53">₹200<del>₹250</del>
+</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-3" aria-label="View Wall lamp">
+<img alt="Wall lamp" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp3.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp3.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp3.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp3.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp3.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp3.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp3.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp3.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp3.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp3.jpg&amp;w=3840&amp;q=75"/>
+<span class="_label_945f53">Best seller</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-3">Wall lamp</a>
+<div class="_price_945f53">₹300</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53">
+<a class="_productImage_945f53" href="/store/kala/products/product-4" aria-label="View Milk sweets">
+<span class="flex size-full items-center justify-center bg-zinc-100 text-zinc-300" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package size-8" aria-hidden="true">
+<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
+</path>
+<path d="M12 22V12">
+</path>
+<polyline points="3.29 7 12 12 20.71 7">
+</polyline>
+<path d="m7.5 4.27 9 5.15">
+</path>
+</svg>
+</span>
+<span class="_label_945f53">Best seller</span>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-4">Milk sweets</a>
+<div class="_price_945f53">₹400</div>
+<div class="_saving_945f53" data-tone="warn">Only 5 left</div>
+<button type="button" class="_add_945f53">
+<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>Add to cart</button>
+</div>
+</article>
+<article class="_product_945f53" data-soldout="true">
+<a class="_productImage_945f53" href="/store/kala/products/product-5" aria-label="View Coconut sweets">
+<img alt="Coconut sweets" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px" srcSet="/_next/image?url=%2Fp5.jpg&amp;w=256&amp;q=75 256w, /_next/image?url=%2Fp5.jpg&amp;w=384&amp;q=75 384w, /_next/image?url=%2Fp5.jpg&amp;w=640&amp;q=75 640w, /_next/image?url=%2Fp5.jpg&amp;w=750&amp;q=75 750w, /_next/image?url=%2Fp5.jpg&amp;w=828&amp;q=75 828w, /_next/image?url=%2Fp5.jpg&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Fp5.jpg&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Fp5.jpg&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Fp5.jpg&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Fp5.jpg&amp;w=3840&amp;q=75"/>
+</a>
+<div class="_productBody_945f53">
+<a class="_productName_945f53" href="/store/kala/products/product-5">Coconut sweets</a>
+<div class="_price_945f53">₹500</div>
+<div class="_saving_945f53" data-tone="muted">Out of stock</div>
+<button type="button" class="_add_945f53" disabled="">Sold out</button>
+</div>
+</article>
+</div>
+</div>
+</div>
+</section>
+</div>
+<footer class="mt-6 w-full min-w-0 border-t" style="background-color:#18181b;color:#d4d4d8;border-color:#3f3f46">
+<div class="mx-auto w-full max-w-7xl min-w-0 px-4 py-5 sm:px-5 lg:py-6">
+<div class="grid min-w-0 gap-x-8 gap-y-5 grid-cols-1 md:grid-cols-4 xl:grid-cols-5">
+<div class="min-w-0 lg:col-span-1">
+<div class="flex min-w-0 items-center gap-3">
+<span class="relative size-11 shrink-0 overflow-hidden rounded-full bg-white/10">
+<img alt="" loading="lazy" decoding="async" data-nimg="fill" class="object-cover" style="position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent" sizes="44px" srcSet="/_next/image?url=%2Flogo.png&amp;w=32&amp;q=75 32w, /_next/image?url=%2Flogo.png&amp;w=48&amp;q=75 48w, /_next/image?url=%2Flogo.png&amp;w=64&amp;q=75 64w, /_next/image?url=%2Flogo.png&amp;w=96&amp;q=75 96w, /_next/image?url=%2Flogo.png&amp;w=128&amp;q=75 128w, /_next/image?url=%2Flogo.png&amp;w=256&amp;q=75 256w, /_next/image?url=%2Flogo.png&amp;w=384&amp;q=75 384w, /_next/image?url=%2Flogo.png&amp;w=640&amp;q=75 640w, /_next/image?url=%2Flogo.png&amp;w=750&amp;q=75 750w, /_next/image?url=%2Flogo.png&amp;w=828&amp;q=75 828w, /_next/image?url=%2Flogo.png&amp;w=1080&amp;q=75 1080w, /_next/image?url=%2Flogo.png&amp;w=1200&amp;q=75 1200w, /_next/image?url=%2Flogo.png&amp;w=1920&amp;q=75 1920w, /_next/image?url=%2Flogo.png&amp;w=2048&amp;q=75 2048w, /_next/image?url=%2Flogo.png&amp;w=3840&amp;q=75 3840w" src="/_next/image?url=%2Flogo.png&amp;w=3840&amp;q=75"/>
+</span>
+<p class="min-w-0 truncate text-base font-bold" style="color:#fafafa">Kala Ghar</p>
+</div>
+<p class="mt-3 max-w-sm break-words text-sm leading-relaxed opacity-90">Lamps and sweets from Kochi</p>
+<ul class="mt-4 flex flex-wrap gap-2">
+<li>
+<a href="https://instagram.com/kala" target="_blank" rel="noopener noreferrer" aria-label="Instagram" class="flex size-11 items-center justify-center rounded-full border transition-opacity duration-200 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" style="border-color:#3f3f46;color:#fafafa">
+<svg viewBox="0 0 24 24" aria-hidden="true" class="size-4">
+<path fill="currentColor" d="M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4Zm10 2H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Zm-5 3.2A3.8 3.8 0 1 1 8.2 12 3.8 3.8 0 0 1 12 8.2Zm0 1.6A2.2 2.2 0 1 0 14.2 12 2.2 2.2 0 0 0 12 9.8ZM17.4 6.6a1 1 0 1 1-1 1 1 1 0 0 1 1-1Z">
+</path>
+</svg>
+</a>
+</li>
+</ul>
+</div>
+<div class="min-w-0 md:hidden">
+<div class="divide-border divide-y-0 border-0">
+<div class="border-b py-0" data-value="shop">
+<button type="button" id="accordion-trigger-shop" aria-expanded="false" aria-controls="accordion-panel-shop" class="flex w-full items-center justify-between gap-4 text-left text-ink transition-colors hover:text-brand sm:text-lg min-h-11 py-3 text-sm font-semibold">
+<span>
+<span style="color:#fafafa">Shop</span>
+</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down size-5 shrink-0 text-muted transition-transform duration-200" aria-hidden="true">
+<path d="m6 9 6 6 6-6">
+</path>
+</svg>
+</button>
+<div id="accordion-panel-shop" role="region" aria-labelledby="accordion-trigger-shop" hidden="" class="grid transition-[grid-template-rows] duration-300 ease-out grid-rows-[0fr]">
+<div class="overflow-hidden">
+<div class="pb-5 text-base leading-relaxed text-[inherit]">
+<div class="flex flex-col items-start pb-2">
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala#all-products">
+<span class="break-words">All Products</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/category/lamps">
+<span class="break-words">Lamps</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/category/sweets">
+<span class="break-words">Sweets</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala#best-sellers">
+<span class="break-words">Best Sellers</span>
+</a>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="border-b py-0" data-value="support">
+<button type="button" id="accordion-trigger-support" aria-expanded="false" aria-controls="accordion-panel-support" class="flex w-full items-center justify-between gap-4 text-left text-ink transition-colors hover:text-brand sm:text-lg min-h-11 py-3 text-sm font-semibold">
+<span>
+<span style="color:#fafafa">Customer support</span>
+</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down size-5 shrink-0 text-muted transition-transform duration-200" aria-hidden="true">
+<path d="m6 9 6 6 6-6">
+</path>
+</svg>
+</button>
+<div id="accordion-panel-support" role="region" aria-labelledby="accordion-trigger-support" hidden="" class="grid transition-[grid-template-rows] duration-300 ease-out grid-rows-[0fr]">
+<div class="overflow-hidden">
+<div class="pb-5 text-base leading-relaxed text-[inherit]">
+<div class="flex flex-col items-start pb-2">
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="tel:9876543210">
+<span class="break-words">9876543210</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="mailto:hello@kala.example">
+<span class="break-words">hello@kala.example</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" target="_blank" rel="noopener noreferrer" href="https://wa.me/919876543210">
+<span class="break-words">WhatsApp</span>
+</a>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="border-b py-0" data-value="policies">
+<button type="button" id="accordion-trigger-policies" aria-expanded="false" aria-controls="accordion-panel-policies" class="flex w-full items-center justify-between gap-4 text-left text-ink transition-colors hover:text-brand sm:text-lg min-h-11 py-3 text-sm font-semibold">
+<span>
+<span style="color:#fafafa">Policies</span>
+</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down size-5 shrink-0 text-muted transition-transform duration-200" aria-hidden="true">
+<path d="m6 9 6 6 6-6">
+</path>
+</svg>
+</button>
+<div id="accordion-panel-policies" role="region" aria-labelledby="accordion-trigger-policies" hidden="" class="grid transition-[grid-template-rows] duration-300 ease-out grid-rows-[0fr]">
+<div class="overflow-hidden">
+<div class="pb-5 text-base leading-relaxed text-[inherit]">
+<div class="flex flex-col items-start pb-2">
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/shipping">
+<span class="break-words">Shipping Policy</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/returns">
+<span class="break-words">Return / Refund Policy</span>
+</a>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="border-b py-0" data-value="business">
+<button type="button" id="accordion-trigger-business" aria-expanded="false" aria-controls="accordion-panel-business" class="flex w-full items-center justify-between gap-4 text-left text-ink transition-colors hover:text-brand sm:text-lg min-h-11 py-3 text-sm font-semibold">
+<span>
+<span style="color:#fafafa">Business information</span>
+</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down size-5 shrink-0 text-muted transition-transform duration-200" aria-hidden="true">
+<path d="m6 9 6 6 6-6">
+</path>
+</svg>
+</button>
+<div id="accordion-panel-business" role="region" aria-labelledby="accordion-trigger-business" hidden="" class="grid transition-[grid-template-rows] duration-300 ease-out grid-rows-[0fr]">
+<div class="overflow-hidden">
+<div class="pb-5 text-base leading-relaxed text-[inherit]">
+<div class="flex flex-col items-start pb-2">
+<div class="min-w-0 space-y-0.5 text-sm leading-5">
+<p class="break-words font-medium" style="color:#fafafa">Kala Traders</p>
+<p class="break-words">12 Temple Road</p>
+<p class="break-words">Kochi, Kerala, 682001</p>
+<p class="break-words">India</p>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="hidden min-w-0 md:block">
+<div class="min-w-0">
+<h2 class="text-sm font-semibold" style="color:#fafafa">Shop</h2>
+<div class="mt-2 flex flex-col items-start">
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala#all-products">
+<span class="break-words">All Products</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/category/lamps">
+<span class="break-words">Lamps</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/category/sweets">
+<span class="break-words">Sweets</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala#best-sellers">
+<span class="break-words">Best Sellers</span>
+</a>
+</div>
+</div>
+</div>
+<div class="hidden min-w-0 md:block">
+<div class="min-w-0">
+<h2 class="text-sm font-semibold" style="color:#fafafa">Customer support</h2>
+<div class="mt-2 flex flex-col items-start">
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="tel:9876543210">
+<span class="break-words">9876543210</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="mailto:hello@kala.example">
+<span class="break-words">hello@kala.example</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" target="_blank" rel="noopener noreferrer" href="https://wa.me/919876543210">
+<span class="break-words">WhatsApp</span>
+</a>
+</div>
+</div>
+</div>
+<div class="hidden min-w-0 md:block">
+<div class="min-w-0">
+<h2 class="text-sm font-semibold" style="color:#fafafa">Policies</h2>
+<div class="mt-2 flex flex-col items-start">
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/shipping">
+<span class="break-words">Shipping Policy</span>
+</a>
+<a class="inline-flex min-h-8 min-w-0 items-center rounded-md py-1 text-sm leading-5 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none" href="/store/kala/returns">
+<span class="break-words">Return / Refund Policy</span>
+</a>
+</div>
+</div>
+</div>
+<div class="hidden min-w-0 md:block">
+<div class="min-w-0">
+<h2 class="text-sm font-semibold" style="color:#fafafa">Business information</h2>
+<div class="mt-2 flex flex-col items-start">
+<div class="min-w-0 space-y-0.5 text-sm leading-5">
+<p class="break-words font-medium" style="color:#fafafa">Kala Traders</p>
+<p class="break-words">12 Temple Road</p>
+<p class="break-words">Kochi, Kerala, 682001</p>
+<p class="break-words">India</p>
+</div>
+</div>
+</div>
+</div>
+</div>
+<ul class="mt-5 flex min-w-0 flex-wrap gap-2">
+<li>
+<span class="inline-flex min-h-9 items-center rounded-full border px-3 text-xs font-semibold" style="border-color:#3f3f46">Secure Checkout</span>
+</li>
+<li>
+<span class="inline-flex min-h-9 items-center rounded-full border px-3 text-xs font-semibold" style="border-color:#3f3f46">Prepaid</span>
+</li>
+<li>
+<span class="inline-flex min-h-9 items-center rounded-full border px-3 text-xs font-semibold" style="border-color:#3f3f46">COD</span>
+</li>
+<li>
+<span class="inline-flex min-h-9 items-center rounded-full border px-3 text-xs font-semibold" style="border-color:#3f3f46">Partial Payment</span>
+</li>
+<li>
+<a class="inline-flex min-w-0 items-center py-1 transition-colors duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 motion-reduce:transition-none min-h-9 rounded-full border px-3 text-xs font-semibold" href="/track">
+<span class="break-words">Order Tracking</span>
+</a>
+</li>
+</ul>
+</div>
+<div class="border-t" style="border-color:#3f3f46">
+<div class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-1 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-5">
+<p class="min-w-0 break-words">© 2026 Kala Ghar. All rights reserved.</p>
+<p class="min-w-0">Powered by <a class="font-semibold underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70" href="https://www.postbus.in">Postbus</a>
+</p>
+</div>
+</div>
+</footer>
+<div data-store-tracking="kala">
+</div>
+</div>"
+`;

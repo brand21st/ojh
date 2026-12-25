@@ -9,6 +9,7 @@ import {
   isAuthoritativeIndiaPostBooking,
   shipmentBarcode,
 } from "@/modules/india-post/booking-idempotency";
+import { insertOrderShipmentOnce } from "@/modules/shipments/create-once";
 import { existingShipmentConflict } from "@/modules/shipments/existing-shipment-conflict";
 import { readCeptSubmitIntentAt } from "@/modules/india-post/booking-intent";
 import { scheduleForceRetryBooking } from "@/modules/india-post/booking-force-retry";
@@ -36,8 +37,6 @@ import { sameBox } from "@/modules/autopack/decide";
 import { recordMerchantBox } from "@/modules/autopack/history";
 import { lookupOrderShipmentBox, shipmentBoxColumns, type OrderBoxLine } from "@/modules/shipments/order-box";
 import { DEFAULT_INDIA_POST_SERVICE, INDIA_POST_SERVICES } from "@/types/domain";
-import { commerceAddressReviewRequired } from "@/modules/orders/prebooking-validation";
-import { shippingAddressBookingBlock } from "@/modules/shopify/shipping-contact";
 
 const OPEN_SHIPMENT_STATUSES = ["DRAFT", "QUEUED", "FAILED"] as const;
 
@@ -291,25 +290,10 @@ export async function createShipmentsForOrders(
   const created = [];
   const skipped = [];
   const shipmentBlocks: Array<{ orderId: string; shipmentId?: string; action?: string; reason?: string }> = [];
-  const addressIds = [
-    ...new Set(
-      orders
-        .map((order) => order.shipping_address_id as string | null | undefined)
-        .filter((id): id is string => Boolean(id))
-    ),
-  ];
-  const { data: addressRows } = addressIds.length
-    ? await supabase
-        .from("addresses")
-        .select("*")
-        .eq("organization_id", ctx.organizationId)
-        .in("id", addressIds)
-    : { data: [] as Array<Record<string, unknown>> };
-  const addressById = new Map((addressRows ?? []).map((row) => [row.id as string, row as Record<string, unknown>]));
-
   const whatsappBlocked: string[] = [];
   const shopifyPendingBlocked: string[] = [];
-  const addressBlocked: string[] = [];
+  /** Another request created the shipment after `existing` was read. */
+  const racedOrderIds: string[] = [];
   for (const order of orders) {
     if (
       whatsappShipmentBlocked({
@@ -326,15 +310,6 @@ export async function createShipmentsForOrders(
       shopifyPendingBlocked.push(String(order.order_number ?? order.id));
       skipped.push(order.id);
       continue;
-    }
-    if (enqueueBooking && commerceAddressReviewRequired(String(order.source ?? ""))) {
-      const shipping = order.shipping_address_id ? addressById.get(order.shipping_address_id as string) : null;
-      const addressBlock = shippingAddressBookingBlock(shipping ?? null);
-      if (addressBlock) {
-        addressBlocked.push(String(order.order_number ?? order.id));
-        skipped.push(order.id);
-        continue;
-      }
     }
     const current = existingByOrder.get(order.id);
     const currentStatus = (current?.status ?? "").toUpperCase();
@@ -575,32 +550,30 @@ export async function createShipmentsForOrders(
             }),
           }
         : null;
-    const { data: shipment, error: shipError } = await supabase
-      .from("shipments")
-      .insert({
-        organization_id: ctx.organizationId,
-        order_id: order.id,
-        customer_id: order.customer_id,
-        shipping_address_id: order.shipping_address_id,
-        service_code: serviceFor(order),
-        payment_mode: collect.payment_mode,
-        cod_amount: collect.cod_amount,
-        weight_grams: weight,
-        length_cm: extras?.lengthCm ?? automaticBox?.lengthCm ?? null,
-        width_cm: extras?.widthCm ?? automaticBox?.widthCm ?? null,
-        height_cm: extras?.heightCm ?? automaticBox?.heightCm ?? null,
-        ...(callerMetadata
-          ? { metadata: callerMetadata }
-          : automaticBox
-            ? { metadata: shipmentBoxColumns(automaticBox).metadata }
-            : {}),
-        status: enqueueBooking ? "QUEUED" : "DRAFT",
-      })
-      .select()
-      .single();
-
-    if (shipError || !shipment) {
-      throw new AppError(ERROR_CODES.SHIPMENT_FAILED, shipError?.message || "Shipment create failed.");
+    const { created: isNew, shipment } = await insertOrderShipmentOnce(supabase, {
+      organization_id: ctx.organizationId,
+      order_id: order.id,
+      customer_id: order.customer_id,
+      shipping_address_id: order.shipping_address_id,
+      service_code: serviceFor(order),
+      payment_mode: collect.payment_mode,
+      cod_amount: collect.cod_amount,
+      weight_grams: weight,
+      length_cm: extras?.lengthCm ?? automaticBox?.lengthCm ?? null,
+      width_cm: extras?.widthCm ?? automaticBox?.widthCm ?? null,
+      height_cm: extras?.heightCm ?? automaticBox?.heightCm ?? null,
+      ...(callerMetadata
+        ? { metadata: callerMetadata }
+        : automaticBox
+          ? { metadata: shipmentBoxColumns(automaticBox).metadata }
+          : {}),
+      status: enqueueBooking ? "QUEUED" : "DRAFT",
+    }).catch((insertError: Error) => {
+      throw new AppError(ERROR_CODES.SHIPMENT_FAILED, insertError.message);
+    });
+    if (!isNew) {
+      racedOrderIds.push(order.id);
+      continue;
     }
 
     if (enqueueBooking) {
@@ -641,14 +614,27 @@ export async function createShipmentsForOrders(
     await startQueuedBookingJobs(bookingJobs.map(claimedJobFromRow));
   }
 
+  // Run those orders again now that the shipment is visible, so this request still does its part
+  // (for example queues the booking) on the shipment that exists.
+  if (racedOrderIds.length) {
+    try {
+      const again: unknown = await createShipmentsForOrders(supabase, ctx, racedOrderIds, extras);
+      const rerun = again as { shipments?: Array<{ id: string; jobId: string | null }>; skipped?: string[] };
+      created.push(...(rerun.shipments ?? []));
+      skipped.push(...(rerun.skipped ?? []));
+    } catch (raceError) {
+      if (!created.length && orders.length === racedOrderIds.length) throw raceError;
+      if (!(raceError instanceof AppError) || raceError.code !== ERROR_CODES.CONFLICT) throw raceError;
+      skipped.push(...racedOrderIds);
+    }
+  }
+
   if (!created.length && skipped.length) {
     const blockedMessage = whatsappBlocked.length
       ? `${whatsappBlocked[0]} cannot be booked until the WhatsApp order is READY.`
       : shopifyPendingBlocked.length
         ? `${shopifyPendingBlocked[0]} cannot be booked until Shopify payment is confirmed as Prepaid or COD.`
-        : addressBlocked.length
-          ? `${addressBlocked[0]} cannot be booked until the shipping address is valid and ready.`
-          : null;
+        : null;
     if (blockedMessage) throw new AppError(ERROR_CODES.CONFLICT, blockedMessage);
     throw existingShipmentConflict(shipmentBlocks);
   }
@@ -753,6 +739,7 @@ export async function retryShipment(
     widthCm?: number;
     heightCm?: number;
     weightGrams?: number;
+    force?: boolean;
   }
 ) {
   const shipment = await getShipment(supabase, ctx, id);
@@ -789,12 +776,13 @@ export async function retryShipment(
     });
     assertIndiaPostService(serviceCode);
   }
-  const { evaluateOwnedBookingRetry } = await import("@/modules/india-post/booking-force-retry");
+  const { evaluateOwnedBookingRetry, forceOverridesRetryWait } = await import("@/modules/india-post/booking-force-retry");
   const preview = await evaluateOwnedBookingRetry(supabase, ctx.organizationId, id);
-  if (preview.action === "RETRY_ALREADY_SCHEDULED") {
+  const forced = forceOverridesRetryWait(preview.action, extras?.force);
+  if (preview.action === "RETRY_ALREADY_SCHEDULED" && !forced) {
     return { shipmentId: id, jobId: preview.existingJobId ?? null, message: preview.reason, scheduled: false, action: preview.action };
   }
-  if (!preview.eligible) {
+  if (!preview.eligible && !forced) {
     throw new AppError(ERROR_CODES.CONFLICT, preview.reason, { action: preview.action });
   }
   if (serviceCode) {
@@ -1173,28 +1161,35 @@ export async function setOrderShipmentDimensions(
   }
 
   const collect = shipmentCollectFromOrder(order);
+  const { created: isNew, shipment: saved } = await insertOrderShipmentOnce(supabase, {
+    organization_id: ctx.organizationId,
+    order_id: order.id,
+    customer_id: order.customer_id,
+    shipping_address_id: order.shipping_address_id,
+    service_code: serviceCode,
+    payment_mode: collect.payment_mode,
+    cod_amount: collect.cod_amount,
+    weight_grams: weight,
+    length_cm: input.lengthCm,
+    width_cm: input.widthCm,
+    height_cm: input.heightCm,
+    metadata: {
+      parcelDimensions: parcelDimensionsMetadata(merchant.choice),
+    },
+    status: "DRAFT",
+  }).catch((insertError: Error) => {
+    throw new AppError(ERROR_CODES.SHIPMENT_FAILED, insertError.message);
+  });
+  // A webhook created the shipment meanwhile: put the merchant's size on that one.
+  if (!isNew) return updateShipmentDimensions(supabase, ctx, saved.id, input);
+
   const { data: shipment, error: shipError } = await supabase
     .from("shipments")
-    .insert({
-      organization_id: ctx.organizationId,
-      order_id: order.id,
-      customer_id: order.customer_id,
-      shipping_address_id: order.shipping_address_id,
-      service_code: serviceCode,
-      payment_mode: collect.payment_mode,
-      cod_amount: collect.cod_amount,
-      weight_grams: weight,
-      length_cm: input.lengthCm,
-      width_cm: input.widthCm,
-      height_cm: input.heightCm,
-      metadata: {
-        parcelDimensions: parcelDimensionsMetadata(merchant.choice),
-      },
-      status: "DRAFT",
-    })
     .select(
       "*, orders(order_number, total_amount, created_at), customers(name, phone), addresses!shipping_address_id(city, state, pincode), pickup_locations(city, name), shipping_invoices(id, status, invoice_number, error_message)"
     )
+    .eq("organization_id", ctx.organizationId)
+    .eq("id", saved.id)
     .single();
 
   if (shipError || !shipment) {

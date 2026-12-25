@@ -1,13 +1,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { decodeCursor, encodeCursor } from "@/modules/merchant-api/dto";
-import { isMerchantWebhooksOpenForOrg } from "@/modules/merchant-api/flags";
+import { isMerchantWebhookModeOpen } from "@/modules/merchant-api/flags";
 import { encryptSecret, hashSecret, randomToken } from "@/lib/security/crypto";
 import { normalizeSubscriptionEvents } from "@/modules/webhooks/catalog";
 import { recordWebhookEvent } from "@/modules/webhooks/outbox";
 import { WebhookUrlError, assertPublicHttpsUrl } from "@/modules/webhooks/ssrf";
 
-const PUBLIC_COLUMNS = "id, url, description, events, is_active, disabled_at, created_at, updated_at, encrypted_secret";
+const PUBLIC_COLUMNS = "id, url, description, events, is_active, disabled_at, created_at, updated_at, encrypted_secret, mode";
+
+export type WebhookMode = "live" | "test";
 
 function publicEndpoint(row: {
   id: string;
@@ -19,6 +21,7 @@ function publicEndpoint(row: {
   created_at: string;
   updated_at?: string;
   encrypted_secret?: string | null;
+  mode?: string | null;
 }) {
   const url = redactUrl(row.url);
   return {
@@ -26,6 +29,7 @@ function publicEndpoint(row: {
     url,
     description: row.description ?? null,
     events: row.events ?? [],
+    mode: (row.mode === "test" ? "test" : "live") as WebhookMode,
     is_active: row.is_active,
     disabled_at: row.disabled_at ?? null,
     created_at: row.created_at,
@@ -55,12 +59,14 @@ async function requireUrl(url: string) {
   }
 }
 
-export async function listWebhookSubscriptions(supabase: SupabaseClient, organizationId: string) {
-  const { data, error } = await supabase
+export async function listWebhookSubscriptions(supabase: SupabaseClient, organizationId: string, mode?: WebhookMode) {
+  let query = supabase
     .from("webhook_endpoints")
     .select(PUBLIC_COLUMNS)
     .eq("organization_id", organizationId)
     .order("created_at", { ascending: false });
+  if (mode) query = query.eq("mode", mode);
+  const { data, error } = await query;
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
   return { items: (data ?? []).map((row) => publicEndpoint(row)) };
 }
@@ -68,8 +74,12 @@ export async function listWebhookSubscriptions(supabase: SupabaseClient, organiz
 export async function createWebhookSubscription(
   supabase: SupabaseClient,
   organizationId: string,
-  input: { url: string; events?: string[]; description?: string | null }
+  input: { url: string; events?: string[]; description?: string | null; mode?: WebhookMode }
 ) {
+  const mode = input.mode ?? "live";
+  if (!isMerchantWebhookModeOpen(organizationId, mode)) {
+    throw new AppError(ERROR_CODES.FORBIDDEN, `${mode === "test" ? "Test" : "Live"} webhooks are not enabled for this workspace.`);
+  }
   await requireUrl(input.url);
   let events: string[];
   try {
@@ -87,6 +97,7 @@ export async function createWebhookSubscription(
       secret_hash: hashSecret(secret),
       encrypted_secret: encryptSecret(secret),
       events,
+      mode,
       is_active: true,
     })
     .select(PUBLIC_COLUMNS)
@@ -243,14 +254,16 @@ export async function retryWebhookDelivery(
 }
 
 export async function sendWebhookTest(supabase: SupabaseClient, organizationId: string, endpointId: string) {
-  if (!isMerchantWebhooksOpenForOrg(organizationId)) {
+  const endpoint = await loadOwned(supabase, organizationId, endpointId);
+  const mode: WebhookMode = endpoint.mode === "test" ? "test" : "live";
+  if (!isMerchantWebhookModeOpen(organizationId, mode)) {
     throw new AppError(ERROR_CODES.FORBIDDEN, "Webhooks are not enabled for this workspace.");
   }
-  const endpoint = await loadOwned(supabase, organizationId, endpointId);
   if (!endpoint.is_active) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Enable the endpoint before sending a test.");
   const stamp = new Date().toISOString();
   const recorded = await recordWebhookEvent(supabase, {
     organizationId,
+    mode,
     type: "webhook.test",
     resourceType: "webhook_endpoint",
     resourceId: endpointId,

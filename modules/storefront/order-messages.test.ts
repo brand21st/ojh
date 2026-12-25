@@ -53,6 +53,15 @@ describe("storefront WhatsApp order messages", () => {
     expect(text).toContain("Nadakkavu");
   });
 
+  it.each([
+    ["customer", formatCustomerStorefrontOrderMessage],
+    ["merchant", formatMerchantStorefrontOrderMessage],
+  ])("shows delivery directly above the total in the %s message", (_name, format) => {
+    expect(format({ ...order, total: 1060, codAmount: 860, deliveryAmount: 60 })).toContain("PAYMENT\nDelivery: ₹60\nOrder Total: ₹1,060\n");
+    expect(format({ ...order, deliveryAmount: 0 })).toBe(format(order));
+    expect(format(order)).not.toContain("Delivery:");
+  });
+
   it("tells the customer when they cancel", () => {
     expect(formatCustomerOrderCancelledMessage("#WA-PB-10001")).toContain("ORDER CANCELLED");
     expect(formatCustomerOrderCancelledMessage("#WA-PB-10001")).toContain("#WA-PB-10001");

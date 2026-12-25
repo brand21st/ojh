@@ -101,4 +101,24 @@ describe("sendVachatNotice wallet billing", () => {
     expect(h.settle).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  it("drops a scan message that is over a day old without billing or sending it", async () => {
+    const occurredAt = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
+    const result = await sendVachatNotice(supabase(), ORG, "booked", { ...ids, eventCode: "Bag Received", occurredAt });
+    expect(result).toEqual({ skipped: true, reason: "scan_too_old" });
+    expect(h.hold).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(h.upsertLog).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      status: "skipped",
+      error: "scan_too_old",
+      walletHoldPayload: null,
+    }));
+  });
+
+  it("still sends a recent scan message", async () => {
+    h.hold.mockResolvedValue({ proceed: true, billed: true, status: "HELD" });
+    const occurredAt = new Date(Date.now() - 3600 * 1000).toISOString();
+    await sendVachatNotice(supabase(), ORG, "booked", { ...ids, eventCode: "Bag Received", occurredAt });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 });

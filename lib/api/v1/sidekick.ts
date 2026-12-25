@@ -6,6 +6,7 @@ import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { rateLimit } from "@/lib/security/rate-limit";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { cancelAction, confirmAction } from "@/modules/sidekick/actions/execute";
+import { proposeTicket } from "@/modules/sidekick/direct-ticket";
 import { sidekickEnabled } from "@/modules/sidekick/flag";
 import { askSidekick } from "@/modules/sidekick/run";
 import { getThread, listThreads, unreadCount } from "@/modules/sidekick/threads";
@@ -60,11 +61,12 @@ export async function handleSidekickRoutes(
   }
 
   if (method === "POST") {
-    if (section === "ask" && slugs.length === 2) {
+    if ((section === "ask" || section === "tickets") && slugs.length === 2) {
       if (!rateLimit(`sidekick:${ctx.userId}`, ASK_LIMIT, ASK_WINDOW_MS).ok) {
         throw new AppError(ERROR_CODES.RATE_LIMITED, "Too many questions in a minute. Wait a moment and try again.");
       }
-      return askSidekick({ supabase, admin }, ctx, await jsonBody(request));
+      const body = await jsonBody(request);
+      return section === "ask" ? askSidekick({ supabase, admin }, ctx, body) : proposeTicket({ supabase, admin }, ctx, body);
     }
     if (section === "actions" && slugs.length === 4 && (verb === "confirm" || verb === "cancel")) {
       const actionId = idParam(id);

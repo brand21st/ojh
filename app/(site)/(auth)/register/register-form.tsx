@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { MailCheck } from "lucide-react";
 import { useForm } from "react-hook-form";
@@ -12,11 +11,14 @@ import { RegisterPincodeLookup } from "@/components/auth/register-pincode-lookup
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { trackSignUp } from "@/lib/analytics/google";
 import {
   registerAccountSchema,
   type RegisterAccountInput,
   type RegisterAccountValues,
 } from "@/lib/auth/register-schema";
+import { enterSignedIn } from "@/lib/auth/leave-session";
+import { AFTER_SIGNUP } from "@/lib/auth/safe-next";
 import { ApiError, api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
@@ -113,7 +115,6 @@ function CheckInbox({ email, onEdit }: { email: string; onEdit: () => void }) {
 }
 
 function PasswordRegister() {
-  const router = useRouter();
   const [formError, setFormError] = useState<{ text: string; existing: boolean } | null>(null);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState(false);
@@ -144,13 +145,13 @@ function PasswordRegister() {
         method: "POST",
         body: JSON.stringify(values),
       });
+      trackSignUp("email");
       if (result.needsEmailConfirmation) {
         setSentTo(values.email);
         return;
       }
       setRedirecting(true);
-      router.replace("/dashboard");
-      router.refresh();
+      enterSignedIn(AFTER_SIGNUP);
     } catch (error) {
       const existing = error instanceof ApiError && error.status === 409;
       setFormError({
@@ -320,7 +321,6 @@ function PasswordRegister() {
 }
 
 function WhatsappRegister() {
-  const router = useRouter();
   const [step, setStep] = useState<"details" | "code">("details");
   const [name, setName] = useState("");
   const [businessName, setBusinessName] = useState("");
@@ -377,8 +377,8 @@ function WhatsappRegister() {
         setBusy(false);
         return;
       }
-      router.replace("/dashboard");
-      router.refresh();
+      trackSignUp("whatsapp");
+      enterSignedIn(AFTER_SIGNUP);
     } catch (caught) {
       setError(messageOf(caught, "Invalid or expired OTP."));
       setBusy(false);

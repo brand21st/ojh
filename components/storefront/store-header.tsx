@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Search, ShoppingBag, X } from "lucide-react";
 import { StoreImage } from "@/components/storefront/store-image";
 import { storeHomePath } from "@/modules/storefront/footer";
-import { formatStorePrice } from "@/modules/storefront/pricing";
+import { cardName, priceLabel } from "@/modules/storefront/variants";
 import { formatOrderWindow, orderWindowRemaining, searchMatches, trendingProducts } from "@/modules/storefront/trending";
 import type { StorePayload, StoreProduct } from "@/components/storefront/store-types";
 import { onAccent } from "@/modules/storefront/config";
@@ -39,7 +39,7 @@ export function StoreHeader({
   const [phrase, setPhrase] = useState(0);
   const [windowLeft, setWindowLeft] = useState<number | null>(null);
   const trending = useMemo(() => trendingProducts(products, 5), [products]);
-  const phrases = useMemo(() => ["Search products, categories...", ...trending.map((product) => `Try “${product.name}”`)], [trending]);
+  const phrases = useMemo(() => ["Search products, categories...", ...trending.map((product) => `Try “${cardName(product)}”`)], [trending]);
   const matches = useMemo(() => searchMatches(products, query, 5), [products, query]);
   const panelOpen = focused && (query.trim() ? matches.length > 0 : trending.length > 0);
   const suggestions = query.trim() ? matches : trending;
@@ -156,8 +156,8 @@ export function StoreHeader({
                         <span className="relative size-9 shrink-0 overflow-hidden rounded-lg bg-zinc-100">
                           <StoreImage src={product.imageUrls[0]} alt="" sizes="36px" />
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium">{product.name}</span>
-                        <span className="shrink-0 text-xs font-bold">{formatStorePrice(product.price)}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium">{cardName(product)}</span>
+                        <span className="shrink-0 text-xs font-bold">{priceLabel(product)}</span>
                       </button>
                     </li>
                   ))}

@@ -68,12 +68,43 @@ describe("AI website builder: turning the model reply into a safe layout", () =>
     expect(seo.title).toContain("Kala");
   });
 
+  it("never writes contact details, answers or image with text, and can't add page-only images or products", () => {
+    const reply = {
+      sections: [
+        { type: "hero", settings: { style: "split", imageUrl: "https://evil.example/x.jpg" } },
+        { type: "faq", settings: { items: [{ question: "Returns?", answer: "Free for 30 days" }] } },
+        { type: "contact_details", settings: { body: "Call 99999" } },
+        { type: "image_text", settings: { body: "Since 1950" } },
+        { type: "featured_products", settings: { productIds: [prod(99)] } },
+      ],
+    };
+    const { layout } = buildLayoutFromAi(reply, store, "x".repeat(20), "auto", null);
+    expect(layout.sections.map((s) => s.type)).toEqual(["hero", "featured_products", "catalog"]);
+    expect(layout.sections[0].settings).toMatchObject({ imageUrl: "" });
+    expect(layout.sections[1].settings).toMatchObject({ productIds: [] });
+  });
+
   it("allows video sections only for links the merchant wrote", () => {
     const reply = { sections: [{ type: "video_shopping", settings: { layout: "reels", videos: [{ url: "https://youtube.com/shorts/abcdefghijk", productIds: [prod(1), prod(77)] }] } }] };
     const { layout } = buildLayoutFromAi(reply, store, "Use my short https://youtube.com/shorts/abcdefghijk", "auto", null);
     const video = layout.sections.find((s) => s.type === "video_shopping")!.settings as { layout: string; videos: Array<{ productIds: string[] }> };
     expect(video.layout).toBe("reels");
     expect(video.videos[0].productIds).toEqual([prod(1)]);
+  });
+
+  it("one unusable badge or video does not cost the others, and reviews are still never invented", () => {
+    const url = "https://youtu.be/abcdefghijk";
+    const badge = { title: "India Post delivery", body: "" };
+    const reply = { sections: [
+      { type: "trust_badges", settings: { items: [badge, { title: "x".repeat(41) }, { body: "No title" }] } },
+      { type: "video_shopping", settings: { videos: [{ url }, { url: "https://youtu.be/invented" }] } },
+      { type: "testimonials", settings: { items: [{ name: "Fake", quote: "Best ever!", rating: 5 }, {}] } },
+    ] };
+    const { layout } = buildLayoutFromAi(reply, store, `Use ${url} please`, "auto", null);
+    const of = (type: string) => layout.sections.find((s) => s.type === type)!.settings;
+    expect(of("trust_badges")).toEqual({ items: [badge] });
+    expect(of("video_shopping")).toMatchObject({ videos: [{ url, caption: "", productIds: [] }] });
+    expect(of("testimonials")).toMatchObject({ items: [] });
   });
 
   it("falls back to the theme colours when the AI picks unreadable ones", () => {

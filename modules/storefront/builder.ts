@@ -4,7 +4,7 @@ import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { normalizeStoreTheme, type StoreTheme } from "./config";
 import { normalizeStorefrontFooterConfig, type StorefrontFooterConfig } from "./footer";
-import { defaultSections, layoutTokensSchema, normalizeStoreLayout, storeLayoutSchema, type StoreLayout } from "./layout/schema";
+import { defaultSections, layoutTokensSchema, normalizeStoreLayout, storeLayoutSchema, type LayoutSection, type StoreLayout } from "./layout/schema";
 import { BUSINESS_CATEGORY_IDS } from "./layout/themes";
 
 /**
@@ -152,11 +152,11 @@ async function assertOwnCategories(supabase: SupabaseClient, organizationId: str
   if ((count ?? 0) !== unique.length) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "One or more categories were not found.");
 }
 
-/** Every product/category id a draft references must belong to this merchant. */
-async function assertDraftReferences(supabase: SupabaseClient, organizationId: string, draft: StoreDraft) {
-  const productIds = new Set(draft.featuredProductIds);
+/** Every product/category id these sections point at, except featured_products.productIds: only store pages use that list. */
+export function sectionReferences(sections: LayoutSection[]) {
+  const productIds = new Set<string>();
   const categoryIds = new Set<string>();
-  for (const section of draft.layout.sections) {
+  for (const section of sections) {
     const settings = section.settings as Record<string, unknown>;
     if (section.type === "video_shopping") {
       for (const video of (settings.videos as Array<{ productIds: string[] }>) ?? []) video.productIds.forEach((id) => productIds.add(id));
@@ -164,6 +164,13 @@ async function assertDraftReferences(supabase: SupabaseClient, organizationId: s
     if (section.type === "collection" && typeof settings.categoryId === "string") categoryIds.add(settings.categoryId);
     if (section.type === "category_grid") ((settings.categoryIds as string[]) ?? []).forEach((id) => categoryIds.add(id));
   }
+  return { productIds, categoryIds };
+}
+
+/** Every product/category id a draft references must belong to this merchant. */
+async function assertDraftReferences(supabase: SupabaseClient, organizationId: string, draft: StoreDraft) {
+  const { productIds, categoryIds } = sectionReferences(draft.layout.sections);
+  for (const id of draft.featuredProductIds) productIds.add(id);
   for (const link of draft.layout.header.menu) if (link.kind === "category") categoryIds.add(link.value);
   await Promise.all([
     assertOwnProducts(supabase, organizationId, [...productIds]),

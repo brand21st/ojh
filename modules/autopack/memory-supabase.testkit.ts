@@ -5,6 +5,8 @@
  * Optional `unique` column sets make inserts fail with Postgres code 23505, like a unique index.
  */
 
+import { insertOnceUpsert } from "@/lib/supabase/insert-once.testkit";
+
 type Row = Record<string, unknown>;
 type Filter = (row: Row) => boolean;
 
@@ -90,6 +92,11 @@ export function memorySupabase(
         op = "insert";
         payload = value;
         return api;
+      },
+      /** Only the skip-duplicates form that insertOnce uses. */
+      upsert(value: Row, options: { ignoreDuplicates?: boolean }) {
+        if (!options?.ignoreDuplicates) throw new Error("memorySupabase only supports upsert with ignoreDuplicates");
+        return insertOnceUpsert(api)(value, options);
       },
       update(value: Row) {
         op = "update";

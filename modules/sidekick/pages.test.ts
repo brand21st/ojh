@@ -33,5 +33,6 @@ describe("Sidekick page links", () => {
     expect(prompt).toContain(pagesForPrompt());
     expect(prompt).toContain("[Wallet](/dashboard/wallet)");
     expect(prompt).toContain("Always link the page or setting");
+    expect(prompt).toContain("use get_waiting_orders");
   });
 });

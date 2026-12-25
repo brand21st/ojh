@@ -1,9 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logError, logInfo } from "@/lib/logger";
-import { enqueueShipmentBookingJob } from "@/modules/jobs/shipment-booking-job";
+import { enqueueShipmentBookingJob, loadActiveShipmentBookingJob } from "@/modules/jobs/shipment-booking-job";
 import { readCeptForceResubmitConsumedAt, readCeptSubmitIntentAt } from "@/modules/india-post/booking-intent";
 import { shipmentBarcode } from "@/modules/india-post/booking-idempotency";
+import { loadBulkArticleResult } from "@/modules/india-post/bulk-membership";
 import {
+  bulkMembershipRetryDecision,
   evaluateBookingRetryEligibility,
   PARKED_RETRY_MS,
   shipmentMayAllocateFirstBarcode,
@@ -14,10 +16,29 @@ export const BOOKING_RECOVERY_BATCH = 20;
 /** All workspaces: Failed / Recovery Required with no article number, per cron tick. */
 export const FIRST_BARCODE_RECOVERY_BATCH = 100;
 /**
- * Failures a blind retry cannot fix: bad order data, a lapsed plan, or a missing contract.
+ * Failures a blind retry cannot fix: bad order data, a lapsed plan, a missing contract, a used-up
+ * barcode series, an order Shopify will not let us fulfil, or one booked on another shipment. Temporary faults in those same steps
+ * are saved as PRE_POST_TRANSIENT, so they still retry.
  * The merchant's own edit, Book or Force book re-queues these rows, so the cron leaves them Failed.
  */
-export const FIRST_BARCODE_NO_RETRY_CODES = ["VALIDATION_ERROR", "INVALID_CONTRACT"] as const;
+export const FIRST_BARCODE_NO_RETRY_CODES = [
+  "VALIDATION_ERROR",
+  "INVALID_CONTRACT",
+  "INVALID_BARCODE",
+  "SHOPIFY_FULFILLMENT_BLOCKED",
+  "ORDER_ALREADY_BOOKED",
+] as const;
+/**
+ * How long the cron waits before it re-queues a failed booking again, by how many booking jobs the
+ * shipment had in the last day. The last wait repeats. Every failure waits, whatever its code: a refused
+ * login or an India Post outage would otherwise start a new job every minute for as long as it lasts.
+ * A merchant's Book or Force book does not wait.
+ */
+export const FIRST_BARCODE_REQUEUE_WAITS_MS = [5, 15, 30, 60, 120].map((minutes) => minutes * 60 * 1000);
+const REQUEUE_HISTORY_MS = 24 * 60 * 60 * 1000;
+/** Rows read per tick. More than the batch, so shipments that are waiting do not hide ones that are due. */
+const FIRST_BARCODE_SCAN_LIMIT = 500;
+const REQUEUE_LOOKUP_CONCURRENCY = 10;
 const ORPHAN_MIN_AGE_MS = 2 * 60 * 1000;
 
 let recoveryInFlight: Promise<BookingRecoveryResult> | null = null;
@@ -52,7 +73,8 @@ type OrphanRow = {
 
 /**
  * Requeue shipments that are still QUEUED, have no barcode, no submit intent,
- * and no booking job. Never touches RECOVERY_REQUIRED or rows that may have been posted.
+ * and no active booking job. A job that ran out of attempts leaves the shipment Failed, so Queued
+ * with only finished jobs means the enqueue was lost. Never touches RECOVERY_REQUIRED or rows that may have been posted.
  */
 export async function runBookingAutoRecovery(supabase: SupabaseClient): Promise<BookingRecoveryResult> {
   if (!bookingAutoRecoveryEnabled()) return { enabled: false, recovered: 0, skipped: 0 };
@@ -94,22 +116,25 @@ async function recoverSafeOrphans(supabase: SupabaseClient): Promise<BookingReco
       skipped += 1;
       continue;
     }
-    const { data: job, error: jobError } = await supabase
-      .from("background_jobs")
-      .select("id")
-      .eq("organization_id", row.organization_id)
-      .eq("job_type", "shipment-booking")
-      .eq("entity_type", "shipment")
-      .eq("entity_id", row.id)
-      .limit(1)
-      .maybeSingle();
-    if (jobError) {
+    try {
+      // Finished jobs do not count: nearly every stranded row has one. Active ones are indexed.
+      const active = await loadActiveShipmentBookingJob(supabase, {
+        organizationId: row.organization_id,
+        entityId: row.id,
+      });
+      const owned =
+        active?.id ||
+        bulkMembershipRetryDecision(row.id, await loadBulkArticleResult(supabase, row.organization_id, row.id));
+      if (owned) {
+        skipped += 1;
+        continue;
+      }
+    } catch (lookupError) {
       skipped += 1;
-      logError("booking.recovery_lookup_failed", { shipmentId: row.id, message: jobError.message });
-      continue;
-    }
-    if (job?.id) {
-      skipped += 1;
+      logError("booking.recovery_lookup_failed", {
+        shipmentId: row.id,
+        message: lookupError instanceof Error ? lookupError.message : "lookup failed",
+      });
       continue;
     }
     try {
@@ -155,6 +180,47 @@ export function firstBarcodeRetryIsPointless(row: { last_error_code?: string | n
   return (FIRST_BARCODE_NO_RETRY_CODES as readonly string[]).includes(code);
 }
 
+/** False while the wait after the shipment's last booking job is still running. */
+async function firstBarcodeRequeueIsDue(supabase: SupabaseClient, row: RecoveryRow, now: number) {
+  const { data, error } = await supabase
+    .from("background_jobs")
+    .select("created_at, updated_at")
+    .eq("organization_id", row.organization_id)
+    .eq("job_type", "shipment-booking")
+    .eq("entity_type", "shipment")
+    .eq("entity_id", row.id)
+    .gte("created_at", new Date(now - REQUEUE_HISTORY_MS).toISOString())
+    .order("created_at", { ascending: false })
+    .limit(FIRST_BARCODE_REQUEUE_WAITS_MS.length);
+  if (error) throw new Error(error.message);
+  const jobs = (data ?? []) as Array<{ created_at: string; updated_at?: string | null }>;
+  if (!jobs.length) return true;
+  // updated_at is when the job ended. One job can spend an hour on its own retries.
+  const lastEnded = Date.parse(jobs[0].updated_at || jobs[0].created_at);
+  return now - lastEnded >= FIRST_BARCODE_REQUEUE_WAITS_MS[jobs.length - 1];
+}
+
+async function dueFirstBarcodeRows(supabase: SupabaseClient, rows: RecoveryRow[]) {
+  const now = Date.now();
+  const due: RecoveryRow[] = [];
+  for (let start = 0; start < rows.length && due.length < FIRST_BARCODE_RECOVERY_BATCH; start += REQUEUE_LOOKUP_CONCURRENCY) {
+    const group = rows.slice(start, start + REQUEUE_LOOKUP_CONCURRENCY);
+    const checks = await Promise.all(
+      group.map((row) =>
+        firstBarcodeRequeueIsDue(supabase, row, now).catch((lookupError) => {
+          logError("booking.first_barcode_lookup_failed", {
+            shipmentId: row.id,
+            message: lookupError instanceof Error ? lookupError.message : "lookup failed",
+          });
+          return false;
+        })
+      )
+    );
+    due.push(...group.filter((_, index) => checks[index]));
+  }
+  return due.slice(0, FIRST_BARCODE_RECOVERY_BATCH);
+}
+
 /**
  * Every workspace: Failed / Recovery Required rows with no article number.
  * The booking run allocates a barcode and submits. Not a second POST of an unknown article.
@@ -171,13 +237,14 @@ async function enqueueFirstBarcodeRecovery(supabase: SupabaseClient) {
     // Filtered in SQL so these rows never fill the oldest-first batch ahead of retryable ones.
     .or(`last_error_code.is.null,last_error_code.not.in.(${FIRST_BARCODE_NO_RETRY_CODES.join(",")})`)
     .order("updated_at", { ascending: true })
-    .limit(FIRST_BARCODE_RECOVERY_BATCH);
+    .limit(FIRST_BARCODE_SCAN_LIMIT);
   if (error) throw new Error(error.message);
 
+  const candidates = ((data ?? []) as RecoveryRow[]).filter(
+    (row) => shipmentMayAllocateFirstBarcode(row) && !firstBarcodeRetryIsPointless(row)
+  );
   let queued = 0;
-  for (const row of (data ?? []) as RecoveryRow[]) {
-    if (!shipmentMayAllocateFirstBarcode(row)) continue;
-    if (firstBarcodeRetryIsPointless(row)) continue;
+  for (const row of await dueFirstBarcodeRows(supabase, candidates)) {
     try {
       await supabase
         .from("shipments")
@@ -202,6 +269,24 @@ async function enqueueFirstBarcodeRecovery(supabase: SupabaseClient) {
         shipmentId: row.id,
       });
     } catch (enqueueError) {
+      // No job will run, so do not leave the shipment showing Queued.
+      const { error: restoreError } = await supabase
+        .from("shipments")
+        .update({
+          status: row.status,
+          last_error: row.last_error ?? null,
+          last_error_code: row.last_error_code ?? null,
+        })
+        .eq("id", row.id)
+        .eq("organization_id", row.organization_id)
+        .eq("status", "QUEUED")
+        .is("booked_at", null)
+        .is("barcode", null)
+        .is("tracking_number", null)
+        .is("provider_ref", null);
+      if (restoreError) {
+        logError("booking.first_barcode_restore_failed", { shipmentId: row.id, message: restoreError.message });
+      }
       logError("booking.first_barcode_requeue_failed", {
         shipmentId: row.id,
         message: enqueueError instanceof Error ? enqueueError.message : "enqueue failed",

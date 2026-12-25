@@ -1,16 +1,25 @@
-const GUARDRAIL = `Use only implemented and documented PostBus endpoints.
+import { POSTBUS_SKILL_URL } from "@/modules/merchant-api/skill";
+
+const GUARDRAIL = `If you can open links, first read ${POSTBUS_SKILL_URL}
+
+Use only implemented and documented PostBus endpoints.
 
 Do not invent API fields, permissions, or undocumented behavior.
 
 Base URL: https://www.postbus.in/api/merchant/v1
 Auth: Authorization: Bearer <MERCHANT_API_KEY>
+Build and test with a pb_test_ key. It never touches real orders and never books with India Post. Going live only means changing the key.
+In test mode, POST /sandbox/shipments/{shipmentId}/advance moves tracking forward, and PIN code 999999 makes a booking fail.
+POST /rates returns a price estimate. GET /pincodes/{pincode} checks a PIN code. Both need rates:read.
 Never log, print, or hard-code the API key.
 Do not send organization_id. Tenant identity comes from the key.
 Creating an order does not book India Post. Booking is POST /orders/{orderId}/book and returns a queued shipment.
-BOOKED exists only after PostBus stores India Post confirmation.
+A shipment is booked when booked_at is set. Do not wait for status to equal BOOKED: it moves on to later statuses. FAILED means not booked.
+Booking again after a failure needs a new Idempotency-Key. The old key returns the old answer.
+For cash on delivery, send payment_status "COD". If it is left out, nothing is collected from the customer.
 Idempotency-Key is required on POST /orders, POST /orders/bulk, and POST /orders/{orderId}/book.
 Webhook signature: HMAC-SHA256 of timestamp + "." + event_id + "." + raw body, header X-PostBus-Signature: v1=<hex>.
-Deduplicate webhook events on envelope id. Delivery is at-least-once.
+Deduplicate webhook events on envelope id. Delivery is at-least-once. Test events have livemode: false.
 There is no native Zapier, Make, n8n, CRM, or ERP plugin. Use HTTPS plus webhooks.
 There is no DELETE /orders endpoint.
 Do not include real API keys in generated code.`;
@@ -48,7 +57,7 @@ Please create a Google Apps Script that:
 6. Uses a stable external_order_id per row (not the sheet row number after sorting).
 7. Stores PostBus Order ID on the row.
 8. Books only when I explicitly run the book function (POST /api/merchant/v1/orders/{orderId}/book). Do not auto-book on create.
-9. Retrieves shipment AWB after booking via GET /api/merchant/v1/shipments or order payload.
+9. After booking, reads GET /api/merchant/v1/shipments/{shipmentId} until booked_at is set, then stores the barcode.
 10. Retrieves tracking via GET /api/merchant/v1/shipments/{shipmentId}/tracking.
 11. Stores tracking URL on the sheet.
 12. Optionally registers a webhook with POST /api/merchant/v1/webhook-subscriptions if I provide a public HTTPS URL, otherwise poll tracking.
@@ -83,7 +92,7 @@ ${GUARDRAIL}
 Build an ERP adapter that:
 1. Bulk-imports orders with POST /orders/bulk (max 25 rows) using a stable external_order_id.
 2. Maps ERP document numbers to PostBus order_id.
-3. Requests booking with POST /orders/{id}/book and polls GET /shipments until AWB exists. Do not treat QUEUED as booked.
+3. Requests booking with POST /orders/{id}/book and polls GET /shipments/{shipmentId} until booked_at is set. Do not treat QUEUED as booked.
 4. Syncs AWB and tracking_url back to the ERP shipment document.
 5. Subscribes to shipment.booked, shipment.booking_failed, tracking.updated, shipment.delivered, and shipment.exception.
 6. Reconciles missed webhooks with GET /orders?updated_since= and GET /shipments?updated_since=.

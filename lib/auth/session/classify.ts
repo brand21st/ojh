@@ -52,8 +52,10 @@ export function classifyAuthSession(input: {
   ) {
     return "AUTH_TRANSIENT_FAILURE";
   }
+  // The library only answers this when the session is gone for good: nothing readable in the cookies, or
+  // the server ended it. A cookie can still be there (an ended session, or a forgot-password leftover).
   if (name === "AuthSessionMissingError") {
-    return input.hasAuthCookie ? "AUTH_TRANSIENT_FAILURE" : "AUTH_SESSION_MISSING";
+    return input.hasAuthCookie ? "AUTH_SESSION_INVALID" : "AUTH_SESSION_MISSING";
   }
   if (!input.error) {
     return input.hasAuthCookie ? "AUTH_TRANSIENT_FAILURE" : "AUTH_SESSION_MISSING";

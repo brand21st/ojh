@@ -46,6 +46,14 @@ describe("permissionForTenantRoute", () => {
     expect(permissionForTenantRoute("PATCH", "inventory/storefront/slides/abc", ["inventory", "storefront", "slides", "abc"])).toBe(
       "products.write"
     );
+    const pages = (method: string, ...rest: string[]) =>
+      permissionForTenantRoute(method, ["inventory", "storefront", "pages", ...rest].join("/"), ["inventory", "storefront", "pages", ...rest]);
+    expect(pages("GET")).toBe("products.read");
+    expect(pages("GET", "facts")).toBe("products.read");
+    expect(pages("GET", "abc")).toBe("products.read");
+    for (const [method, ...rest] of [["POST"], ["POST", "image"], ["DELETE", "abc"], ["PUT", "abc", "draft"], ["DELETE", "abc", "draft"], ["POST", "abc", "publish"], ["POST", "abc", "hide"], ["POST", "abc", "duplicate"]]) {
+      expect(pages(method, ...rest)).toBe("products.write");
+    }
     expect(permissionForTenantRoute("PATCH", "products/abc", ["products", "abc"])).toBe("products.write");
     expect(permissionForTenantRoute("DELETE", "products/abc", ["products", "abc"])).toBe("products.write");
     expect(permissionForTenantRoute("POST", "products/abc/adjustments", ["products", "abc", "adjustments"])).toBe(
@@ -66,7 +74,6 @@ describe("permissionForTenantRoute", () => {
       "shipments.write"
     );
     expect(permissionForTenantRoute("POST", "bookings/validate", ["bookings", "validate"])).toBe("shipments.write");
-    expect(permissionForTenantRoute("POST", "bookings/precheck", ["bookings", "precheck"])).toBe("orders.write");
     expect(permissionForTenantRoute("POST", "orders/error-status", ["orders", "error-status"])).toBe("orders.read");
     expect(permissionForTenantRoute("GET", "bookings/summary", ["bookings", "summary"])).toBe("shipments.read");
     expect(permissionForTenantRoute("POST", "bookings/excel-imports", ["bookings", "excel-imports"])).toBe(

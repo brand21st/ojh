@@ -1,5 +1,4 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { captureOnboardingAnalytics } from "@/modules/onboarding/analytics";
 import { logError } from "@/lib/logger";
 
 export const ONBOARDING_EVENTS = [
@@ -66,16 +65,15 @@ export function sanitizeEventProps(props: Record<string, unknown> | null | undef
 }
 
 /**
- * Idempotent: the first insert for a dedupe key wins, and only that one reaches PostHog.
- * Never throws; analytics must not break onboarding.
+ * Idempotent: the first insert for a dedupe key wins.
+ * Never throws; event logging must not break onboarding.
  */
 export async function recordOnboardingEvent(
   admin: SupabaseClient,
   organizationId: string,
   event: OnboardingEvent,
   dedupeKey: string,
-  props: Record<string, unknown> = {},
-  options: { capture?: boolean } = {}
+  props: Record<string, unknown> = {}
 ): Promise<{ recorded: boolean }> {
   if (!isOnboardingEvent(event) || !organizationId || !dedupeKey) return { recorded: false };
   const properties = sanitizeEventProps(props);
@@ -92,12 +90,5 @@ export async function recordOnboardingEvent(
     logError("onboarding.event_failed", { event, message: error instanceof Error ? error.message : "insert" });
     return { recorded: false };
   }
-  if (options.capture === false) return { recorded: true };
-  // Best effort and not awaited: PostHog must never slow down or fail onboarding.
-  void captureOnboardingAnalytics({
-    distinctId: `org:${organizationId}`,
-    event,
-    properties: { ...properties, organization_id: organizationId },
-  });
   return { recorded: true };
 }

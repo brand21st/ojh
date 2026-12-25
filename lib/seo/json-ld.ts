@@ -127,3 +127,56 @@ export function faqJsonLd(entries: readonly FaqEntry[]) {
     })),
   };
 }
+
+export type VideoEntry = {
+  name: string;
+  description: string;
+  /** Site-relative path to the MP4. */
+  src: string;
+  /** Site-relative path to the still shown before playback. */
+  poster: string;
+  /** ISO 8601 duration, for example PT1M29S. */
+  duration: string;
+  /** Date the video was first published, YYYY-MM-DD. */
+  uploadDate: string;
+};
+
+export function videoJsonLd(video: VideoEntry) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "VideoObject",
+    name: video.name,
+    description: video.description,
+    thumbnailUrl: [absoluteUrl(video.poster)],
+    contentUrl: absoluteUrl(video.src),
+    uploadDate: `${video.uploadDate}T00:00:00+05:30`,
+    duration: video.duration,
+    inLanguage: siteConfig.language,
+    publisher: { "@id": entityIds.organization },
+  };
+}
+
+export function articleJsonLd(input: {
+  title: string;
+  description: string;
+  path: string;
+  published: string;
+  updated: string;
+}) {
+  const url = absoluteUrl(input.path);
+
+  return {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    "@id": `${url}#article`,
+    headline: input.title,
+    description: input.description,
+    image: absoluteUrl(siteConfig.ogImage),
+    datePublished: input.published,
+    dateModified: input.updated,
+    inLanguage: siteConfig.language,
+    mainEntityOfPage: url,
+    author: { "@id": entityIds.organization },
+    publisher: { "@id": entityIds.organization },
+  };
+}

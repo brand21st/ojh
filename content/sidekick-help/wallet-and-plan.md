@@ -37,7 +37,9 @@ Bookings that failed with a plan message stay **Failed**. Book them again after 
 
 **Cancel subscription** keeps the plan active until the current period ends. **Resume subscription** undoes a cancel.
 
-New workspaces get a 7-day trial with every feature unlocked. No payment is taken during the trial.
+**Monthly payments** (when shown on Billing): click **Choose [plan]** on a monthly plan and approve it at Razorpay with UPI or a card. The plan then renews every month automatically. On a trial or a paid month, the first payment is taken when that period ends, then every month. Click **Stop monthly payments** on Billing to stop; the plan stays active until the current period ends. To change plan, stop monthly payments, then choose the other plan. Yearly plans are paid once.
+
+New workspaces get a 7-day trial with every feature unlocked. No payment is taken during the trial. After signup you can choose a plan or click **Skip for now**; skipping keeps the full trial.
 
 ## Wallet: recharge
 

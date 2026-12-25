@@ -114,6 +114,54 @@ describe("assembleStoreFooter", () => {
     const footer = assembleStoreFooter(config, sources);
     expect(footer?.social.map((item) => item.id)).toEqual(["youtube", "facebook"]);
   });
+
+  it("a store with no pages has the same footer as before", () => {
+    // Taken from the code before pages existed.
+    const before = {
+      appearance: { layout: "columns", backgroundColor: "#18181b", textColor: "#d4d4d8", headingColor: "#fafafa", accentColor: "#E11D48", borderColor: "#3f3f46" },
+      brand: { logoUrl: "https://cdn.example/logo.png", name: "Zoura Parfums", tagline: "Attars from Kannauj" },
+      shop: [
+        { label: "All Products", href: "/store/zoura-parfums#all-products" },
+        { label: "Attars", href: "/store/zoura-parfums/category/attars" },
+        { label: "Best Sellers", href: "/store/zoura-parfums#best-sellers" },
+      ],
+      support: [
+        { label: "9876543210", href: "tel:9876543210" },
+        { label: "hello@zoura.example", href: "mailto:hello@zoura.example" },
+        { label: "WhatsApp", href: "https://wa.me/919876543210", external: true },
+      ],
+      policies: [
+        { label: "Privacy Policy", href: "/store/zoura-parfums/privacy-policy" },
+        { label: "Terms & Conditions", href: "/store/zoura-parfums/terms" },
+        { label: "Shipping Policy", href: "/store/zoura-parfums/shipping" },
+        { label: "Return / Refund Policy", href: "/store/zoura-parfums/returns" },
+      ],
+      social: [],
+      business: { name: "Zoura Parfums LLP", lines: ["12 Perfume Lane", "Kannauj, Uttar Pradesh, 209725", "India"] },
+      trust: [{ label: "Secure Checkout" }, { label: "Prepaid" }, { label: "COD" }, { label: "Partial Payment" }, { label: "Order Tracking", href: "/track" }],
+      poweredBy: true,
+      copyrightName: "Zoura Parfums",
+    };
+    expect(assembleStoreFooter(DEFAULT_FOOTER_CONFIG, sources)).toEqual({ ...before, pages: [] });
+    expect(assembleStoreFooter(DEFAULT_FOOTER_CONFIG, { ...sources, pages: [] })).toEqual({ ...before, pages: [] });
+  });
+
+  it("links pages with showInFooter in the order given, unless the switch is off", () => {
+    const pages = [
+      { slug: "about", title: "About us", showInFooter: true },
+      { slug: "diwali-sale", title: "Diwali sale", showInFooter: false },
+      { slug: "faq", title: "Questions", showInFooter: true },
+    ];
+    // A footer saved before pages existed has no switch for them.
+    const saved = normalizeStorefrontFooterConfig({ sections: { shop: false } });
+    expect(saved.sections).toMatchObject({ shop: false, pages: true });
+    expect(assembleStoreFooter(saved, { ...sources, pages })?.pages).toEqual([
+      { label: "About us", href: "/store/zoura-parfums/pages/about" },
+      { label: "Questions", href: "/store/zoura-parfums/pages/faq" },
+    ]);
+    const off = normalizeStorefrontFooterConfig({ sections: { pages: false } });
+    expect(assembleStoreFooter(off, { ...sources, pages })?.pages).toEqual([]);
+  });
 });
 
 describe("policyBodyForSlug", () => {

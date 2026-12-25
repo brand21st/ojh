@@ -7,6 +7,8 @@ export const MERCHANT_RATE_LIMITS = {
   authFailuresPerIp: { limit: 20, windowMs: 60_000 },
   bulkRowsPerKey: { limit: 100, windowMs: 60_000 },
   bookingPerKey: { limit: 30, windowMs: 60_000 },
+  ratesPerOrg: { limit: 60, windowMs: 60_000 },
+  pincodesPerOrg: { limit: 60, windowMs: 60_000 },
 } as const;
 
 export const MERCHANT_PAYLOAD_LIMITS = {

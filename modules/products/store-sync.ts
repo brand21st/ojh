@@ -12,6 +12,7 @@ import {
   gidTail,
   loadCategoryIndex,
   mapShopifyProduct,
+  productIdBySku,
   recordStoreLink,
   shopifyClient,
   uploadStoreImages,
@@ -21,6 +22,7 @@ import {
   type ShopifyProductNode,
   type WooProductNode,
 } from "@/modules/products/store-import";
+import { beginStoreGroup, groupStoreItems } from "@/modules/products/store-groups";
 
 /**
  * Live sync between PostBus inventory and the merchant's connected store, switched on per store.
@@ -186,8 +188,6 @@ async function registerProductWebhooks(supabase: SupabaseClient, ctx: TenantCont
 
 // ---------------------------------------------------------------- store → PostBus
 
-type ProductRow = { id: string; sku: string };
-
 async function linkedProductId(supabase: SupabaseClient, organizationId: string, source: ImportSource, externalVariantId: string) {
   const { data, error } = await supabase
     .from("product_store_links")
@@ -200,23 +200,37 @@ async function linkedProductId(supabase: SupabaseClient, organizationId: string,
   return data?.product_id ? String(data.product_id) : null;
 }
 
-function escapeLike(value: string) {
-  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
-}
-
-async function productBySku(supabase: SupabaseClient, organizationId: string, sku: string): Promise<ProductRow | null> {
-  const { data } = await supabase
-    .from("products")
-    .select("id, sku")
-    .eq("organization_id", organizationId)
-    .ilike("sku", escapeLike(sku.trim()))
-    .limit(1)
-    .maybeSingle();
-  return data ? { id: String(data.id), sku: String(data.sku) } : null;
-}
-
 async function findProductFor(supabase: SupabaseClient, organizationId: string, source: ImportSource, item: Pick<RemoteCatalogItem, "externalId" | "sku">) {
-  return (await linkedProductId(supabase, organizationId, source, item.externalId)) ?? (await productBySku(supabase, organizationId, item.sku))?.id ?? null;
+  return (await linkedProductId(supabase, organizationId, source, item.externalId)) ?? (await productIdBySku(supabase, organizationId, item.sku));
+}
+
+/** Whether any of these store variants is in PostBus, by the same rules as findProductFor, in a few requests. */
+async function anyProductFor(supabase: SupabaseClient, organizationId: string, source: ImportSource, items: Array<Pick<RemoteCatalogItem, "externalId" | "sku">>) {
+  const chunk = <T,>(list: T[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+  const skus = [...new Set(items.map((item) => item.sku.trim().toLowerCase()).filter(Boolean))];
+  const links = chunk(items.map((item) => item.externalId), 100).map(async (ids) => {
+    const { data, error } = await supabase
+      .from("product_store_links")
+      .select("product_id")
+      .eq("organization_id", organizationId)
+      .eq("source", source)
+      .in("external_variant_id", ids)
+      .limit(1);
+    if (error && !missingTable(error)) throw new Error(error.message);
+    return Boolean(data?.length);
+  });
+  const products = chunk(skus, 25).map(async (list) => {
+    // The pattern is escaped for ILIKE, then quoted for the filter list.
+    const quoted = list.map((sku) => `"${sku.replace(/[\\%_]/g, "\\$&").replace(/[\\"]/g, "\\$&")}"`);
+    const { data, error } = await supabase
+      .from("products")
+      .select("sku")
+      .eq("organization_id", organizationId)
+      .or(quoted.map((pattern) => `sku.ilike.${pattern}`).join(","));
+    if (error) throw new Error(error.message);
+    return (data ?? []).some((row) => list.includes(String(row.sku).trim().toLowerCase()));
+  });
+  return (await Promise.all([...links, ...products])).some(Boolean);
 }
 
 /** Sets PostBus on-hand stock to the store's quantity. Never drops below what PostBus has reserved. */
@@ -286,7 +300,7 @@ export function storeDetailsPatch(item: RemoteCatalogItem) {
   return patch;
 }
 
-export type ApplyResult = { created: number; updated: number; stockChanged: number };
+export type ApplyResult = { created: number; updated: number; stockChanged: number; grouped: number };
 
 /** Creates or updates PostBus products for every variant of one store product. */
 export async function applyStoreItems(
@@ -296,10 +310,15 @@ export async function applyStoreItems(
   items: RemoteCatalogItem[]
 ): Promise<ApplyResult> {
   const ctx = systemContext(organizationId);
-  const result: ApplyResult = { created: 0, updated: 0, stockChanged: 0 };
+  const result: ApplyResult = { created: 0, updated: 0, stockChanged: 0, grouped: 0 };
   if (!items.length) return result;
   const index = await loadCategoryIndex(supabase, organizationId);
   await ensureCategories(supabase, organizationId, index, items.flatMap((item) => item.categories));
+  const previousNames = await beginStoreGroup(supabase, organizationId, source, items, () =>
+    anyProductFor(supabase, organizationId, source, items)
+  );
+  const productIds = new Map<string, string>();
+  const created = new Set<string>();
 
   for (const item of items) {
     const categoryIds = [
@@ -307,15 +326,18 @@ export async function applyStoreItems(
     ];
     const existing = await findProductFor(supabase, organizationId, source, item);
     if (!existing) {
-      await createImportedProduct(supabase, ctx, source, item, categoryIds, true);
+      productIds.set(item.externalId, await createImportedProduct(supabase, ctx, source, item, categoryIds, true));
+      created.add(item.externalId);
       result.created += 1;
       continue;
     }
+    productIds.set(item.externalId, existing);
     const patch = storeDetailsPatch(item);
     const { error } = await supabase.from("products").update(patch).eq("organization_id", organizationId).eq("id", existing);
     if (error) throw new Error(error.message);
-    // A SKU edited in the store follows along when it does not clash with another PostBus product.
-    await supabase.from("products").update({ sku: item.sku }).eq("organization_id", organizationId).eq("id", existing).neq("sku", item.sku);
+    // A SKU edited in the store follows along when it does not clash with another PostBus product. A made-up
+    // one only stands for a missing SKU, so it never replaces the product's own.
+    if (!item.madeUpSku) await supabase.from("products").update({ sku: item.sku }).eq("organization_id", organizationId).eq("id", existing).neq("sku", item.sku);
     await addCategories(supabase, organizationId, existing, categoryIds);
     await recordStoreLink(supabase, organizationId, source, existing, item);
     if (item.imageUrls.length) {
@@ -328,6 +350,7 @@ export async function applyStoreItems(
     }
     result.updated += 1;
   }
+  result.grouped = await groupStoreItems(supabase, organizationId, source, items, productIds, "sync", { created, previousNames });
   return result;
 }
 
@@ -591,7 +614,11 @@ async function pushWooStock(supabase: SupabaseClient, organizationId: string, pr
   const path = variationId
     ? `/wp-json/wc/v3/products/${parentId}/variations/${variationId}`
     : `/wp-json/wc/v3/products/${parentId}`;
-  await woo.request(path, { method: "PUT", body: { manage_stock: true, stock_quantity: Math.max(0, Math.trunc(product.onHand)) } });
+  const { data: item } = await woo.request<{ manage_stock?: boolean | "parent" }>(path);
+  if (item?.manage_stock === false) return "untracked";
+  // The parent holds one quantity for all its variations; writing it here would give this one its own stock.
+  if (item?.manage_stock === "parent") return "shared_stock";
+  await woo.request(path, { method: "PUT", body: { stock_quantity: Math.max(0, Math.trunc(product.onHand)) } });
   return "pushed";
 }
 

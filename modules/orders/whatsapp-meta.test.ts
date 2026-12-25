@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { whatsappPaymentRequirement } from "@/modules/orders/whatsapp-meta";
+import { storefrontQuoteFromMetadata, whatsappPaymentRequirement } from "@/modules/orders/whatsapp-meta";
 
 describe("whatsappPaymentRequirement", () => {
   it("treats COD with a stored ₹0 advance as not requiring payment", () => {
@@ -24,5 +24,16 @@ describe("whatsappPaymentRequirement", () => {
         storefront: { paymentPreference: "PREPAID", expectedAdvance: 0, amountOnDelivery: 0, total: 2000 },
       })
     ).toEqual({ required: true, preference: "PREPAID", amount: 2000, amountOnDelivery: 0 });
+  });
+});
+
+describe("storefrontQuoteFromMetadata", () => {
+  it("reads the saved delivery charge", () => {
+    const delivery = { charge: 60, codFee: 40, total: 100 };
+    expect(storefrontQuoteFromMetadata({ storefront: { total: 1100, delivery } }).delivery).toEqual(delivery);
+  });
+
+  it("has no delivery on orders saved before delivery charges", () => {
+    expect(storefrontQuoteFromMetadata({ storefront: { total: 1000 } }).delivery).toBeUndefined();
   });
 });

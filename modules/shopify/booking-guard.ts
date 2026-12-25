@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { classifyProviderError } from "@/lib/jobs/retry";
 import { isAuthoritativeIndiaPostBooking } from "@/modules/india-post/booking-idempotency";
 import { loadShopifyAllocations, replaceShopifyShipmentAllocations } from "@/modules/shopify/allocations";
 import { evaluateShopifyOrderEligibility } from "@/modules/shopify/eligibility";
@@ -7,6 +8,8 @@ import { fetchShopifyOrderFulfillmentOrders } from "@/modules/shopify/fulfillmen
 export type ShopifyBookingGuardResult = {
   ok: boolean;
   reason?: string;
+  /** Shopify or the network failed. Nothing is known about the order, so booking may retry. */
+  retryable?: boolean;
   allocations?: Awaited<ReturnType<typeof replaceShopifyShipmentAllocations>>;
 };
 
@@ -68,7 +71,9 @@ export async function revalidateShopifyBooking(
     snapshot = await fetchShopifyOrderFulfillmentOrders(shop, token, sourceOrderId);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Shopify fulfillment orders could not be loaded.";
-    return { ok: false, reason: message };
+    // A missing scope arrives as a 502-style GraphQL error, but it never clears by itself.
+    const retryable = !/access denied/i.test(message) && classifyProviderError(error).retryable;
+    return { ok: false, reason: message, retryable };
   }
 
   const allocations = await loadShopifyAllocations(supabase, {

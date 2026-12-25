@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeStoreTheme, normalizeStoreTracking } from "./config";
+import { normalizeDelivery } from "./delivery";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { env } from "@/lib/env";
@@ -16,6 +17,7 @@ import { forgetStoreHost } from "@/modules/storefront/host-resolver";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { normalizeStoreLayout } from "@/modules/storefront/layout/schema";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
+import { loadPublishedPageLinks } from "@/modules/storefront/pages/links";
 
 type SettingsInput = z.infer<typeof storefrontSettingsSchema>;
 type SlideInput = z.infer<typeof storefrontSlideSchema>;
@@ -91,7 +93,7 @@ export async function getStorefrontSettings(supabase: SupabaseClient, ctx: Tenan
   const seoDescription = (settings?.seo_description as string | null) ?? null;
   const footerConfig = normalizeStorefrontFooterConfig(settings?.footer);
   const publishedLayout = normalizeStoreLayout(settings?.published_layout);
-  const [{ data: categories }, footerContext, featuredProducts] = await Promise.all([
+  const [{ data: categories }, footerContext, featuredProducts, pageLinks] = await Promise.all([
     supabase
       .from("product_categories")
       .select("name, slug, active")
@@ -100,6 +102,7 @@ export async function getStorefrontSettings(supabase: SupabaseClient, ctx: Tenan
       .order("sort_order", { ascending: true }),
     loadStoreFooterContext(supabase, ctx.organizationId),
     loadFeaturedProductSummaries(supabase, ctx.organizationId, featuredProductIds),
+    loadPublishedPageLinks(supabase, ctx.organizationId),
   ]);
   const mappedCategories = (categories ?? []).map((row) => ({ name: String(row.name), slug: String(row.slug) }));
   const footerSources = {
@@ -130,6 +133,7 @@ export async function getStorefrontSettings(supabase: SupabaseClient, ctx: Tenan
     hasProducts: true,
     hasBestSellers: true,
     payments: footerContext.payments,
+    pages: pageLinks,
   });
   return {
     storeName,
@@ -137,6 +141,7 @@ export async function getStorefrontSettings(supabase: SupabaseClient, ctx: Tenan
     logoPath: (settings?.logo_path as string | null) ?? null,
     theme: normalizeStoreTheme(settings?.theme),
     tracking: normalizeStoreTracking(settings?.tracking),
+    delivery: normalizeDelivery(settings?.delivery),
     accentColor,
     published: settings?.published !== false,
     seoTitle: (settings?.seo_title as string | null) ?? null,
@@ -147,6 +152,8 @@ export async function getStorefrontSettings(supabase: SupabaseClient, ctx: Tenan
     footer: footerConfig,
     footerPreview,
     footerSources,
+    /** Live pages only. Undefined when they could not be read. */
+    pageLinks,
     coverAutoplay: settings?.cover_autoplay === true,
     // Lets the dashboard preview render the same layout the public store uses.
     // A store published from the Store Builder always uses the marketplace renderer.
@@ -227,6 +234,7 @@ export async function updateStorefrontSettings(
     if (ctx.role !== "OWNER" && ctx.role !== "ADMIN") throw new AppError(ERROR_CODES.FORBIDDEN, "Only owners and admins can change tracking.");
     patch.tracking = input.tracking;
   }
+  if (input.delivery !== undefined) patch.delivery = input.delivery;
   if (input.accentColor !== undefined) patch.accent_color = input.accentColor;
   if (input.published !== undefined) patch.published = input.published;
   if (input.seoTitle !== undefined) patch.seo_title = input.seoTitle?.trim() || null;
@@ -335,12 +343,13 @@ export async function updateStoreAddress(supabase: SupabaseClient, ctx: TenantCo
   return getStorefrontSettings(supabase, ctx);
 }
 
-export async function uploadStorefrontAsset(
+/** Checks and stores an image; returns its storage path. */
+export async function uploadStorefrontImage(
   supabase: SupabaseClient,
   ctx: TenantContext,
   file: File,
-  kind: "logo" | "slide" | "qr"
-) {
+  kind: "logo" | "slide" | "qr" | "page"
+): Promise<string> {
   if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
     throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Upload a PNG, JPEG, or WebP image.");
   }
@@ -355,6 +364,16 @@ export async function uploadStorefrontAsset(
     cacheControl: "31536000",
   });
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
+  return path;
+}
+
+export async function uploadStorefrontAsset(
+  supabase: SupabaseClient,
+  ctx: TenantContext,
+  file: File,
+  kind: "logo" | "slide" | "qr"
+) {
+  const path = await uploadStorefrontImage(supabase, ctx, file, kind);
 
   if (kind === "logo" || kind === "qr") {
     const column = kind === "logo" ? "logo_path" : "qr_image_path";

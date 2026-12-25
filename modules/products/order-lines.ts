@@ -2,6 +2,7 @@ import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { roundMoney, settleOrderPayment, type SettledOrderPayment } from "@/modules/orders/payment";
 import { productCoverImageUrl } from "@/modules/products/images";
 import { catalogCodAdvancePaid } from "@/modules/products/payment";
+import { catalogTitle } from "@/modules/products/variant-options";
 import type { PaymentStatus } from "@/types/domain";
 
 export type ResolvedOrderLine = {
@@ -34,6 +35,9 @@ type CatalogRow = {
   cod_enabled: boolean;
   cod_advance_percent: number | string | null;
   image_urls?: unknown;
+  group_id?: string | null;
+  option_values?: unknown;
+  product_groups?: unknown;
 };
 
 type LineInput = {
@@ -98,8 +102,10 @@ export function settleResolvedOrderPayment(input: {
   lines: ResolvedOrderLine[];
   paymentStatus?: PaymentStatus | null;
   amountPaid?: number | null;
+  shippingAmount?: number;
 }): SettledOrderPayment {
-  const total = roundMoney(input.lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0));
+  const goodsTotal = input.lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+  const total = roundMoney(goodsTotal + (input.shippingAmount ?? 0));
   const status = input.paymentStatus ?? "PENDING";
   const catalogLines = input.lines.filter((line) => line.productId);
   const allCatalog = catalogLines.length > 0 && catalogLines.length === input.lines.length;
@@ -137,12 +143,13 @@ export function settleResolvedOrderPayment(input: {
 }
 
 export function resolveLineFromCatalog(product: CatalogRow, quantity: number): ResolvedOrderLine {
+  const title = catalogTitle(product);
   if (!product.active) {
-    throw new AppError(ERROR_CODES.VALIDATION_ERROR, `${product.name} is not active.`);
+    throw new AppError(ERROR_CODES.VALIDATION_ERROR, `${title} is not active.`);
   }
   return {
     productId: product.id,
-    title: product.name,
+    title,
     sku: product.sku,
     quantity,
     unitPrice: money(product.price),

@@ -1,6 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { BILLING_NOTICE, insertBillingNotification } from "@/lib/notifications/billing";
+import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
+import { autopayCoversGap, type AutopayFields } from "@/modules/billing/autopay-state";
+import type { PlanEnding } from "@/modules/billing/plan-ending";
+import { rollShopifyPeriod } from "@/modules/billing/shopify-plan";
 import { PLAN_ENDED_MESSAGE, TRIAL_ENDED_MESSAGE, trialIsLive } from "@/modules/billing/trial-policy";
 
 export const LIVE_STATUSES = ["TRIAL", "ACTIVE", "PAST_DUE", "PAUSED", "PAYMENT_FAILED"] as const;
@@ -15,16 +19,36 @@ export function subscriptionCoverageEnded(
     trial_end?: string | null;
     cancel_at_period_end?: boolean | null;
     razorpay_subscription_id?: string | null;
-  },
+    shopify_subscription_id?: string | null;
+  } & AutopayFields,
   now = Date.now()
 ) {
   const end = row.current_period_end || row.expires_at || row.trial_end;
   if (!end || new Date(end).getTime() > now) return false;
   const status = (row.status ?? "").toUpperCase();
-  if (status === "TRIAL") return true;
   if (row.cancel_at_period_end) return true;
+  // Shopify keeps charging until it is cancelled, also when the free trial turns into the paid plan.
+  if (row.shopify_subscription_id) return false;
+  if (autopayCoversGap(row, now)) return false;
+  if (status === "TRIAL") return true;
   if (!row.razorpay_subscription_id) return true;
   return false;
+}
+
+/** A paid plan that stops at its end date because nothing renews it. Null when it renews by itself. */
+export function planEndingFor(
+  row: (Parameters<typeof subscriptionCoverageEnded>[0] & { billing_cycle?: string | null }) | null | undefined,
+  options: { monthlyOffered: boolean; now?: number }
+): PlanEnding | null {
+  const end = row?.current_period_end || row?.expires_at;
+  // Shopify plans are renewed or ended in Shopify, not here.
+  if (!row || !end || row.shopify_subscription_id || (row.status ?? "").toUpperCase() !== "ACTIVE") return null;
+  const endMs = new Date(end).getTime();
+  if (!(endMs > (options.now ?? Date.now())) || !subscriptionCoverageEnded(row, endMs + 1)) return null;
+  return {
+    endsAt: end,
+    canStartMonthly: options.monthlyOffered && row.billing_cycle !== "yearly" && !row.cancel_at_period_end,
+  };
 }
 
 export const ORDER_LIMIT_MESSAGE =
@@ -65,7 +89,7 @@ async function loadLiveSubscription(supabase: SupabaseClient, organizationId: st
   const { data } = await supabase
     .from("subscriptions")
     .select(
-      "id, status, order_limit, current_period_start, current_period_end, expires_at, trial_end, cancel_at_period_end, razorpay_subscription_id, plans!plan_id(name, monthly_order_limit)"
+      "id, status, order_limit, current_period_start, current_period_end, expires_at, trial_end, cancel_at_period_end, razorpay_subscription_id, shopify_subscription_id, autopay_status, autopay_start_at, plans!plan_id(name, monthly_order_limit)"
     )
     .eq("organization_id", organizationId)
     .in("status", [...LIVE_STATUSES])
@@ -84,9 +108,12 @@ export async function getQuotaSnapshot(
     .select("account_status")
     .eq("id", organizationId)
     .maybeSingle();
-  const subscription = await loadLiveSubscription(supabase, organizationId);
+  let subscription = await loadLiveSubscription(supabase, organizationId);
   const planRaw = subscription?.plans as { name?: string; monthly_order_limit?: number } | { name?: string; monthly_order_limit?: number }[] | null;
   const plan = Array.isArray(planRaw) ? planRaw[0] : planRaw;
+  if (subscription?.shopify_subscription_id && hasAdminClient()) {
+    subscription = await rollShopifyPeriod(createAdminClient(), subscription, plan?.monthly_order_limit ?? null);
+  }
   let usage: UsageRow | null = null;
   if (subscription?.id) {
     const ensured = await supabase.rpc("ensure_billing_period", { p_org: organizationId });

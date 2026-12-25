@@ -8,10 +8,9 @@ import {
   merchantProviderError,
   resolveDisplayError,
 } from "@/modules/orders/error-facts";
-import { parseErrorStatusContent } from "@/modules/orders/error-status";
 
 describe("order error status", () => {
-  it("keeps a provider failure ahead of address and parcel facts", () => {
+  it("keeps a provider failure ahead of payment and parcel facts", () => {
     const facts = collectErrorFacts({
       payment_status: "UNPAID",
       shipment: {
@@ -22,19 +21,14 @@ describe("order error status", () => {
         width_cm: 0,
         height_cm: 0,
       },
-      shippingAddress: {
-        address_validation_status: "INVALID",
-        address_validation_errors: [{ message: "PIN code was not found." }],
-      },
     });
     expect(facts.map((fact) => fact.kind)).toEqual(
-      expect.arrayContaining(["provider", "payment", "address", "parcel"])
+      expect.arrayContaining(["provider", "payment", "parcel"])
     );
     const finalStatus = finalErrorFromFacts(facts);
     expect(finalStatus?.status).toBe("Booking failed");
     expect(finalStatus?.summary).toContain("Duplicate article barcode");
     expect(finalStatus?.summary).toContain("Payment is UNPAID");
-    expect(finalStatus?.summary).toContain("PIN code was not found");
   });
 
   it("hides the read-only code crash behind the timeout message", () => {
@@ -73,20 +67,6 @@ describe("order error status", () => {
         payment_status: "UNPAID",
       })
     ).toEqual([]);
-  });
-
-  it("reads the model JSON and ignores unknown orders", () => {
-    const parsed = parseErrorStatusContent(
-      JSON.stringify({
-        orders: [
-          { orderId: "a", status: "Booking failed", summary: "India Post rejected the barcode." },
-          { orderId: "missing", status: "Nope", summary: "Ignore." },
-        ],
-      }),
-      ["a"]
-    );
-    expect(parsed.get("a")?.summary).toBe("India Post rejected the barcode.");
-    expect(parsed.has("missing")).toBe(false);
   });
 
   it("keeps the exact provider code apart from the message", () => {
@@ -165,11 +145,12 @@ describe("order error status", () => {
     expect(error && errorQuickAction(error, false)).toBe("parcel");
   });
 
-  it("sends address failures to the address check and temporary ones to retry", () => {
+  it("offers a force retry for address and temporary failures", () => {
     const address = resolveDisplayError({
       shipment: { status: "FAILED", last_error_code: "INVALID_PINCODE", last_error: "Receiver PIN not serviceable.", ...fullParcel },
     });
-    expect(address && errorQuickAction(address, false)).toBe("review");
+    expect(address && errorQuickAction(address, false)).toBe("retry");
+    expect(address && errorActionHint(address, "retry")).toMatch(/Correct the address/);
     const city = resolveDisplayError({
       shipment: {
         status: "FAILED",
@@ -178,14 +159,14 @@ describe("order error status", () => {
         ...fullParcel,
       },
     });
-    expect(city && errorQuickAction(city, false)).toBe("autocorrect");
+    expect(city && errorQuickAction(city, false)).toBe("retry");
     const transient = resolveDisplayError({
       shipment: { status: "FAILED", last_error_code: "VALIDATION_ERROR", last_error: "Unable to fetch India Post offices. Please try again.", ...fullParcel },
     });
     expect(transient && errorQuickAction(transient, false)).toBe("retry");
   });
 
-  it("shows an unknown destination PIN as an invalid postal PIN and asks for a manual fix", () => {
+  it("shows an unknown destination PIN as an invalid postal PIN", () => {
     const wrapped = "Please provide proper data for tariff calculation - Destination pincode 560823 not found";
     expect(merchantProviderError(wrapped)).toBe("560823 is not a valid postal PIN code");
     expect(merchantProviderError("Origin pincode 110001 not found")).toBe("110001 is not a valid postal PIN code");
@@ -203,38 +184,32 @@ describe("order error status", () => {
       code: "INVALID_PINCODE",
       message: "560823 is not a valid postal PIN code",
     });
-    expect(error && errorQuickAction(error, false)).toBe("review");
+    expect(error && errorQuickAction(error, false)).toBe("retry");
   });
 
-  it("books again after an address line is shorter or longer than India Post allows", () => {
-    const error = resolveDisplayError({
-      shipment: {
-        status: "FAILED",
-        last_error_code: "VALIDATION_ERROR",
-        last_error: "receiver_add_line_1 must be between 3 and 80 characters.",
-        ...fullParcel,
-      },
-    });
-    expect(error && errorQuickAction(error, false)).toBe("autocorrect");
-    expect(error && errorActionHint(error, "autocorrect")).toMatch(/booking is sent again/);
-  });
-
-  it("treats an invalid mobile number as an address action that can be autocorrected", () => {
-    const phone =
-      "The booking did not complete because the mobile number provided is not a valid 10-digit Indian number starting with 6, 7, 8, or 9.";
-    const error = resolveDisplayError({
+  it("ignores a stored address check, so a waiting order shows no error", () => {
+    const row = {
       shippingAddress: {
-        address_validation_status: "NEEDS_REVIEW",
-        address_validation_errors: [{ message: phone }],
+        address_validation_status: "VALIDATION_UNAVAILABLE",
+        address_validation_errors: [{ message: "India Post PIN verification is temporarily unavailable." }],
       },
-      shipment: {
-        status: "FAILED",
-        last_error: phone,
-        last_error_code: "VALIDATION_ERROR",
-        ...fullParcel,
-      },
-    });
-    expect(error?.facts.some((fact) => fact.kind === "address")).toBe(true);
-    expect(error && errorQuickAction(error, false)).toBe("autocorrect");
+      shipment: { status: "DRAFT", ...fullParcel },
+    };
+    expect(resolveDisplayError(row)).toBeNull();
+  });
+
+  it("explains bookings stopped by the removed check and offers a force retry", () => {
+    for (const last_error of [
+      "India Post PIN verification is temporarily unavailable. Retry the address check.",
+      "Address Review Required: House or building details look missing from address line 1.",
+      "Shipping address has not been validated. Revalidate or edit it before India Post booking.",
+    ]) {
+      const error = resolveDisplayError({
+        shipment: { status: "FAILED", last_error_code: "VALIDATION_ERROR", last_error, ...fullParcel },
+      });
+      expect(error?.summary).toMatch(/That check is removed/);
+      expect(error && errorQuickAction(error, false)).toBe("retry");
+      expect(error && errorActionHint(error, "retry")).toBeNull();
+    }
   });
 });

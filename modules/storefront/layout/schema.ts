@@ -10,17 +10,35 @@ import { z } from "zod";
 const HEX = /^#[0-9a-f]{6}$/i;
 const hex = (fallback: string) => z.string().trim().regex(HEX, "Use a hex color like #E11D48.").catch(fallback);
 const text = (max: number) => z.string().trim().max(max).catch("");
-const title = (fallback: string) => z.string().trim().max(80).catch(fallback).default(fallback);
+/** Longest text per field. The schema empties anything longer, so the editor's fields stop at the same numbers. */
+export const SECTION_TEXT_LIMITS = {
+  heading: 80,
+  link: 300,
+  buttonLabel: 30,
+  heroText: 200,
+  contactText: 300,
+  question: 150,
+  answer: 1000,
+  longText: 1500,
+  imageAlt: 120,
+} as const;
+const LIMIT = SECTION_TEXT_LIMITS;
+const title = (fallback: string) => z.string().trim().max(LIMIT.heading).catch(fallback).default(fallback);
 /** Same-site paths, store anchors and http(s) links only: never javascript: or data: URLs. */
+export const isStoreLink = (value: string) => !value || value.startsWith("/") || value.startsWith("#") || /^https?:\/\//i.test(value);
 const href = z
   .string()
   .trim()
-  .max(300)
-  .refine((value) => !value || value.startsWith("/") || value.startsWith("#") || /^https?:\/\//i.test(value), "Use a link starting with https://, / or #.")
+  .max(LIMIT.link)
+  .refine(isStoreLink, "Use a link starting with https://, / or #.")
   .catch("");
 
 export const MAX_SECTIONS = 30;
 export const MAX_MENU_LINKS = 8;
+export const MAX_MENU_LABEL = 30;
+export const MAX_FAQ_ITEMS = 30;
+/** Products a store page's own featured list can hold. */
+export const MAX_PAGE_FEATURED = 12;
 
 export const STORE_FONTS = ["geist", "inter", "manrope", "poppins", "playfair", "dm-serif"] as const;
 
@@ -43,12 +61,26 @@ export const layoutTokensSchema = z.object({
 export type LayoutTokens = z.infer<typeof layoutTokensSchema>;
 
 const menuLinkSchema = z.object({
-  label: z.string().trim().min(1).max(30),
+  label: z.string().trim().min(1).max(MAX_MENU_LABEL),
   kind: z.enum(["category", "policy", "section", "url"]),
   /** Category id, policy slug, section id or URL depending on kind. */
-  value: z.string().trim().min(1).max(300),
+  value: z.string().trim().min(1).max(LIMIT.link),
 });
 export type MenuLink = z.infer<typeof menuLinkSchema>;
+
+/** A list where one bad row is left out instead of losing them all. */
+const validRows = <T extends z.ZodType>(row: T, max: number) =>
+  z
+    .unknown()
+    .transform((raw): z.output<T>[] =>
+      (Array.isArray(raw) ? raw : [])
+        .flatMap((item) => {
+          const parsed = row.safeParse(item);
+          return parsed.success ? [parsed.data] : [];
+        })
+        .slice(0, max)
+    )
+    .default([]);
 
 export const layoutHeaderSchema = z.object({
   announcement: z
@@ -61,7 +93,7 @@ export const layoutHeaderSchema = z.object({
     })
     .catch({ enabled: false, text: "", href: "", style: "static" })
     .default({ enabled: false, text: "", href: "", style: "static" }),
-  menu: z.array(menuLinkSchema).max(MAX_MENU_LINKS).catch([]).default([]),
+  menu: validRows(menuLinkSchema, MAX_MENU_LINKS),
   showCategoryBar: z.boolean().catch(true).default(true),
 });
 
@@ -72,11 +104,19 @@ const testimonialSchema = z.object({
   location: text(60).default(""),
 });
 const videoSchema = z.object({
-  url: z.string().trim().url().max(300),
+  url: z.string().trim().url().max(LIMIT.link),
   caption: text(120).default(""),
   productIds: z.array(z.string().uuid()).max(4).catch([]).default([]),
 });
 const trustItemSchema = z.object({ title: z.string().trim().min(1).max(40), body: text(80).default("") });
+
+/** Half-written questions are kept so a merchant's draft never loses them. */
+const faqItemSchema = z.object({ question: text(LIMIT.question), answer: text(LIMIT.answer) });
+const faqItems = z.preprocess(
+  (value) => (Array.isArray(value) ? value.filter((item) => item && typeof item === "object").slice(0, MAX_FAQ_ITEMS) : []),
+  z.array(faqItemSchema)
+);
+const shown = z.boolean().catch(true).default(true);
 
 /** rail: one swipeable row; grid: a few rows of product tiles. */
 const productDisplay = z.enum(["rail", "grid"]).catch("rail").default("rail");
@@ -84,13 +124,15 @@ const productDisplay = z.enum(["rail", "grid"]).catch("rail").default("rail");
 /** Settings per section type. Unknown keys are dropped; bad values fall back to defaults. */
 export const SECTION_SETTINGS = {
   hero: z.object({
-    title: text(80).default(""),
-    subtitle: text(200).default(""),
-    ctaLabel: text(30).default(""),
+    title: text(LIMIT.heading).default(""),
+    subtitle: text(LIMIT.heroText).default(""),
+    ctaLabel: text(LIMIT.buttonLabel).default(""),
     /** covers: Cover Studio banner; intro: brand intro; split: image half + copy half; statement: oversized headline over a photo; profile: social-profile card (round logo, counts, bio, buttons). */
     style: z.enum(["covers", "intro", "split", "statement", "profile"]).catch("covers").default("covers"),
+    /** Used on store pages only; the home page shows covers or product photos. */
+    imageUrl: href.default(""),
   }),
-  trust_badges: z.object({ items: z.array(trustItemSchema).max(4).catch([]).default([]) }),
+  trust_badges: z.object({ items: validRows(trustItemSchema, 4) }),
   category_grid: z.object({
     title: title("Shop by category"),
     eyebrow: text(40).default(""),
@@ -98,7 +140,12 @@ export const SECTION_SETTINGS = {
     /** tiles: square tiles; round: circular photos in a swipeable row; mosaic: one large + smaller photo tiles; photo: photos with captions; rows: banner tile + products per category. */
     style: z.enum(["tiles", "round", "mosaic", "photo", "rows"]).catch("tiles").default("tiles"),
   }),
-  featured_products: z.object({ title: title("Featured picks"), display: productDisplay }),
+  featured_products: z.object({
+    title: title("Featured picks"),
+    display: productDisplay,
+    /** Used on store pages only; the home page shows the store-wide featured list. */
+    productIds: z.array(z.string().uuid()).max(MAX_PAGE_FEATURED).catch([]).default([]),
+  }),
   collection: z.object({ title: title("Collection"), categoryId: z.string().uuid().nullable().catch(null).default(null), limit: z.number().int().min(2).max(12).catch(8).default(8) }),
   promo_banner: z.object({
     title: title("Limited time offer"),
@@ -112,12 +159,12 @@ export const SECTION_SETTINGS = {
     title: title("Watch and shop"),
     /** grid: 16:9 players; reels: vertical 9:16 cards with the product pinned under each video. */
     layout: z.enum(["grid", "reels"]).catch("grid").default("grid"),
-    videos: z.array(videoSchema).max(8).catch([]).default([]),
+    videos: validRows(videoSchema, 8),
   }),
   bundles: z.object({ title: title("Better together") }),
   upsell: z.object({ title: title("You may also like") }),
   best_sellers: z.object({ title: title("Best sellers"), display: productDisplay }),
-  testimonials: z.object({ title: title("What customers say"), items: z.array(testimonialSchema).max(12).catch([]).default([]) }),
+  testimonials: z.object({ title: title("What customers say"), items: validRows(testimonialSchema, 12) }),
   rich_text: z.object({ title: text(80).default(""), body: text(1500).default("") }),
   countdown: z.object({
     eyebrow: text(40).default("Limited drop"),
@@ -126,6 +173,33 @@ export const SECTION_SETTINGS = {
     endsAt: z.string().datetime({ offset: true }).nullable().catch(null).default(null),
     ctaLabel: text(30).default("Shop the drop"),
     ctaHref: href.default("#all-products"),
+  }),
+  /** Values come from the business profile when the page loads, so they are never saved here. */
+  contact_details: z.object({
+    title: title("Get in touch"),
+    body: text(LIMIT.contactText).default(""),
+    showWhatsapp: shown,
+    showPhone: shown,
+    showEmail: shown,
+    showAddress: shown,
+  }),
+  /** Written questions plus automatic answers worked out from live store settings. */
+  faq: z.object({
+    title: title("Questions and answers"),
+    items: faqItems,
+    autoDelivery: shown,
+    autoPayment: shown,
+    autoTracking: shown,
+    autoReturns: shown,
+  }),
+  image_text: z.object({
+    title: text(LIMIT.heading).default(""),
+    body: text(LIMIT.longText).default(""),
+    imageUrl: href.default(""),
+    imageAlt: text(LIMIT.imageAlt).default(""),
+    side: z.enum(["left", "right"]).catch("left").default("left"),
+    ctaLabel: text(LIMIT.buttonLabel).default(""),
+    ctaHref: href.default(""),
   }),
   /** Profile-style tab row (Home, Shop, Categories, Contact) that jumps around the page. */
   profile_tabs: z.object({}),
@@ -151,6 +225,9 @@ export const SECTION_LABELS: Record<SectionType, { label: string; description: s
   testimonials: { label: "Testimonials", description: "Customer reviews and ratings." },
   rich_text: { label: "Text block", description: "A heading and a paragraph about your brand." },
   countdown: { label: "Countdown", description: "A limited-time drop with a live timer." },
+  contact_details: { label: "Contact details", description: "Your WhatsApp, phone, email and address, always up to date." },
+  faq: { label: "Questions and answers", description: "Your own answers, plus automatic ones about delivery, payment and tracking." },
+  image_text: { label: "Image with text", description: "A photo beside a heading, text and an optional button." },
   profile_tabs: { label: "Profile tabs", description: "Home, Shop, Categories and Contact tabs, like a social profile." },
   catalog: { label: "Product grid", description: "All products with search, filters and sort." },
 };
@@ -161,6 +238,11 @@ export type LayoutSection<T extends SectionType = SectionType> = {
   visible: boolean;
   settings: z.infer<(typeof SECTION_SETTINGS)[T]>;
 };
+
+/** What the merchant sees as the section's name: its heading, or else its type. */
+export function sectionTitle(section: LayoutSection) {
+  return (section.settings as { title?: string }).title || SECTION_LABELS[section.type].label;
+}
 
 const SECTION_ID = /^[a-z0-9_-]{1,40}$/i;
 
@@ -180,24 +262,30 @@ function parseSection(raw: unknown): LayoutSection | null {
   };
 }
 
-/** Drops unknown/invalid sections, duplicate ids and duplicate singletons, and guarantees a catalog. */
-export function normalizeSections(raw: unknown): LayoutSection[] {
+/** Valid sections of the allowed types, up to max, without duplicate ids or duplicate singletons. */
+export function collectSections(raw: unknown, max: number, allowed: SectionType[] = SECTION_TYPES): LayoutSection[] {
   const list = Array.isArray(raw) ? raw : [];
   const out: LayoutSection[] = [];
   const ids = new Set<string>();
   const singles = new Set<SectionType>();
   for (const item of list) {
     const section = parseSection(item);
-    if (!section || ids.has(section.id)) continue;
+    if (!section || !allowed.includes(section.type) || ids.has(section.id)) continue;
     if (SINGLETON_SECTIONS.includes(section.type)) {
       if (singles.has(section.type)) continue;
       singles.add(section.type);
     }
     ids.add(section.id);
     out.push(section);
-    if (out.length >= MAX_SECTIONS) break;
+    if (out.length >= max) break;
   }
-  if (!singles.has("catalog")) {
+  return out;
+}
+
+/** The home page's sections: whatever is valid, plus a guaranteed catalog. */
+export function normalizeSections(raw: unknown): LayoutSection[] {
+  const out = collectSections(raw, MAX_SECTIONS);
+  if (!out.some((section) => section.type === "catalog")) {
     if (out.length >= MAX_SECTIONS) out.pop();
     out.push(makeSection("catalog", "catalog"));
   }
@@ -261,7 +349,7 @@ export function normalizeStoreLayout(raw: unknown): StoreLayout | null {
 }
 
 /** Product ids a layout points at, so the public loader can fetch them in one query. */
-export function layoutProductIds(layout: StoreLayout | null | undefined): string[] {
+export function layoutProductIds(layout: Pick<StoreLayout, "sections"> | null | undefined): string[] {
   if (!layout) return [];
   const ids = new Set<string>();
   for (const section of layout.sections) {
@@ -272,7 +360,7 @@ export function layoutProductIds(layout: StoreLayout | null | undefined): string
 }
 
 /** Categories shown as product rows (category grid in "rows" style), max 4. */
-export function layoutCategoryRowIds(layout: StoreLayout | null | undefined, allCategoryIds: string[]): Record<string, string[]> {
+export function layoutCategoryRowIds(layout: Pick<StoreLayout, "sections"> | null | undefined, allCategoryIds: string[]): Record<string, string[]> {
   const result: Record<string, string[]> = {};
   if (!layout) return result;
   for (const section of layout.sections) {
@@ -285,7 +373,7 @@ export function layoutCategoryRowIds(layout: StoreLayout | null | undefined, all
 }
 
 /** Category ids used by collection sections. */
-export function layoutCollectionCategoryIds(layout: StoreLayout | null | undefined): string[] {
+export function layoutCollectionCategoryIds(layout: Pick<StoreLayout, "sections"> | null | undefined): string[] {
   if (!layout) return [];
   return [
     ...new Set(

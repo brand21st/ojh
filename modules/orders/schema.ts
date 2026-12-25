@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
 import { INDIA_POST_COD_MAX_RUPEES, tryParseExtraCodCharge } from "@/modules/orders/extra-cod";
-import { ORDER_SOURCES, ORDER_STATUSES, PAYMENT_STATUSES } from "@/types/domain";
+import { ORDER_SOURCE_FILTERS, ORDER_SOURCES, ORDER_STATUSES, PAYMENT_STATUSES } from "@/types/domain";
 
 const indiaMobile = z
   .string()
@@ -175,8 +175,15 @@ export const orderListQuery = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   q: z.string().optional(),
   status: z.enum(ORDER_STATUSES).optional(),
-  source: z.enum(ORDER_SOURCES).optional(),
+  source: z.enum(ORDER_SOURCE_FILTERS).optional(),
   paymentStatus: z.enum(PAYMENT_STATUSES).optional(),
+  /** Comma-separated statuses, e.g. BOOKED,IN_TRANSIT,DELIVERED for every order PostBus has booked. */
+  statuses: z.preprocess(
+    (value) => (typeof value === "string" ? value.split(",").map((part) => part.trim()).filter(Boolean) : value),
+    z.array(z.enum(ORDER_STATUSES)).min(1).max(ORDER_STATUSES.length).optional()
+  ),
+  /** "unfulfilled" matches Shopify's Unfulfilled tab: not yet fulfilled, or only partly. */
+  fulfillment: z.enum(["unfulfilled"]).optional(),
   from: z.string().optional(),
   to: z.string().optional(),
   sort: z.enum(ORDER_LIST_SORTS).optional(),

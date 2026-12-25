@@ -7,15 +7,15 @@ import { applyLayoutPreset, findLayout } from "@/modules/storefront/layout/layou
 
 export const dynamic = "force-dynamic";
 
-/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top. */
-export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string; layout?: string }> }) {
+/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top. `?classic=1` renders the classic store. */
+export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string; layout?: string; classic?: string }> }) {
   if (process.env.NODE_ENV === "production") notFound();
   const params = await searchParams;
   const empty = params.empty === "1";
   const base = empty
     ? { ...marketplaceFixture, bundles: [], products: { ...marketplaceFixture.products, items: [], featured: [], bestSellers: [], total: 0 } }
     : marketplaceFixture;
-  if (!params.theme) return <StoreApp preview={base} workspace="samanga" />;
+  if (!params.theme) return <StoreApp preview={params.classic === "1" ? { ...base, marketplace: false } : base} workspace="samanga" />;
 
   const theme = findTheme(params.theme);
   const sample = storeLayoutSchema.parse({
@@ -50,12 +50,12 @@ export default async function MarketplaceFixturePage({ searchParams }: { searchP
     : installed;
   // Show the sample sections the theme would otherwise keep hidden.
   // Fixture product ids aren't UUIDs (the schema rightly drops them), so attach them after parsing.
-  const videoIds = base.products.items.slice(0, 2).map((p) => p.id);
+  const videoIds = base.products.items.slice(0, 3).map((p) => p.id);
   const visible = {
     ...layout,
     sections: layout.sections.map((s) =>
       s.type === "video_shopping"
-        ? { ...s, visible: preset ? s.visible : true, settings: { ...s.settings, videos: (s.settings as { videos: Array<Record<string, unknown>> }).videos.map((v) => ({ ...v, productIds: videoIds })) } }
+        ? { ...s, visible: preset ? s.visible : true, settings: { ...s.settings, videos: (s.settings as { videos: Array<Record<string, unknown>> }).videos.map((v, i) => ({ ...v, productIds: [...videoIds.slice(i), ...videoIds.slice(0, i)] })) } }
         // With a layout preset, keep its hidden sections hidden so the page shows exactly that layout.
         : { ...s, visible: preset ? s.visible : true }
     ),
@@ -67,7 +67,7 @@ export default async function MarketplaceFixturePage({ searchParams }: { searchP
     accentColor: visible.tokens.accent,
     whatsappPhone: "9876543210",
     sectionProducts: {
-      videos: base.products.items.slice(0, 2),
+      videos: base.products.items.slice(0, 3),
       // Category rows ("<sectionId>:<categoryId>") from the fixture catalog.
       ...Object.fromEntries(
         visible.sections

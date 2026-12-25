@@ -55,7 +55,7 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
     const key = `${keyPrefix}-${index++}`;
     if (href) {
       nodes.push(
-        <Link key={key} href={href} prefetch={false} className="font-medium text-brand underline-offset-2 hover:underline">
+        <Link key={key} href={href} prefetch={false} className="font-medium text-violet-700 underline-offset-2 hover:underline dark:text-violet-300">
           {bare ?? label}
         </Link>
       );
@@ -96,7 +96,7 @@ function OpenButtons({ links }: { links: Array<{ label: string; href: string }> 
           key={link.href}
           href={link.href}
           prefetch={false}
-          className="inline-flex items-center gap-1 rounded-md border border-brand/30 bg-brand/5 px-2.5 py-1 text-xs font-medium text-brand hover:bg-brand/10"
+          className="inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/[0.07] px-3.5 py-1.5 text-[13px] font-medium text-violet-700 transition-[background-color,scale] duration-150 hover:bg-violet-500/15 active:scale-95 dark:text-violet-300"
         >
           Open {link.label}
           <ArrowUpRight className="size-3.5" aria-hidden="true" />
@@ -114,7 +114,7 @@ export function AnswerText({ text }: { text: string }) {
   const flush = (key: number) => {
     if (bullets.length === 0) return;
     blocks.push(
-      <ul key={`ul-${key}`} className="list-disc space-y-0.5 pl-5">
+      <ul key={`ul-${key}`} className="list-disc space-y-1 pl-5">
         {bullets.map((item, index) => (
           <li key={index}>{inline(item, `li-${key}-${index}`)}</li>
         ))}
@@ -137,7 +137,7 @@ export function AnswerText({ text }: { text: string }) {
     blocks.push(<p key={`p-${index}`}>{inline(line.replace(/^#{1,6}\s+/, ""), `p-${index}`)}</p>);
   });
   flush(lines.length);
-  return <div className="space-y-2 break-words">{blocks}</div>;
+  return <div className="space-y-3 break-words">{blocks}</div>;
 }
 
 export function MessageList({
@@ -157,12 +157,12 @@ export function MessageList({
   onCancel: (actionId: string) => void;
 }) {
   return (
-    <ol className="space-y-4" aria-label="Conversation">
+    <ol className="space-y-6" aria-label="Conversation">
       {messages.map((message) => {
         if (message.role === "user") {
           return (
             <li key={message.id} className="flex justify-end">
-              <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-brand px-3 py-2 text-sm text-white">
+              <p className="sidekick-bubble max-w-[85%] whitespace-pre-wrap break-words rounded-3xl rounded-br-lg px-4 py-2.5 text-[15px] leading-relaxed">
                 {message.content.text ?? ""}
               </p>
             </li>
@@ -171,20 +171,20 @@ export function MessageList({
         if (message.role === "assistant" || message.role === "admin") {
           const team = message.role === "admin";
           return (
-            <li key={message.id} className="flex gap-2">
+            <li key={message.id} className="sidekick-rise flex gap-3">
               {team ? (
-                <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-md bg-ink text-background">
+                <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-ink text-background">
                   <Headset className="size-3" />
                 </span>
               ) : (
-                <AiMark size="sm" />
+                <AiMark size="sm" className="size-6 rounded-full" />
               )}
-              <div className="min-w-0 flex-1 space-y-1">
-                <p className="text-xs font-medium text-muted">{team ? "PostBus team" : "Sidekick"}</p>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <p className="text-[13px] font-medium leading-6 text-muted">{team ? "PostBus team" : "Sidekick"}</p>
                 <div
                   className={cn(
-                    "text-sm text-ink",
-                    team && "rounded-xl border border-border bg-surface-soft px-3 py-2"
+                    "max-w-[68ch] text-[15px] leading-relaxed text-ink",
+                    team && "rounded-2xl border border-border bg-surface-soft px-4 py-3"
                   )}
                 >
                   <AnswerText text={message.content.text ?? ""} />
@@ -199,7 +199,7 @@ export function MessageList({
             const override = decided[content.actionId];
             const card = override && content.status === "pending" ? { ...content, ...override } : content;
             return (
-              <li key={message.id} className="pl-7">
+              <li key={message.id} className="sidekick-rise pl-9">
                 <ActionCard
                   card={card}
                   createdAt={message.createdAt}
@@ -213,7 +213,7 @@ export function MessageList({
           }
           const label = content.status === "done" ? "Done" : content.status === "failed" ? "Failed" : "Cancelled";
           return (
-            <li key={message.id} className="pl-7 text-xs text-muted">
+            <li key={message.id} className="pl-9 text-[13px] text-muted">
               {label}
               {content.result?.message ? <Fragment>: {content.result.message}</Fragment> : null}
             </li>

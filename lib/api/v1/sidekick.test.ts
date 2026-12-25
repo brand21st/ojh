@@ -9,6 +9,7 @@ import { permissionsFor } from "@/lib/permissions/rbac";
 const mocks = vi.hoisted(() => ({
   admin: { admin: true },
   askSidekick: vi.fn(async () => ({ threadId: "t", answer: "ok", actions: [], tools: [] })),
+  proposeTicket: vi.fn(async () => ({ threadId: "t", actions: [] })),
   listThreads: vi.fn(async () => ({ threads: [] })),
   getThread: vi.fn(async () => ({ thread: {}, messages: [] })),
   unreadCount: vi.fn(async () => ({ unread: 0 })),
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/supabase/admin", () => ({ hasAdminClient: () => true, createAdminClient: () => mocks.admin }));
 vi.mock("@/modules/sidekick/run", () => ({ askSidekick: mocks.askSidekick }));
+vi.mock("@/modules/sidekick/direct-ticket", () => ({ proposeTicket: mocks.proposeTicket }));
 vi.mock("@/modules/sidekick/threads", () => ({
   listThreads: mocks.listThreads,
   getThread: mocks.getThread,
@@ -71,6 +73,7 @@ describe("Sidekick routes", () => {
       ["GET", `sidekick/threads/${THREAD}`],
       ["GET", "sidekick/unread"],
       ["POST", "sidekick/ask"],
+      ["POST", "sidekick/tickets"],
       ["POST", `sidekick/actions/${ACTION}/confirm`],
       ["POST", `sidekick/actions/${ACTION}/cancel`],
     ]) {
@@ -88,6 +91,14 @@ describe("Sidekick routes", () => {
     await expect(call("POST", "sidekick/ask", body)).rejects.toMatchObject({ code: ERROR_CODES.RATE_LIMITED });
     expect(mocks.askSidekick).toHaveBeenCalledTimes(20);
     expect(mocks.askSidekick).toHaveBeenLastCalledWith({ supabase: userClient, admin: mocks.admin }, ctx, body);
+  });
+
+  it("sends ticket requests to proposeTicket and shares the question limit", async () => {
+    const body = { summary: "Labels do not print", page: { path: "/dashboard" } };
+    for (let i = 0; i < 20; i += 1) await expect(call("POST", "sidekick/tickets", body)).resolves.toEqual({ threadId: "t", actions: [] });
+    expect(mocks.proposeTicket).toHaveBeenLastCalledWith({ supabase: userClient, admin: mocks.admin }, ctx, body);
+    await expect(call("POST", "sidekick/tickets", body)).rejects.toMatchObject({ code: ERROR_CODES.RATE_LIMITED });
+    await expect(call("POST", "sidekick/ask", { question: "Hello", page: { path: "/dashboard" } })).rejects.toMatchObject({ code: ERROR_CODES.RATE_LIMITED });
   });
 
   it("routes thread reads with the service role and the tenant", async () => {

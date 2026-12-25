@@ -3,6 +3,7 @@ import { addressProblem } from "@/components/shopify-app/address-modal";
 import { bookableServices, bookingBlocker, bookingDefaults, parcelPayload } from "@/components/shopify-app/booking";
 import { bulkBookingPending, bulkIssueLines } from "@/components/shopify-app/bulk-book-modal";
 import {
+  downloadFileName,
   formatWeight,
   isShipmentActive,
   orderStatusBadge,
@@ -10,9 +11,12 @@ import {
   positiveNumber,
   shipmentStatusBadge,
 } from "@/components/shopify-app/format";
+import { labelRowState, labelsQuery } from "@/components/shopify-app/labels-page";
+import { canCloseManifest } from "@/components/shopify-app/manifests-page";
 import { isBookable, ordersQuery } from "@/components/shopify-app/orders-page";
+import { ordersTabFromShow } from "@/components/shopify-app/orders-view";
 import { setupChecklist } from "@/components/shopify-app/setup";
-import type { IndiaPostSettings, OrderDetail } from "@/components/shopify-app/types";
+import type { IndiaPostSettings, LabelRow, OrderDetail } from "@/components/shopify-app/types";
 
 function settings(overrides: Partial<IndiaPostSettings> = {}): IndiaPostSettings {
   return {
@@ -20,6 +24,9 @@ function settings(overrides: Partial<IndiaPostSettings> = {}): IndiaPostSettings
     environment: "PRODUCTION",
     hasPassword: true,
     contracts: [{ serviceCode: "SP_INLAND_PARCEL", contractId: "40012345", isDefault: true, isActive: true }],
+    barcodeRanges: [
+      { prefix: "EY", suffix: "IN", startNumber: 12345678, endNumber: 12346677, nextNumber: 12345700, serviceCode: "SP_INLAND_PARCEL" },
+    ],
     defaultServiceCode: "SP_INLAND_PARCEL",
     defaultLengthCm: 20,
     defaultWidthCm: 15,
@@ -90,6 +97,11 @@ describe("setup checklist", () => {
     const ready = setupChecklist(settings(), 3);
     expect(ready.every((step) => step.done)).toBe(true);
   });
+
+  it("keeps the contract step open until the contract has a barcode series", () => {
+    const noSeries = setupChecklist(settings({ barcodeRanges: [] }), 0);
+    expect(noSeries.find((step) => step.id === "contract")?.done).toBe(false);
+  });
 });
 
 describe("booking form", () => {
@@ -111,6 +123,22 @@ describe("booking form", () => {
     expect(bookingDefaults(pinned, settings()).serviceCode).toBe("SP_INLAND_PARCEL");
   });
 
+  it("only offers services whose barcode series still has barcodes", () => {
+    const both = settings({
+      contracts: [
+        { serviceCode: "SP_INLAND_PARCEL", contractId: "40012345", isActive: true },
+        { serviceCode: "BUSINESS_PARCEL", contractId: "40067890", isActive: true },
+      ],
+    });
+    expect(bookableServices(both).map((option) => option.code)).toEqual(["SP_INLAND_PARCEL"]);
+    const usedUp = settings({
+      barcodeRanges: [
+        { prefix: "EY", startNumber: 1, endNumber: 10, nextNumber: 11, serviceCode: "SP_INLAND_PARCEL" },
+      ],
+    });
+    expect(bookableServices(usedUp)).toEqual([]);
+  });
+
   it("validates the parcel before calling India Post", () => {
     const form = bookingDefaults(order(), settings());
     expect(parcelPayload(form)).toEqual({
@@ -128,6 +156,11 @@ describe("booking form", () => {
     expect(bookingBlocker(order(), settings())).toBeNull();
     expect(bookingBlocker(order(), settings({ status: "NOT_CONNECTED" }))?.href).toBe("/shopify/settings");
     expect(bookingBlocker(order(), settings({ contracts: [] }))?.href).toBe("/shopify/settings#contract");
+    const noSeries = bookingBlocker(order(), settings({ barcodeRanges: [] }));
+    expect(noSeries).toEqual({
+      message: "Add the barcode series India Post allotted for Speed Post Parcel in Settings before booking.",
+      href: "/shopify/settings#contract",
+    });
     expect(bookingBlocker(order({ shipment: { id: "s", status: "BOOKED" } }), settings())?.message).toContain("already");
     expect(bookingBlocker(order({ shipment: { id: "s", status: "FAILED" } }), settings())).toBeNull();
     expect(bookingBlocker(order({ shipping_address: { pincode: "5700" } }), settings())?.message).toContain("PIN code");
@@ -136,8 +169,9 @@ describe("booking form", () => {
 
 describe("orders list", () => {
   it("maps tabs and search to the orders query", () => {
-    expect(ordersQuery("to-book", "", 1)).toBe("orders?page=1&pageSize=25&status=IMPORTED");
-    expect(ordersQuery("all", " asha ", 2)).toBe("orders?page=2&pageSize=25&q=asha");
+    expect(ordersQuery("unfulfilled", "", 1)).toBe("orders?page=1&pageSize=25&sort=-order_number&fulfillment=unfulfilled");
+    expect(ordersQuery("booked", "", 1)).toBe("orders?page=1&pageSize=25&sort=-order_number&statuses=BOOKED%2CIN_TRANSIT%2CDELIVERED");
+    expect(ordersQuery("all", " asha ", 2)).toBe("orders?page=2&pageSize=25&sort=-order_number&q=asha");
   });
 
   it("lets merchants select only orders that still need booking", () => {
@@ -177,5 +211,71 @@ describe("address edit", () => {
     expect(addressProblem({ ...base, pincode: "57001" })).toBe("PIN code must be 6 digits.");
     expect(addressProblem({ ...base, phone: "12345" })).toBe("Enter a 10-digit Indian mobile number.");
     expect(addressProblem({ ...base, city: "" })).toBe("Enter the city.");
+  });
+});
+
+describe("file downloads", () => {
+  it("takes the file name from Content-Disposition, falling back when it is missing", () => {
+    expect(downloadFileName('attachment; filename="manifest_MN-1_india_post.xlsx"', "manifest.xlsx")).toBe(
+      "manifest_MN-1_india_post.xlsx"
+    );
+    expect(downloadFileName("inline; filename=MN-1.pdf", "manifest.pdf")).toBe("MN-1.pdf");
+    expect(downloadFileName(null, "manifest.pdf")).toBe("manifest.pdf");
+  });
+});
+
+describe("manifests", () => {
+  it("only offers Close on a draft that has parcels", () => {
+    expect(canCloseManifest({ status: "DRAFT", shipmentCount: 3 })).toBe(true);
+    expect(canCloseManifest({ status: "DRAFT", shipmentCount: 0 })).toBe(false);
+    expect(canCloseManifest({ status: "CLOSED", shipmentCount: 3 })).toBe(false);
+    expect(canCloseManifest({ status: "HANDED_OVER", shipmentCount: 3 })).toBe(false);
+  });
+});
+
+describe("labels", () => {
+  const row = (overrides: Partial<LabelRow> = {}): LabelRow => ({
+    id: "lab-1",
+    shipmentId: "shp-1",
+    orderNumber: "#1042",
+    barcode: "EY123456785IN",
+    createdAt: "2026-12-22T10:00:00Z",
+    downloadedAt: null,
+    indiaPostLabelId: "lab-1",
+    barcodeStatus: "READY",
+    ...overrides,
+  });
+
+  it("marks a label ready, downloaded, or still waiting for India Post", () => {
+    expect(labelRowState(row())).toEqual({ ready: true, label: "Ready", tone: "success" });
+    expect(labelRowState(row({ downloadedAt: "2026-12-22T11:00:00Z" }))).toEqual({
+      ready: true,
+      label: "Downloaded",
+      tone: "neutral",
+    });
+    expect(labelRowState(row({ indiaPostLabelId: null, barcodeStatus: "PENDING" }))).toEqual({
+      ready: false,
+      label: "Waiting for India Post",
+      tone: "caution",
+    });
+    expect(labelRowState(row({ barcodeStatus: "FAILED" }))).toEqual({ ready: false, label: "Label failed", tone: "critical" });
+  });
+
+  it("builds the list query for each view", () => {
+    expect(labelsQuery("to-print", "", 1)).toBe("labels?page=1&pageSize=25&downloaded=no");
+    expect(labelsQuery("printed", " 1042 ", 2)).toBe("labels?page=2&pageSize=25&downloaded=yes&q=1042");
+    expect(labelsQuery("all", "", 1)).toBe("labels?page=1&pageSize=25");
+  });
+});
+
+describe("ordersTabFromShow", () => {
+  it("opens the view named in ?show=", () => {
+    expect(ordersTabFromShow("booked")).toBe("booked");
+    expect(ordersTabFromShow(["all", "booked"])).toBe("all");
+  });
+  it("falls back to Unfulfilled for a missing or unknown view", () => {
+    expect(ordersTabFromShow(undefined)).toBe("unfulfilled");
+    expect(ordersTabFromShow("archived")).toBe("unfulfilled");
+    expect(ordersTabFromShow("unfulfilled")).toBe("unfulfilled");
   });
 });

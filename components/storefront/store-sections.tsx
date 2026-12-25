@@ -1,12 +1,34 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { ArrowUpRight, House, LayoutGrid, Mail, MessageCircle, Play, Quote, ShieldCheck, ShoppingBag, Star, Store } from "lucide-react";
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
+import { usePreviewEditing } from "./preview-mark";
 import s from "./marketplace.module.css";
 
 /** Store Builder sections that only need their own settings (no cart or catalog state). */
+
+/** Where an action leads: something on this page, or the store home when shown on a website page. */
+export type ActionTarget = { onClick: () => void; href?: undefined } | { href: string; onClick?: undefined };
+
+/** A button for an action on this page, a link for one that opens another. */
+export function Action({ to, ...props }: { to: ActionTarget } & Pick<ComponentProps<"button">, "className" | "children" | "aria-label">) {
+  return to.href === undefined ? <button type="button" onClick={to.onClick} {...props} /> : <a href={to.href} {...props} />;
+}
+
+/** Reports an image that can't be shown. One that failed before React took over sends no event, so it is checked too. */
+export function onImageFailure(report: () => void) {
+  return {
+    onError: report,
+    ref: (img: HTMLImageElement | null) => {
+      if (img?.complete && img.currentSrc && !img.naturalWidth) report();
+    },
+  };
+}
+
+/** The heading of a hero: the page's main one, or an ordinary one when the page has its title above. */
+export type HeroHeading = "h1" | "h2";
 
 export function SectionHead({ id, title, aside }: { id: string; title: string; aside?: ReactNode }) {
   if (!title) return null;
@@ -15,7 +37,7 @@ export function SectionHead({ id, title, aside }: { id: string; title: string; a
 
 export function PromoBannerSection({ section, storeHref }: { section: LayoutSection<"promo_banner">; storeHref: (href: string) => string }) {
   const { title, body, ctaLabel, ctaHref, imageUrl, tone } = section.settings;
-  const href = ctaHref ? (ctaHref.startsWith("/") ? storeHref(ctaHref) : ctaHref) : "";
+  const href = ctaHref ? storeHref(ctaHref) : "";
   const external = /^https?:\/\//i.test(href);
   return (
     <section id={`section-${section.id}`} className={`${s.section} ${s.promo}`} data-tone={tone} aria-labelledby={`promo-${section.id}`}>
@@ -81,6 +103,8 @@ export function TrustBadgesSection({ items, fallback }: { items: Array<{ title: 
 /** Click-to-load embeds: no third-party iframe (or cookies) until the shopper asks to play. */
 function VideoCard({ url, caption, vertical = false }: { url: string; caption: string; vertical?: boolean }) {
   const [playing, setPlaying] = useState(false);
+  // A player keeps every click on it to itself.
+  if (usePreviewEditing() && playing) setPlaying(false);
   const embed = videoEmbed(url);
   if (!embed) return null;
   return (
@@ -148,7 +172,7 @@ export function WhatsAppFloat({ phone, message, position, storeName }: { phone: 
 
 export function AnnouncementBar({ text, href, storeHref, marquee = false }: { text: string; href: string; storeHref: (href: string) => string; marquee?: boolean }) {
   if (!text) return null;
-  const target = href ? (href.startsWith("/") ? storeHref(href) : href) : "";
+  const target = href ? storeHref(href) : "";
   const external = /^https?:\/\//i.test(target) ? { target: "_blank", rel: "noopener noreferrer" } : {};
   const content = target ? <a href={target} {...external}>{text}</a> : <span>{text}</span>;
   if (!marquee) return <div className={s.announcement} role="region" aria-label="Announcement">{content}</div>;
@@ -164,19 +188,19 @@ export function AnnouncementBar({ text, href, storeHref, marquee = false }: { te
 }
 
 /** Image on one half, copy on the other. Uses the live cover image, else a product photo. */
-export function HeroSplit({ title, subtitle, ctaLabel, imageUrl, onCta }: { title: string; subtitle: string; ctaLabel: string; imageUrl: string | null; onCta: () => void }) {
+export function HeroSplit({ title, subtitle, ctaLabel, imageUrl, onImageFail, cta, heading: Heading = "h1" }: { title: string; subtitle: string; ctaLabel: string; imageUrl: string | null; onImageFail?: () => void; cta: ActionTarget; heading?: HeroHeading }) {
   return (
     <section className={s.heroSplit} aria-labelledby="hero-title">
       <div className={s.heroSplitMedia}>
         {imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element -- cover/product image already optimized at upload.
-          <img src={imageUrl} alt="" fetchPriority="high" />
+          <img src={imageUrl} alt="" fetchPriority="high" {...(onImageFail ? onImageFailure(onImageFail) : {})} />
         ) : <span aria-hidden className={s.heroSplitBlank} />}
       </div>
       <div className={s.heroSplitCopy}>
-        <h1 id="hero-title">{title}</h1>
+        <Heading id="hero-title">{title}</Heading>
         {subtitle ? <p>{subtitle}</p> : null}
-        <button type="button" className={s.primary} onClick={onCta}>{ctaLabel}</button>
+        <Action to={cta} className={s.primary}>{ctaLabel}</Action>
       </div>
     </section>
   );
@@ -231,17 +255,17 @@ export function ProfileTabs({ onHome, onShop, onCategories, onContact }: { onHom
 }
 
 /** Oversized headline running behind a centred photo, with a short line and a pill button. */
-export function HeroStatement({ title, subtitle, ctaLabel, imageUrl, onCta }: { title: string; subtitle: string; ctaLabel: string; imageUrl: string | null; onCta: () => void }) {
+export function HeroStatement({ title, subtitle, ctaLabel, imageUrl, onImageFail, cta, heading: Heading = "h1" }: { title: string; subtitle: string; ctaLabel: string; imageUrl: string | null; onImageFail?: () => void; cta: ActionTarget; heading?: HeroHeading }) {
   return (
     <section className={s.heroStatement} aria-labelledby="hero-title">
-      <h1 id="hero-title" className={s.heroStatementTitle}>{title}</h1>
+      <Heading id="hero-title" className={s.heroStatementTitle}>{title}</Heading>
       {imageUrl ? (
         // eslint-disable-next-line @next/next/no-img-element -- cover/product image already optimized at upload.
-        <img className={s.heroStatementImage} src={imageUrl} alt="" fetchPriority="high" />
+        <img className={s.heroStatementImage} src={imageUrl} alt="" fetchPriority="high" {...(onImageFail ? onImageFailure(onImageFail) : {})} />
       ) : null}
       <div className={s.heroStatementCopy}>
         {subtitle ? <p>{subtitle}</p> : null}
-        <button type="button" className={s.primary} onClick={onCta}>{ctaLabel}</button>
+        <Action to={cta} className={s.primary}>{ctaLabel}</Action>
       </div>
     </section>
   );
@@ -264,7 +288,7 @@ export function CountdownSection({ section, storeHref }: { section: LayoutSectio
   }, []);
   const left = remaining(endsAt, now ?? 0);
   if (!endsAt || (now !== null && left.done)) return null;
-  const href = ctaHref ? (ctaHref.startsWith("/") ? storeHref(ctaHref) : ctaHref) : "";
+  const href = ctaHref ? storeHref(ctaHref) : "";
   const cells: Array<[string, number]> = [["Days", left.days], ["Hours", left.hours], ["Mins", left.mins], ["Secs", left.secs]];
   return (
     <section id={`section-${section.id}`} className={`${s.section} ${s.countdown}`} aria-labelledby={`cd-${section.id}`}>
@@ -286,12 +310,12 @@ export function CountdownSection({ section, storeHref }: { section: LayoutSectio
 }
 
 /** Phone-only floating tab bar. The cart tab mirrors the header cart. */
-export function MobileTabBar({ cartCount, onHome, onShop, onCategories, onCart }: { cartCount: number; onHome: () => void; onShop: () => void; onCategories?: () => void; onCart: () => void }) {
+export function MobileTabBar({ cartCount, home, shop, categories, onCart }: { cartCount: number; home: ActionTarget; shop: ActionTarget; categories?: ActionTarget; onCart: () => void }) {
   return (
     <nav className={s.tabBar} aria-label="Quick navigation">
-      <button type="button" onClick={onHome}><House size={19} aria-hidden /><span>Home</span></button>
-      <button type="button" onClick={onShop}><Store size={19} aria-hidden /><span>Shop</span></button>
-      {onCategories ? <button type="button" onClick={onCategories}><LayoutGrid size={19} aria-hidden /><span>Categories</span></button> : null}
+      <Action to={home}><House size={19} aria-hidden /><span>Home</span></Action>
+      <Action to={shop}><Store size={19} aria-hidden /><span>Shop</span></Action>
+      {categories ? <Action to={categories}><LayoutGrid size={19} aria-hidden /><span>Categories</span></Action> : null}
       <button type="button" onClick={onCart} aria-label={`Cart, ${cartCount} items`}>
         <span className={s.tabIcon}><ShoppingBag size={19} aria-hidden />{cartCount ? <span className={s.tabBadge}>{cartCount}</span> : null}</span>
         <span aria-hidden>Cart</span>
@@ -300,6 +324,6 @@ export function MobileTabBar({ cartCount, onHome, onShop, onCategories, onCart }
   );
 }
 
-export function ViewAllPill({ label = "View all", onClick }: { label?: string; onClick: () => void }) {
-  return <button type="button" className={s.viewAll} onClick={onClick}>{label}<span aria-hidden><ArrowUpRight size={14} /></span></button>;
+export function ViewAllPill({ label = "View all", to }: { label?: string; to: ActionTarget }) {
+  return <Action to={to} className={s.viewAll}>{label}<span aria-hidden><ArrowUpRight size={14} /></span></Action>;
 }

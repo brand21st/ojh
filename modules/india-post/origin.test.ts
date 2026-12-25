@@ -30,6 +30,24 @@ describe("indiaPostBookingOfficeId", () => {
 });
 
 describe("resolveIndiaPostOrigin", () => {
+  it("still resolves when the receiver PIN lookup is down", async () => {
+    const origin = await resolveIndiaPostOrigin(
+      {
+        async searchPostOffices(pin: string) {
+          if (pin !== "683565") throw new Error("PIN search is down");
+          return [
+            { office_id: "21260001", office_name: "Sender SO", pincode: "683565", city_name: "Ernakulam", state_name: "Kerala", delivery_office_flag: true },
+          ];
+        },
+      },
+      { pickup_dropoff_office_id: "21260001" },
+      { pincode: "683565", city: "Ernakulam", state: "Kerala" },
+      "560097"
+    );
+    expect(origin).toMatchObject({ officeId: "21260001", pincode: "683565" });
+    expect(origin.deliveryOfficeName).toBeUndefined();
+  });
+
   it("keeps the booking office pin and uses dest offices for delivery name", async () => {
     const origin = await resolveIndiaPostOrigin(
       {

@@ -3,35 +3,13 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Check } from "lucide-react";
+import { formatOrderQuota, planPreviewFeatures } from "@/components/landing/plan-preview";
 import type { PublicPlan } from "@/components/billing/plan-picker";
 import { yearlySavingsPaise } from "@/modules/billing/prices";
 import { cn } from "@/lib/utils";
 
-function formatOrderQuota(limit: number) {
-  return limit.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
-
 function formatLandingPrice(paise: number) {
   return `₹${formatOrderQuota(Math.round(paise / 100))}`;
-}
-
-function getPreviewFeatures(plan: PublicPlan) {
-  const quotaCopy = `Up to ${formatOrderQuota(plan.monthlyOrderLimit)} orders/month`;
-  const features = (plan.features.length ? plan.features : [quotaCopy]).filter(
-    (feature) => !/^up to [\d,]+ orders/i.test(feature)
-  );
-  const preview = [quotaCopy, ...features].slice(0, 6);
-  const priorityFeatures = ["WhatsApp (Wati) notifications", "Custom packing labels"];
-  let replaceIndex = preview.length - 1;
-
-  for (const feature of priorityFeatures) {
-    if (features.includes(feature) && !preview.includes(feature)) {
-      preview[replaceIndex] = feature;
-      replaceIndex = Math.max(0, replaceIndex - 1);
-    }
-  }
-
-  return preview;
 }
 
 export function PricingPlanGrid({ plans, inclusiveLabel = false }: { plans: PublicPlan[]; inclusiveLabel?: boolean }) {
@@ -76,7 +54,7 @@ export function PricingPlanGrid({ plans, inclusiveLabel = false }: { plans: Publ
           const featured = plan.slug === "pro";
           const price =
             cycle === "yearly" ? plan.yearlyPricePaise : plan.monthlyPricePaise;
-          const previewFeatures = getPreviewFeatures(plan);
+          const previewFeatures = planPreviewFeatures(plan);
 
           return (
             <article

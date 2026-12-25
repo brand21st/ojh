@@ -14,6 +14,7 @@ import type {
   productListQuery,
   updateProductSchema,
 } from "@/modules/products/schema";
+import type { ProductOption } from "@/modules/products/variant-options";
 
 type CreateInput = z.infer<typeof createProductSchema>;
 type UpdateInput = z.infer<typeof updateProductSchema>;
@@ -21,8 +22,8 @@ type AdjustInput = z.infer<typeof adjustInventorySchema>;
 type ListQuery = z.infer<typeof productListQuery>;
 type MovementQuery = z.infer<typeof inventoryMovementListQuery>;
 
-const PRODUCT_SELECT =
-  "id, organization_id, name, sku, public_slug, price, compare_at_price, description, store_visible, low_stock_threshold, weight_grams, length_cm, width_cm, height_cm, active, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, image_urls, created_at, updated_at, inventory_balances(on_hand, reserved)";
+export const PRODUCT_SELECT =
+  "id, organization_id, name, sku, public_slug, price, compare_at_price, description, store_visible, low_stock_threshold, weight_grams, length_cm, width_cm, height_cm, active, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, image_urls, created_at, updated_at, group_id, option_values, variant_position, product_groups!products_group_fk(id, name, options), inventory_balances(on_hand, reserved)";
 
 function productPublicSlug(name: string, id: string) {
   const base = name
@@ -67,6 +68,18 @@ function firstBalance(value: unknown): { on_hand?: number; reserved?: number } |
   return null;
 }
 
+/** option_values means nothing once a product has left its group, so it is read only together with one. */
+function mapVariant(row: Record<string, unknown>) {
+  const embedded = Array.isArray(row.product_groups) ? row.product_groups[0] : row.product_groups;
+  if (!row.group_id || !embedded) return { group: null, optionValues: {}, variantPosition: 0 };
+  const { id, name, options } = embedded as { id: string; name: string; options: ProductOption[] };
+  const saved = (row.option_values ?? {}) as Record<string, string>;
+  const optionValues: Record<string, string> = Object.fromEntries(
+    options.filter((option) => Object.hasOwn(saved, option.name)).map((option) => [option.name, saved[option.name]])
+  );
+  return { group: { id, name, options }, optionValues, variantPosition: Number(row.variant_position ?? 0) };
+}
+
 export function mapProduct(row: Record<string, unknown>, categoryIds: string[] = []) {
   const balance = firstBalance(row.inventory_balances);
   const images = mapProductImageUrls(row.image_urls);
@@ -98,6 +111,7 @@ export function mapProduct(row: Record<string, unknown>, categoryIds: string[] =
     crossSellProductIds: [] as string[],
     onHand: Number(balance?.on_hand ?? 0),
     reserved: Number(balance?.reserved ?? 0),
+    ...mapVariant(row),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -582,7 +596,7 @@ export async function loadCatalogProducts(
   const { data, error } = await supabase
     .from("products")
     .select(
-      "id, name, sku, price, compare_at_price, description, store_visible, weight_grams, length_cm, width_cm, height_cm, active, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, image_urls, inventory_balances(on_hand)"
+      "id, name, sku, price, compare_at_price, description, store_visible, weight_grams, length_cm, width_cm, height_cm, active, prepaid_enabled, cod_enabled, cod_advance_percent, return_available, image_urls, group_id, option_values, product_groups!products_group_fk(name, options), inventory_balances(on_hand)"
     )
     .eq("organization_id", organizationId)
     .in("id", unique);

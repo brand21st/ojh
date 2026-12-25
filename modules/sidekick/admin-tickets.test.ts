@@ -168,7 +168,7 @@ beforeEach(() => {
     ],
     sidekick_messages: [
       { id: "m1", organization_id: ORG, thread_id: THREAD, role: "user", content: { text: "Labels broken" }, tool_calls: null, page_context: { path: "/dashboard/orders" }, created_at: old },
-      { id: "m2", organization_id: ORG, thread_id: THREAD, role: "assistant", content: { text: "I can open a ticket." }, tool_calls: [{ name: "create_support_ticket", arguments: "{}", ok: true }], page_context: { path: "/dashboard/orders" }, created_at: "2026-12-01T10:00:01.000Z" },
+      { id: "m2", organization_id: ORG, thread_id: THREAD, role: "assistant", content: { text: "I can open a ticket." }, tool_calls: [{ name: "create_support_ticket", arguments: "{}", ok: true, result: "looked-up data" }], page_context: { path: "/dashboard/orders" }, created_at: "2026-12-01T10:00:01.000Z" },
       { id: "m3", organization_id: ORG, thread_id: THREAD, role: "action", content: { actionId: "a-1", kind: "create_ticket", status: "pending", preview: { title: "Create a support ticket", items: [], skipped: [], confirmLabel: "Create ticket" } }, tool_calls: null, page_context: null, created_at: "2026-12-01T10:00:02.000Z" },
       { id: "x1", organization_id: ORG_2, thread_id: THREAD_2, role: "user", content: { text: "other thread" }, created_at: old },
     ],
@@ -253,6 +253,8 @@ describe("admin tickets", () => {
     expect(out.organization).toEqual({ id: ORG, name: "Acme Traders" });
     expect(out.creator).toEqual({ id: USER, fullName: "Asha Merchant", email: "asha@example.com" });
     expect(out.messages.map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
+    // Removed from the admin view: saved lookup results are only for Sidekick's own memory.
+    expect(JSON.stringify(out.messages)).not.toContain("looked-up data");
     expect(out.messages[1]).toMatchObject({ toolCalls: [{ name: "create_support_ticket", ok: true }], pageContext: { path: "/dashboard/orders" } });
     expect(out.messages[2].action).toEqual({ status: "done", result: { message: "Ticket PBS-2026-0001 created.", applied: ["PBS-2026-0001"], skipped: [] } });
     expect(out.messages[0].action).toBeNull();

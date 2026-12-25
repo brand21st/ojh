@@ -1,5 +1,6 @@
 import { assertOrganizationMatch, createShopifyTenantAdmin } from "@/lib/shopify-app/tenant-admin";
 import { startInstallBackfillOnce } from "@/lib/shopify-app/backfill";
+import { shopifyPlanSummary } from "@/lib/shopify-app/billing";
 import type { ShopifyAppContext } from "@/lib/shopify-app/context";
 
 export type ShopifyBootstrapPayload = {
@@ -10,6 +11,7 @@ export type ShopifyBootstrapPayload = {
   shippingReadiness: "connected" | "setup_required" | "provisioning" | "authorization_required" | "error";
   nextSteps: { id: string; label: string; status: "complete" | "current" | "upcoming" }[];
   shopifyUserId: string | null;
+  plan: Awaited<ReturnType<typeof shopifyPlanSummary>>;
 };
 
 export async function buildShopifyBootstrap(
@@ -18,7 +20,8 @@ export async function buildShopifyBootstrap(
 ): Promise<ShopifyBootstrapPayload> {
   assertOrganizationMatch(ctx.organizationId, requestedOrganizationId);
   const tenant = createShopifyTenantAdmin(ctx.organizationId);
-  await startInstallBackfillOnce(ctx);
+  // The first open also starts the free trial; without a plan every booking route is locked.
+  const [plan] = await Promise.all([shopifyPlanSummary(ctx.organizationId), startInstallBackfillOnce(ctx)]);
 
   const { data: connection } = await tenant
     .from("india_post_connections")
@@ -44,9 +47,9 @@ export async function buildShopifyBootstrap(
     {
       id: "india-post",
       label: "Connect India Post account",
-      status: "upcoming",
+      status: indiaConfigured ? "complete" : "current",
     },
-    { id: "shipping", label: "Configure shipping settings", status: "upcoming" },
+    { id: "shipping", label: "Configure shipping settings", status: indiaConfigured ? "current" : "upcoming" },
     { id: "ready", label: "Ready for shipping", status: "upcoming" },
   ];
 
@@ -61,5 +64,6 @@ export async function buildShopifyBootstrap(
     shippingReadiness,
     nextSteps,
     shopifyUserId: ctx.shopifyUserId,
+    plan,
   };
 }

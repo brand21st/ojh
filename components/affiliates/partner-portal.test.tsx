@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/partner/dashboard" }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth: { signOut: async () => undefined } }) }));
-vi.mock("@/lib/analytics/posthog", () => ({ resetAnalyticsUser: vi.fn() }));
 vi.mock("recharts", () => {
   const Box = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
   return { ResponsiveContainer: Box, AreaChart: Box, Area: () => null, CartesianGrid: () => null, Tooltip: () => null, XAxis: () => null, YAxis: () => null };

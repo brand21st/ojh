@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { CodeBlock } from "@/app/(site)/(marketing)/developers/docs-code";
 import { DocsHeader, DocsSection, Endpoint, InlineCode, Note } from "@/app/(site)/(marketing)/developers/docs-ui";
 import { marketingMetadata } from "@/lib/seo/metadata";
+import { MERCHANT_ERROR_CODES } from "@/modules/merchant-api/errors";
 import { MERCHANT_V1_ROUTES } from "@/modules/merchant-api/openapi-document";
 
 export const metadata: Metadata = marketingMetadata({
@@ -9,33 +10,6 @@ export const metadata: Metadata = marketingMetadata({
   description: "Implemented PostBus Merchant API v1 endpoints, errors, rate limits, and idempotency.",
   path: "/developers/api-reference",
 });
-
-const META: Record<string, { scope: string; purpose: string }> = {
-  "GET /me": { scope: "any", purpose: "Key prefix, organization name, scopes, and capabilities. Never returns the secret." },
-  "GET /meta/schema": { scope: "any", purpose: "Curated field contract, limits, and allowed values. Not the PostgreSQL schema." },
-  "POST /orders": { scope: "orders:write", purpose: "Create an order with source API. Does not book India Post." },
-  "POST /orders/bulk": { scope: "orders:write", purpose: "Import up to 25 rows. Returns per-row success or error." },
-  "GET /orders": { scope: "orders:read", purpose: "List orders. Query updated_since, status, limit (max 100), cursor." },
-  "GET /orders/{orderId}": { scope: "orders:read", purpose: "Fetch one order in the key’s organization." },
-  "PATCH /orders/{orderId}": { scope: "orders:write", purpose: "Address and weights only, before booking." },
-  "POST /orders/{orderId}/book": { scope: "shipments:book", purpose: "Enqueue India Post booking. 202 queued is not BOOKED." },
-  "GET /shipments": { scope: "shipments:read", purpose: "List shipments for the organization." },
-  "GET /shipments/{shipmentId}": { scope: "shipments:read", purpose: "Fetch one shipment." },
-  "GET /shipments/{shipmentId}/tracking": { scope: "tracking:read", purpose: "Cached tracking events. May enqueue a refresh." },
-  "GET /shipments/{shipmentId}/label": { scope: "labels:read", purpose: "Authenticated PDF. 404 until a label file exists." },
-  "GET /webhook-subscriptions": { scope: "webhooks:read", purpose: "List outbound webhook subscriptions." },
-  "POST /webhook-subscriptions": { scope: "webhooks:manage", purpose: "Create an HTTPS subscription. Secret shown once." },
-  "GET /webhook-subscriptions/{subscriptionId}": { scope: "webhooks:read", purpose: "Fetch one subscription." },
-  "PATCH /webhook-subscriptions/{subscriptionId}": { scope: "webhooks:manage", purpose: "Update URL, events, or enabled state." },
-  "DELETE /webhook-subscriptions/{subscriptionId}": { scope: "webhooks:manage", purpose: "Disable the subscription. History is kept." },
-  "GET /webhook-subscriptions/{subscriptionId}/deliveries": { scope: "webhooks:read", purpose: "Recent delivery attempts." },
-  "POST /webhook-subscriptions/{subscriptionId}/test": { scope: "webhooks:manage", purpose: "Send a webhook.test event." },
-  "POST /webhook-subscriptions/{subscriptionId}/rotate-secret": { scope: "webhooks:manage", purpose: "Rotate the signing secret. Shown once." },
-  "POST /webhook-subscriptions/{subscriptionId}/deliveries/{deliveryId}/retry": {
-    scope: "webhooks:manage",
-    purpose: "Retry a failed delivery.",
-  },
-};
 
 const SUCCESS = `{
   "success": true,
@@ -59,7 +33,7 @@ export default function ApiReferencePage() {
       <DocsHeader
         kicker="Contract"
         title="API reference"
-        description="Implemented Merchant API v1 only. Machine-readable copies are published as OpenAPI 3.1."
+        description="Every Merchant API v1 route. The OpenAPI 3.1 file has all request and response fields."
       />
 
       <p className="mb-8 text-sm text-zinc-600">
@@ -80,21 +54,7 @@ export default function ApiReferencePage() {
 
       <DocsSection title="Error envelope">
         <div className="flex flex-wrap gap-1.5">
-          {[
-            "INVALID_API_KEY",
-            "API_KEY_REVOKED",
-            "API_KEY_EXPIRED",
-            "INSUFFICIENT_SCOPE",
-            "MERCHANT_API_DISABLED",
-            "RESOURCE_NOT_FOUND",
-            "VALIDATION_ERROR",
-            "DUPLICATE_ORDER",
-            "IDEMPOTENCY_CONFLICT",
-            "BOOKING_NOT_ALLOWED",
-            "RATE_LIMIT_EXCEEDED",
-            "UPSTREAM_SERVICE_UNAVAILABLE",
-            "INTERNAL_ERROR",
-          ].map((code) => (
+          {Object.values(MERCHANT_ERROR_CODES).map((code) => (
             <InlineCode key={code}>{code}</InlineCode>
           ))}
         </div>
@@ -113,14 +73,13 @@ export default function ApiReferencePage() {
         <div className="space-y-3">
           {MERCHANT_V1_ROUTES.map((route) => {
             const key = `${route.method} ${route.path}`;
-            const meta = META[key];
             return (
               <Endpoint
                 key={key}
                 method={route.method}
                 path={`/api/merchant/v1${route.path}`}
-                scope={meta?.scope}
-                purpose={meta?.purpose}
+                scope={route.scope}
+                purpose={route.purpose}
               />
             );
           })}
@@ -132,6 +91,8 @@ export default function ApiReferencePage() {
           <li>120 requests/minute per API key</li>
           <li>300 requests/minute per organization</li>
           <li>30 booking posts/minute per key</li>
+          <li>60 live rate requests/minute per organization</li>
+          <li>60 PIN code requests/minute per organization</li>
           <li>100 bulk rows counted per minute toward bulk quota</li>
           <li>20 invalid-key attempts/minute per IP</li>
           <li>Payload 256 KB (512 KB bulk)</li>

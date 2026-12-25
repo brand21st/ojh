@@ -27,7 +27,6 @@ import type { ErrorQuickAction } from "@/modules/orders/error-facts";
 import { OrderDimensionBadge } from "@/components/orders/order-dimension-badge";
 import { ShopifyPaymentConfirm } from "@/components/orders/shopify-payment-confirm";
 import { BulkIndiaPostBooking } from "@/components/bookings/bulk-india-post-booking";
-import { PrebookingReviewDialog } from "@/components/orders/prebooking-review-dialog";
 import { AddToQueueButton } from "@/components/booking-queue/add-to-queue-button";
 import { DataTable, type DataTableColumn } from "@/components/dashboard/data-table";
 import {
@@ -84,7 +83,6 @@ import {
 } from "@/lib/dashboard/orders-list-query";
 import {
   asPaginated,
-  boolField,
   customerName,
   customerPhone,
   itemCount,
@@ -116,8 +114,8 @@ import {
 import { isIndiaPostBookingInFlight } from "@/modules/india-post/booking-status";
 import { tariffListState, type TariffListState } from "@/modules/india-post/tariff-list";
 import type { TariffQuote } from "@/modules/india-post/tariff-contract";
-import { ORDER_SOURCE_LABELS, ORDER_SOURCES, ORDER_STATUSES, PAYMENT_STATUSES, PAYMENT_STATUS_LABELS } from "@/types/domain";
-import type { AutomationSettings, BulkOrderStatusResult, DashboardKpis, IndiaPostConfig, IntegrationsResponse, OrderRecord, Paginated } from "@/types/api";
+import { ORDER_SOURCE_FILTER_LABELS, ORDER_SOURCE_FILTERS, ORDER_STATUSES, PAYMENT_STATUSES, PAYMENT_STATUS_LABELS } from "@/types/domain";
+import type { BulkOrderStatusResult, DashboardKpis, IndiaPostConfig, IntegrationsResponse, OrderRecord, Paginated } from "@/types/api";
 
 const COLUMN_STORAGE = "postbus.orders.columns";
 const WIDTH_STORAGE = "postbus.orders.column-widths";
@@ -193,8 +191,6 @@ export default function OrdersPage() {
   const [source, setSource] = useState("all");
   const [payment, setPayment] = useState("all");
   const [selected, setSelected] = useState<string[]>([]);
-  const [reviewIds, setReviewIds] = useState<string[] | null>(null);
-  const [checkingIds, setCheckingIds] = useState<string[]>([]);
   const [parcelOrder, setParcelOrder] = useState<OrderRecord | null>(null);
   // Opened from a booking error: saving the parcel also retries the booking.
   const [parcelBookAfterSave, setParcelBookAfterSave] = useState(false);
@@ -213,19 +209,6 @@ export default function OrdersPage() {
   const [tariffProgress, setTariffProgress] = useState<Record<string, TariffProgress>>({});
   const attemptedTariffs = useRef(new Set<string>());
   const workspaceBookingSeen = useRef<string | null | undefined>(undefined);
-  const automation = useQuery({
-    queryKey: ["automation"],
-    queryFn: () => api<AutomationSettings>("/api/v1/automation"),
-  });
-  const aiAddressCheck = boolField(
-    automation.data as Record<string, unknown> | undefined,
-    "autoAiAddressCheck",
-    "auto_ai_address_check"
-  );
-  useEffect(() => {
-    void queryClient.invalidateQueries({ queryKey: ["order-error-status"] });
-  }, [aiAddressCheck, queryClient]);
-
   const tableLayout = useQuery({
     queryKey: ["ui-table-layout", "orders"],
     queryFn: () => api<{ tableKey: string; columnWidths: Record<string, number> }>("/api/v1/ui/table-layouts/orders"),
@@ -651,7 +634,7 @@ export default function OrdersPage() {
       // The server decides whether the barcode may be sent again; this never resubmits on its own.
       return api<{ message?: string }>(`/api/v1/shipments/${shipmentId}/retry`, {
         method: "POST",
-        body: JSON.stringify({}),
+        body: JSON.stringify({ force: true }),
       });
     },
     onSuccess: (result) => {
@@ -803,34 +786,9 @@ export default function OrdersPage() {
     );
   }
 
-  async function correctAddressAndBook(row: OrderRecord) {
-    if (!aiAddressCheck) {
-      setReviewIds([row.id]);
-      return;
-    }
-    try {
-      await api("/api/v1/bookings/precheck", {
-        method: "POST",
-        body: JSON.stringify({ orderIds: [row.id], allowAi: true, forceAi: true }),
-      });
-      toast.message("Fix address and book", {
-        description: "Address lines were corrected. Booking again.",
-      });
-      if (row.shipment?.id) retryBooking.mutate(row);
-      else ship.mutate({ orderIds: [row.id], action: "fulfill" });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not correct the address.");
-    }
-  }
-
   function onErrorAction(row: OrderRecord, action: ErrorQuickAction | "details") {
     if (action === "parcel") openParcelEditor(row, Boolean(row.shipment?.id));
     else if (action === "retry") retryBooking.mutate(row);
-    else if (action === "autocorrect") {
-      if (aiAddressCheck) void correctAddressAndBook(row);
-      else setReviewIds([row.id]);
-    }
-    else if (action === "review") setReviewIds([row.id]);
     else if (action === "open") router.push(`/dashboard/orders/${row.id}`);
     else setErrorDialog({ orderId: row.id, confirmForce: action === "force" });
   }
@@ -853,8 +811,7 @@ export default function OrdersPage() {
               aria-label={next.label}
               title={next.label}
               onClick={() => {
-                if (next.action === "fulfill") setReviewIds([row.id]);
-                else ship.mutate({ orderIds: [row.id], action: next.action });
+                ship.mutate({ orderIds: [row.id], action: next.action });
               }}
             >
               <Truck className="size-3.5" />
@@ -879,8 +836,7 @@ export default function OrdersPage() {
                   className="font-semibold"
                   disabled={pending}
                   onSelect={() => {
-                    if (next.action === "fulfill") setReviewIds([row.id]);
-                    else ship.mutate({ orderIds: [row.id], action: next.action });
+                    ship.mutate({ orderIds: [row.id], action: next.action });
                   }}
                 >
                   {next.label}
@@ -965,7 +921,7 @@ export default function OrdersPage() {
             className: "w-16 px-1.5 text-center tracking-normal",
             cell: (row: OrderRecord) => (
               <div className="flex justify-center">
-                <StatusBadge value={row.source} />
+                <StatusBadge value={row.sourceLabel ?? row.source} />
               </div>
             ),
           } satisfies DataTableColumn<OrderRecord>,
@@ -996,10 +952,8 @@ export default function OrdersPage() {
             cell: (row: OrderRecord) => (
               <BookingErrorCell
                 order={row}
-                checking={checkingIds.includes(row.id)}
                 finalStatus={errorByOrder.get(row.id)}
                 busy={retryBooking.isPending && retryBooking.variables?.id === row.id}
-                aiAddressCheck={aiAddressCheck}
                 onAction={(action) => onErrorAction(row, action)}
               />
             ),
@@ -1092,8 +1046,8 @@ export default function OrdersPage() {
         <SelectTrigger className={FILTER_SELECT_CLASS}><SelectValue placeholder="Source" /></SelectTrigger>
         <SelectContent>
           <SelectItem value="all">All sources</SelectItem>
-          {ORDER_SOURCES.map((item) => (
-            <SelectItem key={item} value={item}>{ORDER_SOURCE_LABELS[item]}</SelectItem>
+          {ORDER_SOURCE_FILTERS.map((item) => (
+            <SelectItem key={item} value={item}>{ORDER_SOURCE_FILTER_LABELS[item]}</SelectItem>
           ))}
         </SelectContent>
       </Select>
@@ -1174,7 +1128,7 @@ export default function OrdersPage() {
                   variant="secondary"
                   size="xs"
                   disabled={ship.isPending}
-                  onClick={() => setReviewIds(selected)}
+                  onClick={() => ship.mutate({ orderIds: selected, action: "fulfill" })}
                 >
                   <Truck className="size-4" />
                   Ship
@@ -1342,16 +1296,6 @@ export default function OrdersPage() {
         </div>
       ) : null}
 
-      <PrebookingReviewDialog
-        open={reviewIds !== null}
-        onOpenChange={(next) => {
-          if (!next) setReviewIds(null);
-        }}
-        orderIds={reviewIds ?? []}
-        allowAi={aiAddressCheck}
-        onCheckingChange={setCheckingIds}
-        onBookReady={(ids) => ship.mutate({ orderIds: ids, action: "fulfill" })}
-      />
       {errorDialogOrder ? (
         <BookingErrorDialog
           key={`${errorDialogOrder.id}:${errorDialog?.confirmForce ? "force" : "details"}`}
@@ -1360,7 +1304,6 @@ export default function OrdersPage() {
           confirmForce={errorDialog?.confirmForce}
           forcing={forceBook.isPending}
           retrying={retryBooking.isPending}
-          aiAddressCheck={aiAddressCheck}
           onOpenChange={(next) => {
             if (!next && !forceBook.isPending) setErrorDialog(null);
           }}
@@ -1493,14 +1436,12 @@ export default function OrdersPage() {
                         onClick={(event) => event.stopPropagation()}
                         onPointerDown={(event) => event.stopPropagation()}
                       >
-                        <StatusBadge value={row.source} />
+                        <StatusBadge value={row.sourceLabel ?? row.source} />
                         {visibleColumns.error ? (
                           <BookingErrorCell
                             order={row}
-                            checking={checkingIds.includes(row.id)}
                             finalStatus={errorByOrder.get(row.id)}
                             busy={retryBooking.isPending && retryBooking.variables?.id === row.id}
-                            aiAddressCheck={aiAddressCheck}
                             onAction={(action) => onErrorAction(row, action)}
                           />
                         ) : null}

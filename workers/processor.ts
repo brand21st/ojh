@@ -1,6 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { classifyProviderError, delayForAttempt, MAX_ATTEMPTS } from "@/lib/jobs/retry";
-import { bookingFailureShipmentUpdate, isAmbiguousCeptOutcome, shouldApplyBookingFailureUpdate } from "@/modules/india-post/booking-failure-state";
+import { isAmbiguousCeptOutcome, saveBookingFailureOnShipments, shouldApplyBookingFailureUpdate } from "@/modules/india-post/booking-failure-state";
 import { logError, logInfo } from "@/lib/logger";
 import {
   AUTOMATION_DEFAULTS,
@@ -300,18 +300,12 @@ export async function processJob(queue: string, payload: JobPayload) {
       ),
     ];
     if (shouldApplyBookingFailureUpdate(queue) && failureShipmentIds.length) {
-    const shipmentPatch = bookingFailureShipmentUpdate(classified, retryable);
-    await supabase
-      .from("shipments")
-      .update({
-        status: shipmentPatch.status,
-        last_error: classified.message,
-        last_error_code: classified.code,
-      })
-      .eq("organization_id", payload.organizationId)
-      .in("id", failureShipmentIds)
-      .is("booked_at", null)
-      .in("status", [...shipmentPatch.allowedStatuses]);
+      await saveBookingFailureOnShipments(supabase, {
+        organizationId: payload.organizationId,
+        shipmentIds: failureShipmentIds,
+        classified,
+        retryable,
+      });
       await supabase.from("notifications").insert({
         organization_id: payload.organizationId,
         type: retryable ? "shipment.retrying" : "shipment.failed",
@@ -528,11 +522,10 @@ async function bookShipment(supabase: ReturnType<typeof createAdminClient>, payl
       });
     }
     if (automation.autoShopifyFulfillment) {
-      await createBackgroundJob(supabase, {
+      const { enqueueShipmentFulfillment } = await import("@/modules/shopify/fulfillment-jobs");
+      await enqueueShipmentFulfillment(supabase, {
         organizationId: payload.organizationId,
-        jobType: "shopify-fulfillment",
-        entityType: "shipment",
-        entityId: shipment.id,
+        shipmentId: shipment.id,
       });
     }
     if (automation.autoTrackingSync) {
@@ -722,15 +715,10 @@ async function generateManifest(supabase: ReturnType<typeof createAdminClient>, 
 
   const automation = await loadAutomation(supabase, payload.organizationId);
   if (automation.autoShopifyFulfillment) {
-    const { createBackgroundJob } = await import("@/modules/jobs/service");
-    // Only newly manifested shipments: re-runs must not fan out fulfillment again.
+    const { enqueueShipmentFulfillment } = await import("@/modules/shopify/fulfillment-jobs");
+    // Only newly manifested shipments, and only when booking has not already covered them.
     for (const shipmentId of added) {
-      await createBackgroundJob(supabase, {
-        organizationId: payload.organizationId,
-        jobType: "shopify-fulfillment",
-        entityType: "shipment",
-        entityId: shipmentId,
-      });
+      await enqueueShipmentFulfillment(supabase, { organizationId: payload.organizationId, shipmentId });
     }
   }
 }

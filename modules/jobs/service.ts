@@ -31,7 +31,7 @@ export async function createBackgroundJob(
       entity_type: input.entityType ?? null,
       entity_id: input.entityId ?? null,
       status: "QUEUED",
-      created_by: input.userId ?? null,
+      created_by: input.userId || null,
       progress: input.progress ?? (input.shipmentIds ? { shipmentIds: input.shipmentIds } : {}),
     })
     .select()

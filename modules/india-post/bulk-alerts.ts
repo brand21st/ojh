@@ -59,14 +59,12 @@ export const INDIA_POST_BULK_ALERTS: BulkAlertDefinition[] = [
 
 export function indiaPostBulkAlertDestinations() {
   const sentry = Boolean(process.env.SENTRY_DSN?.trim() || process.env.NEXT_PUBLIC_SENTRY_DSN?.trim());
-  const posthog = Boolean(process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN?.trim());
   return {
     sentry,
-    posthog,
     inAppNotifications: true,
-    pagingConfigured: sentry || posthog,
+    pagingConfigured: sentry,
   };
 }
 
 export const INDIA_POST_BULK_ALERT_INTEGRATION_TODO =
-  "Critical bulk alerts currently emit logInfo only. Paging requires SENTRY_DSN or PostHog. Do not treat in-app notifications as on-call.";
+  "Critical bulk alerts currently emit logInfo only. Paging requires SENTRY_DSN. Do not treat in-app notifications as on-call.";

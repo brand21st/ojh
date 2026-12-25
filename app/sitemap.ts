@@ -9,7 +9,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   if (store) return storeSitemap(store.workspace, store.organizationId);
   return publicRoutes.map((route) => ({
     url: `${siteConfig.url}${route.path === "/" ? "" : route.path}`,
-    lastModified: new Date("2026-09-26"),
+    lastModified: new Date(route.lastModified),
     changeFrequency: route.changeFrequency,
     priority: route.priority,
   }));

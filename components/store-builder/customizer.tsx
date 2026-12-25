@@ -1,51 +1,39 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { flushSync } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
   Check,
-  Eye,
-  EyeOff,
-  GripVertical,
   History,
   Loader2,
   Palette,
-  Plus,
   Rocket,
-  Trash2,
   Undo2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
-import {
-  MAX_SECTIONS,
-  SECTION_LABELS,
-  SECTION_TYPES,
-  SINGLETON_SECTIONS,
-  makeSection,
-  type LayoutSection,
-  type SectionType,
-} from "@/modules/storefront/layout/schema";
+import { MAX_SECTIONS, SECTION_TYPES, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { findTheme } from "@/modules/storefront/layout/themes";
-import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, type PreviewCategory } from "@/modules/storefront/preview";
+import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, type PreviewCategory, type PreviewTarget } from "@/modules/storefront/preview";
 import type { StoreDraft } from "@/modules/storefront/builder";
 import type { Paginated, ProductRecord } from "@/types/api";
 import { StorefrontFooterForm } from "./storefront-footer-form";
-import { StorefrontPreviewPane } from "./parts";
+import { StoreFactsNotice } from "./pages-panel";
+import { showOpened, StorefrontPreviewPane } from "./parts";
 import { HeaderForm, ProductPageForm, SectionSettingsForm, ThemeTokensForm, WhatsAppButtonForm } from "./section-editors";
+import { SectionList } from "./section-list";
 import { VersionHistoryDialog } from "./version-history";
 import styles from "./store-builder.module.css";
-import { useBuilderMutations, useCanEditStore, useStoreBuilder, useStorefront } from "./use-store-builder";
+import { AUTOSAVE_MS, uploadSectionImage, useBuilderMutations, useCanEditStore, useStoreBuilder, useStorefront } from "./use-store-builder";
+import { useStoreFacts } from "./use-store-pages";
 
 type Panel = "sections" | "theme" | "header" | "product" | "footer" | "whatsapp";
 const PANELS: Array<{ id: Panel; label: string }> = [
@@ -56,13 +44,9 @@ const PANELS: Array<{ id: Panel; label: string }> = [
   { id: "footer", label: "Footer" },
   { id: "whatsapp", label: "WhatsApp" },
 ];
-const AUTOSAVE_MS = 1200;
+const TABS_ID = "customize-tabs";
+const BACK_ID = "customize-back";
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-function sectionTitle(section: LayoutSection) {
-  const title = (section.settings as { title?: string }).title;
-  return title || SECTION_LABELS[section.type].label;
-}
 
 export function StoreCustomizer() {
   const { canWrite } = useCanEditStore();
@@ -75,6 +59,7 @@ export function StoreCustomizer() {
     queryFn: () => api<Paginated<ProductRecord>>(`/api/v1/products?page=1&pageSize=${STORE_PREVIEW_PAGE_SIZE}&active=true&storeVisible=true`),
   });
   const bundles = useQuery({ queryKey: ["inventory-bundles"], retry: false, queryFn: () => api<PreviewBundle[]>("/api/v1/inventory/bundles") });
+  const facts = useStoreFacts();
 
   const [draft, setDraft] = useState<StoreDraft | null>(null);
   const [panel, setPanel] = useState<Panel>("sections");
@@ -82,7 +67,6 @@ export function StoreCustomizer() {
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [dragId, setDragId] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const savedRef = useRef<StoreDraft | null>(null);
   const versionRef = useRef<string | null>(null);
@@ -137,6 +121,8 @@ export function StoreCustomizer() {
 
   const update = (patch: Partial<StoreDraft["layout"]>) => setDraft((current) => (current ? { ...current, layout: { ...current.layout, ...patch } } : current));
   const setSections = (sections: LayoutSection[]) => update({ sections });
+  const changeSettings = (id: string, change: (current: LayoutSection["settings"]) => LayoutSection["settings"]) =>
+    setDraft((current) => (current ? { ...current, layout: { ...current.layout, sections: current.layout.sections.map((s) => (s.id === id ? { ...s, settings: change(s.settings) } : s)) } } : current));
 
   const preview = useMemo(() => {
     if (!storefront.data || !draft) return null;
@@ -147,8 +133,9 @@ export function StoreCustomizer() {
       categories: categories.data ?? [],
       bundles: bundles.data ?? [],
       drafts: { layout: draft.layout, footer: draft.footer, featuredProductIds: draft.featuredProductIds },
+      facts: facts.data,
     });
-  }, [bundles.data, categories.data, draft, products.data, storefront.data]);
+  }, [bundles.data, categories.data, draft, facts.data, products.data, storefront.data]);
   const deferredPreview = useDeferredValue(preview);
 
   if (storefront.isError || builder.isError) {
@@ -179,29 +166,14 @@ export function StoreCustomizer() {
   const unpublished = state.hasUnpublishedChanges || dirty;
   const switchingToBuilder = !state.publishedLayout;
 
-  function move(index: number, to: number) {
-    if (to < 0 || to >= sections.length || index === to) return;
-    const next = [...sections];
-    const [moved] = next.splice(index, 1);
-    next.splice(to, 0, moved);
-    setSections(next);
+  function openFromPreview(target: PreviewTarget) {
+    if (target.area === "section" && !sections.some((section) => section.id === target.id)) return;
+    flushSync(() => {
+      setPanel(target.area === "section" ? "sections" : target.area);
+      if (target.area === "section") setSelectedId(target.id);
+    });
+    showOpened(TABS_ID, target.area === "section" ? BACK_ID : undefined);
   }
-  function addSection(type: SectionType) {
-    if (sections.length >= MAX_SECTIONS) return;
-    const section = makeSection(type);
-    const catalogIndex = sections.findIndex((s) => s.type === "catalog");
-    const next = [...sections];
-    next.splice(catalogIndex === -1 ? next.length : catalogIndex, 0, section);
-    setSections(next);
-    setSelectedId(section.id);
-  }
-  function onDrop(event: DragEvent, targetId: string) {
-    event.preventDefault();
-    if (!dragId) return;
-    move(sections.findIndex((s) => s.id === dragId), sections.findIndex((s) => s.id === targetId));
-    setDragId(null);
-  }
-
   async function doPublish() {
     if (!(await flush())) return;
     try {
@@ -213,12 +185,10 @@ export function StoreCustomizer() {
     }
   }
 
-  const addable = SECTION_TYPES.filter((type) => !(SINGLETON_SECTIONS.includes(type) && sections.some((s) => s.type === type)));
-
   return (
     <div className="w-full min-w-0">
-      {/* Sticky action bar: draft status, history, discard, publish. */}
-      <div className="sticky top-0 z-20 -mx-1 mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/95 px-1 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+      {/* Sticky action bar: draft status, history, discard, publish. Everything that sticks stops under the dashboard's top bar, which is 3.5rem high. */}
+      <div className="sticky top-14 z-20 -mx-1 mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/95 px-1 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         <div className="flex min-w-0 items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 rounded-md bg-surface-soft px-2 py-1 font-medium"><Palette className="size-3.5" aria-hidden />{theme.name}</span>
           <span role="status" aria-live="polite" className="flex items-center gap-1 text-muted">
@@ -255,7 +225,7 @@ export function StoreCustomizer() {
 
       <div className="grid w-full min-w-0 gap-5 lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
         <div className={styles.editor}>
-          <div role="tablist" aria-label="Editor panels" className="flex gap-1 overflow-x-auto rounded-lg border border-border bg-surface-soft p-1">
+          <div id={TABS_ID} role="tablist" aria-label="Editor panels" className="flex scroll-mt-44 gap-1 overflow-x-auto rounded-lg border border-border bg-surface-soft p-1">
             {PANELS.map((item) => (
               <button key={item.id} type="button" role="tab" aria-selected={panel === item.id} onClick={() => setPanel(item.id)}
                 className={cn("h-8 shrink-0 rounded-md px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-brand", panel === item.id ? "bg-card text-ink shadow-sm" : "text-muted hover:text-ink")}>
@@ -264,74 +234,35 @@ export function StoreCustomizer() {
             ))}
           </div>
 
+          {/* Outside the fieldset, so people who can only look can go back too. */}
+          {panel === "sections" && selected ? <Button id={BACK_ID} type="button" size="xs" variant="ghost" className="-ml-2 -mb-2 mt-5" onClick={() => setSelectedId(null)}>← All sections</Button> : null}
           <fieldset disabled={!canWrite} className="mt-1">
             {panel === "sections" ? (
               <section aria-labelledby="sections-title">
                 {selected ? (
                   <div>
-                    <Button type="button" size="xs" variant="ghost" className="-ml-2 mb-2" onClick={() => setSelectedId(null)}>← All sections</Button>
                     <SectionSettingsForm
+                      key={selected.id}
                       section={selected}
                       categories={editorCategories}
                       featuredIds={draft.featuredProductIds}
                       featuredKnown={storefront.data.featuredProducts}
-                      onSettings={(settings) => setSections(sections.map((s) => (s.id === selected.id ? { ...s, settings } : s)))}
+                      onSettings={(change) => changeSettings(selected.id, change)}
                       onFeatured={(featuredProductIds) => setDraft({ ...draft, featuredProductIds })}
+                      onUploadImage={uploadSectionImage}
                     />
                   </div>
                 ) : (
-                  <>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h3 id="sections-title" className="text-sm font-semibold">Home page sections</h3>
-                      <span className="text-[11px] tabular-nums text-muted">{sections.length}/{MAX_SECTIONS}</span>
-                    </div>
-                    <p className="mt-1 text-xs text-muted">Drag or use the arrows to reorder. Hidden sections stay saved. Or start from a <Link href="/dashboard/store-builder/themes?tab=layouts" className="font-medium text-brand underline-offset-2 hover:underline">ready-made layout</Link>.</p>
-                    <ol className="mt-3 space-y-1">
-                      {sections.map((section, index) => (
-                        <li
-                          key={section.id}
-                          draggable={canWrite}
-                          onDragStart={() => setDragId(section.id)}
-                          onDragOver={(event) => event.preventDefault()}
-                          onDrop={(event) => onDrop(event, section.id)}
-                          onDragEnd={() => setDragId(null)}
-                          className={cn("flex min-h-11 items-center gap-1 rounded-lg border border-border bg-card px-1.5 py-1", dragId === section.id && "opacity-50", !section.visible && "bg-surface-soft")}
-                        >
-                          <GripVertical className="size-4 shrink-0 cursor-grab text-muted" aria-hidden />
-                          <button type="button" className="min-w-0 flex-1 truncate rounded px-1 py-1 text-left text-xs font-medium hover:underline focus-visible:outline-2 focus-visible:outline-brand" onClick={() => setSelectedId(section.id)}>
-                            <span className={cn(!section.visible && "text-muted line-through")}>{sectionTitle(section)}</span>
-                            <span className="block truncate text-[11px] font-normal text-muted">{SECTION_LABELS[section.type].label}</span>
-                          </button>
-                          <Button type="button" size="icon-xs" variant="ghost" aria-label={`Move ${sectionTitle(section)} up`} disabled={index === 0} onClick={() => move(index, index - 1)}><ArrowUp /></Button>
-                          <Button type="button" size="icon-xs" variant="ghost" aria-label={`Move ${sectionTitle(section)} down`} disabled={index === sections.length - 1} onClick={() => move(index, index + 1)}><ArrowDown /></Button>
-                          {section.type !== "catalog" ? (
-                            <>
-                              <Button type="button" size="icon-xs" variant="ghost" aria-pressed={!section.visible} aria-label={section.visible ? `Hide ${sectionTitle(section)}` : `Show ${sectionTitle(section)}`}
-                                onClick={() => setSections(sections.map((s) => (s.id === section.id ? { ...s, visible: !s.visible } : s)))}>
-                                {section.visible ? <Eye /> : <EyeOff />}
-                              </Button>
-                              <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove ${sectionTitle(section)}`} onClick={() => setSections(sections.filter((s) => s.id !== section.id))}><Trash2 /></Button>
-                            </>
-                          ) : <span className="w-14 shrink-0 text-center text-[10px] text-muted">Required</span>}
-                        </li>
-                      ))}
-                    </ol>
-                    {canWrite ? (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button type="button" size="xs" variant="secondary" className="mt-3" disabled={sections.length >= MAX_SECTIONS}><Plus />Add section</Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="start" className="max-h-80 w-72 overflow-y-auto">
-                          {addable.filter((type) => type !== "catalog").map((type) => (
-                            <DropdownMenuItem key={type} onSelect={() => addSection(type)} className="flex-col items-start gap-0">
-                              <span className="text-xs font-medium">{SECTION_LABELS[type].label}</span>
-                              <span className="text-[11px] text-muted">{SECTION_LABELS[type].description}</span>
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    ) : null}
-                  </>
+                  <SectionList
+                    sections={sections}
+                    types={SECTION_TYPES}
+                    max={MAX_SECTIONS}
+                    title="Home page sections"
+                    intro={<>Drag or use the arrows to reorder. Hidden sections stay saved. Or start from a <Link href="/dashboard/store-builder/themes?tab=layouts" className="font-medium text-brand underline-offset-2 hover:underline">ready-made layout</Link>.</>}
+                    canWrite={canWrite}
+                    onChange={setSections}
+                    onSelect={setSelectedId}
+                  />
                 )}
               </section>
             ) : null}
@@ -351,7 +282,7 @@ export function StoreCustomizer() {
 
             {panel === "header" ? (
               <section aria-label="Header and navigation">
-                <HeaderForm header={draft.layout.header} sections={sections} categories={editorCategories} onChange={(header) => update({ header })} />
+                <HeaderForm header={draft.layout.header} sections={sections} categories={editorCategories} pages={storefront.data.pageLinks} onChange={(header) => update({ header })} />
                 <p className="mt-3 text-xs text-muted">Store name and logo are in <Link href="/dashboard/store-builder/settings" className="text-brand underline">Settings</Link> and update right away.</p>
               </section>
             ) : null}
@@ -377,8 +308,9 @@ export function StoreCustomizer() {
           </fieldset>
         </div>
 
-        <aside className="w-full min-w-0 lg:sticky lg:top-14 lg:self-start">
-          <StorefrontPreviewPane store={deferredPreview} published={storefront.data.published} label="Draft preview" note="your draft · customers see it after you publish" />
+        <aside className="w-full min-w-0 space-y-2 lg:sticky lg:top-28 lg:self-start">
+          <StoreFactsNotice facts={facts} sections={sections} />
+          <StorefrontPreviewPane store={deferredPreview} published={storefront.data.published} label="Draft preview" note="your draft · customers see it after you publish" onSelect={openFromPreview} selectedId={panel === "sections" ? selected?.id ?? null : null} />
         </aside>
       </div>
 

@@ -11,13 +11,11 @@ import { ApiError, isConfirmedSessionLoss, isTransientApiAuthError } from "@/lib
 import { useAdminSession } from "@/components/admin/admin-session";
 import { staffPathForAdminPath } from "@/lib/admin/staff-access";
 import { useEffect } from "react";
-import { useIdentifyAnalyticsUser } from "@/lib/analytics/use-identify-user";
 
 export function AdminShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [navOpen, setNavOpen] = useState(false);
-  useIdentifyAnalyticsUser();
   const query = useAdminSession();
   const isStaff = query.data?.role === "sales_marketing";
 

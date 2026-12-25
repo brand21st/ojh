@@ -56,6 +56,13 @@ export async function handleShopifyAppApi(request: NextRequest, slugs: string[])
     return handleShopifyPublicAppWebhook(request);
   }
 
+  // Checkout asks for India Post prices. The URL token identifies the store; loaded lazily like v1.
+  if (path === "carrier-rates" && method === "POST") {
+    assertShopifyEmbeddedEnabled();
+    const { handleCarrierRates } = await import("@/lib/shopify-app/checkout-rates");
+    return handleCarrierRates(request);
+  }
+
   if (path === "auth/callback" && method === "GET") {
     assertShopifyEmbeddedEnabled();
     return embeddedAppRedirect(request);
@@ -89,7 +96,19 @@ export async function handleShopifyAppApi(request: NextRequest, slugs: string[])
       import("@/lib/shopify-app/tenant"),
       import("@/lib/api/v1/dispatch"),
     ]);
-    const { ctx, supabase } = await requireShopifyTenant(request);
+    const { ctx, supabase, shop } = await requireShopifyTenant(request);
+    if (method === "POST" && v1Path === "orders/refresh") {
+      const { refreshShopifyOrders } = await import("@/lib/shopify-app/order-refresh");
+      return refreshShopifyOrders(supabase, ctx);
+    }
+    if (v1Path === "checkout-rates" || v1Path === "checkout-rates/preview") {
+      const { handleCheckoutRatesSettings } = await import("@/lib/shopify-app/checkout-rates");
+      return handleCheckoutRatesSettings(request, v1Path, ctx, shop);
+    }
+    if (v1Path === "billing/shopify" || v1Path.startsWith("billing/shopify/")) {
+      const { handleShopifyBilling } = await import("@/lib/shopify-app/billing");
+      return handleShopifyBilling(request, v1Path, ctx, shop);
+    }
     return dispatchTenantRoutes(request, supabase, ctx, {
       key: `${method} ${v1Path}`,
       path: v1Path,

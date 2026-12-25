@@ -116,4 +116,20 @@ describe("revalidateShopifyBooking", () => {
     expect(result.ok).toBe(false);
     expect(result.reason).toMatch(/No bookable/i);
   });
+
+  it.each([
+    ["Shopify outage", Object.assign(new Error("Shopify GraphQL failed (503)."), { status: 503 }), true],
+    ["rate limit", Object.assign(new Error("Shopify throttled the request."), { status: 429, code: "RATE_LIMITED" }), true],
+    ["network failure", new TypeError("fetch failed"), true],
+    ["missing order", Object.assign(new Error("Shopify order was not found for fulfillment revalidation."), { code: "SHOPIFY_ORDER_MISSING" }), false],
+    ["rejected token", Object.assign(new Error("Shopify rejected the app token (401)."), { status: 401, code: "SHOPIFY_AUTH" }), false],
+    ["missing scope", Object.assign(new Error("Access denied for fulfillmentOrders field."), { status: 502, code: "GRAPHQL_ERROR" }), false],
+  ])("marks a %s as retryable only when it can clear by itself", async (_name, error, retryable) => {
+    vi.mocked(loadShopifyConnection).mockResolvedValue({ shop_domain: "demo.myshopify.com" } as never);
+    vi.mocked(resolveShopifyAdminToken).mockResolvedValue("token");
+    vi.mocked(fetchShopifyOrderFulfillmentOrders).mockRejectedValueOnce(error);
+    const result = await revalidateShopifyBooking(supabaseStub() as never, { organizationId: "org-1", shipment });
+    expect(result.ok).toBe(false);
+    expect(Boolean(result.retryable)).toBe(retryable);
+  });
 });

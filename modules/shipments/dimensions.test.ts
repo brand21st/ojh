@@ -21,6 +21,8 @@ const ctx: TenantContext = {
 };
 
 function createMockSupabase(options?: {
+  /** Another request created the shipment after the order was read. */
+  raced?: boolean;
   shipmentRow?: Record<string, unknown> | null;
   orderRow?: Record<string, unknown> | null;
 }) {
@@ -63,6 +65,12 @@ function createMockSupabase(options?: {
   return {
     updates,
     inserts,
+    rpc: async (name: string, args: { p_shipment: unknown }) => {
+      if (name !== "create_order_shipment_once") return { data: null, error: null };
+      if (options?.raced) return { data: { created: false, shipment: shipmentData }, error: null };
+      inserts.push({ table: "shipments", values: args.p_shipment });
+      return { data: { created: true, shipment: shipmentData }, error: null };
+    },
     from(table: string) {
       const self: Record<string, unknown> = {};
       self.select = () => self;
@@ -326,6 +334,22 @@ describe("setOrderShipmentDimensions service", () => {
     expect(shipmentInsert.status).toBe("DRAFT");
     expect(result.lengthCm).toBe(25);
   });
+  it("sets the size on the shipment a webhook created meanwhile", async () => {
+    const client = createMockSupabase({
+      raced: true,
+      orderRow: {
+        id: "ord-1",
+        organization_id: "org-1",
+        india_post_service: "SP_INLAND_PARCEL",
+        order_line_items: [{ quantity: 1, weight_grams: 600, unit_price: 1500 }],
+        shipments: [],
+      },
+    });
+    await setOrderShipmentDimensions(client as never, ctx, "ord-1", { lengthCm: 25, widthCm: 18, heightCm: 12 });
+    expect(client.inserts.some((row) => row.table === "shipments")).toBe(false);
+    expect(client.updates.find((row) => row.table === "shipments")?.values).toMatchObject({ length_cm: 25 });
+  });
+
 });
 
 describe("India Post booking pipeline end-to-end integration with saved dimensions", () => {

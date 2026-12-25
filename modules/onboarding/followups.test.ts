@@ -10,7 +10,6 @@ vi.mock("@/modules/vachat/platform-config", () => ({
   getPlatformVachatConfig: vi.fn(async () => ({})),
   isPlatformVachatActive: () => true,
 }));
-vi.mock("@/modules/onboarding/analytics", () => ({ captureOnboardingAnalytics: async () => undefined }));
 
 import { deliverFollowup, dueFollowups, FOLLOWUP_RULE_KEYS, inSendWindow } from "@/modules/onboarding/followups";
 import type { OnboardingState } from "@/modules/onboarding/service";

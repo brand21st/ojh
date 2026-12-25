@@ -259,9 +259,19 @@ export async function submitPublicCustomerOrderLink(
     );
   }
   if (input.bundles?.length && !input.quoteVersion) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Review your bundle quote before placing an order.");
-  // Fail before anything is saved when the store cannot take online payments right now.
+  const delivery = priced
+    ? { charge: priced.delivery.charge, codFee: priced.delivery.codFee, total: priced.delivery.total }
+    : null;
+  const deliveryTotal = delivery?.total ?? 0;
+  let quote: ReturnType<typeof quoteCatalogPayment> | null = resolved
+    ? quoteCatalogPayment({ preference, shipping: deliveryTotal, lines: resolved.lines.map((line) => ({ ...line, prepaidEnabled: line.prepaidEnabled !== false, codEnabled: line.codEnabled !== false })) })
+    : null;
+  // Online payment covers whatever is due now: the full prepaid total or the COD advance.
+  // Fail before anything is saved when something is due and the store cannot take online payments.
   // The merchant's chosen gateway (Razorpay or Cashfree) is fixed here for this order.
-  const onlineProvider = input.payOnline === true ? await assertOnlinePaymentAvailable(supabase, row.organization_id) : null;
+  const onlineProvider = input.payOnline === true && Number(quote?.amountDueNow ?? 0) > 0
+    ? await assertOnlinePaymentAvailable(supabase, row.organization_id)
+    : null;
   if (idempotencyKey) {
     const requestHash = hashSecret(
       JSON.stringify({
@@ -311,7 +321,6 @@ export async function submitPublicCustomerOrderLink(
     inventory_balances?: unknown;
   };
 
-  let quote: ReturnType<typeof quoteCatalogPayment> | null = null;
   let returnSummary: { kind: "available" | "none" | "mixed"; label: string } = { kind: "none", label: "No Return" };
   const messageItems: Array<{
     name: string;
@@ -321,7 +330,6 @@ export async function submitPublicCustomerOrderLink(
     returnPolicy: string;
   }> = [];
   if (resolved) {
-    quote = quoteCatalogPayment({ preference: input.paymentPreference === "COD" ? "COD" : "PREPAID", lines: resolved.lines.map((line) => ({ ...line, prepaidEnabled: line.prepaidEnabled !== false, codEnabled: line.codEnabled !== false })) });
     returnSummary = { kind: resolved.returnAvailable ? "available" : "mixed", label: resolved.returnAvailable ? "Return available" : "Returns vary by product" };
     messageItems.push(...resolved.lines.map((line) => ({ name: line.title, sku: line.sku, quantity: line.quantity, unitPrice: line.unitPrice, returnPolicy: returnSummary.label })));
   }
@@ -374,16 +382,15 @@ export async function submitPublicCustomerOrderLink(
     quote = quoteCatalogPayment({
       preference: input.paymentPreference === "COD" ? "COD" : "PREPAID",
       lines,
+      shipping: deliveryTotal,
     });
     returnSummary = summarizeReturnPolicy(lines.map((line) => line.returnAvailable));
   }
 
   const paymentStatus = "PENDING";
-  // Online payment covers whatever is due now: the full prepaid total or the COD advance.
-  const payOnline = input.payOnline === true && Boolean(quote) && Number(quote?.amountDueNow ?? 0) > 0;
-  const paymentToken = payOnline ? newPaymentToken() : null;
+  const paymentToken = onlineProvider ? newPaymentToken() : null;
   const onlinePayment =
-    payOnline && quote && paymentToken && onlineProvider
+    quote && paymentToken && onlineProvider
       ? pendingOnlinePaymentMeta({
           provider: onlineProvider,
           kind: quote.preference === "COD" ? "COD_ADVANCE" : "FULL",
@@ -421,6 +428,7 @@ export async function submitPublicCustomerOrderLink(
             bundles: resolved?.bundles ?? [],
             quoteVersion: resolved?.quoteVersion,
             ...(onlinePayment ? { onlinePayment } : {}),
+            ...(delivery && delivery.total > 0 ? { delivery } : {}),
             ...(priced?.coupon?.applied
               ? {
                   coupon: {
@@ -464,7 +472,8 @@ export async function submitPublicCustomerOrderLink(
       supabase,
       { organizationId: row.organization_id, userId: null },
       { ...orderInput, status: "IMPORTED" },
-      resolved?.lines
+      resolved?.lines,
+      { shippingAmount: deliveryTotal }
     );
   } catch (error) {
     if (redemptionId) await releaseCouponRedemption(supabase, row.organization_id, redemptionId);
@@ -534,6 +543,7 @@ export async function submitPublicCustomerOrderLink(
     codAmount,
     paymentMethod,
     returnPolicy: returnSummary.label,
+    ...(delivery ? { delivery } : {}),
     ...(onlinePayment && paymentToken
       ? { onlinePayment: { orderId: order.id as string, token: paymentToken, session: payment, error: paymentError } }
       : {}),
@@ -564,6 +574,7 @@ export async function submitPublicCustomerOrderLink(
       pincode: input.pincode.trim(),
       items: messageItems,
       total,
+      deliveryAmount: deliveryTotal,
       advanceAmount,
       codAmount,
       paymentMethod,

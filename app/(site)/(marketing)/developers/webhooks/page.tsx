@@ -25,9 +25,10 @@ export default function WebhooksDocsPage() {
         description="After an order or shipment write commits, PostBus POSTs a versioned JSON envelope to your HTTPS URL. Delivery is at-least-once. Deduplicate on envelope id."
       />
 
-      <Note tone="info" title="Closed by default">
-        Outbound webhooks are sent only when the organization is on the webhook allowlist. REST access is a separate
-        allowlist. A workspace can call the Merchant API without receiving webhooks.
+      <Note tone="info" title="Test and live endpoints">
+        An endpoint gets either test events or live events, based on the key or mode it was created with. Test events have{" "}
+        <InlineCode>livemode</InlineCode> set to false. Live events do not include that field. Both work in every
+        workspace.
       </Note>
 
       <DocsSection title="How delivery works">
@@ -101,7 +102,7 @@ export default function WebhooksDocsPage() {
             ["shipment.booked", "India Post confirmed. AWB is in data.awb. Do not treat QUEUED as this event."],
             [
               "shipment.booking_failed",
-              "Booking failed. Alias shipment.failed. Inspect data.error_code / data.status.",
+              "Booking failed for good, or PostBus used every automatic try. Temporary errors that will be retried do not emit. A later shipment.booked can still follow. Alias shipment.failed. Inspect data.error_code / data.status.",
             ],
             ["tracking.updated", "A new cached scan was stored. Prefer this over polling India Post."],
             ["shipment.out_for_delivery", "Status transitioned to OUT_FOR_DELIVERY."],

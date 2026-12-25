@@ -13,6 +13,8 @@ const ROUTES: ReadonlyArray<readonly [method: string, pattern: string]> = [
   ["GET", "dashboard/analytics"],
   // Orders + booking inputs
   ["GET", "orders"],
+  // Imports new Shopify orders when Orders opens (handled in handle.ts, throttled per store).
+  ["POST", "orders/refresh"],
   ["GET", `orders/${ID}`],
   ["PATCH", `orders/${ID}/(service|weights|address|dimensions)`],
   ["POST", `orders/${ID}/tariff-quote`],
@@ -34,6 +36,8 @@ const ROUTES: ReadonlyArray<readonly [method: string, pattern: string]> = [
   ["POST", "labels/bulk-download"],
   ["GET", "manifests"],
   ["POST", "manifests"],
+  ["GET", `manifests/${ID}/(export|india-post-excel)`],
+  ["POST", `manifests/${ID}/close`],
   // Tracking + exceptions
   ["GET", "tracking"],
   ["GET", "ndr-rto"],
@@ -54,7 +58,14 @@ const ROUTES: ReadonlyArray<readonly [method: string, pattern: string]> = [
   // Settings
   ["GET", "automation"],
   ["PATCH", "automation"],
-  // Plan + usage (read-only; Shopify Billing arrives separately)
+  // Live India Post prices at Shopify checkout (handled in handle.ts).
+  ["GET", "checkout-rates"],
+  ["PUT", "checkout-rates"],
+  ["POST", "checkout-rates/preview"],
+  // Plans charged through Shopify (handled in handle.ts).
+  ["GET", "billing/shopify"],
+  ["POST", "billing/shopify/(subscribe|cancel)"],
+  // Plan + usage (read-only)
   ["GET", "billing/plans"],
   ["GET", "billing/subscription"],
   ["GET", "billing/usage"],

@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { decryptSecret, encryptSecret } from "@/lib/security/crypto";
+import { classifyProviderError } from "@/lib/jobs/retry";
+import {
+  indiaPostLoginFailureMessage,
+  isConfirmedIndiaPostLoginAuthFailure,
+  isConfirmedTrackingAuthFailureJob,
+} from "@/modules/india-post/login-auth";
 import { IndiaPostProvider } from "@/modules/india-post/provider";
 
 describe("IndiaPostProvider in-memory session", () => {
@@ -180,6 +186,40 @@ describe("IndiaPostProvider in-memory session", () => {
       indiaPostOperation: "login",
     });
   });
+
+  it("shows India Post's own reason and still counts as a refused login", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: false,
+        status: 400,
+        json: async () => ({ success: false, error: { message: "Account 1000002954 is locked" } }),
+      }))
+    );
+    const provider = new IndiaPostProvider({
+      environment: "UAT",
+      status: "CONNECTED",
+      encrypted_username: encryptSecret("1000002954"),
+      encrypted_password: encryptSecret("pass"),
+    });
+
+    const error = await provider.login().catch((caught) => caught);
+    expect(error).toMatchObject({
+      message: "India Post authentication failed. India Post said: Account [username] is locked",
+      code: "HTTP_400",
+      status: 400,
+    });
+    expect(isConfirmedIndiaPostLoginAuthFailure(error)).toBe(true);
+    expect(isConfirmedTrackingAuthFailureJob({ last_error_code: "HTTP_400", last_error: error.message })).toBe(true);
+    expect(classifyProviderError(error)).toMatchObject({ retryable: false, code: "HTTP_400" });
+  });
+
+  it.each([[{}], [{ success: false }], [{ success: false, error: {} }], [null]])(
+    "falls back to the general message when India Post gives no reason: %j",
+    (reply) => {
+      expect(indiaPostLoginFailureMessage(reply, "user")).toBe("India Post authentication failed.");
+    }
+  );
 
   it("surfaces a CEPT tracking timeout without classifying the shipment", async () => {
     const fetchMock = vi.fn(async (url: string) => {

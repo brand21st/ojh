@@ -1,12 +1,13 @@
 import type { StoreProduct } from "@/components/storefront/store-types";
+import { cardIds, cardInStock, cardName } from "@/modules/storefront/variants";
 
 export function trendingProducts(products: StoreProduct[], limit = 5) {
   const seen = new Set<string>();
   const ranked = [...products].sort((a, b) => Number(Boolean(b.bestSeller)) - Number(Boolean(a.bestSeller)) || a.name.localeCompare(b.name));
   const picked: StoreProduct[] = [];
   for (const product of ranked) {
-    if (!product.inStock || seen.has(product.id)) continue;
-    seen.add(product.id);
+    if (!cardInStock(product) || seen.has(product.id)) continue;
+    for (const id of cardIds(product)) seen.add(id);
     picked.push(product);
     if (picked.length >= limit) break;
   }
@@ -16,7 +17,7 @@ export function trendingProducts(products: StoreProduct[], limit = 5) {
 export function searchMatches(products: StoreProduct[], query: string, limit = 5) {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
-  return products.filter((product) => product.name.toLowerCase().includes(needle) || product.sku.toLowerCase().includes(needle)).slice(0, limit);
+  return products.filter((product) => cardName(product).toLowerCase().includes(needle) || product.name.toLowerCase().includes(needle) || product.sku.toLowerCase().includes(needle)).slice(0, limit);
 }
 
 const ORDER_WINDOW_SECONDS = 18 * 60 * 60;

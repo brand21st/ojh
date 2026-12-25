@@ -27,6 +27,8 @@ import { videoEmbed } from "./layout/video";
 
 export const AI_CREDIT_REASON_SITE_BUILDER = "AI_SITE_BUILDER";
 export const AI_SITE_PROMPT_MAX = 1200;
+/** Sections only the merchant may add, so the AI can't invent answers or contact details. */
+const AI_EXCLUDED_SECTIONS: SectionType[] = ["contact_details", "faq", "image_text"];
 
 export const aiSiteRequestSchema = z.object({
   prompt: z.string().trim().min(10, "Describe your store in a sentence or two.").max(AI_SITE_PROMPT_MAX),
@@ -174,13 +176,14 @@ export function buildLayoutFromAi(raw: unknown, store: StoreContext, brief: stri
   for (const item of rawSections.slice(0, 14)) {
     if (!item || typeof item !== "object") continue;
     const type = (item as { type?: unknown }).type as SectionType;
-    if (!SECTION_TYPES.includes(type)) continue;
+    if (!SECTION_TYPES.includes(type) || AI_EXCLUDED_SECTIONS.includes(type)) continue;
     const settings = { ...(((item as { settings?: unknown }).settings ?? {}) as Record<string, unknown>) };
     if (type === "hero" && settings.style === "covers" && !store.hasCovers) settings.style = "intro";
     if (type === "category_grid") settings.categoryIds = (Array.isArray(settings.categoryIds) ? settings.categoryIds : []).filter((id) => categoryIds.has(String(id)));
     if (type === "collection" && !categoryIds.has(String(settings.categoryId))) continue;
     if (type === "bundles" && !store.hasBundles) continue;
-    if (type === "promo_banner") settings.imageUrl = "";
+    if (type === "promo_banner" || type === "hero") settings.imageUrl = "";
+    if (type === "featured_products") settings.productIds = [];
     if (type === "testimonials") settings.items = []; // real reviews only, added by the merchant
     if (type === "countdown") settings.endsAt = null; // no invented deadlines
     if (type === "video_shopping") {

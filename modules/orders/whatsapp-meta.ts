@@ -16,6 +16,7 @@ export type StorefrontQuoteMeta = {
   amountOnDelivery?: number;
   total?: number;
   returnPolicy?: string;
+  delivery?: { charge: number; codFee: number; total: number };
   customer_confirmed_at?: string;
   customer_cancelled_at?: string;
   items?: Array<{
@@ -33,12 +34,16 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 export function storefrontQuoteFromMetadata(metadata: unknown): StorefrontQuoteMeta {
   const storefront = asRecord(asRecord(metadata).storefront);
+  const delivery = asRecord(storefront.delivery);
   return {
     paymentPreference: typeof storefront.paymentPreference === "string" ? storefront.paymentPreference : undefined,
     expectedAdvance: Number(storefront.expectedAdvance ?? 0),
     amountOnDelivery: Number(storefront.amountOnDelivery ?? 0),
     total: Number(storefront.total ?? 0),
     returnPolicy: typeof storefront.returnPolicy === "string" ? storefront.returnPolicy : undefined,
+    delivery: storefront.delivery
+      ? { charge: Number(delivery.charge ?? 0), codFee: Number(delivery.codFee ?? 0), total: Number(delivery.total ?? 0) }
+      : undefined,
     customer_confirmed_at:
       typeof storefront.customer_confirmed_at === "string" ? storefront.customer_confirmed_at : undefined,
     customer_cancelled_at:

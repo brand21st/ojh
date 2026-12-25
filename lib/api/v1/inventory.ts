@@ -44,6 +44,8 @@ import {
   listProducts,
   updateProduct,
 } from "@/modules/products/service";
+import { getVariantGroup, saveVariantGroup, ungroupVariants } from "@/modules/products/variant-groups";
+import { variantGroupInputSchema } from "@/modules/products/variant-options";
 import { storefrontSettingsSchema, storefrontSlideSchema } from "@/modules/storefront/schema";
 import {
   checkStoreAddress,
@@ -92,6 +94,18 @@ export async function handleInventoryRoutes(
       if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Could not delete bundle.");
       return { deleted: true };
     }
+  }
+  if (slugs[0] === "inventory" && slugs[1] === "variant-groups") {
+    if (key === "POST inventory/variant-groups") {
+      return saveVariantGroup(supabase, ctx, null, variantGroupInputSchema.parse(await request.json()));
+    }
+    if (slugs.length === 3) {
+      const id = z.string().uuid().parse(slugs[2]);
+      if (method === "GET") return getVariantGroup(supabase, ctx, id);
+      if (method === "PATCH") return saveVariantGroup(supabase, ctx, id, variantGroupInputSchema.parse(await request.json()));
+      if (method === "DELETE") return ungroupVariants(supabase, ctx, id);
+    }
+    throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Unknown variant group route.");
   }
   if (key === "GET products") {
     const parsed = productListQuery.parse(Object.fromEntries(request.nextUrl.searchParams));
@@ -427,6 +441,38 @@ export async function handleInventoryRoutes(
       return builder.storefrontAnalytics(supabase, ctx, builder.storefrontAnalyticsRangeSchema.parse(request.nextUrl.searchParams.get("range") ?? undefined));
     }
     throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Unknown store builder route.");
+  }
+
+  if (slugs[0] === "inventory" && slugs[1] === "storefront" && slugs[2] === "pages") {
+    const pages = await import("@/modules/storefront/pages/service");
+    if (key === "GET inventory/storefront/pages") return pages.listStorePages(supabase, ctx);
+    if (key === "POST inventory/storefront/pages") return pages.createStorePage(supabase, ctx, pages.createStorePageSchema.parse(await request.json()));
+    if (key === "GET inventory/storefront/pages/facts") {
+      const { loadStoreFacts } = await import("@/modules/storefront/pages/load-facts");
+      return loadStoreFacts(supabase, ctx.organizationId);
+    }
+    if (key === "POST inventory/storefront/pages/image") {
+      const form = await request.formData();
+      const file = form.get("image") ?? form.get("file");
+      if (!(file instanceof File) || file.size === 0) {
+        throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Choose an image to upload.");
+      }
+      return pages.uploadStorePageImage(supabase, ctx, file);
+    }
+    if (slugs[3]) {
+      const id = z.string().uuid().parse(slugs[3]);
+      const action = `${method} ${slugs.slice(4).join("/")}`.trim();
+      if (action === "GET") return pages.getStorePage(supabase, ctx, id);
+      if (action === "DELETE") return pages.deleteStorePage(supabase, ctx, id);
+      if (action === "PUT draft") return pages.saveStorePageDraft(supabase, ctx, id, pages.saveStorePageSchema.parse(await request.json()));
+      if (action === "DELETE draft") {
+        return pages.discardStorePageDraft(supabase, ctx, id, pages.discardStorePageQuery.parse(Object.fromEntries(request.nextUrl.searchParams)));
+      }
+      if (action === "POST publish") return pages.publishStorePage(supabase, ctx, id, pages.publishStorePageSchema.parse(await request.json()));
+      if (action === "POST hide") return pages.hideStorePage(supabase, ctx, id);
+      if (action === "POST duplicate") return pages.duplicateStorePage(supabase, ctx, id);
+    }
+    throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Unknown store page route.");
   }
 
   if (key === "GET inventory/storefront") {

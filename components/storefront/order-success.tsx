@@ -12,6 +12,10 @@ export type StoreOrderReceipt = {
   codAmount: number;
   paymentMethod: string;
   returnPolicy: string;
+  /** Delivery charge inside the total, 0 when it was waived. Missing on stores that never charge and on older saved receipts. */
+  delivery?: number;
+  /** COD fee inside the total. */
+  codFee?: number;
   /** Present when the customer chose to pay online through the merchant's Razorpay account. */
   onlinePayment?: OnlinePaymentHandle | null;
   customer?: { name: string; phone: string };
@@ -74,6 +78,18 @@ export function StoreOrderSuccess({
           />
         ) : null}
         <dl className="mt-4 space-y-1.5 text-left text-sm">
+          {receipt.delivery !== undefined ? (
+            <div className="flex justify-between gap-3">
+              <dt className="text-zinc-500">Delivery</dt>
+              <dd className="font-semibold tabular-nums">{receipt.delivery > 0 ? formatStorePrice(receipt.delivery) : "Free"}</dd>
+            </div>
+          ) : null}
+          {receipt.codFee ? (
+            <div className="flex justify-between gap-3">
+              <dt className="text-zinc-500">COD fee</dt>
+              <dd className="font-semibold tabular-nums">{formatStorePrice(receipt.codFee)}</dd>
+            </div>
+          ) : null}
           <div className="flex justify-between gap-3">
             <dt className="text-zinc-500">Total</dt>
             <dd className="font-semibold tabular-nums">{formatStorePrice(receipt.total)}</dd>

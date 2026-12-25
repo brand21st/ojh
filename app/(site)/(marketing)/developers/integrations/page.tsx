@@ -29,7 +29,7 @@ export default function IntegrationsDocsPage() {
         <CardLink href="/developers/quickstart" title="Start with /me" body="Prove the key works before wiring a CRM or sheet." />
         <CardLink href="/developers/webhooks" title="Webhooks" body="Push booked, tracking, NDR, and RTO events into your system." />
         <CardLink href="/developers/api-reference" title="API reference" body="Envelopes, idempotency, rate limits, and every implemented route." />
-        <CardLink href="/developers/build-with-ai" title="Build with AI" body="Copy a prompt plus OpenAPI into ChatGPT, Gemini, Claude, or Cursor." />
+        <CardLink href="/developers/build-with-ai" title="Build with AI" body="Add the PostBus skill file to Claude Code, Cursor, Codex, Gemini or ChatGPT." />
       </div>
 
       <DocsSection title="What this API is">
@@ -49,8 +49,8 @@ export default function IntegrationsDocsPage() {
       <DocsSection title="Recommended lifecycle">
         <ol className="list-decimal space-y-2 pl-5">
           <li>
-            Call <InlineCode>GET /me</InlineCode>. If you receive <InlineCode>MERCHANT_API_DISABLED</InlineCode>, the
-            workspace is not on the REST allowlist yet.
+            Call <InlineCode>GET /me</InlineCode>. If you receive <InlineCode>MERCHANT_API_DISABLED</InlineCode>, live
+            access is switched off for the workspace. Contact PostBus support.
           </li>
           <li>
             Create the order with <InlineCode>POST /orders</InlineCode> (or bulk). Store <InlineCode>id</InlineCode>,{" "}
@@ -66,7 +66,7 @@ export default function IntegrationsDocsPage() {
           </li>
           <li>
             Wait for <InlineCode>shipment.booked</InlineCode> (preferred) or poll{" "}
-            <InlineCode>{"GET /shipments/{id}"}</InlineCode> until <InlineCode>BOOKED</InlineCode>. Then download the
+            <InlineCode>{"GET /shipments/{id}"}</InlineCode> until <InlineCode>booked_at</InlineCode> is set. Then download the
             label PDF.
           </li>
           <li>
@@ -331,7 +331,7 @@ book.raise_for_status()`,
         <DocsTable
           columns={["Code", "What to do"]}
           rows={[
-            ["MERCHANT_API_DISABLED", "Workspace is not on the REST allowlist. Stop retrying until PostBus enables it."],
+            ["MERCHANT_API_DISABLED", "Live access is switched off for this workspace. Stop retrying and contact PostBus support."],
             ["INSUFFICIENT_SCOPE", "Mint a key that includes the missing scope. orders:write cannot book."],
             ["DUPLICATE_ORDER", "Same external_order_id already exists. Use the returned original order."],
             ["IDEMPOTENCY_CONFLICT", "You reused Idempotency-Key with a different body. Use a new key."],

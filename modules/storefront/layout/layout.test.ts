@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_MENU_LINKS,
   MAX_SECTIONS,
   layoutCategoryRowIds,
   defaultSections,
@@ -10,7 +11,7 @@ import {
   normalizeStoreLayout,
   storeLayoutSchema,
 } from "./schema";
-import { BUSINESS_CATEGORIES, BUSINESS_CATEGORY_IDS, STORE_THEMES, findTheme, installTheme, isRecommended, recommendThemes } from "./themes";
+import { BUSINESS_CATEGORIES, BUSINESS_CATEGORY_IDS, STORE_THEMES, findTheme, hasMerchantContent, installTheme, isRecommended, recommendThemes } from "./themes";
 import { applyLayoutPreset, findLayout, isLayoutRecommended, recommendLayouts, STORE_LAYOUTS } from "./layouts";
 import { videoEmbed } from "./video";
 
@@ -50,6 +51,14 @@ describe("store layout schema", () => {
     expect(section.settings).toMatchObject({ title: "Limited time offer", ctaHref: "", tone: "accent" });
   });
 
+  it("keeps good menu links beside a bad one, up to the limit", () => {
+    const menu = (raw: unknown) => storeLayoutSchema.parse({ header: { menu: raw }, sections: [] }).header.menu;
+    const good = Array.from({ length: MAX_MENU_LINKS + 2 }, (_, i) => ({ label: `Link ${i}`, kind: "url", value: `/x${i}` }));
+    expect(menu([good[0], { ...good[1], label: "" }, { ...good[1], value: " " }, null, { ...good[1], kind: "page" }, good[2]])).toEqual([good[0], good[2]]);
+    expect(menu([{ label: "", kind: "url", value: "/x" }, ...good])).toEqual(good.slice(0, MAX_MENU_LINKS));
+    for (const raw of [undefined, null, "menu", { 0: good[0] }]) expect(menu(raw)).toEqual([]);
+  });
+
   it("rejects script and data URLs in links", () => {
     const layout = storeLayoutSchema.parse({ header: { announcement: { enabled: true, text: "Hi", href: "data:text/html,boom" } }, sections: [] });
     expect(layout.header.announcement.href).toBe("");
@@ -73,6 +82,65 @@ describe("store layout schema", () => {
     });
     expect(layoutProductIds(layout)).toEqual([uuid(1), uuid(2)]);
     expect(layoutCollectionCategoryIds(layout)).toEqual([uuid(9)]);
+  });
+
+  const review = { name: "Asha", quote: "Lovely.", rating: 4, location: "Kochi" };
+  const video = { url: "https://youtu.be/abcdefghijk", caption: "Demo", productIds: [uuid(1)] };
+  const badge = { title: "Fast", body: "Ships today" };
+  describe.each([
+    ["testimonials", "items", 12, review, { ...review, name: " " }, { name: " Asha ", quote: "Lovely." }, { name: "Asha", quote: "Lovely.", rating: 5, location: "" }],
+    ["video_shopping", "videos", 8, video, { ...video, url: "" }, { url: video.url }, { url: video.url, caption: "", productIds: [] }],
+    ["trust_badges", "items", 4, badge, { ...badge, title: "" }, { title: "Fast" }, { title: "Fast", body: "" }],
+  ] as const)("the list of %s", (type, key, max, good, bad, short, filled) => {
+    const saved = (value: unknown) => (normalizeSections([{ id: "a", type, settings: { [key]: value } }])[0].settings as Record<string, unknown>)[key];
+
+    it("leaves out only the rows that can't be used", () => {
+      expect(saved([bad, good, "junk", null, good, bad])).toEqual([good, good]);
+      expect(saved([bad])).toEqual([]);
+    });
+
+    it("keeps valid rows as they are, up to the most it can hold", () => {
+      expect(saved(Array(max).fill(good))).toEqual(Array(max).fill(good));
+      expect(saved([short])).toEqual([filled]);
+      expect(saved([bad, ...Array(max + 1).fill(good)])).toEqual(Array(max).fill(good));
+    });
+
+    it("is empty when it is not a list", () => {
+      for (const value of [undefined, null, "junk", 3, { 0: good }]) expect(saved(value)).toEqual([]);
+      expect((makeSection(type).settings as Record<string, unknown>)[key]).toEqual([]);
+    });
+  });
+
+  it("the home layout still normalizes to the same sections", () => {
+    const saved = JSON.parse(JSON.stringify(defaultSections()));
+    expect(normalizeSections(saved)).toEqual(defaultSections());
+    const old = normalizeSections([{ id: "h", type: "hero", settings: { style: "covers" } }, { id: "f", type: "featured_products" }]);
+    expect(old.map((s) => s.settings)).toEqual([
+      { title: "", subtitle: "", ctaLabel: "", style: "covers", imageUrl: "" },
+      { title: "Featured picks", display: "rail", productIds: [] },
+      { title: "All products" },
+    ]);
+  });
+
+  it("the home page accepts contact details, questions and image with text", () => {
+    const sections = normalizeSections([
+      { id: "c", type: "contact_details" },
+      { id: "q", type: "faq", settings: { items: [{ question: "Open?" }, "junk"], autoReturns: false } },
+      { id: "i", type: "image_text", settings: { side: "top" } },
+      { id: "i2", type: "image_text", settings: { side: "right" } },
+    ]);
+    expect(sections.map((s) => s.type)).toEqual(["contact_details", "faq", "image_text", "image_text", "catalog"]);
+    expect(sections[0].settings).toEqual({ title: "Get in touch", body: "", showWhatsapp: true, showPhone: true, showEmail: true, showAddress: true });
+    expect(sections[1].settings).toEqual({
+      title: "Questions and answers",
+      items: [{ question: "Open?", answer: "" }],
+      autoDelivery: true,
+      autoPayment: true,
+      autoTracking: true,
+      autoReturns: false,
+    });
+    expect(sections[2].settings).toEqual({ title: "", body: "", imageUrl: "", imageAlt: "", side: "left", ctaLabel: "", ctaHref: "" });
+    expect(sections[3].settings).toMatchObject({ side: "right" });
   });
 });
 
@@ -121,6 +189,20 @@ describe("themes", () => {
     expect(fresh.sections.find((s) => s.id === "reviews")).toMatchObject({ visible: false });
     expect(fresh.sections.find((s) => s.id === "vids")).toMatchObject({ visible: false });
     expect(fresh.sections.at(-1)?.type).toBe("catalog");
+  });
+
+  it("keeps written questions, image with text and contact details when a theme is applied", () => {
+    const filled = [
+      makeSection("faq", "faq", { items: [{ question: "Open?", answer: "Yes" }] }),
+      makeSection("image_text", "story", { body: "Made in Kochi" }),
+      makeSection("image_text", "photo", { imageUrl: "https://cdn.example/a.jpg" }),
+      makeSection("contact_details", "contact"),
+    ];
+    expect(filled.map(hasMerchantContent)).toEqual([true, true, true, true]);
+    expect(hasMerchantContent(makeSection("faq"))).toBe(false);
+    expect(hasMerchantContent(makeSection("image_text"))).toBe(false);
+    const next = installTheme(storeLayoutSchema.parse({ sections: filled }), findTheme("fresh-mart"), { applyLayout: true });
+    for (const { id, settings } of filled) expect(next.sections.find((s) => s.id === id)).toMatchObject({ visible: false, settings });
   });
 
   it("style-only install keeps sections and can keep brand colours", () => {

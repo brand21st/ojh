@@ -45,6 +45,7 @@ describe("live store sync", () => {
       imageUrls: [],
       categories: [],
       visible: false,
+      group: null,
     };
     const patch = storeDetailsPatch(base);
     expect(patch).toMatchObject({ name: "Mug", price: 199, store_visible: false, active: true });

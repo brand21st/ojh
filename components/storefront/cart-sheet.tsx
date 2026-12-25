@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
+import { ArrowLeft, Lock, Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
+import { FreeDeliveryBar } from "@/components/storefront/free-delivery-bar";
 import { StoreImage } from "@/components/storefront/store-image";
 import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
 import { formatStorePrice } from "@/modules/storefront/pricing";
+import { cardName, priceLabel } from "@/modules/storefront/variants";
 import { formatOrderWindow, orderWindowRemaining } from "@/modules/storefront/trending";
 import { useDialogFocus } from "@/components/storefront/use-dialog-focus";
 import { onAccent, readableAccent } from "@/modules/storefront/config";
+import type { DeliverySettings } from "@/modules/storefront/delivery";
 
 export function CartSheet({
   cart,
@@ -17,6 +20,10 @@ export function CartSheet({
   recommendations,
   suggestions = [],
   checkoutForm,
+  orderUnclear = false,
+  onOrderAnyway,
+  delivery,
+  coupon = false,
   onClose,
   onCheckout,
   onBack,
@@ -32,6 +39,12 @@ export function CartSheet({
   recommendations: StoreProduct[];
   suggestions?: StoreProduct[];
   checkoutForm: ReactNode;
+  /** An earlier order was sent but its answer never arrived. */
+  orderUnclear?: boolean;
+  onOrderAnyway?: () => void;
+  delivery?: DeliverySettings;
+  /** A coupon is applied, or an automatic one will be offered at checkout. */
+  coupon?: boolean;
   onClose: () => void;
   onCheckout: () => void;
   onBack: () => void;
@@ -55,6 +68,7 @@ export function CartSheet({
     0
   );
   const savings = Math.max(0, compareTotal - subtotal);
+  const chargesDelivery = Boolean(delivery && (delivery.charge > 0 || delivery.codFee > 0));
   const codEligible = cart.length > 0 && cart.every((line) => line.product.codEnabled);
   const estimatedAdvance = codEligible
     ? Math.round(
@@ -66,6 +80,15 @@ export function CartSheet({
       ) / 100
     : 0;
 
+  const orderNotice = orderUnclear ? (
+    <div role="status" className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+      <p>Your last order may have gone through. Check your WhatsApp or contact the store before ordering again.</p>
+      <button type="button" className="mt-1 min-h-11 font-semibold underline underline-offset-2" onClick={onOrderAnyway}>
+        I still want to order
+      </button>
+    </div>
+  ) : null;
+
   if (checkout) {
     return (
       <div
@@ -76,17 +99,18 @@ export function CartSheet({
         aria-label="Checkout"
       >
         <header className="flex shrink-0 items-center gap-1 border-b border-zinc-100 px-3 py-2.5 md:px-6">
-          <button type="button" className="flex size-11 items-center justify-center rounded-full hover:bg-zinc-100" onClick={onBack} aria-label={checkoutStep === "summary" ? "Back to customer details" : "Back to cart"}>
+          <button type="button" className="flex size-11 items-center justify-center rounded-full hover:bg-zinc-100" onClick={onBack} aria-label="Back to cart">
             <ArrowLeft className="size-5" />
           </button>
           <div className="min-w-0 flex-1">
-            <h2 className="font-bold">Checkout</h2>
-            <p className="text-xs text-zinc-500">{checkoutStep === "summary" ? "Order summary" : "Customer details"}</p>
+            <h2 className="font-bold">{checkoutStep === "summary" ? "Review & place order" : "Checkout"}</h2>
+            <p className="flex items-center gap-1 text-xs text-emerald-700"><Lock className="size-3" aria-hidden />Secure checkout</p>
           </div>
           <button type="button" className="flex size-11 items-center justify-center rounded-full hover:bg-zinc-100" onClick={onClose} aria-label="Close checkout">
             <X className="size-5" />
           </button>
         </header>
+        {orderNotice}
         {checkoutForm}
       </div>
     );
@@ -109,6 +133,7 @@ export function CartSheet({
           </button>
         </header>
 
+        {orderNotice}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
           {!cart.length ? (
             <div className="flex min-h-72 flex-col items-center justify-center text-center">
@@ -123,10 +148,10 @@ export function CartSheet({
                     <div key={product.id} className="flex items-center gap-3 rounded-2xl bg-zinc-50 p-2">
                       <div className="relative size-12 shrink-0 overflow-hidden rounded-xl bg-zinc-100"><StoreImage src={product.imageUrls[0]} alt="" sizes="48px" /></div>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold">{product.name}</p>
-                        <p className="text-xs font-bold">{formatStorePrice(product.price)}</p>
+                        <p className="truncate text-sm font-semibold">{cardName(product)}</p>
+                        <p className="text-xs font-bold">{priceLabel(product)}</p>
                       </div>
-                      <button type="button" className="h-10 rounded-xl px-3 text-xs font-bold text-white" style={onAccent(accent)} onClick={() => onAdd(product)}>Add</button>
+                      <button type="button" className="h-10 rounded-xl px-3 text-xs font-bold text-white" style={onAccent(accent)} aria-label={product.group ? `Choose options for ${cardName(product)}` : undefined} onClick={() => onAdd(product)}>{product.group ? "Choose options" : "Add"}</button>
                     </div>
                   ))}
                 </div>
@@ -136,6 +161,7 @@ export function CartSheet({
             </div>
           ) : (
             <>
+              <FreeDeliveryBar delivery={delivery} subtotal={subtotal} accent={accent} coupon={coupon} />
               <div className="space-y-3">
                 {cart.map((line) => (
                   <article key={line.product.id} className="flex gap-3 rounded-2xl border border-zinc-100 bg-white p-2.5 shadow-sm">
@@ -188,16 +214,17 @@ export function CartSheet({
                           <StoreImage src={product.imageUrls[0]} alt="" sizes="56px" />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold">{product.name}</p>
-                          <p className="text-xs font-bold">{formatStorePrice(product.price)}</p>
+                          <p className="truncate text-sm font-semibold">{cardName(product)}</p>
+                          <p className="text-xs font-bold">{priceLabel(product)}</p>
                         </div>
                         <button
                           type="button"
                           className="h-10 rounded-xl border bg-white px-3 text-xs font-bold active:scale-95"
                           style={{ borderColor: readableAccent(accent), color: readableAccent(accent) }}
+                          aria-label={product.group ? `Choose options for ${cardName(product)}` : undefined}
                           onClick={() => onAdd(product)}
                         >
-                          + Add
+                          {product.group ? "Choose options" : "+ Add"}
                         </button>
                       </div>
                     ))}
@@ -207,10 +234,6 @@ export function CartSheet({
 
               {!checkout ? (
               <section className="mt-6 space-y-2 rounded-2xl bg-zinc-50 p-4 text-sm">
-                <div className="flex justify-between text-zinc-600">
-                  <span>Subtotal</span>
-                  <span>{formatStorePrice(subtotal)}</span>
-                </div>
                 {savings > 0 ? (
                   <div className="flex justify-between font-medium text-emerald-700">
                     <span>You save</span>
@@ -223,16 +246,19 @@ export function CartSheet({
                       <span>COD advance</span>
                       <span>{formatStorePrice(estimatedAdvance)}</span>
                     </div>
-                    <div className="flex justify-between text-zinc-600">
-                      <span>Pay on delivery</span>
-                      <span>{formatStorePrice(Math.max(0, subtotal - estimatedAdvance))}</span>
-                    </div>
+                    {chargesDelivery ? null : (
+                      <div className="flex justify-between text-zinc-600">
+                        <span>Pay on delivery</span>
+                        <span>{formatStorePrice(Math.max(0, subtotal - estimatedAdvance))}</span>
+                      </div>
+                    )}
                   </>
                 ) : null}
-                <div className="flex justify-between border-t border-zinc-200 pt-2 text-base font-bold">
-                  <span>Total</span>
+                <div className="flex justify-between border-t border-zinc-200 pt-2 text-base font-bold first:border-t-0 first:pt-0">
+                  <span>Subtotal</span>
                   <span>{formatStorePrice(subtotal)}</span>
                 </div>
+                {chargesDelivery ? <p className="text-xs text-zinc-500">Delivery calculated at checkout</p> : null}
               </section>
               ) : null}
             </>

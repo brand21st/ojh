@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TenantContext } from "@/lib/api/context";
+import { insertOnce } from "@/lib/supabase/insert-once";
 import { getAutomationSettings } from "@/modules/automation/service";
 import { isIndiaPostAcceptedStatus } from "@/modules/india-post/booking-status";
 import { isManualCodAmount } from "@/modules/orders/payment";
@@ -31,6 +32,10 @@ type ConnectionSettings = {
   updateOrderStatus?: boolean;
   statusMap?: Record<string, string>;
   webhookIds?: number[];
+  /** The store that the WooCommerce product links belong to, once a change of store has made it worth recording. */
+  linkedStoreHost?: string;
+  /** The first store connected; its made-up SKUs ("WOO-55") carry no store tag. */
+  plainSkuHost?: string;
 };
 
 export type WooConnectionRow = {
@@ -342,13 +347,13 @@ export async function upsertWooCommerceOrder(
   const loseRace = async (winnerOrderId: string | null, ownOrderId: string | null) => {
     await discardWooDraft(supabase, input.organizationId, { ...draft, orderId: ownOrderId });
     if (winnerOrderId) {
-      const { error } = await supabase.from("external_order_references").insert({
+      const { error } = await insertOnce(supabase, "external_order_references", {
         organization_id: input.organizationId,
         order_id: winnerOrderId,
         source: "WOOCOMMERCE",
         source_order_id: mapped.sourceOrderId,
         shop_domain: input.storeHost,
-      });
+      }, "organization_id,source,source_order_id");
       if (error && error.code !== "23505") throw new Error(error.message);
     }
     if (input.raceRetry) {
@@ -357,19 +362,13 @@ export async function upsertWooCommerceOrder(
     return upsertWooCommerceOrder(supabase, { ...input, raceRetry: true });
   };
 
-  let inserted = await supabase
-    .from("orders")
-    .insert({ ...orderPayload, order_number: mapped.orderNumber })
-    .select("id")
-    .single();
+  const insertOrder = (orderNumber: string) =>
+    insertOnce(supabase, "orders", { ...orderPayload, order_number: orderNumber }, "organization_id,order_number");
+  let inserted = await insertOrder(mapped.orderNumber);
   if (inserted.error?.code === "23505") {
     const twin = await findWooOrderBySource(supabase, input.organizationId, mapped.sourceOrderId);
     if (twin) return loseRace(twin, null);
-    inserted = await supabase
-      .from("orders")
-      .insert({ ...orderPayload, order_number: `WC-${mapped.sourceOrderId}` })
-      .select("id")
-      .single();
+    inserted = await insertOrder(`WC-${mapped.sourceOrderId}`);
     if (inserted.error?.code === "23505") {
       const fallbackTwin = await findWooOrderBySource(supabase, input.organizationId, mapped.sourceOrderId);
       if (fallbackTwin) return loseRace(fallbackTwin, null);
@@ -381,13 +380,13 @@ export async function upsertWooCommerceOrder(
   }
   const orderId = inserted.data.id as string;
 
-  const { error: refError } = await supabase.from("external_order_references").insert({
+  const { error: refError } = await insertOnce(supabase, "external_order_references", {
     organization_id: input.organizationId,
     order_id: orderId,
     source: "WOOCOMMERCE",
     source_order_id: mapped.sourceOrderId,
     shop_domain: input.storeHost,
-  });
+  }, "organization_id,source,source_order_id");
   if (refError?.code === "23505") {
     const { data: winnerRef } = await supabase
       .from("external_order_references")

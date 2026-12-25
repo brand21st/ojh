@@ -137,6 +137,10 @@ export function breadcrumbs(pathname: string): Breadcrumb[] {
       continue;
     }
     if (isResourceIdSegment(segment)) {
+      if (href.startsWith("/dashboard/store-builder/pages/")) {
+        crumbs.push({ label: "Edit page", href });
+        continue;
+      }
       crumbs.push({ label: segment, href, resourceId: true });
       continue;
     }

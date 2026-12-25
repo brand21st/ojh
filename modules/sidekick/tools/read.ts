@@ -1,3 +1,5 @@
+import { indianTime } from "@/modules/sidekick/indian-time";
+import { parcelShipment } from "@/modules/sidekick/tools/parcel";
 import { z } from "zod";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { getQuotaSnapshot } from "@/modules/billing/usage";
@@ -9,6 +11,7 @@ import { getHelpPage, searchHelp } from "@/modules/sidekick/help";
 import { sidekickTool, type SidekickCtx } from "@/modules/sidekick/context";
 import { NAV_LINKS, navigateTool } from "@/modules/sidekick/tools/navigate";
 import { queueItemForOrder, resolveOrder } from "@/modules/sidekick/tools/order-resolver";
+import { waitingOrdersTotal } from "@/modules/sidekick/tools/waiting";
 import { walletEnabled } from "@/modules/wallet/constants";
 import { MICROS_PER_PAISA, toMicros } from "@/modules/wallet/money";
 import { getWalletOverview, listWalletTransactions } from "@/modules/wallet/read";
@@ -57,6 +60,12 @@ function isNotFound(error: unknown) {
 const NO_ORDERS = noAccess("orders");
 const NO_QUEUE = noAccess("the booking queue");
 
+/** A queue that is off is always empty, so its zeros must never be read as "no orders". */
+export const QUEUE_OFF_NOTE =
+  "This workspace does not use the booking queue, so there are no queue counts. This says nothing about how many orders are waiting: use get_waiting_orders for the count and list_orders for the orders.";
+const queueOff = (ctx: SidekickCtx) =>
+  bookingQueueEnabledFor(ctx.tenant.organizationId) ? null : { enabled: false, note: QUEUE_OFF_NOTE };
+
 /** Refusal for a booking-queue read: the GET booking-queue/* permission, then its plan feature. */
 async function bookingQueueReadRefusal(ctx: SidekickCtx, path: string) {
   if (!routeAllowed(ctx.tenant, "GET", path)) return { error: NO_QUEUE };
@@ -74,7 +83,7 @@ async function getOrderSummary(ctx: SidekickCtx, input: string) {
   const order = resolved.order;
 
   const id = String(order.id);
-  const shipment = (order.shipment as Row | null) ?? null;
+  const shipment = parcelShipment(order);
   const address = (order.shippingAddress as Row | null) ?? null;
   const queue = await queueItemForOrder(ctx, id);
   return {
@@ -84,7 +93,7 @@ async function getOrderSummary(ctx: SidekickCtx, input: string) {
     queueState: text(queue?.state),
     lastError: text(queue?.last_error) ?? text(shipment?.last_error),
     lastErrorCode: text(queue?.last_error_code) ?? text(shipment?.last_error_code),
-    bookedAt: text(shipment?.booked_at),
+    bookedAt: indianTime(shipment?.booked_at),
     barcode: text(shipment?.barcode) ?? text(shipment?.tracking_number),
     address: {
       pincode: text(address?.pincode),
@@ -107,7 +116,15 @@ async function indiaPostSetup(ctx: SidekickCtx) {
   const row = (connection as Row | null) ?? null;
   const contracts = await listContracts(ctx.supabase, org);
   const queueOn = bookingQueueEnabledFor(org);
-  const [quota, summary] = await Promise.all([getQuotaSnapshot(ctx.supabase, org), queueOn ? queueSummary(ctx.supabase, ctx.tenant) : null]);
+  const mayCount = routeAllowed(ctx.tenant, "GET", "orders");
+  const [quota, readyToBook] = await Promise.all([
+    getQuotaSnapshot(ctx.supabase, org),
+    queueOn
+      ? queueSummary(ctx.supabase, ctx.tenant).then((summary) => summary?.counts?.ready ?? 0)
+      : mayCount
+        ? waitingOrdersTotal(ctx)
+        : null,
+  ]);
 
   // Same predicate the India Post page uses for "logged in": saved password (hasPassword), or
   // status CONNECTED / PENDING. The ciphertext is only tested for presence and never returned.
@@ -115,7 +132,6 @@ async function indiaPostSetup(ctx: SidekickCtx) {
   const connected = Boolean(row?.encrypted_password) || connectionStatus === "CONNECTED" || connectionStatus === "PENDING";
   const contractConfigured = contracts.some((contract) => Boolean(contract.contractId?.trim())) || Boolean(text(row?.contract_id));
   const pickupOfficeSet = Boolean(text(row?.pickup_office_id) || text(row?.pickup_dropoff_office_id));
-  const readyToBook = summary?.counts?.ready ?? 0;
   const planShipmentsRemaining = quota.remaining ?? null;
   const settings = NAV_LINKS.india_post_settings.link;
 
@@ -133,7 +149,7 @@ async function indiaPostSetup(ctx: SidekickCtx) {
   } else if (planShipmentsRemaining === 0) {
     nextStep = "Your plan has no orders left this period. Upgrade or wait for the next period on the Billing page.";
     link = NAV_LINKS.billing.link;
-  } else if (queueOn && readyToBook > 0) {
+  } else if (queueOn && readyToBook) {
     nextStep = `${readyToBook} order(s) are ready. Book them from Bulk Excel Booking.`;
     link = NAV_LINKS.booking_queue.link;
   } else {
@@ -234,6 +250,8 @@ export const READ_TOOLS = {
       if (!routeAllowed(ctx.tenant, "GET", "orders")) return { error: NO_ORDERS };
       const refusal = await bookingQueueReadRefusal(ctx, "booking-queue");
       if (refusal) return refusal;
+      const off = queueOff(ctx);
+      if (off) return off;
       const pageSize = Math.min(FIND_LIMIT_MAX, args.limit ?? 10);
       const result = await listQueueItems(ctx.supabase, ctx.tenant, {
         page: 1,
@@ -250,7 +268,7 @@ export const READ_TOOLS = {
           queueState: item.state,
           lastError: text(item.lastError),
           lastErrorCode: item.lastErrorCode,
-          bookedAt: item.bookedAt,
+          bookedAt: indianTime(item.bookedAt),
           barcode: item.barcode,
           link: orderLink(item.orderId),
         })),
@@ -258,10 +276,10 @@ export const READ_TOOLS = {
     },
   }),
   get_booking_queue_summary: sidekickTool({
-    description: "Booking queue counts by bucket (waiting approval, invalid, ready, processing, booked, failed, recovery, excluded), active runs and automation settings.",
+    description: "Only for workspaces that use the booking queue, never for how many orders are waiting overall. Booking queue counts by bucket (waiting approval, invalid, ready, processing, booked, failed, recovery, excluded), active runs and automation settings.",
     schema: z.object({}),
     parameters: NO_ARGS,
-    run: async (ctx) => (await bookingQueueReadRefusal(ctx, "booking-queue/summary")) ?? queueSummary(ctx.supabase, ctx.tenant),
+    run: async (ctx) => (await bookingQueueReadRefusal(ctx, "booking-queue/summary")) ?? queueOff(ctx) ?? queueSummary(ctx.supabase, ctx.tenant),
   }),
   get_wallet: sidekickTool({
     description: "Wallet status, balance and available amount, and the last 5 transactions. All amounts are integer paise.",

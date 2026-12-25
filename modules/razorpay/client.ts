@@ -109,14 +109,15 @@ export async function createRazorpayPlan(input: {
 
 export async function createRazorpaySubscription(input: {
   planId: string;
-  customerId: string;
   totalCount: number;
+  /** First charge date. Leave empty to charge the first cycle at checkout. */
+  startAt?: Date | null;
   notes?: Record<string, string>;
 }) {
   return razorpayRequest("POST", "/subscriptions", {
     plan_id: input.planId,
-    customer_id: input.customerId,
     total_count: input.totalCount,
+    ...(input.startAt ? { start_at: Math.floor(input.startAt.getTime() / 1000) } : {}),
     quantity: 1,
     customer_notify: 0,
     notes: input.notes,
@@ -125,6 +126,14 @@ export async function createRazorpaySubscription(input: {
 
 export async function fetchRazorpaySubscription(id: string) {
   return razorpayRequest("GET", `/subscriptions/${id}`);
+}
+
+export async function listRazorpaySubscriptionInvoices(id: string) {
+  const result = await razorpayRequest<{ items?: RazorpayEntity[] }>(
+    "GET",
+    `/invoices?subscription_id=${encodeURIComponent(id)}`
+  );
+  return Array.isArray(result.items) ? result.items : [];
 }
 
 export async function cancelRazorpaySubscription(id: string, cancelAtCycleEnd = true) {

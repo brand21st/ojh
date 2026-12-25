@@ -120,4 +120,14 @@ describe("updateSession", () => {
       true
     );
   });
+
+  it("refreshes an expired session on the connector sign-in page, without redirecting", async () => {
+    getUser.mockReturnValue({ user: { id: "user-1", email: "a@example.com" }, sessionCookie: "refreshed" });
+    const request = new NextRequest("https://www.postbus.in/oauth/authorize?state=1", {
+      headers: { cookie: `sb-abc123-auth-token=${encodedSessionCookie(Math.floor(Date.now() / 1000) - 10)}` },
+    });
+    const response = await updateSession(request);
+    expect(response.headers.get("location")).toBeNull();
+    expect(response.cookies.get("sb-abc123-auth-token")?.value).toBe("refreshed");
+  });
 });

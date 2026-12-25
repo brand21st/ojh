@@ -107,3 +107,19 @@ export function positiveNumber(value: string | number | null | undefined) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
+
+/** File name from a Content-Disposition header, or the fallback when the server sent none. */
+export function downloadFileName(disposition: string | null, fallback: string) {
+  const match = disposition?.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+  return match?.[1] ? decodeURIComponent(match[1].trim()) : fallback;
+}
+
+const MANIFEST_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
+  DRAFT: { label: "Draft", tone: "info" },
+  CLOSED: { label: "Closed", tone: "success" },
+  HANDED_OVER: { label: "Handed over", tone: "success" },
+};
+
+export function manifestStatusBadge(status?: string | null) {
+  return MANIFEST_STATUS[String(status ?? "").toUpperCase()] ?? { label: status || "Unknown", tone: "neutral" as BadgeTone };
+}

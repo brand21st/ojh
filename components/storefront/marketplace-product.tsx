@@ -5,9 +5,11 @@ import { BadgeCheck, Banknote, Check, ChevronLeft, ChevronRight, Minus, Plus, Ro
 import { StoreImage } from "@/components/storefront/store-image";
 import { StorePincodeLookup } from "@/components/storefront/store-pincode-lookup";
 import type { ProductPageConfig } from "@/modules/storefront/layout/schema";
-import type { StoreCategory, StoreProduct } from "@/components/storefront/store-types";
+import type { StoreCategory, StoreProduct, StoreVariant } from "@/components/storefront/store-types";
 import { formatStorePrice } from "@/modules/storefront/pricing";
+import { cardName, cartProduct, hasVariants } from "@/modules/storefront/variants";
 import { ProductTile, Rail, savingsPercent, stockNote } from "./marketplace-tile";
+import { chosenLabel, ProductOptions, type OptionsFailure } from "./variant-picker";
 import s from "./marketplace.module.css";
 import { useStoreHref } from "./store-base";
 
@@ -117,8 +119,18 @@ export function MarketplaceProduct({
   onBuyNow,
   cartQuantity,
   pageConfig,
+  accent,
+  optionsFailure = null,
+  onRetryOptions,
+  onSelectVariant,
 }: {
+  /** With a group, the variant now chosen. */
   product: StoreProduct;
+  accent: string;
+  /** The sizes and colours of this card could not be loaded. */
+  optionsFailure?: OptionsFailure | null;
+  onRetryOptions: () => void;
+  onSelectVariant: (variant: StoreVariant) => void;
   quantity: number;
   related: StoreProduct[];
   categories?: StoreCategory[];
@@ -136,17 +148,23 @@ export function MarketplaceProduct({
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(false);
-  // The parent keys this component by product id, so local state resets on navigation.
+  // The parent keys this component by group or product id, so local state resets on navigation but not on a new size.
   useEffect(() => { window.scrollTo(0, 0); }, []);
 
+  const name = cardName(product);
+  const waiting = Boolean(product.group) && !hasVariants(product);
+  const choice = chosenLabel(product);
+  const naming = choice ? ` · ${choice}` : "";
+  const add = () => onAdd(cartProduct(product));
   const off = savingsPercent(product);
   const note = stockNote(product);
   const category = categories.find((c) => product.categoryIds?.includes(c.id));
-  const buyTogether = related.filter((item) => item.inStock && item.id !== product.id).slice(0, 3);
+  const buyTogether = related.filter((item) => item.inStock && !item.group && item.id !== product.id).slice(0, 3);
   const buyIds = new Set(buyTogether.map((item) => item.id));
   const recommendations = related.filter((item) => item.id !== product.id && !buyIds.has(item.id)).slice(0, 10);
   const chosen = buyTogether.filter((item) => selected.includes(item.id));
-  const togetherTotal = product.price + chosen.reduce((sum, item) => sum + item.price, 0);
+  const addsThis = !waiting && product.inStock && quantity === 0;
+  const togetherTotal = (addsThis ? product.price : 0) + chosen.reduce((sum, item) => sum + item.price, 0);
   const description = product.description?.trim() ?? "";
   const longDescription = description.length > LONG_DESCRIPTION;
   const payment = [
@@ -157,23 +175,23 @@ export function MarketplaceProduct({
   const hrefFor = (item: StoreProduct) => (workspace && item.slug ? storeHref(`/store/${workspace}/products/${item.slug}`) : undefined);
 
   function addSelected() {
-    if (product.inStock && quantity === 0) onAdd(product);
+    if (addsThis) add();
     for (const item of chosen) onAdd(item);
     setSelected([]);
   }
 
   const purchase = (
     <div className={s.purchase}>
-      {quantity > 0 ? (
+      {quantity > 0 && !waiting ? (
         <div className={s.stepper} data-size="lg">
           <button type="button" aria-label={`Decrease ${product.name}`} onClick={() => onDecrease(product.id)}><Minus size={16} /></button>
           <span aria-live="polite">{quantity} in cart</span>
-          <button type="button" aria-label={`Increase ${product.name}`} disabled={quantity >= product.onHand} onClick={() => onAdd(product)}><Plus size={16} /></button>
+          <button type="button" aria-label={`Increase ${product.name}`} disabled={quantity >= product.onHand} onClick={add}><Plus size={16} /></button>
         </div>
       ) : (
-        <button type="button" className={s.secondaryAction} disabled={!product.inStock} onClick={() => onAdd(product)}>{product.inStock ? "Add to cart" : "Sold out"}</button>
+        <button type="button" className={s.secondaryAction} disabled={waiting || !product.inStock} onClick={add}><span>{product.inStock ? "Add to cart" : "Sold out"}{naming}</span></button>
       )}
-      {product.inStock && onBuyNow ? <button type="button" className={s.add} data-size="lg" onClick={() => onBuyNow(product)}>Buy now</button> : null}
+      {(product.inStock || product.group) && onBuyNow ? <button type="button" className={s.add} data-size="lg" disabled={waiting || !product.inStock} onClick={() => onBuyNow(cartProduct(product))}>Buy now</button> : null}
     </div>
   );
 
@@ -183,22 +201,24 @@ export function MarketplaceProduct({
         <ol>
           <li><a href={workspace ? storeHref(`/store/${workspace}`) : "#"} onClick={(e) => { e.preventDefault(); onBack(); }}>Shop</a></li>
           {category ? <li>{workspace ? <a href={storeHref(`/store/${workspace}/category/${category.slug}`)}>{category.name}</a> : category.name}</li> : null}
-          <li aria-current="page">{product.name}</li>
+          <li aria-current="page">{name}</li>
         </ol>
       </nav>
       <article className={s.detail}>
-        <Gallery product={product} />
+        <Gallery key={product.imageUrls.join()} product={product} />
         <div className={s.detailCopy}>
-          <h1>{product.name}</h1>
-          <div className={s.detailPrice}>
+          <h1>{name}</h1>
+          <div className={s.detailPrice} data-grouped={product.group ? true : undefined}>
             <span>{formatStorePrice(product.price)}</span>
             {product.compareAtPrice && product.compareAtPrice > product.price ? <>
               <del aria-label={`Was ${formatStorePrice(product.compareAtPrice)}`}>{formatStorePrice(product.compareAtPrice)}</del>
-              {off ? <span className={s.offPill}>{off}% off</span> : null}
+              {off ? <span className={s.offPill}><span>{off}% off</span>{product.group ? <span> · Save {formatStorePrice(product.compareAtPrice - product.price)}</span> : null}</span> : null}
             </> : null}
           </div>
-          {product.compareAtPrice && product.compareAtPrice > product.price ? <p className={s.saveLine}>You save {formatStorePrice(product.compareAtPrice - product.price)}</p> : null}
-          <p className={s.stock} data-tone={!product.inStock ? "muted" : note ? "warn" : "ok"}>{!product.inStock ? "Out of stock right now" : note ?? "In stock, ready to ship"}</p>
+          {/* With sizes or colours this line would come and go, moving the options under the shopper's finger, so the price row says it. */}
+          {!product.group && product.compareAtPrice && product.compareAtPrice > product.price ? <p className={s.saveLine}>You save {formatStorePrice(product.compareAtPrice - product.price)}</p> : null}
+          {optionsFailure === "missing" ? null : <p className={s.stock} data-tone={!product.inStock ? "muted" : note ? "warn" : "ok"}>{!product.inStock ? "Out of stock right now" : note ?? "In stock, ready to ship"}</p>}
+          <ProductOptions product={product} accent={accent} failure={optionsFailure} onRetry={onRetryOptions} onChange={onSelectVariant} />
           <div className={s.purchaseDesktop}>{purchase}</div>
           <ul className={s.facts}>
             <li><Truck size={17} aria-hidden /><span><strong>Delivery</strong>Shipped by India Post with a tracking number.</span></li>
@@ -235,7 +255,7 @@ export function MarketplaceProduct({
                   <button type="button" className={s.textButton} onClick={(e) => { e.preventDefault(); onOpenProduct(item); }}>View</button>
                 </label>
               ))}
-              {chosen.length ? <button type="button" className={s.ghost} onClick={addSelected}>Add {chosen.length + (quantity === 0 && product.inStock ? 1 : 0)} items · {formatStorePrice(quantity === 0 && product.inStock ? togetherTotal : togetherTotal - product.price)}</button> : null}
+              {chosen.length ? <button type="button" className={s.ghost} onClick={addSelected}>Add {chosen.length + (addsThis ? 1 : 0)} items{addsThis && choice ? `, including ${choice}` : ""} · {formatStorePrice(togetherTotal)}</button> : null}
             </section>
           ) : null}
         </div>

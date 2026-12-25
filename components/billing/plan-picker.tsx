@@ -1,5 +1,6 @@
 "use client";
 
+import { AutopayButton } from "@/components/billing/autopay-button";
 import { CheckoutButton } from "@/components/billing/checkout-button";
 import { buttonVariants } from "@/components/ui/button";
 import { formatPaise } from "@/lib/format";
@@ -30,6 +31,7 @@ export function PlanPicker({
   subscriptionStatus,
   coverageEnded = false,
   inclusiveLabel = false,
+  autopay = "off",
 }: {
   plans: PublicPlan[];
   cycle: "monthly" | "yearly";
@@ -40,8 +42,12 @@ export function PlanPicker({
   subscriptionStatus?: string | null;
   coverageEnded?: boolean;
   inclusiveLabel?: boolean;
+  /** "offer": monthly plans can renew by themselves. "on": already approved, so nothing here may charge again. */
+  autopay?: "off" | "offer" | "on";
 }) {
   const hasCurrent = Boolean(currentPlanId || currentPlanSlug) && !coverageEnded;
+  const currentPaise =
+    plans.find((plan) => (currentPlanId ? plan.id === currentPlanId : plan.slug === currentPlanSlug))?.monthlyPricePaise ?? 0;
   const trial = (subscriptionStatus ?? "").toUpperCase() === "TRIAL" && !coverageEnded;
 
   return (
@@ -110,7 +116,21 @@ export function PlanPicker({
               )}
             </ul>
             <div className="mt-8">
-              {cta === "checkout" ? (
+              {cta === "checkout" && autopay === "on" ? (
+                <p className="text-center text-sm text-muted">{isCurrent && !trial ? "Current plan" : "Stop monthly payments to change plan"}</p>
+              ) : cta === "checkout" && autopay === "offer" && cycle === "monthly" ? (
+                <div className="space-y-2">
+                  <AutopayButton
+                    planId={plan.id}
+                    label={`Choose ${plan.name}`}
+                    variant={isCurrent || featured ? "primary" : "secondary"}
+                  />
+                  <p className="text-center text-xs text-muted">Renews every month. Stop anytime.</p>
+                  {paidCurrent ? null : (
+                    <CheckoutButton planId={plan.id} billingCycle="monthly" label="Pay for one month only" variant="ghost" />
+                  )}
+                </div>
+              ) : cta === "checkout" ? (
                 <CheckoutButton
                   planId={plan.id}
                   billingCycle={cycle}
@@ -136,6 +156,12 @@ export function PlanPicker({
                   Start Free Trial
                 </Link>
               )}
+              {cta === "checkout" && autopay === "offer" && hasCurrent && !trial && !paidCurrent ? (
+                <p className="mt-2 text-center text-xs text-muted">
+                  {cycle === "yearly" ? "Paying now" : "Paying for one month now"} keeps your unused days
+                  {plan.monthlyPricePaise > currentPaise ? ", adjusted to this plan's price." : "."}
+                </p>
+              ) : null}
             </div>
           </article>
         );

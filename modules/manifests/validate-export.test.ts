@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readWorkbook } from "@/lib/xlsx/read";
+import { ARTICLE_DETAILS_HEADERS } from "@/modules/india-post/article-details-sheet";
 import { manifestCsv, manifestXlsx, MANIFEST_EXPORT_HEADERS } from "@/modules/manifests/export";
 import { manifestTotals, type ManifestDetail, type ManifestLine } from "@/modules/manifests/service";
 import { manifestExportErrorCount, validateManifestExport } from "@/modules/manifests/validate-export";
@@ -65,6 +66,7 @@ const sender = {
   name: "Kerlaz",
   company: "Kerlaz Stores",
   line1: "NH 85",
+  line2: "Near SO",
   city: "Bangalore",
   state: "Karnataka",
   pincode: "560078",
@@ -166,18 +168,19 @@ describe("handover export mobiles", () => {
     const manifest = detail(lines);
     const csv = manifestCsv(manifest, sender);
     expect(csv.split("\r\n")[0]?.replace(/^\uFEFF/, "").split(",")).toEqual([...MANIFEST_EXPORT_HEADERS]);
+    expect(MANIFEST_EXPORT_HEADERS).toEqual(ARTICLE_DETAILS_HEADERS);
     expect(csv).toContain("9632306200");
     expect(csv).toContain("9108938854");
     expect(csv).not.toContain("919632306200");
 
     const sheets = await readWorkbook(await manifestXlsx(manifest, sender));
-    expect(sheets[0]!.rows[0]).toEqual([...MANIFEST_EXPORT_HEADERS]);
+    const mobile = ARTICLE_DETAILS_HEADERS.indexOf("RECEIVER MOBILE NO");
+    expect(sheets.map((sheet) => sheet.name)).toEqual(["ArticleDetails"]);
+    expect(sheets[0]!.rows[0]).toEqual(ARTICLE_DETAILS_HEADERS.map((header) => header.trim()));
     expect(sheets[0]!.rows).toHaveLength(41);
-    expect(sheets[0]!.rows[1]![16]).toBe("9632306200");
-    expect(sheets[0]!.rows[14]![16]).toBe("9108938854");
-    expect(sheets[1]!.rows[4]).toEqual(["Articles", "40"]);
-    expect(sheets[1]!.rows[5]).toEqual(["Total weight (g)", "5800"]);
-    expect(sheets[1]!.rows[6]).toEqual(["COD articles", "6"]);
-    expect(sheets[1]!.rows[7]).toEqual(["COD amount", "2848"]);
+    expect(sheets[0]!.rows[1]![mobile]).toBe("9632306200");
+    expect(sheets[0]!.rows[14]![mobile]).toBe("9108938854");
+    expect(sheets[0]!.rows[1]![ARTICLE_DETAILS_HEADERS.indexOf("PHYSICAL WEIGHT")]).toBe("200");
+    expect(sheets[0]!.rows[1]![ARTICLE_DETAILS_HEADERS.indexOf("VALUE FOR CODR/COD")]).toBe("793");
   });
 });

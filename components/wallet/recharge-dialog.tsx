@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { trackPurchase } from "@/lib/analytics/posthog";
 import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 import { formatMicros } from "@/modules/wallet/money";
@@ -94,7 +93,6 @@ export function RechargeDialog({
                   razorpaySignature: response.razorpay_signature,
                 }),
               });
-              trackPurchase("wallet-recharge", data.amountPaise, {});
               if (result.status === "PENDING") {
                 toast.success("Payment received. Your wallet updates in a minute.");
                 setTimeout(() => void refresh(), 20_000);

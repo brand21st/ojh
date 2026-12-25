@@ -52,6 +52,26 @@ export const BILLING_NOTICE = {
     title: "Subscription cancelled",
     body: "Your subscription is cancelled. You can keep using PostBus until the paid period ends.",
   },
+  autopayOn: {
+    type: "billing.autopay_on",
+    title: "Your plan renews every month",
+    body: "Payments are taken automatically each month. You can stop them anytime in Billing.",
+  },
+  autopayOff: {
+    type: "billing.autopay_off",
+    title: "Monthly payments stopped",
+    body: "No more automatic payments. Your plan stays active until the current period ends.",
+  },
+  autopayRetrying: {
+    type: "billing.autopay_retrying",
+    title: "Monthly payment did not go through",
+    body: "We will try again soon. Please keep enough balance in your account.",
+  },
+  autopayStopped: {
+    type: "billing.autopay_stopped",
+    title: "Monthly payment failed",
+    body: "We could not collect your payment. Open Billing to pay or start monthly payments again.",
+  },
   usage80: {
     type: "billing.usage_80",
     title: "Order usage at 80%",

@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { defineTool, runTool, toolSpecs } from "@/modules/agent-core/tools";
+
+const logError = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/logger", () => ({ logError }));
 
 type Ctx = { org: string };
 
@@ -65,6 +68,13 @@ describe("runTool", () => {
   it("hides a thrown error behind a generic message", async () => {
     const out = await runTool(tools, ctx, "boom", "{}");
     expect(out).toEqual({ ok: false, error: "The data for this question could not be loaded." });
+    expect(JSON.stringify(out)).not.toContain("secret");
+  });
+
+  it("logs agent.tool_failed with the tool name and cause, and hides the cause from the model", async () => {
+    logError.mockClear();
+    const out = await runTool(tools, ctx, "boom", "{}");
+    expect(logError).toHaveBeenCalledWith("agent.tool_failed", { tool: "boom", message: "secret database detail" });
     expect(JSON.stringify(out)).not.toContain("secret");
   });
 });

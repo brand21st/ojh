@@ -6,7 +6,11 @@ vi.mock("@/modules/jobs/shipment-booking-job", () => ({
   enqueueShipmentBookingJob: (...args: unknown[]) => enqueueShipmentBookingJob(...args),
 }));
 
-import { enqueueSameBarcodeRecovery, firstBarcodeRetryIsPointless } from "@/modules/india-post/booking-recovery";
+import {
+  enqueueSameBarcodeRecovery,
+  FIRST_BARCODE_NO_RETRY_CODES,
+  firstBarcodeRetryIsPointless,
+} from "@/modules/india-post/booking-recovery";
 
 const orFilters: string[] = [];
 
@@ -18,6 +22,7 @@ function thenable(result: unknown) {
   query.eq = self;
   query.is = self;
   query.in = self;
+  query.gte = self;
   query.or = (filter: string) => {
     orFilters.push(filter);
     return query;
@@ -64,9 +69,10 @@ describe("enqueueSameBarcodeRecovery", () => {
     ];
     let selectCalls = 0;
     const supabase = {
-      from() {
+      from(table: string) {
         return {
           select() {
+            if (table === "background_jobs") return thenable({ data: [], error: null });
             selectCalls += 1;
             return thenable({ data: selectCalls === 1 ? rows : [], error: null });
           },
@@ -89,7 +95,7 @@ describe("enqueueSameBarcodeRecovery", () => {
 
   it("does not allocate a first barcode when submit intent is already stored", async () => {
     const supabase = {
-      from() {
+      from(table: string) {
         return {
           select: () =>
             thenable({
@@ -121,13 +127,16 @@ describe("enqueueSameBarcodeRecovery", () => {
     const rows = [
       { ...base, id: "ship-billing", organization_id: "org-x", status: "FAILED", last_error_code: "VALIDATION_ERROR", last_error: "Your subscription is not active. Please choose a plan to continue processing orders." },
       { ...base, id: "ship-contract", organization_id: "org-y", status: "FAILED", last_error_code: "INVALID_CONTRACT" },
+      { ...base, id: "ship-fulfilled", organization_id: "org-s", status: "FAILED", last_error_code: "SHOPIFY_FULFILLMENT_BLOCKED", last_error: "Shopify order is already fulfilled." },
+      { ...base, id: "ship-range", organization_id: "org-b", status: "FAILED", last_error_code: "INVALID_BARCODE", last_error: "The barcode range for Speed Post Parcel Domestic is used up." },
       { ...base, id: "ship-transient", organization_id: "org-z", status: "FAILED", last_error_code: "PRE_POST_TRANSIENT" },
     ];
     let selectCalls = 0;
     const supabase = {
-      from() {
+      from(table: string) {
         return {
           select() {
+            if (table === "background_jobs") return thenable({ data: [], error: null });
             selectCalls += 1;
             return thenable({ data: selectCalls === 1 ? rows : [], error: null });
           },
@@ -142,10 +151,17 @@ describe("enqueueSameBarcodeRecovery", () => {
       supabase,
       expect.objectContaining({ entityId: "ship-transient" })
     );
-    expect(orFilters).toContain("last_error_code.is.null,last_error_code.not.in.(VALIDATION_ERROR,INVALID_CONTRACT)");
+    expect(orFilters).toContain(
+      `last_error_code.is.null,last_error_code.not.in.(${FIRST_BARCODE_NO_RETRY_CODES.join(",")})`
+    );
   });
 
-  it("treats only validation and contract codes as pointless to retry", () => {
+  it("treats a blocked Shopify order and an unusable barcode series as pointless to retry", () => {
+    expect(firstBarcodeRetryIsPointless({ last_error_code: "SHOPIFY_FULFILLMENT_BLOCKED" })).toBe(true);
+    expect(firstBarcodeRetryIsPointless({ last_error_code: "INVALID_BARCODE" })).toBe(true);
+  });
+
+  it("keeps retrying transient and unknown codes", () => {
     expect(firstBarcodeRetryIsPointless({ last_error_code: "VALIDATION_ERROR" })).toBe(true);
     expect(firstBarcodeRetryIsPointless({ last_error_code: "invalid_contract" })).toBe(true);
     expect(firstBarcodeRetryIsPointless({ last_error_code: "PRE_POST_TRANSIENT" })).toBe(false);

@@ -3,6 +3,8 @@ import { logError, logInfo } from "@/lib/logger";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { walletEnabled } from "@/modules/wallet/constants";
 import { countryFromE164 } from "@/modules/wallet/pricing";
+import { quoteWalletPrice } from "@/modules/wallet/service";
+import { scanNoticeCutoff } from "@/modules/whatsapp/scan-freshness";
 
 /**
  * Wallet billing for WhatsApp notices sent through the PostBus (platform)
@@ -107,9 +109,26 @@ export function whatsappOutcomeFromWebhook(
   return { outcome: null, category };
 }
 
+/** Price of one notice, as wallet_whatsapp_reserve will charge it. Null when it cannot be read. */
+async function noticePriceMicros(db: SupabaseClient, organizationId: string, countryCode: string) {
+  try {
+    const quote = await quoteWalletPrice(db, {
+      service: "whatsapp",
+      organizationId,
+      whatsappCategory: "UTILITY",
+      countryCode,
+      provider: "vachat",
+    });
+    return quote.status === "OK" ? quote.chargeMicros : BigInt(0);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Sends notices that were held for low balance again, once the wallet can
- * pay. Only notices younger than the Super Admin window are resent, so a
+ * pay, and only as many as it can pay for: a notice the wallet cannot cover
+ * would be held again and re-queued on every sweep. Only notices younger than the Super Admin window are resent, so a
  * customer never gets a days-old "Booked" message.
  */
 export async function resumeHeldWhatsappNotices(options: { organizationId?: string; limit?: number } = {}) {
@@ -126,9 +145,11 @@ export async function resumeHeldWhatsappNotices(options: { organizationId?: stri
 
   let query = db
     .from("vachat_notification_logs")
-    .select("id, organization_id, wallet_hold_payload, shipment_id, order_id")
+    .select("id, organization_id, phone, wallet_hold_payload, shipment_id, order_id")
     .eq("status", HELD_FOR_BALANCE_STATUS)
     .gte("updated_at", since)
+    // Old scans are never sent, so they must not use up the batch.
+    .or(`wallet_hold_payload->>occurredAt.is.null,wallet_hold_payload->>occurredAt.gte."${scanNoticeCutoff()}"`)
     .order("updated_at", { ascending: true })
     .limit(Math.max(1, Math.min(options.limit ?? 200, 1000)));
   if (options.organizationId) query = query.eq("organization_id", options.organizationId);
@@ -138,12 +159,13 @@ export async function resumeHeldWhatsappNotices(options: { organizationId?: stri
     return { resumed: 0 };
   }
 
-  const affordable = new Map<string, boolean>();
+  const spendable = new Map<string, bigint>();
+  const prices = new Map<string, bigint | null>();
   let resumed = 0;
   const { createBackgroundJob } = await import("@/modules/jobs/service");
   for (const row of held ?? []) {
     const organizationId = String(row.organization_id);
-    if (!affordable.has(organizationId)) {
+    if (!spendable.has(organizationId)) {
       const { data: wallet } = await db
         .from("wallets")
         .select("status, balance_micros::text, reserved_micros::text, credit_limit_micros::text")
@@ -152,12 +174,19 @@ export async function resumeHeldWhatsappNotices(options: { organizationId?: stri
       const available = wallet
         ? BigInt(String(wallet.balance_micros)) + BigInt(String(wallet.credit_limit_micros)) - BigInt(String(wallet.reserved_micros))
         : BigInt(0);
-      affordable.set(organizationId, wallet?.status === "ACTIVE" && available > BigInt(0));
+      spendable.set(organizationId, wallet?.status === "ACTIVE" ? available : BigInt(0));
     }
-    if (!affordable.get(organizationId)) continue;
+    const left = spendable.get(organizationId) ?? BigInt(0);
+    if (left <= BigInt(0)) continue;
     const payload = (row.wallet_hold_payload ?? null) as NoticeHoldPayload | null;
     const entityId = payload?.shipmentId ?? payload?.orderId ?? row.shipment_id ?? row.order_id;
     if (!payload?.event || !entityId) continue;
+    const countryCode = countryFromE164(row.phone);
+    const priceKey = `${organizationId}:${countryCode}`;
+    if (!prices.has(priceKey)) prices.set(priceKey, await noticePriceMicros(db, organizationId, countryCode));
+    const price = prices.get(priceKey) ?? null;
+    if (price === null || price > left) continue;
+    spendable.set(organizationId, left - price);
     await createBackgroundJob(db, {
       organizationId,
       jobType: "vachat-notify",

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { insertOnceUpsert } from "@/lib/supabase/insert-once.testkit";
 import { NextRequest } from "next/server";
 import type { TenantContext } from "@/lib/api/context";
 import { ERROR_CODES } from "@/lib/api/errors";
@@ -126,6 +127,7 @@ function routingDb(seedEvents: EventRow[] = []) {
         });
         return Promise.resolve({ error: null });
       };
+      api.upsert = insertOnceUpsert(api);
       api.update = (patch: Record<string, unknown>) => {
         state.patch = patch;
         return api;

@@ -78,6 +78,8 @@ function FooterColumn({ title, children, headingColor }: { title: string; childr
 export function StorefrontFooter({ footer, clearance = false }: { footer: StoreFooter | null | undefined; clearance?: boolean }) {
   if (!footer) return null;
   const { appearance } = footer;
+  // Missing from a payload loaded before footers had pages.
+  const pages = footer.pages ?? [];
   const year = new Date().getFullYear();
   const sections: Array<{ id: string; title: string; content: ReactNode; show: boolean }> = [
     {
@@ -85,6 +87,12 @@ export function StorefrontFooter({ footer, clearance = false }: { footer: StoreF
       title: "Shop",
       show: footer.shop.length > 0,
       content: footer.shop.map((item) => <FooterLink key={`${item.label}-${item.href}`} item={item} />),
+    },
+    {
+      id: "pages",
+      title: "Pages",
+      show: pages.length > 0,
+      content: pages.map((item) => <FooterLink key={item.href} item={item} />),
     },
     {
       id: "support",
@@ -118,6 +126,8 @@ export function StorefrontFooter({ footer, clearance = false }: { footer: StoreF
   ];
   const visible = sections.filter((section) => section.show);
   const stacked = appearance.layout === "stacked";
+  // Only a store with pages can have six columns. Two even rows, then one, look better than one group left on its own row.
+  const cells = visible.length + (footer.brand || footer.social.length ? 1 : 0);
 
   return (
     <footer
@@ -132,7 +142,7 @@ export function StorefrontFooter({ footer, clearance = false }: { footer: StoreF
         <div
           className={cn(
             "grid min-w-0 gap-x-8 gap-y-5",
-            stacked ? "grid-cols-1" : "grid-cols-1 md:grid-cols-4 xl:grid-cols-5"
+            stacked ? "grid-cols-1" : cells > 5 ? "grid-cols-1 md:grid-cols-3 xl:grid-cols-6" : "grid-cols-1 md:grid-cols-4 xl:grid-cols-5"
           )}
         >
           {footer.brand ? (

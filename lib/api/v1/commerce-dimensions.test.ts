@@ -57,6 +57,11 @@ function createMockSupabase(options?: {
   return {
     updates,
     inserts,
+    rpc: async (name: string, args: { p_shipment: unknown }) => {
+      if (name !== "create_order_shipment_once") return { data: null, error: null };
+      inserts.push({ table: "shipments", values: args.p_shipment });
+      return { data: { created: true, shipment: shipmentData }, error: null };
+    },
     from(table: string) {
       const self: Record<string, unknown> = {};
       self.select = () => self;

@@ -5,11 +5,14 @@ import { handleTaxPolicyAdmin } from "@/modules/billing/tax-policy-admin";
 import { handleAdminTaxInvoices } from "@/modules/billing/subscription-invoice-access";
 import { NextResponse, type NextRequest } from "next/server";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
+import { logError } from "@/lib/logger";
 import type { AdminContext } from "@/lib/api/admin-context";
 import { assertAdminActionPin } from "@/lib/admin/action-pin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { writeBillingAudit, writeSubscriptionHistory } from "@/modules/billing/audit";
 import { yearlyPricePaise } from "@/modules/billing/prices";
+import { stopOrganizationAutopay } from "@/modules/billing/autopay";
+import { autopayIsOn, type AutopayFields } from "@/modules/billing/autopay-state";
 import { adminAssignPlan, getLiveSubscription, mapPlan, type PlanRow } from "@/modules/billing/subscriptions";
 import { LIVE_STATUSES } from "@/modules/billing/usage";
 import {
@@ -394,6 +397,12 @@ function signupSearchFilter(q: string) {
 }
 
 type AdminClient = ReturnType<typeof createAdminClient>;
+
+/** Razorpay fixed the first charge date when the customer approved autopay, so moving the end date would bill them early. */
+function assertAutopayOff(row: AutopayFields) {
+  if (!autopayIsOn(row)) return;
+  throw new AppError(ERROR_CODES.VALIDATION_ERROR, "This workspace has autopay on, so the date cannot be moved. Ask the customer to stop monthly payments in Billing first.");
+}
 
 function applyOrgSearch<T extends { ilike: (column: string, pattern: string) => T }>(query: T, q: string) {
   return q ? query.ilike("name", `%${q}%`) : query;
@@ -873,15 +882,24 @@ async function handleAccounts(
     const { data: existing } = await supabase.from("organizations").select("id, name").eq("id", orgId).maybeSingle();
     if (!existing) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Account not found.");
     await supabase.from("organizations").update({ account_status: status }).eq("id", orgId);
+    // A blocked workspace must not keep paying. The block itself still holds if Razorpay is down.
+    const autopayStopped = await stopOrganizationAutopay(supabase, {
+      organizationId: orgId,
+      actor: ctx.userId,
+      reason: `account_${action}`,
+    }).then(() => true, (error) => {
+      logError("admin.autopay_stop_failed", { organizationId: orgId, message: error instanceof Error ? error.message : "unknown" });
+      return false;
+    });
     await writeBillingAudit(supabase, {
       actorId: ctx.userId,
       actorType: "SUPER_ADMIN",
       action: `account.${action}`,
       organizationId: orgId,
       ip: ip(request),
-      metadata: { accountStatus: status },
+      metadata: { accountStatus: status, autopayStopped },
     });
-    return { accountStatus: status };
+    return { accountStatus: status, autopayStopped };
   }
   if (method === "POST" && action === "delete") {
     assertAdminActionPin((body as { pin?: unknown }).pin);
@@ -891,6 +909,8 @@ async function handleAccounts(
       .eq("id", orgId)
       .maybeSingle();
     if (!existing) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Account not found.");
+    // Deleting the row would lose the only link to a mandate that still charges, so this must succeed first.
+    await stopOrganizationAutopay(supabase, { organizationId: orgId, actor: ctx.userId, reason: "account_deleted" });
     await writeBillingAudit(supabase, {
       actorId: ctx.userId,
       actorType: "SUPER_ADMIN",
@@ -926,6 +946,7 @@ async function handleAccounts(
     const parsed = z.object({ days: z.number().int().min(1).max(365) }).parse(body);
     const live = await getLiveSubscription(supabase, orgId);
     if (!live) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "No live subscription.");
+    assertAutopayOff(live);
     const end = new Date(live.current_period_end ?? Date.now());
     end.setDate(end.getDate() + parsed.days);
     await supabase
@@ -951,6 +972,7 @@ async function handleAccounts(
     const parsed = z.object({ days: z.number().int().min(0).max(90) }).parse(body);
     const live = await getLiveSubscription(supabase, orgId);
     if (!live) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "No live subscription.");
+    assertAutopayOff(live);
     const end = new Date();
     end.setDate(end.getDate() + parsed.days);
     await supabase

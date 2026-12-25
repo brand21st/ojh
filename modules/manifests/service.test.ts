@@ -260,26 +260,39 @@ describe("manifest totals and scan state", () => {
 });
 
 describe("manifest exports", () => {
-  const sender = { name: "KL TRENDS SP", customerId: "1000012345", city: "TIRUR", state: "KERALA", pincode: "676102", phone: "8089117541" };
+  const sender = {
+    name: "KL TRENDS SP",
+    company: "KL TRENDS SP",
+    line1: "KLTRENDS TIRURE",
+    line2: "CHAMRAVATTOM ROAD PERUNTHALLUR",
+    customerId: "1000012345",
+    city: "TIRUR",
+    state: "KERALA",
+    pincode: "676102",
+    phone: "8089117541",
+  };
 
   it("writes CSV with BOM, CRLF, quoting and formula neutralising", () => {
     const csv = manifestCsv(detail([line({ consignee: 'Menon, "Asha"', orderNumber: "=HYPERLINK(1)" })]), sender);
     expect(csv.charCodeAt(0)).toBe(0xfeff);
     const rows = csv.slice(1).split("\r\n");
-    expect(rows[0]).toBe(
-      "S.No,Barcode,Order,Consignee,City,State,Pincode,Service,Weight (g),Payment,COD amount,Tariff,Receiver company,Address line 1,Address line 2,Address line 3,Mobile,Email,Length (cm),Breadth (cm),Height (cm),Sender city,Sender state,Sender PIN,Sender mobile,Office id"
-    );
-    expect(rows[1]).toBe(
-      `1,EL123456789IN,'=HYPERLINK(1),"Menon, ""Asha""",Kochi,Kerala,682311,Speed Post Parcel,500,PREPAID,0,61,Asha Stores,12 MG Road,Near the post office,,9876543210,asha@example.com,20,15,2,TIRUR,KERALA,676102,8089117541,22660454`
-    );
+    expect(rows[0]?.split(",")).toHaveLength(49);
+    expect(rows[0]).toContain("DECLARED VALUE");
+    expect(rows[0]).toContain("LENGTH ");
+    expect(rows[0]).toContain("SENDER ADD LINE 3");
+    expect(rows[1]).toContain("EL123456789IN");
+    expect(rows[1]).toContain("'=HYPERLINK(1)");
+    expect(rows[1]).toContain('"Menon, ""Asha"""');
+    expect(rows[1]).toContain("TIRUR - 676102");
   });
 
-  it("round-trips XLSX rows and a summary sheet", async () => {
+  it("round-trips XLSX as a 49-column ArticleDetails sheet", async () => {
     const bytes = await manifestXlsx(detail([line(), line({ barcode: "EL000000002IN", consignee: "ആശ" })]), sender);
     const sheets = await readWorkbook(bytes);
-    expect(sheets.map((sheet) => sheet.name)).toEqual(["Manifest", "Summary"]);
-    expect(sheets[0].rows[2].slice(0, 4)).toEqual(["2", "EL000000002IN", "PB-1001", "ആശ"]);
-    expect(sheets[1].rows[0]).toEqual(["Manifest", "MF-20261027-22660454-01"]);
+    expect(sheets.map((sheet) => sheet.name)).toEqual(["ArticleDetails"]);
+    expect(sheets[0]!.rows[0]).toHaveLength(49);
+    expect(sheets[0]!.rows[2]![1]).toBe("EL000000002IN");
+    expect(sheets[0]!.rows[2]![7]).toBe("ആശ");
   });
 
   it("names draft files without a number", () => {
@@ -288,26 +301,37 @@ describe("manifest exports", () => {
 });
 
 describe("manifest PDF", () => {
+  const pdfSender = {
+    name: "Lumin Ads",
+    company: "Lumin Ads",
+    line1: "NH 85",
+    line2: "",
+    customerId: "1000012345",
+    city: "Kolenchery",
+    state: "Kerala",
+    pincode: "682311",
+    phone: "9876543210",
+  };
+
   it("keeps room for the footer on the last page", () => {
-    expect(paginateManifestRows(10, 8)).toEqual([10]);
-    expect(paginateManifestRows(40, 8)).toEqual([39, 1]);
-    expect(paginateManifestRows(120, 8)).toEqual([40, 47, 33]);
-    expect(paginateManifestRows(0, 8)).toEqual([0]);
+    expect(paginateManifestRows(2, 1)).toEqual([2]);
+    expect(paginateManifestRows(3, 1)).toEqual([2, 1]);
+    expect(paginateManifestRows(10, 1)).toEqual([3, 3, 3, 1]);
+    expect(paginateManifestRows(0, 1)).toEqual([0]);
   });
 
   it("paginates large manifests instead of overflowing one page", async () => {
     const lines = Array.from({ length: 130 }, (_, index) =>
       line({ barcode: `EL${String(index).padStart(9, "0")}IN`, consignee: index % 2 ? "राम कुमार" : "Asha Menon" })
     );
-    const bytes = await renderManifestPdf(detail(lines), { name: "Lumin Ads", customerId: "1000012345" });
+    const bytes = await renderManifestPdf(detail(lines), pdfSender);
     const pdf = await PDFDocument.load(bytes);
-    // 7 footer rows: 40 + 47 + 42 + 1.
-    expect(pdf.getPageCount()).toBe(4);
+    expect(pdf.getPageCount()).toBe(paginateManifestRows(130, 1).length);
     expect(pdf.getTitle()).toContain("MF-20261027-22660454-01");
   });
 
   it("renders an empty draft", async () => {
-    const bytes = await renderManifestPdf(detail([], { status: "DRAFT", number: null }), { name: "Lumin Ads", customerId: null });
+    const bytes = await renderManifestPdf(detail([], { status: "DRAFT", number: null }), { ...pdfSender, customerId: null });
     expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
   });
 });

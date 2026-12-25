@@ -147,22 +147,6 @@ export function mapAutomationSettings(row: AutomationRow): AutomationSettings {
   };
 }
 
-/** Missing row, column, or read error stays off. Workspaces turn this on in Automation. */
-export async function isAiAddressCheckEnabled(supabase: SupabaseClient, organizationId: string): Promise<boolean> {
-  try {
-    const { data, error } = await supabase
-      .from("automation_settings")
-      .select("auto_ai_address_check")
-      .eq("organization_id", organizationId)
-      .maybeSingle();
-    if (error || !data) return false;
-    const value = (data as { auto_ai_address_check?: boolean }).auto_ai_address_check;
-    return value === true;
-  } catch {
-    return false;
-  }
-}
-
 const WATI_EVENT_FLAG: Record<string, keyof AutomationSettings> = {
   order_confirmation: "autoWatiOrderConfirmation",
   processing: "autoWatiProcessing",

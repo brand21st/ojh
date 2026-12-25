@@ -276,12 +276,13 @@ export function formatPolicyWhatsAppReply(
   return clipWhatsApp(parts.join(" "));
 }
 
-export async function loadOrganizationPolicies(supabase: SupabaseClient, organizationId: string) {
-  const { data } = await supabase
+export async function loadOrganizationPolicies(supabase: SupabaseClient, organizationId: string, options: { throwOnError?: boolean } = {}) {
+  const { data, error } = await supabase
     .from("organization_policies")
     .select("*")
     .eq("organization_id", organizationId)
     .maybeSingle();
+  if (error && options.throwOnError) throw error;
   return mapOrganizationPolicies(data);
 }
 

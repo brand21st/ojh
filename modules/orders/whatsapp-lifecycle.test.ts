@@ -408,6 +408,32 @@ describe("WhatsApp storefront Phase 1 lifecycle", () => {
     expect(canFulfillOrder({ status: supabase.current()?.status, source: "WHATSAPP" })).toBe(false);
   });
 
+  it.each([
+    ["COD", 0, 1100, { status: "READY", payment_status: "COD", amount_paid: 0, cod_amount: 1100 }],
+    ["COD", 200, 900, { status: "READY", payment_status: "PARTIAL", amount_paid: 200, cod_amount: 900 }],
+    ["PREPAID", 0, 0, { status: "READY", payment_status: "PAID", amount_paid: 1100, cod_amount: 0 }],
+  ])("keeps delivery from YES to READY for %s with advance %d", async (paymentPreference, expectedAdvance, amountOnDelivery, saved) => {
+    const supabase = clientFor({
+      ...customerOrder,
+      metadata: {
+        storefront: { paymentPreference, expectedAdvance, amountOnDelivery, total: 1100, delivery: { charge: 60, codFee: 40, total: 100 } },
+      },
+      total_amount: 1100,
+      cod_amount: 0,
+    });
+    await handleWhatsAppStorefrontAction(supabase as never, { from: "+918848772371", text: "YES PB-11143" });
+    expect(notifyMerchantWhatsAppOrderReady).toHaveBeenCalledWith(
+      supabase,
+      "org-1",
+      expect.objectContaining({ total: 1100, deliveryAmount: 100 }),
+      "order-1"
+    );
+    await handleWhatsAppStorefrontAction(supabase as never, { from: "+918618456029", text: "PROCESS PB-11143" });
+    await handleWhatsAppStorefrontAction(supabase as never, { from: "+918848772371", text: "I HAVE PAID PB-11143" });
+    await handleWhatsAppStorefrontAction(supabase as never, { from: "+918618456029", text: "CONFIRM PAYMENT PB-11143" });
+    expect(supabase.current()).toMatchObject(saved);
+  });
+
   it("keeps prepaid PROCESS not READY and not PAID", async () => {
     const prepaid = {
       ...customerOrder,

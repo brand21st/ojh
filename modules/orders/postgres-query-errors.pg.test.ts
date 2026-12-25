@@ -12,7 +12,8 @@ import { PGlite } from "@electric-sql/pglite";
 const createShipmentsForOrdersSpy = vi.fn();
 const enqueueShipmentBookingJob = vi.fn(async () => ({ id: "job-1" }));
 
-vi.mock("@/modules/jobs/shipment-booking-job", () => ({
+vi.mock("@/modules/jobs/shipment-booking-job", async (original) => ({
+  ...(await original<typeof import("@/modules/jobs/shipment-booking-job")>()),
   enqueueShipmentBookingJob: (...args: unknown[]) => enqueueShipmentBookingJob(...(args as [])),
 }));
 vi.mock("@/modules/india-post/tracking-sync", () => ({ enqueueOrgTrackingSyncIfIdle: vi.fn() }));
@@ -262,7 +263,8 @@ beforeAll(async () => {
     create table public.background_jobs (
       id uuid primary key default gen_random_uuid(),
       organization_id uuid not null,
-      job_type text, entity_type text, entity_id uuid
+      job_type text, entity_type text, entity_id uuid,
+      status text, created_at timestamptz not null default now()
     );
     create table public.india_post_connections (id uuid primary key default gen_random_uuid(), organization_id uuid);
     create table public.india_post_contracts (id uuid primary key default gen_random_uuid(), organization_id uuid);

@@ -5,30 +5,35 @@ import dynamic from "next/dynamic";
 import { MarketplaceHome, EMPTY_FILTERS, type CatalogFilters } from "./marketplace-home";
 import { MarketplaceProduct } from "./marketplace-product";
 import marketStyles from "./marketplace.module.css";
-import { contrastText, onAccent, readableAccent } from "@/modules/storefront/config";
+import { contrastText, onAccent } from "@/modules/storefront/config";
 import { bundleCartLine, cartRequest, ungroupBundle } from "@/modules/storefront/cart";
+import { isMissingProduct, mergeRefreshedCart, readCart, writeCart } from "@/modules/storefront/cart-storage";
+import type { OptionsFailure } from "@/components/storefront/variant-picker";
+import { clearPendingOrder, provesNoOrder, readPendingOrder, savePendingOrder } from "@/modules/storefront/pending-order";
 import { commerceEvent, emitStoreEvent } from "@/modules/storefront/tracking-events";
 import { StoreTracking } from "./store-tracking";
+import { usePreviewEditing } from "./preview-mark";
 import { StoreBaseProvider, useStoreHref } from "./store-base";
-import { CouponBanner, CouponField, type QuoteCoupon } from "./coupon-field";
+import { CouponBanner } from "./coupon-field";
 import { useStoreCoupon } from "./coupon-storage";
-import { FastCheckoutDetails, checkoutSchema, rememberBuyerPhone, rememberedBuyerPhone, useFastCheckout, type CheckoutValues } from "./fast-checkout";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { Check, ShoppingBag } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
-import { useForm, useWatch } from "react-hook-form";
+import { rememberBuyerPhone } from "./fast-checkout";
+import { CheckoutForm } from "./checkout-form";
+import { ShoppingBag } from "lucide-react";
 import { StoreOrderSuccess, type StoreOrderReceipt } from "@/components/storefront/order-success";
+import type { OnlinePaymentHandle } from "@/components/storefront/online-payment";
 import { StoreHome } from "@/components/storefront/store-home";
 import { StoreSkeleton } from "@/components/storefront/store-skeleton";
-import type { CartLine, StorePayload, StoreProduct, StoreBundle } from "@/components/storefront/store-types";
+import type { CartLine, StorePayload, StoreProduct, StoreProductDetail, StoreVariant, StoreBundle } from "@/components/storefront/store-types";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/hooks/use-api";
-import { DEFAULT_INDIAN_STATE } from "@/lib/indian-states";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
 import { publicOrderLinkApiPath } from "@/modules/customer-order-links/schema";
 import { formatStorePrice } from "@/modules/storefront/pricing";
-import { returnPolicyLabel, summarizeReturnPolicy } from "@/modules/products/return-policy";
+import { summarizeReturnPolicy } from "@/modules/products/return-policy";
+import { createCheckoutDraft } from "@/modules/storefront/checkout-draft";
+import { onlinePaymentFields } from "@/modules/storefront/online-checkout";
 import { pickStoreRecommendations } from "@/modules/storefront/recommendations";
+import { cardName, cartProduct, hasVariants, selectVariant } from "@/modules/storefront/variants";
 import { trendingProducts } from "@/modules/storefront/trending";
 
 type StoreRef = { workspace?: string; publicId?: string; token?: string };
@@ -37,6 +42,40 @@ const ProductDetailSheet = dynamic(() => import("./product-detail-sheet").then((
 
 function cartKey(workspace: string) {
   return `postbus-store-cart:${workspace}`;
+}
+
+function loadCart(key: string) {
+  try {
+    return readCart(window.localStorage, window.sessionStorage, key, Date.now());
+  } catch {
+    // Browsers that block storage throw on reading window.localStorage itself.
+    return [];
+  }
+}
+
+function saveCart(key: string, lines: CartLine[]) {
+  try {
+    writeCart(window.localStorage, key, lines, Date.now());
+  } catch {
+    // storage unavailable
+  }
+}
+
+function loadPendingOrder(key: string) {
+  try {
+    return readPendingOrder(window.localStorage, key, Date.now());
+  } catch {
+    return null;
+  }
+}
+
+function storePendingOrder(key: string, sentAt: number | null) {
+  try {
+    if (sentAt === null) clearPendingOrder(window.localStorage, key);
+    else savePendingOrder(window.localStorage, key, sentAt);
+  } catch {
+    // storage unavailable
+  }
 }
 
 function catalogParams(ref: StoreRef, page: number, pageSize: number, query: string, categoryId: string, filters: CatalogFilters = EMPTY_FILTERS) {
@@ -55,7 +94,7 @@ function catalogParams(ref: StoreRef, page: number, pageSize: number, query: str
 
 type StoreAppProps = StoreRef & {
   initialStore?: StorePayload | null;
-  initialProduct?: StoreProduct | null;
+  initialProduct?: StoreProductDetail | null;
   initialCategoryId?: string;
   preview?: StorePayload | null;
   /** `""` on the merchant's own subdomain, `/store/{slug}` on the PostBus host. Unset in previews. */
@@ -108,6 +147,8 @@ function StoreAppInner({
 }: Omit<StoreAppProps, "basePath">) {
   const storeHref = useStoreHref();
   const isPreview = Boolean(preview);
+  // A website page has no product list: a search or filter must not change its address or load one.
+  const onPage = Boolean((preview ?? initialStore)?.page);
   const [loadedStore, setLoadedStore] = useState<StorePayload | null>(initialStore ?? null);
   const [loadError, setLoadError] = useState(false);
   const [query, setQuery] = useState("");
@@ -125,14 +166,61 @@ function StoreAppInner({
   const [sheet, setSheet] = useState<"cart" | "checkout" | null>(null);
   const [checkoutStep, setCheckoutStep] = useState<"details" | "summary">("details");
   const [product, setProduct] = useState<StoreProduct | null>(initialProduct ?? null);
+  // The card whose sizes and colours could not be loaded. A new attempt clears it.
+  const [optionsFailed, setOptionsFailed] = useState<{ id: string; reason: OptionsFailure } | null>(null);
   const [orderReceipt, setOrderReceipt] = useState<StoreOrderReceipt | null>(null);
+  const [checkoutDraft] = useState(createCheckoutDraft);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [orderUnclear, setOrderUnclear] = useState(false);
+  // Only a section on the page can be selected, so Edit goes back to it. The cart stays as it is.
+  const editing = usePreviewEditing();
+  const [wasEditing, setWasEditing] = useState(editing);
+  if (editing !== wasEditing) {
+    setWasEditing(editing);
+    if (editing) {
+      setProduct(null);
+      setSheet(null);
+      setCheckoutStep("details");
+      setQuery("");
+      setCategoryId("all");
+      setFilters(EMPTY_FILTERS);
+    }
+  }
   const requestSequence = useRef(0);
   const submissionIdRef = useRef<string | null>(null);
-  const dismissReceipt = useCallback(() => setOrderReceipt(null), []);
   const apiRef = useMemo(() => ({ workspace, publicId, token }), [workspace, publicId, token]);
   const workspaceKey = workspace || initialStore?.workspace || preview?.workspace || "preview";
+  // The saved cart is shared by every tab, so a token link whose store has not loaded needs its own key.
+  const cartStore = workspace || initialStore?.workspace || token || workspaceKey;
+  const cartStorageKey = cartKey(cartStore);
+  const pendingOrderKey = `postbus-store-pending-order:${cartStore}`;
+  // The cart as last read from storage. It is not written back, so tabs never echo each other.
+  const storedCart = useRef<CartLine[] | null>(null);
+  // A receipt with an online payment survives a redirect-style gateway checkout (in-app browsers)
+  // in this tab only. The gateway session is never stored; the panel re-checks status on return.
+  const receiptKey = `postbus-store-receipt:${workspaceKey}`;
+  const dismissReceipt = useCallback(() => {
+    setOrderReceipt(null);
+    try {
+      sessionStorage.removeItem(receiptKey);
+    } catch {
+      // storage unavailable
+    }
+  }, [receiptKey]);
+  useEffect(() => {
+    if (isPreview) return;
+    const task = window.setTimeout(() => {
+      try {
+        const saved = sessionStorage.getItem(receiptKey);
+        const parsed = saved ? (JSON.parse(saved) as StoreOrderReceipt) : null;
+        if (parsed?.onlinePayment?.orderId && parsed.onlinePayment.token) setOrderReceipt(parsed);
+      } catch {
+        sessionStorage.removeItem(receiptKey);
+      }
+    }, 0);
+    return () => window.clearTimeout(task);
+  }, [isPreview, receiptKey]);
   // Coupon chosen by the shopper (typed or from a ?discount= magic link), remembered per store.
   const storeCoupon = useStoreCoupon(workspaceKey);
   const [promoDismissed, setPromoDismissed] = useState(false);
@@ -161,13 +249,13 @@ function StoreAppInner({
     return () => window.removeEventListener("popstate", read);
   }, [initialCategoryId, isPreview]);
   useEffect(() => {
-    if (!urlReady || isPreview || product) return;
+    if (!urlReady || isPreview || onPage || product) return;
     const url = new URL(window.location.href);
     for (const [key, value] of Object.entries({ q: query, category: categoryId === "all" ? "" : categoryId, sort: filters.sort === "newest" ? "" : filters.sort, priceMin: filters.priceMin, priceMax: filters.priceMax, inStock: filters.inStock ? "true" : "" })) {
       if (value) url.searchParams.set(key, value); else url.searchParams.delete(key);
     }
     window.history.replaceState(window.history.state, "", url);
-  }, [categoryId, filters, isPreview, product, query, urlReady]);
+  }, [categoryId, filters, isPreview, onPage, product, query, urlReady]);
 
   const loadStore = useCallback(async () => {
     if (isPreview) return;
@@ -189,28 +277,81 @@ function StoreAppInner({
     return () => window.clearTimeout(task);
   }, [initialStore, loadStore, preview]);
 
-  useEffect(() => {
-    if (isPreview) return;
-    const task = window.setTimeout(() => {
-      try {
-        const saved = sessionStorage.getItem(cartKey(workspaceKey));
-        if (saved) {
-          const parsed = JSON.parse(saved) as CartLine[];
-          if (Array.isArray(parsed)) setCart(parsed.filter((line) => line?.product?.id && line.quantity > 0));
+  const refreshCart = useCallback(async (lines: CartLine[]) => {
+    if (isPreview || !lines.length) return;
+    const fresh = new Map<string, StoreProduct | null>();
+    await Promise.all(
+      lines.filter((line) => !line.bundle).map(async ({ product: { id } }) => {
+        try {
+          const params = catalogParams(apiRef, 1, 1, "", "all");
+          params.set("id", id);
+          fresh.set(id, cartProduct(await api<StoreProduct>(`/api/v1/public/store/product?${params}`)));
+        } catch (error) {
+          if (isMissingProduct(error, id)) fresh.set(id, null);
         }
-      } catch {
-        sessionStorage.removeItem(cartKey(workspaceKey));
-      } finally {
-        setCartReady(true);
-      }
-    }, 0);
-    return () => window.clearTimeout(task);
-  }, [isPreview, workspaceKey]);
+      })
+    );
+    if (fresh.size) setCart((current) => mergeRefreshedCart(current, fresh));
+  }, [apiRef, isPreview]);
 
   useEffect(() => {
-    if (!cartReady || isPreview) return;
-    sessionStorage.setItem(cartKey(workspaceKey), JSON.stringify(cart));
-  }, [cart, cartReady, isPreview, workspaceKey]);
+    if (isPreview) return;
+    const adopt = () => {
+      const lines = loadCart(cartStorageKey);
+      storedCart.current = lines;
+      setCart(lines);
+      return lines;
+    };
+    const checkPendingOrder = () => setOrderUnclear(loadPendingOrder(pendingOrderKey) !== null);
+    const task = window.setTimeout(() => {
+      const lines = adopt();
+      setCartReady(true);
+      checkPendingOrder();
+      void refreshCart(lines);
+    }, 0);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === pendingOrderKey) checkPendingOrder();
+      // Another tab's order empties the cart.
+      if (event.key === cartStorageKey && !adopt().length) setOrderUnclear(false);
+    };
+    // A page kept in the back cache misses storage events while it is away.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      adopt();
+      checkPendingOrder();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.clearTimeout(task);
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [cartStorageKey, isPreview, pendingOrderKey, refreshCart]);
+
+  const optionsFailure = product && product.id === optionsFailed?.id ? optionsFailed.reason : null;
+  // Lists carry only a summary of each group, so opening a card loads its sizes and colours.
+  const optionsFor = !isPreview && product?.group && !hasVariants(product) && product.id !== optionsFailed?.id ? product.id : null;
+  useEffect(() => {
+    if (!optionsFor) return;
+    const controller = new AbortController();
+    const params = catalogParams(apiRef, 1, 1, "", "all");
+    params.set("id", optionsFor);
+    api<StoreProductDetail>(`/api/v1/public/store/product?${params}`, { signal: controller.signal }).then(
+      (full) => {
+        if (!controller.signal.aborted) setProduct((card) => (card?.id === optionsFor ? { ...full, bestSeller: card.bestSeller } : card));
+      },
+      (error) => {
+        if (!controller.signal.aborted) setOptionsFailed({ id: optionsFor, reason: isMissingProduct(error, optionsFor) ? "missing" : "error" });
+      }
+    );
+    return () => controller.abort();
+  }, [apiRef, optionsFor]);
+
+  useEffect(() => {
+    if (!cartReady || isPreview || cart === storedCart.current) return;
+    saveCart(cartStorageKey, cart);
+  }, [cart, cartReady, cartStorageKey, isPreview]);
 
   useEffect(() => {
     const modalOpen = Boolean(sheet || product);
@@ -224,7 +365,7 @@ function StoreAppInner({
 
   const store = useMemo(() => {
     const current = preview ?? loadedStore;
-    if (!current || !preview) return current;
+    if (!current || !preview || preview.page) return current;
     const needle = query.trim().toLowerCase();
     const matchingCategoryIds = new Set(
       preview.categories
@@ -236,6 +377,7 @@ function StoreAppInner({
         (categoryId === "all" || item.categoryIds?.includes(categoryId)) &&
         (!needle ||
           item.name.toLowerCase().includes(needle) ||
+          cardName(item).toLowerCase().includes(needle) ||
           item.sku.toLowerCase().includes(needle) ||
           item.categoryIds?.some((id) => matchingCategoryIds.has(id)))
     ).filter((item) => (!filters.inStock || item.inStock) && (filters.priceMin === "" || item.price >= Number(filters.priceMin)) && (filters.priceMax === "" || item.price <= Number(filters.priceMax)))
@@ -251,7 +393,7 @@ function StoreAppInner({
   }, [store]);
 
   useEffect(() => {
-    if (isPreview || !urlReady) return;
+    if (isPreview || onPage || !urlReady) return;
     if (requestSequence.current === 0 && !query.trim() && categoryId === "all" && JSON.stringify(filters) === JSON.stringify(EMPTY_FILTERS)) {
       requestSequence.current = 1;
       return;
@@ -274,16 +416,16 @@ function StoreAppInner({
       }
     }, 300);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [apiRef, categoryId, filters, isPreview, query, urlReady]);
+  }, [apiRef, categoryId, filters, isPreview, onPage, query, urlReady]);
 
   const seenCovers = useRef(new Set<string>());
 
   function trackEvent(
     eventType: "PRODUCT_VIEW" | "PRODUCT_CLICK" | "ADD_TO_CART" | "CART_OPENED" | "CHECKOUT_STARTED" | "PURCHASE" | "COVER_IMPRESSION" | "COVER_CLICK",
-    details?: { productId?: string; quantity?: number; value?: number; slideId?: string }
+    details?: { quantity?: number; value?: number; slideId?: string },
+    item?: StoreProduct
   ) {
     const names = { PRODUCT_VIEW: "view_item", PRODUCT_CLICK: "select_item", ADD_TO_CART: "add_to_cart", CART_OPENED: "view_cart", CHECKOUT_STARTED: "begin_checkout", PURCHASE: "purchase" } as const;
-    const item = catalogPool.find((candidate) => candidate.id === details?.productId);
     if (eventType !== "PURCHASE" && eventType !== "COVER_IMPRESSION" && eventType !== "COVER_CLICK") {
       emitStoreEvent(workspaceKey, commerceEvent(names[eventType], { value: details?.value, items: item ? [{ item_id: item.id, item_name: item.name, price: item.price, quantity: details?.quantity ?? 1 }] : cart.map((line) => ({ item_id: line.product.id, item_name: line.product.name, price: line.product.price, quantity: line.quantity })) }));
     }
@@ -302,6 +444,7 @@ function StoreAppInner({
         sessionId,
         eventType,
         device: window.matchMedia("(max-width: 767px)").matches ? "mobile" : "desktop",
+        productId: item?.id,
         ...details,
       }),
     }).catch(() => undefined);
@@ -324,11 +467,25 @@ function StoreAppInner({
   }
 
   function openProduct(next: StoreProduct) {
+    // The same card again, say from the cart: keep the size already chosen.
+    if (next.group && product?.group?.id === next.group.id) return;
     if (!isPreview && !product) {
-      browseUrl.current = window.location.href;
       browseScroll.current = window.scrollY;
-      if (!window.location.pathname.includes("/products/")) browseTitle.current = document.title;
+      // Checkout closes a product but leaves its address, which is not the list to go back to.
+      if (!window.location.pathname.includes("/products/")) {
+        browseUrl.current = window.location.href;
+        browseTitle.current = document.title;
+      }
     }
+    setOptionsFailed(null);
+    setProduct(next);
+    showAddress(next);
+    trackEvent("PRODUCT_CLICK", undefined, next);
+    trackEvent("PRODUCT_VIEW", undefined, next);
+  }
+
+  /** Replaces the address when a product is already open, so Back always returns to the list. */
+  function showAddress(next: StoreProduct) {
     if (!isPreview && store) document.title = `${next.name} · ${store.storeName} · PostBus`;
     if (!isPreview && next.slug && !window.location.pathname.endsWith(`/products/${next.slug}`)) {
       const url = storeHref(`/store/${workspaceKey}/products/${next.slug}`);
@@ -339,34 +496,39 @@ function StoreAppInner({
       }
       onProductPath.current = true;
     }
+  }
+
+  function chooseVariant(variant: StoreVariant) {
+    if (!product || !hasVariants(product)) return;
+    const next = selectVariant(product, variant);
     setProduct(next);
-    trackEvent("PRODUCT_CLICK", { productId: next.id });
-    trackEvent("PRODUCT_VIEW", { productId: next.id });
+    showAddress(next);
+  }
+
+  function closeSheet() {
+    setSheet(null);
+    setSubmitError(null);
+    setCheckoutStep("details");
+  }
+
+  /** A card with sizes or colours opens the product to choose. Only the product page adds, and it sends one exact variant. */
+  function openedToChoose(next: StoreProduct) {
+    if (!next.group) return false;
+    if (submitting) return true;
+    closeSheet();
+    openProduct(next);
+    return true;
   }
 
   function openCart() {
     setSheet("cart");
     trackEvent("CART_OPENED", { value: cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0) });
-    if (!isPreview && cart.length) {
-      void Promise.all(
-        cart.map(async (line) => {
-          if (line.bundle) return line;
-          try {
-            const params = catalogParams(apiRef, 1, 1, "", "all");
-            params.set("id", line.product.id);
-            const current = await api<StoreProduct>(`/api/v1/public/store/product?${params}`);
-            return { product: current, quantity: Math.min(line.quantity, current.onHand) };
-          } catch {
-            return line;
-          }
-        })
-      ).then((lines) => setCart(lines.filter((line) => line.quantity > 0)));
-    }
+    void refreshCart(cart);
   }
 
   function addToCart(next: StoreProduct) {
-    if (!next.inStock) return;
-    trackEvent("ADD_TO_CART", { productId: next.id, quantity: 1, value: next.price });
+    if (openedToChoose(next) || !next.inStock) return;
+    trackEvent("ADD_TO_CART", { quantity: 1, value: next.price }, next);
     setCart((current) => {
       const existing = current.find((line) => line.product.id === next.id);
       if (!existing) return [...current, { product: next, quantity: 1 }];
@@ -376,10 +538,9 @@ function StoreAppInner({
   }
 
   function buyNow(next: StoreProduct) {
-    if (!next.inStock) return;
+    if (openedToChoose(next) || !next.inStock) return;
     const inCart = cart.some((line) => line.product.id === next.id);
     if (!inCart) addToCart(next);
-    // Skip openCart's stock refresh: it reads the cart before this add lands and would drop the item.
     setSheet("cart");
     trackEvent("CART_OPENED", { value: cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0) + (inCart ? 0 : next.price) });
   }
@@ -404,9 +565,25 @@ function StoreAppInner({
     return next;
   }
 
+  /** The next order is a new one: it gets its own id, so the server does not answer with the earlier order. */
+  function forgetPendingOrder() {
+    storePendingOrder(pendingOrderKey, null);
+    submissionIdRef.current = null;
+    try {
+      sessionStorage.removeItem(`postbus-store-submit:${workspaceKey}`);
+    } catch {}
+    setOrderUnclear(false);
+  }
+
+  function remove(productId: string) {
+    if (cart.every((line) => line.product.id === productId)) forgetPendingOrder();
+    setCart((current) => current.filter((line) => line.product.id !== productId));
+  }
+
   function decrease(productId: string) {
     const item = cart.find((line) => line.product.id === productId);
     if (item) emitStoreEvent(workspaceKey, commerceEvent("remove_from_cart", { value: item.product.price, items: [{ item_id: productId, item_name: item.product.name, price: item.product.price, quantity: 1 }] }));
+    if (cart.length === 1 && item?.quantity === 1) forgetPendingOrder();
     setCart((current) =>
       current
         .map((line) => (line.product.id === productId ? { ...line, quantity: line.quantity - 1 } : line))
@@ -470,7 +647,7 @@ function StoreAppInner({
   }
 
   if (orderReceipt) {
-    return <><StoreOrderSuccess receipt={orderReceipt} onContinue={dismissReceipt} />{store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}</>;
+    return <><StoreOrderSuccess receipt={orderReceipt} onContinue={dismissReceipt} payment={{ apiRef, storeName: store.storeName, accent: store.accentColor }} />{store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}</>;
   }
 
   const count = cart.reduce((sum, line) => sum + line.quantity, 0);
@@ -504,13 +681,13 @@ function StoreAppInner({
       ) : bannerCoupon && !promoDismissed && !product ? (
         <CouponBanner {...bannerCoupon} accentColor={store.accentColor} onDismiss={() => setPromoDismissed(true)} />
       ) : null}
-      {store.marketplace ? <MarketplaceHome store={store} cart={cart} query={query} categoryId={categoryId} searching={searching} filters={filters} onFilters={setFilters} onQueryChange={(value) => { setQuery(value); if (product) { pushedProduct.current = false; onProductPath.current = false; setProduct(null); } }} onCategoryChange={setCategoryId} onOpenCart={openCart} onOpenProduct={openProduct} onAdd={addToCart} onDecrease={decrease} onLoadMore={() => void loadMore()} onBundle={addBundle} onHome={closeProduct} onCoverEvent={(type, slideId) => {
+      {store.marketplace ? <MarketplaceHome store={store} cart={cart} query={query} categoryId={categoryId} searching={searching} filters={filters} onFilters={setFilters} onSearch={isPreview ? (event) => event.preventDefault() : undefined} onQueryChange={(value) => { setQuery(value); if (product && !onPage) { pushedProduct.current = false; onProductPath.current = false; setProduct(null); } }} onCategoryChange={setCategoryId} onOpenCart={openCart} onOpenProduct={openProduct} onAdd={addToCart} onDecrease={decrease} onLoadMore={() => void loadMore()} onBundle={addBundle} onHome={closeProduct} onCoverEvent={(type, slideId) => {
           if (type === "COVER_IMPRESSION") {
             if (seenCovers.current.has(slideId)) return;
             seenCovers.current.add(slideId);
           }
           trackEvent(type, { slideId });
-        }} detail={product ? <MarketplaceProduct key={product.id} product={product} quantity={cart.find((line) => line.product.id === product.id)?.quantity ?? 0} cartQuantity={(id) => cart.find((line) => line.product.id === id)?.quantity ?? 0} related={related} categories={store.categories} pageConfig={store.layout?.productPage} workspace={isPreview ? undefined : workspaceKey} linkRef={apiRef} preview={isPreview} onBack={closeProduct} onAdd={addToCart} onDecrease={decrease} onOpenProduct={openProduct} onBuyNow={buyNow} /> : undefined} /> : <StoreHome
+        }} detail={product ? <MarketplaceProduct key={product.group?.id ?? product.id} product={product} accent={store.layout?.tokens.accent ?? store.accentColor} optionsFailure={optionsFailure} onRetryOptions={() => setOptionsFailed(null)} onSelectVariant={chooseVariant} quantity={cart.find((line) => line.product.id === product.id)?.quantity ?? 0} cartQuantity={(id) => cart.find((line) => line.product.id === id)?.quantity ?? 0} related={related} categories={store.categories} pageConfig={store.layout?.productPage} workspace={isPreview ? undefined : workspaceKey} linkRef={apiRef} preview={isPreview} onBack={closeProduct} onAdd={addToCart} onDecrease={decrease} onOpenProduct={openProduct} onBuyNow={buyNow} /> : undefined} /> : <StoreHome
         store={store}
         cart={cart}
         query={query}
@@ -564,6 +741,9 @@ function StoreAppInner({
           onAdd={addToCart}
           onDecrease={decrease}
           onOpenProduct={openProduct}
+          optionsFailure={optionsFailure}
+          onRetryOptions={() => setOptionsFailed(null)}
+          onSelectVariant={chooseVariant}
         />
       ) : null}
 
@@ -575,6 +755,10 @@ function StoreAppInner({
           checkout={sheet === "checkout"}
           recommendations={recommendations}
           suggestions={trendingProducts([...(store.products.bestSellers ?? []), ...(store.products.featured ?? []), ...catalogPool])}
+          orderUnclear={orderUnclear && !submitting}
+          onOrderAnyway={forgetPendingOrder}
+          delivery={store.delivery}
+          coupon={Boolean(storeCoupon.coupon || (store.promo && !storeCoupon.skipAuto))}
           checkoutForm={
             <CheckoutForm
               apiRef={apiRef}
@@ -593,7 +777,13 @@ function StoreAppInner({
                 storeCoupon.apply(code, null);
               }}
               onCouponRemove={(automatic) => (automatic ? storeCoupon.skipAutomatic(true) : storeCoupon.clear())}
-              onSubmit={async (values) => {
+              draft={checkoutDraft}
+              catalog={catalogPool}
+              onAdd={addToCart}
+              delivery={store.delivery}
+              onlinePayment={Boolean(store.onlinePayment)}
+              onlinePaymentProvider={store.onlinePaymentProvider ?? null}
+              onSubmit={async ({ amountDueNow, ...values }) => {
                 const path = publicOrderLinkApiPath(apiRef, "submit");
                 if (!path) {
                   setSubmitError("This store link is not valid.");
@@ -601,7 +791,19 @@ function StoreAppInner({
                 }
                 setSubmitting(true);
                 setSubmitError(null);
+                const earlier = loadPendingOrder(pendingOrderKey);
+                let sentAt: number | null = null;
                 try {
+                  const body = JSON.stringify({
+                    ...values,
+                    clientRequestId: submissionId(),
+                    ...cartRequest(cart),
+                    couponCode: storeCoupon.coupon?.code ?? null,
+                    skipAutoCoupon: storeCoupon.skipAuto,
+                    ...onlinePaymentFields(Boolean(store.onlinePayment), amountDueNow, window.location.href),
+                  });
+                  sentAt = Date.now();
+                  storePendingOrder(pendingOrderKey, sentAt);
                   const result = await api<{
                     status: string;
                     orderId?: string;
@@ -612,36 +814,53 @@ function StoreAppInner({
                     codAmount?: number;
                     paymentMethod?: string;
                     returnPolicy?: string;
+                    /** Missing when a repeated submit answers with an order saved before delivery charges. */
+                    delivery?: { charge: number; codFee: number };
+                    onlinePayment?: OnlinePaymentHandle;
                   }>(path, {
                     method: "POST",
-                    body: JSON.stringify({
-                      ...values,
-                      clientRequestId: submissionId(),
-                      ...cartRequest(cart),
-                      couponCode: storeCoupon.coupon?.code ?? null,
-                      skipAutoCoupon: storeCoupon.skipAuto,
-                    }),
+                    body,
                   });
-                  sessionStorage.removeItem(`postbus-store-submit:${workspaceKey}`);
-                  submissionIdRef.current = null;
+                  sentAt = null;
+                  forgetPendingOrder();
                   if (values.saveAddress) rememberBuyerPhone(workspaceKey, extractIndiaMobileDigits(values.phone));
+                  checkoutDraft.clear();
                   setCart([]);
                   setSheet(null);
                   setCheckoutStep("details");
                   // A coupon is used once per order; the next visit starts clean.
                   storeCoupon.clear();
                   storeCoupon.skipAutomatic(false);
-                  setOrderReceipt({
+                  const charged = result.delivery;
+                  const receipt: StoreOrderReceipt = {
                     orderNumber: result.orderNumber ?? "",
                     total: Number(result.total ?? 0),
                     advanceAmount: Number(result.advanceAmount ?? 0),
                     codAmount: Number(result.codAmount ?? 0),
                     paymentMethod: result.paymentMethod ?? "Prepaid",
                     returnPolicy: result.returnPolicy ?? summarizeReturnPolicy(cart.map((line) => line.product.returnAvailable !== false)).label,
-                  });
+                    delivery: charged && (charged.charge > 0 || (store.delivery?.charge ?? 0) > 0) ? charged.charge : undefined,
+                    codFee: charged?.codFee || undefined,
+                    onlinePayment: result.onlinePayment ?? null,
+                    customer: { name: values.customerName, phone: extractIndiaMobileDigits(values.phone) ?? values.phone },
+                  };
+                  setOrderReceipt(receipt);
+                  if (receipt.onlinePayment) {
+                    try {
+                      sessionStorage.setItem(receiptKey, JSON.stringify({ ...receipt, onlinePayment: { ...receipt.onlinePayment, session: null, error: null } }));
+                    } catch {
+                      // storage unavailable: the receipt still shows in this page view
+                    }
+                  }
                   if (result.orderId) emitStoreEvent(workspaceKey, commerceEvent("purchase", { eventId: `order:${result.orderId}`, transactionId: result.orderId, value: Number(result.total ?? 0), items: result.items?.map((item) => ({ item_id: item.productId, item_name: item.name, price: item.unitPrice, quantity: item.quantity })) }));
                   trackEvent("PURCHASE", { value: Number(result.total ?? 0) });
                 } catch (error) {
+                  if (sentAt !== null) {
+                    // A refusal answers only this attempt, so an earlier unanswered order keeps its warning.
+                    const unanswered = provesNoOrder(error) ? earlier : sentAt;
+                    storePendingOrder(pendingOrderKey, unanswered);
+                    setOrderUnclear(unanswered !== null);
+                  }
                   setSubmitError(error instanceof Error ? error.message : "Could not submit this order. Please try again.");
                 } finally {
                   setSubmitting(false);
@@ -650,11 +869,7 @@ function StoreAppInner({
             />
           }
           checkoutStep={checkoutStep}
-          onClose={() => {
-            setSheet(null);
-            setSubmitError(null);
-            setCheckoutStep("details");
-          }}
+          onClose={closeSheet}
           onCheckout={() => {
             setProduct(null);
             setCheckoutStep("details");
@@ -662,341 +877,15 @@ function StoreAppInner({
             trackEvent("CHECKOUT_STARTED", { value: total });
           }}
           onBack={() => {
-            if (checkoutStep === "summary") {
-              setCheckoutStep("details");
-              return;
-            }
+            setCheckoutStep("details");
             setSheet("cart");
           }}
           onAdd={addToCart}
           onDecrease={decrease}
-          onRemove={(productId) => setCart((current) => current.filter((line) => line.product.id !== productId))}
+          onRemove={remove}
         />
       ) : null}
       {store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}
     </div>
-  );
-}
-
-function CheckoutForm({
-  apiRef,
-  workspace,
-  accent,
-  preview = false,
-  cart,
-  submitting,
-  error,
-  step,
-  onStepChange,
-  onSubmit,
-  couponCode = null,
-  skipAutoCoupon = false,
-  onCouponApply,
-  onCouponRemove,
-}: {
-  couponCode?: string | null;
-  skipAutoCoupon?: boolean;
-  onCouponApply?: (code: string) => void;
-  onCouponRemove?: (automatic: boolean) => void;
-  apiRef: StoreRef;
-  workspace: string;
-  accent: string;
-  preview?: boolean;
-  cart: CartLine[];
-  submitting: boolean;
-  error: string | null;
-  step: "details" | "summary";
-  onStepChange: (step: "details" | "summary") => void;
-  onSubmit: (values: CheckoutValues) => Promise<void>;
-}) {
-  const form = useForm<CheckoutValues>({
-    resolver: zodResolver(checkoutSchema),
-    defaultValues: {
-      customerName: "",
-      // Checkout only renders in the browser, so the remembered number is safe to read here.
-      phone: preview ? "" : rememberedBuyerPhone(workspace),
-      line1: "",
-      line2: "",
-      city: "",
-      state: DEFAULT_INDIAN_STATE,
-      pincode: "",
-      paymentPreference: cart.every((line) => line.product.codEnabled) ? "COD" : "PREPAID",
-      saveAddress: true,
-    },
-  });
-  const buyer = useFastCheckout({ form, apiRef, preview, workspace });
-  const prepaid = cart.every((line) => line.product.prepaidEnabled);
-  const cod = cart.every((line) => line.product.codEnabled);
-  const preference = useWatch({ control: form.control, name: "paymentPreference" }) ?? (cod ? "COD" : "PREPAID");
-  const productAmount = cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0);
-  const returns = summarizeReturnPolicy(cart.map((line) => line.product.returnAvailable !== false));
-  // Set by the explicit Apply action so only that quote counts toward the coupon funnel.
-  const trackApply = useRef(false);
-  const [couponError, setCouponError] = useState<string | null>(null);
-  const quote = useQuery({
-    queryKey: ["store-quote", apiRef, preference, cart.map((line) => `${line.product.id}:${line.quantity}`).join(","), couponCode, skipAutoCoupon],
-    enabled: !preview && Boolean(cart.length && (preference === "PREPAID" || preference === "COD") && (prepaid || cod)),
-    queryFn: async () => {
-      const track = trackApply.current;
-      trackApply.current = false;
-      const result = await api<{
-        total: number;
-        subtotal?: number;
-        discount?: number;
-        amountDueNow: number;
-        amountOnDelivery: number;
-        expectedAdvance: number;
-        quoteVersion: string;
-        coupon?: QuoteCoupon | null;
-        couponError?: string | null;
-      }>("/api/v1/public/store/quote", {
-        method: "POST",
-        body: JSON.stringify({
-          workspace: apiRef.workspace,
-          code: apiRef.publicId,
-          token: apiRef.token,
-          paymentPreference: preference,
-          ...cartRequest(cart),
-          couponCode,
-          skipAutoCoupon,
-          trackCouponApply: track,
-        }),
-      });
-      // A typed code that doesn't fit this cart is dropped so it can't block the order; the reason stays visible.
-      if (result.couponError && couponCode) {
-        setCouponError(result.couponError);
-        onCouponRemove?.(false);
-      }
-      return result;
-    },
-  });
-  const quotedCoupon = quote.data?.coupon ?? null;
-
-  const watchedName = useWatch({ control: form.control, name: "customerName" });
-  const watchedPhone = useWatch({ control: form.control, name: "phone" });
-  const watchedAddress = useWatch({ control: form.control, name: ["line1", "city", "pincode"] });
-  const detailsDone = step === "summary";
-  const phoneDigits = extractIndiaMobileDigits(watchedPhone ?? "") ?? "";
-
-  return (
-    <form
-      data-clarity-mask="true"
-      className="flex min-h-0 min-w-0 flex-1 flex-col"
-      onSubmit={(event) => {
-        if (step === "details" && buyer.needsVerification) {
-          event.preventDefault();
-          buyer.continueVerification();
-          return;
-        }
-        return form.handleSubmit(async (values) => {
-        if (step !== "summary") {
-          onStepChange("summary");
-          return;
-        }
-        if (preview) return;
-        const fresh = await quote.refetch();
-        if (!fresh.data || fresh.error) return;
-        if (fresh.data.quoteVersion !== quote.data?.quoteVersion) { form.setError("root", { message: "Prices changed. Review the updated total and place your order again." }); return; }
-        await onSubmit({ ...values, quoteVersion: fresh.data.quoteVersion });
-      })(event);
-      }}
-      noValidate
-    >
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 py-4 [scrollbar-width:none] md:px-6 md:py-5 [&::-webkit-scrollbar]:hidden">
-        <ol className="mx-auto max-w-lg">
-          <li className="flex gap-3" aria-current={step === "details" ? "step" : undefined}>
-            <div className="flex w-7 shrink-0 flex-col items-center">
-              <span
-                className="relative z-10 flex size-7 items-center justify-center rounded-full border text-xs font-semibold"
-                style={detailsDone ? { ...onAccent(accent), borderColor: accent } : { borderColor: readableAccent(accent), color: readableAccent(accent), backgroundColor: "#fff" }}
-              >
-                {detailsDone ? <Check className="size-3.5" aria-hidden="true" /> : "1"}
-              </span>
-              <span className="mt-1 w-px flex-1 min-h-6 bg-zinc-200" style={detailsDone ? { backgroundColor: accent, opacity: 0.4 } : undefined} aria-hidden="true" />
-            </div>
-            <div className="min-w-0 flex-1 pb-6">
-              {detailsDone ? (
-                <button type="button" className="block w-full text-left" onClick={() => onStepChange("details")}>
-                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-zinc-500">Customer details</p>
-                  <p className="mt-1 truncate text-sm text-zinc-700">
-                    {[watchedName?.trim(), phoneDigits ? `+91 ${phoneDigits}` : null].filter(Boolean).join(" · ")}
-                  </p>
-                  <p className="mt-0.5 truncate text-sm text-zinc-500">{[watchedAddress[0], watchedAddress[1], watchedAddress[2]].filter(Boolean).join(", ")}</p>
-                </button>
-              ) : (
-                <div className="space-y-3">
-                  <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-zinc-500">Contact and delivery</h3>
-                  <FastCheckoutDetails
-                    form={form}
-                    buyer={buyer}
-                    apiRef={apiRef}
-                    accent={accent}
-                    onPhoneReset={() => {
-                      rememberBuyerPhone(workspace, null);
-                      form.setValue("phone", "");
-                      requestAnimationFrame(() => document.getElementById("customer-phone")?.focus());
-                    }}
-                  />
-                </div>
-              )}
-            </div>
-          </li>
-          <li className="flex gap-3" aria-current={step === "summary" ? "step" : undefined}>
-            <div className="flex w-7 shrink-0 flex-col items-center">
-              <span
-                className={`relative z-10 flex size-7 items-center justify-center rounded-full border text-xs font-semibold ${
-                  step === "summary" ? "bg-white" : "border-zinc-200 bg-zinc-50 text-zinc-400"
-                }`}
-                style={step === "summary" ? { borderColor: readableAccent(accent), color: readableAccent(accent) } : undefined}
-              >
-                2
-              </span>
-            </div>
-            <div className="min-w-0 flex-1 pb-2">
-              <h3 className={`text-xs font-bold uppercase tracking-[0.16em] ${step === "summary" ? "text-zinc-500" : "text-zinc-300"}`}>
-                Order summary
-              </h3>
-              {step === "summary" ? (
-                <div className="mt-3 space-y-4">
-                  <section className="space-y-2 rounded-2xl bg-zinc-50 p-3 text-sm">
-                    {cart.map((line) => (
-                      <div key={line.product.id} className="flex justify-between gap-3">
-                        <span className="min-w-0">
-                          <span className="block truncate font-medium">{line.product.name}</span>
-                          {line.bundle ? <span className="block text-xs text-zinc-500">{line.bundle.components.map((item) => `${item.quantity} × ${item.product.name}`).join(" + ")}</span> : null}
-                          <span className="text-xs text-zinc-500">
-                            Qty {line.quantity}
-                            {line.product.sku ? ` · ${line.product.sku}` : ""} · {returnPolicyLabel(line.product.returnAvailable !== false)}
-                          </span>
-                        </span>
-                        <span className="shrink-0 font-semibold tabular-nums">{formatStorePrice(line.product.price * line.quantity)}</span>
-                      </div>
-                    ))}
-                  </section>
-                  {prepaid || cod ? (
-                    <fieldset className="min-w-0 rounded-2xl border border-zinc-200 p-3">
-                      <legend className="px-1 text-sm font-semibold">Payment summary</legend>
-                      <p className="mb-3 text-xs leading-5 text-zinc-500">Pay the merchant using these amounts. India Post shipment starts after confirmation.</p>
-                      <div className="grid min-w-0 gap-2">
-                        {prepaid ? (
-                          <label className="flex min-h-11 min-w-0 items-center gap-3 rounded-xl bg-zinc-50 px-3 py-2 text-sm">
-                            <input type="radio" value="PREPAID" className="shrink-0" {...form.register("paymentPreference")} />
-                            <span className="min-w-0">
-                              <span className="block font-semibold">Prepaid — full amount</span>
-                              <span className="text-xs text-zinc-500">{formatStorePrice(quote.data?.total ?? productAmount)}</span>
-                            </span>
-                          </label>
-                        ) : null}
-                        {cod ? (
-                          <label className="flex min-h-11 min-w-0 items-center gap-3 rounded-xl bg-zinc-50 px-3 py-2 text-sm">
-                            <input type="radio" value="COD" className="shrink-0" {...form.register("paymentPreference")} />
-                            <span className="min-w-0">
-                              <span className="block font-semibold">Cash on delivery</span>
-                              {quote.data && preference === "COD" && quote.data.amountDueNow > 0 ? (
-                                <span className="block text-xs leading-5 text-zinc-500">
-                                  Advance {formatStorePrice(quote.data.amountDueNow)} · COD {formatStorePrice(quote.data.amountOnDelivery)}
-                                </span>
-                              ) : (
-                                <span className="text-xs text-zinc-500">Pay the full amount on delivery.</span>
-                              )}
-                            </span>
-                          </label>
-                        ) : null}
-                      </div>
-                      {!preview && onCouponApply ? (
-                        <div className="mt-3">
-                          <CouponField
-                            coupon={quotedCoupon}
-                            error={couponError}
-                            pending={quote.isFetching}
-                            accentColor={readableAccent(accent)}
-                            onApply={(code) => {
-                              setCouponError(null);
-                              trackApply.current = true;
-                              onCouponApply(code);
-                            }}
-                            onRemove={() => {
-                              setCouponError(null);
-                              onCouponRemove?.(quotedCoupon?.automatic ?? false);
-                            }}
-                          />
-                        </div>
-                      ) : null}
-                      <dl className="mt-3 min-w-0 space-y-1.5 rounded-xl bg-white p-3 text-sm">
-                        <div className="flex min-w-0 justify-between gap-3">
-                          <dt className="min-w-0 text-zinc-500">Product amount</dt>
-                          <dd className="shrink-0 font-semibold tabular-nums">{formatStorePrice(quotedCoupon?.applied ? quotedCoupon.subtotal : (quote.data?.total ?? productAmount))}</dd>
-                        </div>
-                        {quotedCoupon?.applied ? (
-                          <div className="flex min-w-0 justify-between gap-3 text-emerald-700">
-                            <dt className="min-w-0">Coupon <span className="font-mono">{quotedCoupon.code}</span></dt>
-                            <dd className="shrink-0 font-semibold tabular-nums">−{formatStorePrice(quotedCoupon.discount)}</dd>
-                          </div>
-                        ) : null}
-                        <div className="flex min-w-0 justify-between gap-3">
-                          <dt className="min-w-0 text-zinc-500">Advance payment</dt>
-                          <dd className="shrink-0 font-semibold tabular-nums">
-                            {formatStorePrice(preference === "COD" ? (quote.data?.amountDueNow ?? 0) : 0)}
-                          </dd>
-                        </div>
-                        <div className="flex min-w-0 justify-between gap-3">
-                          <dt className="min-w-0 text-zinc-500">COD amount</dt>
-                          <dd className="shrink-0 font-semibold tabular-nums">
-                            {formatStorePrice(preference === "COD" ? (quote.data?.amountOnDelivery ?? quote.data?.total ?? productAmount) : 0)}
-                          </dd>
-                        </div>
-                        <div className="flex min-w-0 justify-between gap-3 border-t border-zinc-100 pt-2 text-base">
-                          <dt className="min-w-0 font-bold">Final total</dt>
-                          <dd className="shrink-0 font-bold tabular-nums">{formatStorePrice(quote.data?.total ?? productAmount)}</dd>
-                        </div>
-                      </dl>
-                      {quote.data && preference === "COD" && quote.data.amountDueNow > 0 ? (
-                        <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm font-medium text-amber-950">
-                          Advance payment of {formatStorePrice(quote.data.amountDueNow)} is required to confirm this order.
-                        </p>
-                      ) : null}
-                    </fieldset>
-                  ) : (
-                    <p className="rounded-2xl bg-red-50 p-3 text-sm text-red-700">These products cannot be ordered together. Remove prepaid-only or COD-only items.</p>
-                  )}
-                  <section className="rounded-2xl border border-zinc-200 p-3">
-                    <h3 className="text-sm font-semibold">Return policy</h3>
-                    <p className="mt-1 text-sm text-zinc-700">{returns.label}</p>
-                    {returns.kind === "mixed" ? (
-                      <ul className="mt-2 space-y-1 text-xs text-zinc-500">
-                        {cart.map((line) => (
-                          <li key={line.product.id} className="flex justify-between gap-2">
-                            <span className="min-w-0 truncate">{line.product.name}</span>
-                            <span className="shrink-0">{returnPolicyLabel(line.product.returnAvailable !== false)}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </section>
-                  {error ? (
-                    <div role="alert" className="rounded-2xl bg-red-50 p-3 text-sm text-red-700">
-                      {error}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          </li>
-        </ol>
-      </div>
-      <div className="mt-auto shrink-0 border-t border-zinc-100 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6">
-        <div className="mx-auto max-w-lg">
-          {quote.error || form.formState.errors.root ? <p role="alert" className="mb-2 text-sm text-red-600">{quote.error?.message ?? form.formState.errors.root?.message}</p> : null}
-          <Button
-            type="submit"
-            className="h-12 w-full rounded-2xl hover:brightness-95 disabled:bg-zinc-200 disabled:text-zinc-500"
-            style={submitting || !cart.length ? undefined : onAccent(accent)}
-            disabled={submitting || !cart.length || (step === "summary" && (preview || quote.isFetching || quote.isError || !quote.data || (!prepaid && !cod)))}
-          >
-            {step === "summary" ? (submitting ? "Placing order…" : "Place order") : buyer.selected ? "Deliver to this address" : buyer.needsVerification ? (buyer.codeSentTo ? "Enter the code to continue" : "Send WhatsApp code") : "Next"}
-          </Button>
-        </div>
-      </div>
-    </form>
   );
 }

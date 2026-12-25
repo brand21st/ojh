@@ -2,13 +2,13 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { enterSignedIn } from "@/lib/auth/leave-session";
 import { createClient } from "@/lib/supabase/client";
 
 const schema = z
@@ -24,7 +24,6 @@ const schema = z
 type FormValues = z.infer<typeof schema>;
 
 export default function ResetPasswordPage() {
-  const router = useRouter();
   const [formError, setFormError] = useState<string | null>(null);
 
   const form = useForm<FormValues>({
@@ -41,8 +40,7 @@ export default function ResetPasswordPage() {
         setFormError(error.message);
         return;
       }
-      router.replace("/dashboard");
-      router.refresh();
+      enterSignedIn("/dashboard");
     } catch (error) {
       setFormError(error instanceof Error ? error.message : "Could not update your password.");
     }

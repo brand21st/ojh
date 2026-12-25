@@ -19,6 +19,15 @@ export const ORDER_SOURCE_LABELS: Record<OrderSource, string> = {
   WHATSAPP: "WhatsApp Order",
 };
 
+/** Order list filters. STORE is not a stored source: store orders are saved as WHATSAPP. */
+export const ORDER_SOURCE_FILTERS = [...ORDER_SOURCES, "STORE"] as const;
+export type OrderSourceFilter = (typeof ORDER_SOURCE_FILTERS)[number];
+
+export const ORDER_SOURCE_FILTER_LABELS: Record<OrderSourceFilter, string> = {
+  ...ORDER_SOURCE_LABELS,
+  STORE: "Online store",
+};
+
 export const CUSTOMER_ORDER_LINK_STATUSES = [
   "CREATED",
   "OPENED",

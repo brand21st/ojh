@@ -2,6 +2,7 @@ import { z } from "zod";
 import { RESERVED_STORE_SUBDOMAINS, STORE_SUBDOMAIN_PATTERN, isReservedStoreSubdomain } from "./host";
 import { storeThemeSchema, storeTrackingSchema } from "./config";
 import { bundleSelectionSchema } from "./bundle-pricing";
+import { deliverySettingsSchema } from "./delivery";
 import type { PublicLinkRef } from "@/modules/customer-order-links/public";
 
 /** NPCI VPA shape: handle@psp. Shared with the dashboard so it can flag mistakes before saving. */
@@ -105,6 +106,7 @@ export const storeAddressSchema = z.object({
 export const storefrontSettingsSchema = z.object({
   theme: storeThemeSchema.optional(),
   tracking: storeTrackingSchema.optional(),
+  delivery: deliverySettingsSchema.optional(),
   storeName: z.string().trim().max(80).optional().nullable(),
   accentColor: z
     .string()

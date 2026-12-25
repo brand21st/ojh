@@ -7,7 +7,8 @@ import { marketingMetadata } from "@/lib/seo/metadata";
 import { siteConfig } from "@/lib/site-config";
 
 export const metadata: Metadata = marketingMetadata({
-  title: "Contact",
+  title: "Contact PostBus: Demo and Support",
+  absoluteTitle: true,
   description:
     "Get started with PostBus, book a demo, or ask about India Post Customer ID shipping for Shopify and manual orders.",
   path: "/contact",

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptSecret } from "@/lib/security/crypto";
 import { logError } from "@/lib/logger";
-import { isMerchantWebhooksOpenForOrg } from "@/modules/merchant-api/flags";
+import { isMerchantWebhookModeOpen } from "@/modules/merchant-api/flags";
 import { subscriptionMatches } from "@/modules/webhooks/catalog";
 import { webhookSignatureHeader } from "@/modules/webhooks/sign";
 import { assertPublicHttpsUrl, type DnsLookup, type ResolvedAddress } from "@/modules/webhooks/ssrf";
@@ -14,7 +14,7 @@ export function nextRetryDelayMs(attemptCount: number) {
 }
 
 export function redactDeliveryExcerpt(value: string) {
-  return value.replace(/\s+/g, " ").replace(/pb_live_[a-z0-9_]+/gi, "[redacted]").slice(0, 180);
+  return value.replace(/\s+/g, " ").replace(/pb_(?:live|test)_[a-z0-9_]+/gi, "[redacted]").slice(0, 180);
 }
 
 type DeliveryRow = {
@@ -31,6 +31,7 @@ type DeliveryRow = {
     url?: string;
     encrypted_secret?: string | null;
     is_active?: boolean;
+    mode?: string | null;
   } | null;
 };
 
@@ -58,8 +59,16 @@ export async function postSignedWebhook(input: {
   return response;
 }
 
+function webhookMode(value: string | null | undefined): "live" | "test" {
+  return value === "test" ? "test" : "live";
+}
+
+function anyWebhookModeOpen(organizationId: string) {
+  return isMerchantWebhookModeOpen(organizationId, "live") || isMerchantWebhookModeOpen(organizationId, "test");
+}
+
 export async function fanOutWebhookEvents(supabase: SupabaseClient, organizationId: string) {
-  if (!isMerchantWebhooksOpenForOrg(organizationId)) {
+  if (!anyWebhookModeOpen(organizationId)) {
     await supabase.from("webhook_events").update({ status: "SKIPPED" }).eq("organization_id", organizationId).eq("status", "PENDING");
     return;
   }
@@ -73,12 +82,18 @@ export async function fanOutWebhookEvents(supabase: SupabaseClient, organization
   if (!events?.length) return;
   const { data: endpoints } = await supabase
     .from("webhook_endpoints")
-    .select("id, events, is_active")
+    .select("*")
     .eq("organization_id", organizationId)
     .eq("is_active", true);
   for (const event of events) {
-    const envelope = event.payload as { id?: string };
+    const envelope = event.payload as { id?: string; livemode?: boolean };
+    const mode = envelope.livemode === false ? "test" : "live";
+    if (!isMerchantWebhookModeOpen(organizationId, mode)) {
+      await supabase.from("webhook_events").update({ status: "SKIPPED" }).eq("id", event.id).eq("status", "PENDING");
+      continue;
+    }
     for (const endpoint of endpoints ?? []) {
+      if (webhookMode(endpoint.mode as string | null) !== mode) continue;
       if (event.event_type === "webhook.test") {
         if (endpoint.id !== event.resource_id) continue;
       } else if (!subscriptionMatches(endpoint.events as string[] | null, event.event_type)) continue;
@@ -107,22 +122,27 @@ export async function deliverDueWebhooks(
   organizationId: string,
   deps?: { lookup?: DnsLookup; fetchImpl?: WebhookFetch; now?: number }
 ) {
-  if (!isMerchantWebhooksOpenForOrg(organizationId)) return;
+  if (!anyWebhookModeOpen(organizationId)) return;
   const now = deps?.now ?? Date.now();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("webhook_deliveries")
     .select("*, webhook_endpoints(*)")
     .eq("organization_id", organizationId)
     .in("status", ["PENDING", "RETRYING"])
+    .or(`next_attempt_at.is.null,next_attempt_at.lte.${new Date(now).toISOString()}`)
     .order("created_at", { ascending: true })
     .limit(20);
+  if (error) throw new Error(error.message);
   for (const row of (data ?? []) as DeliveryRow[]) {
     if (!due(row, now)) continue;
+    if (!isMerchantWebhookModeOpen(organizationId, webhookMode(row.webhook_endpoints?.mode))) continue;
     const { data: claimed } = await supabase
       .from("webhook_deliveries")
       .update({ status: "PROCESSING" })
       .eq("id", row.id)
       .in("status", ["PENDING", "RETRYING"])
+      // An overlapping run may have tried and rescheduled this row since it was read above.
+      .eq("attempt_count", row.attempt_count)
       .select("id")
       .maybeSingle();
     if (!claimed) continue;

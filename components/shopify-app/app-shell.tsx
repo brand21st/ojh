@@ -40,6 +40,9 @@ export function ShopifyAppShell({
             Home
           </a>
           <a href="/shopify/orders">Orders</a>
+          <a href="/shopify/labels">Labels</a>
+          <a href="/shopify/manifests">Manifests</a>
+          <a href="/shopify/billing">Billing</a>
           <a href="/shopify/settings">Settings</a>
         </NavMenu>
         {/* eslint-enable @next/next/no-html-link-for-pages */}

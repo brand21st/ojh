@@ -7,11 +7,14 @@ export type ActionResult = {
   skipped: Array<{ label: string; reason: string }>;
 };
 
-/** sidekick_messages.content for role 'user'. */
-export type UserMessageContent = { text: string };
+/**
+ * sidekick_messages.content for role 'user'. requestId is the browser's id for the question, shared
+ * by its answer and cards; startedAt and failedAt tell a repeat whether the last run is over.
+ */
+export type UserMessageContent = { text: string; requestId?: string; startedAt?: string; failedAt?: string };
 
 /** sidekick_messages.content for role 'assistant'. */
-export type AssistantMessageContent = { text: string };
+export type AssistantMessageContent = { text: string; requestId?: string };
 
 /** sidekick_messages.content for role 'action': written after each confirm or cancel. */
 export type ActionMessageContent = {
@@ -30,6 +33,7 @@ export type PendingCardContent = {
   kind: ActionKind;
   status: "pending";
   preview: ActionPreview;
+  requestId?: string;
 };
 
 /** Live status of a proposed action; 'expired' covers a pending row past its expiry. */

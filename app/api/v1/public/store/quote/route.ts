@@ -11,7 +11,8 @@ export const POST = apiRouteWithContext(async (request: NextRequest) => {
   const ip = request.headers.get("x-forwarded-for") ?? "local";
   const body = publicStoreQuoteSchema.parse(await request.json());
   const storeKey = body.workspace ?? body.token ?? "unknown";
-  const limited = rateLimit(`public-store-quote:${ip}:${storeKey}`, 40, 60_000);
+  // Checkout asks for one quote per payment method.
+  const limited = rateLimit(`public-store-quote:${ip}:${storeKey}`, 80, 60_000);
   if (!limited.ok) throw new AppError(ERROR_CODES.RATE_LIMITED, "Too many requests. Try again shortly.");
   const supabase = publicStoreClient();
   const organizationId = await organizationFromLink(supabase, storeLinkRef(body));

@@ -11,6 +11,8 @@ automatically_update_urls_on_dev = false
 
 [access_scopes]
 scopes = "read_orders,write_orders,read_products,read_fulfillments,write_fulfillments,read_merchant_managed_fulfillment_orders,write_merchant_managed_fulfillment_orders,read_locations,read_inventory,write_inventory"
+# Asked for only when a merchant turns on live rates at checkout (App Bridge scopes.request).
+optional_scopes = ["write_shipping"]
 use_legacy_install_flow = false
 
 [auth]
@@ -22,7 +24,7 @@ redirect_urls = [
 api_version = "2026-04"
 
   [[webhooks.subscriptions]]
-  topics = ["app/uninstalled", "app/scopes_update"]
+  topics = ["app/uninstalled", "app/scopes_update", "app_subscriptions/update"]
   uri = "/api/shopify/webhooks"
 
   # Orders import inline (GraphQL re-read + upsert); failures return non-2xx so Shopify retries.

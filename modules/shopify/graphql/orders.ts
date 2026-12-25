@@ -28,8 +28,10 @@ const LINE_ITEM_FIELDS = `
   }
 `;
 
+// No `customer` here: it needs the read_customers scope, which the app does not request, and Shopify
+// rejects the whole query without it. Email, phone and both addresses on the order cover the contact.
 const ORDER_FIELDS = `
-  id legacyResourceId name email phone cancelledAt updatedAt edited
+  id legacyResourceId name email phone createdAt cancelledAt updatedAt edited
   displayFinancialStatus displayFulfillmentStatus
   currencyCode sourceName tags paymentGatewayNames
   subtotalPriceSet { ${MONEY} }
@@ -43,7 +45,6 @@ const ORDER_FIELDS = `
   totalOutstandingSet { ${MONEY} }
   shippingAddress { ${ADDRESS} }
   billingAddress { ${ADDRESS} }
-  customer { firstName lastName email phone }
   transactions(first: 5) { kind status gateway amountSet { ${MONEY} } }
   lineItems(first: ${INLINE_LINE_ITEMS}) {
     pageInfo { hasNextPage endCursor }
@@ -107,6 +108,7 @@ export type GraphqlOrder = {
   name?: string | null;
   email?: string | null;
   phone?: string | null;
+  createdAt?: string | null;
   cancelledAt?: string | null;
   updatedAt?: string | null;
   edited?: boolean | null;
@@ -127,7 +129,6 @@ export type GraphqlOrder = {
   totalOutstandingSet?: Money;
   shippingAddress?: Address;
   billingAddress?: Address;
-  customer?: { firstName?: string | null; lastName?: string | null; email?: string | null; phone?: string | null } | null;
   transactions?: Array<{ kind?: string | null; status?: string | null; gateway?: string | null; amountSet?: Money }> | null;
   lineItems?: { pageInfo?: PageInfo; nodes?: GraphqlLineItem[] } | null;
 };
@@ -214,20 +215,13 @@ export function mapGraphqlOrder(node: GraphqlOrder, extraLineItems: GraphqlLineI
     gateway: transaction.gateway ?? null,
     amount: amount(transaction.amountSet),
   }));
-  const customer = node.customer
-    ? {
-        first_name: node.customer.firstName ?? null,
-        last_name: node.customer.lastName ?? null,
-        email: node.customer.email ?? null,
-        phone: node.customer.phone ?? null,
-      }
-    : null;
   return {
     // Numeric id: matches the REST/webhook payload id used as orders.source_order_id.
     id: node.legacyResourceId ?? undefined,
     name: node.name ?? undefined,
     email: node.email ?? null,
     phone: node.phone ?? null,
+    created_at: node.createdAt ?? null,
     cancelled_at: node.cancelledAt ?? null,
     updated_at: node.updatedAt ?? null,
     edited: node.edited === true,
@@ -248,7 +242,6 @@ export function mapGraphqlOrder(node: GraphqlOrder, extraLineItems: GraphqlLineI
     total_outstanding: amount(node.totalOutstandingSet),
     shipping_address: restAddress(node.shippingAddress ?? null),
     billing_address: restAddress(node.billingAddress ?? null),
-    customer,
     transactions,
     line_items: [...(node.lineItems?.nodes ?? []), ...extraLineItems].map(mapGraphqlLineItem),
   };

@@ -1,3 +1,6 @@
+import { CodSection } from "@/components/landing/cod-section";
+import { ContactBar } from "@/components/landing/contact-bar";
+import { CustomerReviews } from "@/components/landing/customer-reviews";
 import { Faq } from "@/components/landing/faq";
 import { faqs } from "@/components/landing/faq-data";
 import { Features } from "@/components/landing/features";
@@ -7,8 +10,9 @@ import { HowItWorks } from "@/components/landing/how-it-works";
 import { IndiaPostSection } from "@/components/landing/india-post-section";
 import { PricingPreview } from "@/components/landing/pricing-preview";
 import { ProblemSection } from "@/components/landing/problem-section";
+import { customerReviews } from "@/components/landing/reviews-data";
+import { SellerUseCases } from "@/components/landing/seller-use-cases";
 import { TrustedIntegrations } from "@/components/landing/trusted-integrations";
-import { Workflow } from "@/components/landing/workflow";
 import { faqJsonLd, serializeJsonLd, webPageJsonLd } from "@/lib/seo/json-ld";
 import { marketingMetadata } from "@/lib/seo/metadata";
 import { siteConfig } from "@/lib/site-config";
@@ -43,10 +47,13 @@ export default function HomePage() {
       <IndiaPostSection />
       <Features />
       <TrustedIntegrations />
-      <Workflow />
+      <CodSection />
+      <SellerUseCases />
+      {customerReviews.length ? <CustomerReviews reviews={customerReviews} /> : null}
       <PricingPreview />
       <Faq />
       <FinalCta />
+      <ContactBar />
     </>
   );
 }
