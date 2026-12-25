@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { ArrowUpRight, House, LayoutGrid, Mail, MessageCircle, Play, Quote, ShieldCheck, ShoppingBag, Star, Store } from "lucide-react";
+import { completeTestimonials } from "@/modules/storefront/layout/premium";
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
 import { usePreviewEditing } from "./preview-mark";
@@ -57,7 +58,8 @@ export function PromoBannerSection({ section, storeHref }: { section: LayoutSect
 }
 
 export function TestimonialsSection({ section }: { section: LayoutSection<"testimonials"> }) {
-  const { title, items } = section.settings;
+  const { title } = section.settings;
+  const items = completeTestimonials(section.settings.items);
   if (!items.length) return null;
   return (
     <section id={`section-${section.id}`} className={s.section} aria-labelledby={`reviews-${section.id}`}>

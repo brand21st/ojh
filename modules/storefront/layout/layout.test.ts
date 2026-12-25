@@ -84,11 +84,9 @@ describe("store layout schema", () => {
     expect(layoutCollectionCategoryIds(layout)).toEqual([uuid(9)]);
   });
 
-  const review = { name: "Asha", quote: "Lovely.", rating: 4, location: "Kochi" };
   const video = { url: "https://youtu.be/abcdefghijk", caption: "Demo", productIds: [uuid(1)] };
   const badge = { title: "Fast", body: "Ships today" };
   describe.each([
-    ["testimonials", "items", 12, review, { ...review, name: " " }, { name: " Asha ", quote: "Lovely." }, { name: "Asha", quote: "Lovely.", rating: 5, location: "" }],
     ["video_shopping", "videos", 8, video, { ...video, url: "" }, { url: video.url }, { url: video.url, caption: "", productIds: [] }],
     ["trust_badges", "items", 4, badge, { ...badge, title: "" }, { title: "Fast" }, { title: "Fast", body: "" }],
   ] as const)("the list of %s", (type, key, max, good, bad, short, filled) => {
@@ -111,13 +109,21 @@ describe("store layout schema", () => {
     });
   });
 
+  it("reviews are kept while half-written, up to the most the list can hold", () => {
+    const saved = (items: unknown) => (normalizeSections([{ id: "a", type: "testimonials", settings: { items } }])[0].settings as { items: unknown[] }).items;
+    const review = { name: "Asha", quote: "Lovely.", rating: 4, location: "Kochi" };
+    expect(saved([{ ...review, name: " " }, "junk", null, { name: " Asha ", quote: "Lovely." }])).toEqual([{ ...review, name: "" }, { name: "Asha", quote: "Lovely.", rating: 5, location: "" }]);
+    expect(saved(Array(13).fill(review))).toEqual(Array(12).fill(review));
+    for (const value of [undefined, null, "junk", 3, { 0: review }]) expect(saved(value)).toEqual([]);
+  });
+
   it("the home layout still normalizes to the same sections", () => {
     const saved = JSON.parse(JSON.stringify(defaultSections()));
     expect(normalizeSections(saved)).toEqual(defaultSections());
     const old = normalizeSections([{ id: "h", type: "hero", settings: { style: "covers" } }, { id: "f", type: "featured_products" }]);
     expect(old.map((s) => s.settings)).toEqual([
-      { title: "", subtitle: "", ctaLabel: "", style: "covers", imageUrl: "" },
-      { title: "Featured picks", display: "rail", productIds: [] },
+      { title: "", subtitle: "", ctaLabel: "", style: "covers", imageUrl: "", photos: [] },
+      { title: "Featured picks", display: "rail", productIds: [], autoFill: false },
       { title: "All products" },
     ]);
   });

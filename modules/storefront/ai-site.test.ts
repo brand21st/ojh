@@ -84,6 +84,28 @@ describe("AI website builder: turning the model reply into a safe layout", () =>
     expect(layout.sections[1].settings).toMatchObject({ productIds: [] });
   });
 
+  it("never uses the premium sections, styles or type size", () => {
+    const premium = ["photo_strip", "scrolling_words", "product_spotlight", "before_after", "shop_look", "tile_mosaic", "story_steps"];
+    const build = (heroStyle: string) => buildLayoutFromAi({
+      motion: "lively",
+      tokens: { scale: "display" },
+      sections: [
+        { type: "hero", settings: { style: heroStyle, title: "Woven", photos: [{ url: "https://evil.example/x.jpg" }] } },
+        ...premium.map((type) => ({ type, settings: { title: "Invented" } })),
+        { type: "featured_products", settings: { display: "tall", autoFill: true } },
+        { type: "countdown", settings: { style: "festive" } },
+      ],
+    }, store, "x".repeat(20), "auto", null).layout;
+    for (const heroStyle of ["moving", "duo"]) {
+      const layout = build(heroStyle);
+      expect(layout.sections.map((s) => s.type)).toEqual(["hero", "featured_products", "countdown", "catalog"]);
+      expect(layout.sections[0].settings).toMatchObject({ style: "intro", title: "Woven", photos: [] });
+      expect(layout.sections[1].settings).toMatchObject({ display: "rail", autoFill: false });
+      expect(layout.sections[2].settings).toMatchObject({ style: "standard" });
+      expect(layout).toMatchObject({ motion: "off", tokens: { scale: "standard" } });
+    }
+  });
+
   it("allows video sections only for links the merchant wrote", () => {
     const reply = { sections: [{ type: "video_shopping", settings: { layout: "reels", videos: [{ url: "https://youtube.com/shorts/abcdefghijk", productIds: [prod(1), prod(77)] }] } }] };
     const { layout } = buildLayoutFromAi(reply, store, "Use my short https://youtube.com/shorts/abcdefghijk", "auto", null);

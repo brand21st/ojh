@@ -2,8 +2,8 @@ import { SECTION_SETTINGS, type LayoutSection, type SectionType } from "../layou
 import type { PageContent } from "./content";
 
 /**
- * Videos, reviews and badges that can't be stored yet because a required field is blank. The schema leaves
- * them out, so one that is already stored would be lost while it is being retyped. Client-safe: no server imports.
+ * Videos, reviews and badges with a required field still blank. Sending one would lose the stored version while
+ * it is being retyped: the schema drops the video or badge, and the store hides the review. Client-safe: no server imports.
  */
 
 type Row = object;
@@ -20,7 +20,12 @@ const rowsOf = (section: LayoutSection): Row[] => {
 };
 const isFinished = (section: LayoutSection, row: Row) => {
   const { key } = LISTS[section.type]!;
-  return (SECTION_SETTINGS[section.type].parse({ [key]: [row] }) as Record<string, unknown[]>)[key].length > 0;
+  const [stored] = (SECTION_SETTINGS[section.type].parse({ [key]: [row] }) as Record<string, object[]>)[key];
+  if (!stored) return false;
+  // The schema keeps half-written reviews.
+  if (section.type !== "testimonials") return true;
+  const { name, quote } = stored as { name: string; quote: string };
+  return Boolean(name && quote);
 };
 
 export const hasUnfinishedRow = (section: LayoutSection) => rowsOf(section).some((row) => !isFinished(section, row));

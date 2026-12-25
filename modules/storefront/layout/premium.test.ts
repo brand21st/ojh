@@ -1,0 +1,151 @@
+import { describe, expect, it } from "vitest";
+import { completeSteps, completeTestimonials, completeTiles, FESTIVE_TEXT, isSampleReview } from "./premium";
+import { makeSection, normalizeSections, normalizeStoreLayout, SECTION_LABELS, SINGLETON_SECTIONS, storeLayoutSchema, type LayoutSection, type SectionType } from "./schema";
+
+const uuid = "00000000-0000-4000-8000-000000000001";
+const photo = "https://cdn.example/a.jpg";
+const saved = <T extends SectionType>(type: T, settings: unknown) => normalizeSections([{ id: "a", type, settings }])[0].settings as LayoutSection<T>["settings"];
+
+describe("saved settings for motion and looks", () => {
+  it("a design saved before them loads as it was, with motion off", () => {
+    const before = {
+      themeId: "aurum",
+      layoutId: "lookbook",
+      tokens: { accent: "#123456", font: "inter", density: "compact" },
+      sections: [
+        { id: "h", type: "hero", visible: true, settings: { title: "Hi", subtitle: "", ctaLabel: "", style: "split", imageUrl: "" } },
+        { id: "f", type: "featured_products", visible: false, settings: { title: "Picks", display: "grid", productIds: [uuid] } },
+        { id: "c", type: "countdown", visible: true, settings: { eyebrow: "Drop", title: "Soon", body: "", endsAt: "2026-12-31T00:00:00Z", ctaLabel: "Go", ctaHref: "/sale" } },
+        { id: "catalog", type: "catalog", visible: true, settings: { title: "All products" } },
+      ],
+    };
+    const layout = normalizeStoreLayout(before)!;
+    expect(layout).toMatchObject({ themeId: "aurum", layoutId: "lookbook", motion: "off" });
+    expect(layout.tokens).toMatchObject({ ...before.tokens, scale: "standard" });
+    const [hero, featured, countdown, catalog] = before.sections;
+    expect(layout.sections).toEqual([
+      { ...hero, settings: { ...hero.settings, photos: [] } },
+      { ...featured, settings: { ...featured.settings, autoFill: false } },
+      { ...countdown, settings: { ...countdown.settings, style: "standard" } },
+      catalog,
+    ]);
+  });
+
+  it("keeps known motion levels and scales, and falls back for others", () => {
+    const parse = (motion: unknown, scale: unknown) => {
+      const layout = storeLayoutSchema.parse({ motion, tokens: { scale }, sections: [] });
+      return [layout.motion, layout.tokens.scale];
+    };
+    expect(parse("gentle", "display")).toEqual(["gentle", "display"]);
+    expect(parse("lively", "standard")).toEqual(["lively", "standard"]);
+    expect(parse("fast", "huge")).toEqual(["off", "standard"]);
+    expect(parse(null, null)).toEqual(["off", "standard"]);
+  });
+
+  it("keeps the new styles of older sections", () => {
+    expect(saved("hero", { style: "moving", photos: [{ url: photo, alt: "Saree" }] })).toMatchObject({ style: "moving", photos: [{ url: photo, alt: "Saree" }] });
+    expect(saved("hero", { style: "duo" }).style).toBe("duo");
+    expect(saved("featured_products", { display: "tall", autoFill: true })).toMatchObject({ display: "tall", autoFill: true });
+    expect(saved("countdown", { style: "festive" }).style).toBe("festive");
+    expect(saved("countdown", { style: "neon" }).style).toBe("standard");
+  });
+});
+
+describe("the new sections", () => {
+  const defaults = {
+    photo_strip: ["Scrolling photo strip", { title: "", photos: [] }],
+    scrolling_words: ["Big scrolling words", { words: [] }],
+    product_spotlight: ["Product spotlight", { productId: null, title: "", body: "", imageUrl: "", imageAlt: "" }],
+    before_after: ["Before and after", { title: "See the difference", beforeUrl: "", beforeAlt: "", beforeLabel: "Before", afterUrl: "", afterAlt: "", afterLabel: "After" }],
+    shop_look: ["Shop the look", { title: "Shop the look", imageUrl: "", imageAlt: "", points: [] }],
+    tile_mosaic: ["Tile mosaic", { title: "", tiles: [] }],
+    story_steps: ["Story steps", { title: "", steps: [] }],
+  } as const;
+
+  it.each(Object.entries(defaults) as Array<[keyof typeof defaults, (typeof defaults)[keyof typeof defaults]]>)("%s starts empty, has its name, and can be used more than once", (type, [label, settings]) => {
+    expect(makeSection(type).settings).toEqual(settings);
+    expect(SECTION_LABELS[type].label).toBe(label);
+    expect(SINGLETON_SECTIONS).not.toContain(type);
+  });
+
+  it("keeps half-written rows, because the seller is still typing", () => {
+    expect(saved("story_steps", { steps: [{ title: "One" }] }).steps).toEqual([{ imageUrl: "", imageAlt: "", title: "One", body: "" }]);
+    expect(saved("testimonials", { items: [{ name: "", quote: "" }] }).items).toEqual([{ name: "", quote: "", rating: 5, location: "" }]);
+    expect(saved("hero", { photos: [{}] }).photos).toEqual([{ url: "", alt: "" }]);
+    expect(saved("photo_strip", { photos: [{ alt: "Loom" }] }).photos).toEqual([{ url: "", alt: "Loom", href: "" }]);
+    expect(saved("tile_mosaic", { tiles: [{ label: "Silk" }] }).tiles).toEqual([{ imageUrl: "", imageAlt: "", label: "Silk", href: "" }]);
+    expect(saved("shop_look", { points: [{ id: "p1", x: 10, y: 20 }] }).points).toEqual([{ id: "p1", x: 10, y: 20, productId: null }]);
+    expect(saved("scrolling_words", { words: ["Silk", ""] }).words).toEqual(["Silk", ""]);
+  });
+
+  it("stops every list at its limit", () => {
+    const rows = Array.from({ length: 20 }, () => ({}));
+    expect(saved("hero", { photos: rows }).photos).toHaveLength(5);
+    expect(saved("photo_strip", { photos: rows }).photos).toHaveLength(12);
+    expect(saved("shop_look", { points: rows }).points).toHaveLength(5);
+    expect(saved("tile_mosaic", { tiles: rows }).tiles).toHaveLength(6);
+    expect(saved("story_steps", { steps: rows }).steps).toHaveLength(5);
+    const words = Array.from({ length: 9 }, (_, i) => `Word ${i}`);
+    expect(saved("scrolling_words", { words }).words).toEqual(words.slice(0, 8));
+  });
+
+  it("leaves out what is not a row, without losing the rest of the section", () => {
+    const step = { imageUrl: photo, imageAlt: "", title: "Weave", body: "By hand" };
+    expect(saved("story_steps", { title: "How", steps: [null, "junk", [], step] })).toEqual({ title: "How", steps: [step] });
+    expect(saved("scrolling_words", { words: [3, null, "Silk"] }).words).toEqual(["Silk"]);
+    expect(saved("photo_strip", { title: "Loom", photos: "junk" })).toEqual({ title: "Loom", photos: [] });
+  });
+
+  it("keeps points inside the photo", () => {
+    const point = (x: unknown, y: unknown) => {
+      const [{ x: left, y: top }] = saved("shop_look", { points: [{ id: "p", x, y }] }).points;
+      return [left, top];
+    };
+    expect(point(140, -5)).toEqual([100, 0]);
+    expect(point(12.5, 100)).toEqual([12.5, 100]);
+    expect(point("left", undefined)).toEqual([50, 50]);
+    expect(saved("shop_look", { points: [{ id: "p", x: 1, y: 1, productId: uuid }, { id: "q", x: 1, y: 1, productId: "nope" }] }).points.map((p) => p.productId)).toEqual([uuid, null]);
+  });
+
+  it.each(["javascript:alert(1)", "data:image/svg+xml,boom", " JavaScript:alert(1)"])("never stores %s as a link or photo", (bad) => {
+    const stored = [
+      saved("hero", { photos: [{ url: bad }] }).photos[0].url,
+      saved("photo_strip", { photos: [{ url: bad }] }).photos[0].url,
+      saved("photo_strip", { photos: [{ url: photo, href: bad }] }).photos[0].href,
+      saved("product_spotlight", { imageUrl: bad }).imageUrl,
+      saved("before_after", { beforeUrl: bad }).beforeUrl,
+      saved("before_after", { afterUrl: bad }).afterUrl,
+      saved("shop_look", { imageUrl: bad }).imageUrl,
+      saved("tile_mosaic", { tiles: [{ imageUrl: bad }] }).tiles[0].imageUrl,
+      saved("tile_mosaic", { tiles: [{ href: bad }] }).tiles[0].href,
+      saved("story_steps", { steps: [{ imageUrl: bad }] }).steps[0].imageUrl,
+    ];
+    expect(stored).toEqual(stored.map(() => ""));
+  });
+});
+
+describe("what counts as finished", () => {
+  const sample = { name: "Customer", quote: "Lovely quality and quick delivery!" };
+
+  it("knows the sample review only by its exact words", () => {
+    expect(isSampleReview(sample)).toBe(true);
+    expect(isSampleReview({ ...sample, name: "Asha" })).toBe(false);
+    expect(isSampleReview({ ...sample, quote: "Lovely quality and quick delivery" })).toBe(false);
+  });
+
+  it("shows reviews with a name and a quote, without the sample", () => {
+    const real = { name: "Asha", quote: "Great", rating: 4 };
+    expect(completeTestimonials([{ ...real, name: "" }, { ...sample, rating: 5 }, real, { ...real, quote: " " }])).toEqual([real]);
+  });
+
+  it("shows steps with a photo and a title, and tiles with a photo and a label", () => {
+    const step = { imageUrl: photo, title: "Weave", body: "" };
+    expect(completeSteps([step, { ...step, imageUrl: "" }, { ...step, title: " " }])).toEqual([step]);
+    const tile = { imageUrl: photo, label: "Silk", href: "" };
+    expect(completeTiles([{ ...tile, label: "" }, tile, { ...tile, imageUrl: "" }])).toEqual([tile]);
+  });
+
+  it("has neutral festive words", () => {
+    expect(FESTIVE_TEXT).toEqual({ title: "Festive picks are here", ctaLabel: "Shop now" });
+  });
+});

@@ -27,8 +27,19 @@ import { videoEmbed } from "./layout/video";
 
 export const AI_CREDIT_REASON_SITE_BUILDER = "AI_SITE_BUILDER";
 export const AI_SITE_PROMPT_MAX = 1200;
-/** Sections only the merchant may add, so the AI can't invent answers or contact details. */
-const AI_EXCLUDED_SECTIONS: SectionType[] = ["contact_details", "faq", "image_text"];
+/** Sections only the merchant may add, so the AI can't invent answers, contact details, claims or photos. */
+const AI_EXCLUDED_SECTIONS: SectionType[] = [
+  "contact_details",
+  "faq",
+  "image_text",
+  "photo_strip",
+  "scrolling_words",
+  "product_spotlight",
+  "before_after",
+  "shop_look",
+  "tile_mosaic",
+  "story_steps",
+];
 
 export const aiSiteRequestSchema = z.object({
   prompt: z.string().trim().min(10, "Describe your store in a sentence or two.").max(AI_SITE_PROMPT_MAX),
@@ -163,7 +174,7 @@ export function buildLayoutFromAi(raw: unknown, store: StoreContext, brief: stri
     : STORE_THEMES.some((t) => t.id === data.themeId) ? String(data.themeId) : "classic";
   const theme = findTheme(themeId);
   const aiTokens = layoutTokensSchema.partial().safeParse(data.tokens);
-  let tokens: LayoutTokens = layoutTokensSchema.parse({ ...theme.tokens, ...(aiTokens.success ? stripUndefined(aiTokens.data) : {}) });
+  let tokens: LayoutTokens = layoutTokensSchema.parse({ ...theme.tokens, ...(aiTokens.success ? stripUndefined(aiTokens.data) : {}), scale: theme.tokens.scale });
   if (contrastRatio(tokens.ink, tokens.background) < 4.5 || luminance(tokens.background) < 0.6) {
     tokens = { ...tokens, background: theme.tokens.background, ink: theme.tokens.ink };
   }
@@ -178,14 +189,24 @@ export function buildLayoutFromAi(raw: unknown, store: StoreContext, brief: stri
     const type = (item as { type?: unknown }).type as SectionType;
     if (!SECTION_TYPES.includes(type) || AI_EXCLUDED_SECTIONS.includes(type)) continue;
     const settings = { ...(((item as { settings?: unknown }).settings ?? {}) as Record<string, unknown>) };
-    if (type === "hero" && settings.style === "covers" && !store.hasCovers) settings.style = "intro";
+    if (type === "hero") {
+      if ((settings.style === "covers" && !store.hasCovers) || settings.style === "moving" || settings.style === "duo") settings.style = "intro";
+      settings.photos = [];
+    }
     if (type === "category_grid") settings.categoryIds = (Array.isArray(settings.categoryIds) ? settings.categoryIds : []).filter((id) => categoryIds.has(String(id)));
     if (type === "collection" && !categoryIds.has(String(settings.categoryId))) continue;
     if (type === "bundles" && !store.hasBundles) continue;
     if (type === "promo_banner" || type === "hero") settings.imageUrl = "";
-    if (type === "featured_products") settings.productIds = [];
+    if (type === "featured_products") {
+      settings.productIds = [];
+      settings.autoFill = false;
+      if (settings.display === "tall") settings.display = "rail";
+    }
     if (type === "testimonials") settings.items = []; // real reviews only, added by the merchant
-    if (type === "countdown") settings.endsAt = null; // no invented deadlines
+    if (type === "countdown") {
+      settings.endsAt = null; // no invented deadlines
+      settings.style = "standard";
+    }
     if (type === "video_shopping") {
       const videos = (Array.isArray(settings.videos) ? settings.videos : []) as Array<Record<string, unknown>>;
       settings.videos = videos

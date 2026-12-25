@@ -218,7 +218,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
           };
           return hero.settings.style === "split" ? <HeroSplit {...props} /> : <HeroStatement {...props} />;
         }
-        if (hero.settings.style !== "intro" && banner?.imageUrl && !page) return <>
+        if (hero.settings.style === "covers" && banner?.imageUrl && !page) return <>
           <h1 className="sr-only">{store.storeName}</h1>
           <section className={s.banner} aria-label="Store offer"><CoverHero slide={banner} preload onVisible={() => onCoverEvent?.("COVER_IMPRESSION", banner.id)} onCtaClick={() => onCoverEvent?.("COVER_CLICK", banner.id)} /></section>
         </>;

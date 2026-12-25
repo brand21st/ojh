@@ -348,12 +348,12 @@ it.each([
 });
 
 describe("Testimonials", () => {
-  it("on a page, starts without reviews, and a new one has no made-up words and can't be saved as it is", async () => {
+  it("on a page, starts without reviews, and a new one has no made-up words and is kept while half-written", async () => {
     await edit("testimonials", undefined, "page");
     expect(settings<"testimonials">().items).toEqual([]);
     await click("Add review");
     expect(settings<"testimonials">().items).toEqual([{ name: "", quote: "", rating: 5, location: "" }]);
-    expect(makeSection("testimonials", "saved", settings<"testimonials">()).settings.items).toEqual([]);
+    expect(makeSection("testimonials", "saved", settings<"testimonials">()).settings.items).toEqual([{ name: "", quote: "", rating: 5, location: "" }]);
   });
 
   it("on home, a new review is as before", async () => {

@@ -185,6 +185,45 @@ describe("questions", () => {
   });
 });
 
+describe("premium settings that the store does not draw yet", () => {
+  const home = (sections: LayoutSection[]) => show({ ...page([]), page: null, layout: normalizeStoreLayout({ sections }) });
+
+  it("a moving or two-photo hero is the branded intro, without the cover", () => {
+    const html = (style: "intro" | "moving" | "duo" | "covers") => home([makeSection("hero", "hero", { style, title: "Woven" })]).innerHTML;
+    expect(html("moving")).toBe(html("intro"));
+    expect(html("duo")).toBe(html("intro"));
+    expect(html("covers")).not.toBe(html("intro"));
+  });
+
+  it("tall featured products are the swipeable row", () => {
+    const html = (display: "rail" | "tall") => home([makeSection("featured_products", "picks", { display })]).innerHTML;
+    expect(html("rail")).toContain("Featured picks");
+    expect(html("tall")).toBe(html("rail"));
+  });
+
+  it("the new sections draw nothing, on the home page and on a page", () => {
+    const added = [
+      makeSection("photo_strip", "a", { title: "Unseen" }),
+      makeSection("scrolling_words", "b", { words: ["Unseen"] }),
+      makeSection("product_spotlight", "c", { title: "Unseen" }),
+      makeSection("before_after", "d", { title: "Unseen" }),
+      makeSection("shop_look", "e", { title: "Unseen" }),
+      makeSection("tile_mosaic", "f", { title: "Unseen" }),
+      makeSection("story_steps", "g", { title: "Unseen" }),
+    ];
+    expect(home([text, ...added]).textContent).not.toContain("Unseen");
+    expect(show(page([text, ...added])).textContent).not.toContain("Unseen");
+  });
+});
+
+it("shoppers never see a half-written review", () => {
+  const reviews = (...names: string[]) => makeSection("testimonials", "reviews", { title: "Reviews", items: names.map((name) => ({ name, quote: "Lovely lamps", rating: 5, location: "Kochi" })) });
+  const root = show(page([reviews("", "Asha")]));
+  expect(root.querySelectorAll("#section-reviews li")).toHaveLength(1);
+  expect(root.querySelector("#section-reviews")!.textContent).toContain("Asha");
+  expect(show(page([reviews("")])).querySelector("#section-reviews")).toBeNull();
+});
+
 describe("links", () => {
   const menu = (value: string, kind = "url") => ({ label: value, kind, value });
   const design = (links: unknown[]) => normalizeStoreLayout({ tokens: { mobileNav: true }, header: { announcement: { enabled: true, text: "Offer", href: "#all-products" }, menu: links } });
