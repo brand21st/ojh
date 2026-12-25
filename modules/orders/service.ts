@@ -333,6 +333,10 @@ export async function createManualOrder(
     ? requestedNumber
     : await nextOrderNumber(supabase, ctx.organizationId, input.source);
 
+  // Later bookings and retries read these from the order, so the seller's own box weight and service live there.
+  const boxWeightGrams = input.shipment?.weightGrams;
+  const bookingService = parcelServiceCode(input.shipment?.serviceCode);
+
   const insertOrder = (number: string) =>
     supabase
       .from("orders")
@@ -352,6 +356,8 @@ export async function createManualOrder(
         extra_cod_charge: payment.extraCodCharge,
         fulfillment_status: "UNFULFILLED",
         status: input.status ?? "READY",
+        ...(boxWeightGrams ? { parcel_weight_mode: "manual", parcel_weight_grams: boxWeightGrams } : {}),
+        ...(bookingService ? { india_post_service: bookingService } : {}),
         metadata: input.metadata ?? {},
       })
       .select()
@@ -450,6 +456,7 @@ function insertAddress(
       phone: address.phone ?? null,
       line1: address.line1,
       line2: address.line2 ?? null,
+      line3: address.line3?.trim() || null,
       city: address.city,
       state: address.state,
       pincode: address.pincode,

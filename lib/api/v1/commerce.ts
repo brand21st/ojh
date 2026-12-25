@@ -117,6 +117,32 @@ async function officialIndiaPostLabelPdfResponse(
   }
 }
 
+type NewOrderShipment = { lengthCm?: number; widthCm?: number; heightCm?: number } | undefined;
+
+/** The box typed on a new order, when all three sides are filled in. */
+function chosenBox(shipment: NewOrderShipment) {
+  const { lengthCm, widthCm, heightCm } = shipment ?? {};
+  return lengthCm && widthCm && heightCm ? { lengthCm, widthCm, heightCm } : null;
+}
+
+/** A box lives on a shipment, so an order that got none keeps it on a draft, as the order page does. */
+async function keepChosenBox(
+  supabase: SupabaseClient,
+  ctx: TenantContext,
+  orderId: string,
+  box: { lengthCm: number; widthCm: number; heightCm: number }
+) {
+  try {
+    await setOrderShipmentDimensions(supabase, ctx, orderId, box);
+  } catch (error) {
+    // The order is already saved; answering with an error would make the seller create it again.
+    logError("orders.keep_box_failed", {
+      orderId,
+      message: error instanceof Error ? error.message : "unknown",
+    });
+  }
+}
+
 export async function handleCommerceRoutes(
   request: NextRequest,
   supabase: SupabaseClient,
@@ -263,16 +289,26 @@ export async function handleCommerceRoutes(
       throw new AppError(ERROR_CODES.VALIDATION_ERROR, "WhatsApp orders must be created from the storefront.");
     }
     const order = await createManualOrder(supabase, ctx, body);
-    if (!body.createShipment) return order;
+    const box = chosenBox(body.shipment);
+    if (!body.createShipment) {
+      if (box) await keepChosenBox(supabase, ctx, order.id, box);
+      return order;
+    }
     try {
-      await createShipmentsForOrders(supabase, ctx, [order.id], body.shipment);
+      await createShipmentsForOrders(
+        supabase,
+        ctx,
+        [order.id],
+        // Marked as the seller's size, so a later booking or retry does not replace it with an automatic one.
+        box ? { ...body.shipment, dimensionSource: "postbus_custom" } : body.shipment
+      );
     } catch (error) {
       logError("orders.create_shipment_failed", {
         orderId: order.id,
         message: error instanceof Error ? error.message : "unknown",
       });
     }
-    const { data: shipment } = await supabase
+    const { data: shipment, error: shipmentError } = await supabase
       .from("shipments")
       .select("id, order_id, status, barcode, booked_at, last_error")
       .eq("organization_id", ctx.organizationId)
@@ -281,6 +317,7 @@ export async function handleCommerceRoutes(
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
+    if (!shipment && !shipmentError && box) await keepChosenBox(supabase, ctx, order.id, box);
     return { ...order, shipment: shipment ?? null };
   }
 
