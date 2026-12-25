@@ -59,6 +59,12 @@ describe("photos in the new sections", () => {
     expect(check(strip(own, `${base}/${ORG}/${uuid(1)}/1766650000000-ab12cd34.webp?v=1`, ""))).not.toThrow();
   });
 
+  it("names the section to look in: its heading, or else its kind", () => {
+    const other = "https://example.com/a.jpg";
+    expect(check(strip(own), makeSection("shop_look", "b", { title: "Shop this room", imageUrl: other }))).toThrow("Upload this photo to your store first. It is in the section “Shop this room”.");
+    expect(check(strip(other))).toThrow("It is in the section “Scrolling photo strip”.");
+  });
+
   it.each([
     ["another site", "https://example.com/a.jpg"],
     ["another store", `${base}/${OTHER_ORG}/storefront/a.jpg`],

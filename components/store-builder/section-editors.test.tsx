@@ -157,7 +157,7 @@ describe("Hero banner", () => {
 
   it("on home, the hero is as before, without an image field", async () => {
     await edit("hero");
-    expect(styles()).toEqual(["covers", "intro", "split", "statement", "profile"]);
+    expect(styles()).toEqual(["covers", "intro", "split", "statement", "profile", "moving", "duo"]);
     expect(host.querySelector("input[type=file]")).toBeNull();
     expect(host.textContent).toContain("Manage covers");
   });

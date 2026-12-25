@@ -342,6 +342,23 @@ describe("saving", () => {
     expect(saves()).toHaveLength(1);
   });
 
+  it("typing a word that ends in a space is never changed by an autosave", async () => {
+    rows.a = row({ draft: body("Sale", [makeSection("scrolling_words", "words", { words: ["Silk", "Zari"] })]) });
+    await render("a");
+    await openRow("Big scrolling words");
+    await type("Word or phrase 2", "Hand ");
+    await autosave();
+    expect(rows.a.draft!.sections[0].settings).toEqual({ words: ["Silk", "Hand"] });
+    expect(field("Word or phrase 2").value).toBe("Hand ");
+    await type("Word or phrase 2", "Hand made");
+    await click("Add word");
+    await autosave();
+    expect(rows.a.draft!.sections[0].settings).toEqual({ words: ["Silk", "Hand made", ""] });
+    expect(status()).toBe("Draft saved · not published");
+    await wait(5000);
+    expect(saves()).toHaveLength(2);
+  });
+
   it("an unfinished video does not cost the finished ones", async () => {
     const video = { url: "https://youtu.be/abc", caption: "", productIds: [] };
     rows.a = row({ draft: body("Sale", [makeSection("video_shopping", "videos", { title: "Watch", videos: [video] })]) });

@@ -23,13 +23,14 @@ import { cn } from "@/lib/utils";
 import { MAX_SECTIONS, SECTION_TYPES, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { findTheme } from "@/modules/storefront/layout/themes";
 import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, type PreviewCategory, type PreviewTarget } from "@/modules/storefront/preview";
-import type { StoreDraft } from "@/modules/storefront/builder";
+import type { StoreBuilderState, StoreDraft } from "@/modules/storefront/builder";
 import type { Paginated, ProductRecord } from "@/types/api";
 import { StorefrontFooterForm } from "./storefront-footer-form";
 import { StoreFactsNotice } from "./pages-panel";
 import { showOpened, StorefrontPreviewPane } from "./parts";
 import { HeaderForm, ProductPageForm, SectionSettingsForm, ThemeTokensForm, WhatsAppButtonForm } from "./section-editors";
 import { SectionList } from "./section-list";
+import { withServerCleaning } from "./server-cleaning";
 import { VersionHistoryDialog } from "./version-history";
 import styles from "./store-builder.module.css";
 import { AUTOSAVE_MS, uploadSectionImage, useBuilderMutations, useCanEditStore, useStoreBuilder, useStorefront } from "./use-store-builder";
@@ -70,15 +71,22 @@ export function StoreCustomizer() {
   const [conflict, setConflict] = useState(false);
   const savedRef = useRef<StoreDraft | null>(null);
   const versionRef = useRef<string | null>(null);
+  /** The server's copy as it was when the screen last took it into account. */
+  const knownRef = useRef<StoreDraft | null>(null);
 
   // Adopt the server draft on first load and whenever the server state is replaced (publish, discard, restore).
   const serverDraft = builder.data?.draft;
   const serverVersion = builder.data?.draftUpdatedAt ?? null;
   useEffect(() => {
     if (!serverDraft) return;
+    if (knownRef.current && same(serverDraft, knownRef.current)) {
+      versionRef.current = serverVersion;
+      return;
+    }
     const pending = draft && savedRef.current && !same(draft, savedRef.current);
     if (pending && serverVersion === versionRef.current) return;
     if (pending && saveDraft.isPending) return;
+    knownRef.current = serverDraft;
     savedRef.current = serverDraft;
     versionRef.current = serverVersion;
     if (!pending) setDraft(serverDraft);
@@ -87,23 +95,30 @@ export function StoreCustomizer() {
 
   const dirty = Boolean(draft && savedRef.current && !same(draft, savedRef.current));
 
+  /** The server holds `sent`. What is typed stays as it is, and newer edits stay unsaved. */
+  const accept = useCallback((sent: StoreDraft, state: StoreBuilderState) => {
+    const onScreen = withServerCleaning(sent, state.draft);
+    knownRef.current = state.draft;
+    savedRef.current = onScreen;
+    versionRef.current = state.draftUpdatedAt;
+    setDraft((current) => (current === sent ? onScreen : current));
+  }, []);
+
   const flush = useCallback(
     async (next: StoreDraft | null = draft) => {
       if (!next || !canWrite || (savedRef.current && same(next, savedRef.current))) return true;
       try {
-        const state = await saveDraft.mutateAsync({ ...next, expectedDraftUpdatedAt: versionRef.current });
-        savedRef.current = next;
-        versionRef.current = state.draftUpdatedAt;
+        accept(next, await saveDraft.mutateAsync({ ...next, expectedDraftUpdatedAt: versionRef.current }));
         setConflict(false);
         return true;
       } catch (error) {
         const message = error instanceof Error ? error.message : "Could not save the draft.";
         if (/changed this draft/i.test(message)) setConflict(true);
-        else toast.error(message);
+        else toast.error(message, { id: "store-draft-save" });
         return false;
       }
     },
-    [canWrite, draft, saveDraft]
+    [accept, canWrite, draft, saveDraft]
   );
 
   useEffect(() => {
@@ -175,9 +190,10 @@ export function StoreCustomizer() {
     showOpened(TABS_ID, target.area === "section" ? BACK_ID : undefined);
   }
   async function doPublish() {
-    if (!(await flush())) return;
+    if (!(await flush()) || !savedRef.current) return;
     try {
-      await publish.mutateAsync(versionRef.current);
+      const sent = savedRef.current;
+      accept(sent, await publish.mutateAsync(versionRef.current));
       setConfirmPublish(false);
       toast.success("Published. Your store is updated.");
     } catch (error) {

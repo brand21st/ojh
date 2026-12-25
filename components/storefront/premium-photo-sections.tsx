@@ -22,8 +22,8 @@ type Tile = LinkedPhoto;
 /** Turns what a photo is of into where it leads. */
 export type PhotoLinks = { seller: (href: string) => ActionTarget | undefined; category: (category: StoreCategory) => ActionTarget; product: (product: StoreProduct) => ActionTarget };
 
-const MIN_STRIP_PHOTOS = 3;
-const MIN_TILES = 2;
+export const MIN_STRIP_PHOTOS = 3;
+export const MIN_TILES = 2;
 
 export const withPhoto = <T extends { url: string }>(photos: T[]) => photos.filter((photo) => photo.url && !photo.url.startsWith("#"));
 

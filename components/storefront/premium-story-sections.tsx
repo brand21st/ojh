@@ -17,7 +17,7 @@ import { Action, remaining, SectionHead } from "./store-sections";
 type Side = Photo & { label: string };
 type Step = Photo & { title: string; body: string };
 
-const MIN_STEPS = 2;
+export const MIN_STEPS = 2;
 
 /** The before and the after photo, or none unless both are there. */
 export function comparedPhotos({ settings }: LayoutSection<"before_after">): Side[] {
@@ -202,7 +202,8 @@ const written = (value: string, builtIn: string) => {
   return plain(value) === plain(builtIn) ? "" : value;
 };
 
-function festiveWords(settings: LayoutSection<"countdown">["settings"], ended: boolean) {
+/** What shoppers read. The editor compares it with what the seller typed. */
+export function festiveWords(settings: LayoutSection<"countdown">["settings"], ended: boolean) {
   const ctaLabel = settings.ctaLabel && FESTIVE_TEXT.ctaLabel;
   if (ended) return { eyebrow: "", title: FESTIVE_TEXT.title, body: "", ctaLabel };
   return {

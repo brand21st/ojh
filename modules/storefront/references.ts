@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { productImagePublicUrl } from "@/modules/products/images";
-import { sectionPhotoUrls, type LayoutSection } from "./layout/schema";
+import { sectionPhotoUrls, sectionTitle, type LayoutSection } from "./layout/schema";
 
 /** What a design may point at: this merchant's own products, categories and photos. Shared by the home page and store pages. */
 
@@ -103,5 +103,6 @@ export function assertOwnPhotos(sections: LayoutSection[], organizationId: strin
     const path = url.slice(folder.length);
     return PHOTO_PATH.test(path) && !path.includes("..");
   };
-  if (!sections.flatMap(sectionPhotoUrls).every(isOwn)) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Upload this photo to your store first.");
+  const refused = sections.find((section) => !sectionPhotoUrls(section).every(isOwn));
+  if (refused) throw new AppError(ERROR_CODES.VALIDATION_ERROR, `Upload this photo to your store first. It is in the section “${sectionTitle(refused)}”.`);
 }

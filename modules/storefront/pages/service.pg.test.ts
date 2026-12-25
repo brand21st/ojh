@@ -630,7 +630,7 @@ describe("who can change a page", () => {
 
 describe("page images", () => {
   it("in a new section must be the store's own, on save and on publish", async () => {
-    const refused = { code: "VALIDATION_ERROR", message: "Upload this photo to your store first." };
+    const refused = { code: "VALIDATION_ERROR", message: "Upload this photo to your store first. It is in the section “Scrolling photo strip”." };
     const strip = (url: string) => [makeSection("photo_strip", "strip", { photos: [{ url, alt: "", href: "" }] })];
     const { url } = await uploadStorePageImage(client, ctx, new File(["x"], "a.webp", { type: "image/webp" }));
     const page = await save(await custom(), { sections: strip(url) });

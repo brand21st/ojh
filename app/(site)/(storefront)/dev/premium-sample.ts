@@ -65,6 +65,21 @@ const SAMPLES: Record<string, () => LayoutSection[]> = {
   auto: () => [makeSection("hero", "hero", { style: "moving" }), makeSection("scrolling_words", "words"), makeSection("product_spotlight", "spot"), makeSection("tile_mosaic", "tiles"), makeSection("photo_strip", "strip")],
 };
 
+/** Dev-only. One of each premium section for looking at their settings: some empty, some half-filled. */
+export const premiumForms = (productIds: string[]): LayoutSection[] => [
+  makeSection("hero", "hero", { style: "moving", title: "Woven to be worn", photos: [photo("rani"), photo("blue")] }),
+  makeSection("photo_strip", "strip", { photos: [photo("rani"), photo("white", "/category/apparel")] }),
+  makeSection("scrolling_words", "words", { words: ["Silk", "Zari"] }),
+  makeSection("product_spotlight", "spot", { productRemoved: true, title: "One bottle. Your whole routine.", body: "Six ingredients." }),
+  makeSection("before_after", "compare", { beforeUrl: url("lounge") }),
+  makeSection("shop_look", "look", { imageUrl: url("lounge"), points: [{ id: "", x: 78, y: 82, productId: productIds[1] }, { id: "", x: 46, y: 70, productId: null }] }),
+  makeSection("tile_mosaic", "tiles", { tiles: [tile("room", "Living room"), tile("chair", "")] }),
+  makeSection("story_steps", "story"),
+  makeSection("countdown", "festive", { style: "festive" }),
+  makeSection("featured_products", "featured", { display: "tall", autoFill: true }),
+  makeSection("catalog", "catalog"),
+];
+
 /** Dev-only. Puts photos on the fixture's products and shows the premium sections of one mockup layout, or null. `count` limits the products, `ends` is the festive end date in seconds from now, or "none". */
 export function withPremiumSample<T extends StorePayload>(store: T, name: string | undefined, photos: boolean, count?: number, ends?: string): T | null {
   const sections = name ? SAMPLES[name]?.() : undefined;

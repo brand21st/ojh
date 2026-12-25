@@ -21,7 +21,7 @@ function fixtureHref(href: string): string | null {
   const { origin, pathname } = new URL(href, window.location.href);
   if (origin !== window.location.origin) return null;
   const params = new URLSearchParams(window.location.search);
-  const kept = new URLSearchParams([...params].filter(([key]) => ["theme", "role", "full"].includes(key)));
+  const kept = new URLSearchParams([...params].filter(([key]) => ["theme", "role", "full", "forms"].includes(key)));
   if (pathname === `/store/${WORKSPACE}`) kept.set("page", "home");
   else if (pathname.startsWith(`/store/${WORKSPACE}/pages/`)) kept.set("page", pathname.split("/").pop()!);
   else if (pathname === `${DASHBOARD}/pages`) kept.set("screen", "pages");
@@ -59,8 +59,8 @@ const SCREENS: Record<string, { path: (id: string) => string; render: (id: strin
   customize: { path: () => `${DASHBOARD}/customize`, render: () => <StoreCustomizer /> },
 };
 
-export function DashboardFixture({ screen, id, role, full, theme }: { screen: string; id: string; role: string; full: boolean; theme?: string }) {
-  useState(() => startPretendApi({ role, full, theme }));
+export function DashboardFixture({ screen, id, role, full, theme, forms }: { screen: string; id: string; role: string; full: boolean; theme?: string; forms: boolean }) {
+  useState(() => startPretendApi({ role, full, theme, forms }));
   const router = useContext(AppRouterContext)!;
   // The real screens navigate to real dashboard addresses, which need an account.
   const inside = useMemo(() => ({ ...router, push: (href: string, options?: Parameters<typeof router.push>[1]) => router.push(fixtureHref(href) ?? href, options) }), [router]);

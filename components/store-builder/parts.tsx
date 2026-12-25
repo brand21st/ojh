@@ -166,7 +166,8 @@ export function AssetField({
   uploading: boolean;
   busy: boolean;
   onPick: (input: HTMLInputElement) => void;
-  onRemove: () => void;
+  /** Without it the image can only be replaced. */
+  onRemove?: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   return (
@@ -199,7 +200,7 @@ export function AssetField({
               <Button type="button" size="xs" variant="secondary" disabled={busy} aria-label={`${imageUrl ? "Replace" : "Upload"} ${label.toLowerCase()}`} onClick={() => input.current?.click()}>
                 {imageUrl ? "Replace" : "Upload"}
               </Button>
-              {imageUrl ? (
+              {imageUrl && onRemove ? (
                 <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={onRemove} aria-label={`Remove ${label.toLowerCase()}`}>
                   <Trash2 />Remove
                 </Button>
