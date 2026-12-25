@@ -1,4 +1,5 @@
 import type { AiTool } from "@/modules/ai-connect/tools/define";
+import { listInvoicesTool, listLabelsTool, listManifestsTool } from "@/modules/ai-connect/tools/files";
 import { getOrderTool, getTotalsTool, listFailedBookingsTool, listOrdersTool } from "@/modules/ai-connect/tools/orders";
 import { listDeliveryProblemsTool, trackParcelTool } from "@/modules/ai-connect/tools/parcels";
 import { lookupPincodeTool } from "@/modules/ai-connect/tools/places";
@@ -13,6 +14,9 @@ export const AI_TOOLS: readonly AiTool[] = [
   listDeliveryProblemsTool,
   getTotalsTool,
   getRevenueTool,
+  listLabelsTool,
+  listManifestsTool,
+  listInvoicesTool,
   getShippingRateTool,
   lookupPincodeTool,
 ];
