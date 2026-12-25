@@ -43,16 +43,19 @@
 .picture [data-move] { transform-box: fill-box; }
 .picture :is([data-move="grow"], [data-move="wipe"]) { transform-origin: 0 50%; }
 .picture [data-move="ping"] { transform-origin: 50% 50%; }
+/* What is pointed at or focused plays the drawings in it, for 5 seconds at most. */
 @media (prefers-reduced-motion: no-preference) {
-  .pick:is(:hover, :focus-visible) [data-move="rise"] { animation: pickRise 480ms cubic-bezier(.16, .84, .3, 1) calc(var(--at) * 90ms) backwards; }
-  .pick:is(:hover, :focus-visible) [data-move="grow"] { animation: pickGrow 600ms cubic-bezier(.16, .84, .3, 1) backwards; }
-  .pick:is(:hover, :focus-visible) [data-move="swap"] { animation: pickSwap 1.6s ease-in-out infinite alternate; }
-  .pick:is(:hover, :focus-visible) [data-move="slide"] { animation: pickSlide 5s linear infinite; }
-  .pick:is(:hover, :focus-visible) [data-move="wipe"] { animation: pickWipe 1.4s ease-in-out infinite alternate; }
-  .pick:is(:hover, :focus-visible) [data-move="handle"] { animation: pickHandle 1.4s ease-in-out infinite alternate; }
-  .pick:is(:hover, :focus-visible) [data-move="ping"] { animation: pickPing 1.4s ease-out calc(var(--at) * 300ms) infinite; }
+  .plays:is(:hover, :focus-visible) [data-move="drop"] { animation: pickDrop 900ms cubic-bezier(.3, .6, .4, 1) calc(var(--at) * 110ms) backwards; }
+  .plays:is(:hover, :focus-visible) [data-move="rise"] { animation: pickRise 480ms cubic-bezier(.16, .84, .3, 1) calc(var(--at) * 90ms) backwards; }
+  .plays:is(:hover, :focus-visible) [data-move="grow"] { animation: pickGrow 600ms cubic-bezier(.16, .84, .3, 1) backwards; }
+  .plays:is(:hover, :focus-visible) [data-move="swap"] { animation: pickSwap 1.6s ease-in-out 2 alternate; }
+  .plays:is(:hover, :focus-visible) [data-move="slide"] { animation: pickSlide 5s linear; }
+  .plays:is(:hover, :focus-visible) [data-move="wipe"] { animation: pickWipe 1.4s ease-in-out 2 alternate; }
+  .plays:is(:hover, :focus-visible) [data-move="handle"] { animation: pickHandle 1.4s ease-in-out 2 alternate; }
+  .plays:is(:hover, :focus-visible) [data-move="ping"] { animation: pickPing 1.4s ease-out calc(var(--at) * 300ms) 2; }
 }
 @keyframes pickRise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes pickDrop { from { opacity: 0; transform: translateY(-34px); } }
 @keyframes pickGrow { from { transform: scaleX(0); } }
 @keyframes pickSwap { 0%, 25% { opacity: 1; } 75%, 100% { opacity: 0; } }
 /* One round: three photos of 50, or one of the two words. */

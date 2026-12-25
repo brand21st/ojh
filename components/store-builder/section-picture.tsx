@@ -3,17 +3,18 @@ import styles from "./store-builder.module.css";
 
 /**
  * Small drawings of the sections in the Add section window. `data-move` names how a part moves while the card is
- * pointed at or focused (store-builder.module.css). At rest every drawing is complete.
+ * pointed at or focused (store-builder.module.css). At rest every drawing is complete. The layout cards draw with the
+ * same parts (layout-wireframe.tsx).
  */
 
-type Move = "rise" | "grow" | "swap" | "slide" | "wipe" | "handle" | "ping";
+type Move = "drop" | "rise" | "grow" | "swap" | "slide" | "wipe" | "handle" | "ping";
 type Box = { x: number; y: number; w: number; h: number };
 
-const Moving = ({ how, at = 0, children }: { how: Move; at?: number; children: ReactNode }) => <g data-move={how} style={{ "--at": at } as CSSProperties}>{children}</g>;
+export const Moving = ({ how, at = 0, children }: { how: Move; at?: number; children: ReactNode }) => <g data-move={how} style={{ "--at": at } as CSSProperties}>{children}</g>;
 
 const TONES = [0.22, 0.38, 0.55];
 /** A photo: a tinted area with a sun and hills once it is large enough to show them. */
-function Photo({ x, y, w, h, tone = 0, r = 3 }: Box & { tone?: number; r?: number }) {
+export function Photo({ x, y, w, h, tone = 0, r = 3 }: Box & { tone?: number; r?: number }) {
   const large = w >= 30 && h >= 24;
   return (
     <>
@@ -28,11 +29,11 @@ function Photo({ x, y, w, h, tone = 0, r = 3 }: Box & { tone?: number; r?: numbe
     </>
   );
 }
-const Line = ({ x, y, w, h = 3, strong = false, light = false }: { x: number; y: number; w: number; h?: number; strong?: boolean; light?: boolean }) => (
+export const Line = ({ x, y, w, h = 3, strong = false, light = false }: { x: number; y: number; w: number; h?: number; strong?: boolean; light?: boolean }) => (
   <rect x={x} y={y} width={w} height={h} rx={h / 2} fill={light ? "var(--card)" : "var(--ink)"} opacity={light ? 0.95 : strong ? 0.7 : 0.25} />
 );
-const Pill = ({ x, y, w = 26, h = 8, light = false }: { x: number; y: number; w?: number; h?: number; light?: boolean }) => <rect x={x} y={y} width={w} height={h} rx={h / 2} fill={light ? "var(--card)" : "var(--brand)"} />;
-const Panel = ({ x, y, w, h }: Box) => <rect x={x} y={y} width={w} height={h} rx={4} fill="var(--card)" stroke="var(--border)" />;
+export const Pill = ({ x, y, w = 26, h = 8, light = false }: { x: number; y: number; w?: number; h?: number; light?: boolean }) => <rect x={x} y={y} width={w} height={h} rx={h / 2} fill={light ? "var(--card)" : "var(--brand)"} />;
+export const Panel = ({ x, y, w, h }: Box) => <rect x={x} y={y} width={w} height={h} rx={4} fill="var(--card)" stroke="var(--border)" />;
 const each = (count: number, draw: (index: number) => ReactNode, how: Move = "rise") => Array.from({ length: count }, (_, index) => <Moving key={index} how={how} at={index}>{draw(index)}</Moving>);
 const Title = ({ w = 44 }: { w?: number }) => <Line x={12} y={12} w={w} h={4} strong />;
 

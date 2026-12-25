@@ -19,18 +19,19 @@ import type { Paginated, ProductRecord } from "@/types/api";
 import { DeviceStage, GalleryCard, galleryStyles, PillFilter, SegmentedTabs, StatusBadge, TokenSummary } from "./gallery-ui";
 import { LayoutGallery } from "./layout-gallery";
 import { StorefrontPreviewPane, type PreviewMode } from "./parts";
-import { cardStyle, FONT_STACK, RADIUS } from "./theme-tokens";
+import { cardStyle, FONT_STACK, RADIUS, thumbColors } from "./theme-tokens";
 import { useBuilderMutations, useCanEditStore, useStoreBuilder, useStorefront } from "./use-store-builder";
 
 /** A small static mock of the theme: header, hero, product cards. Rendered with the theme tokens. */
 function ThemeThumbnail({ theme, storeName }: { theme: StoreThemeDefinition; storeName: string }) {
   const t = theme.tokens;
   const radius = RADIUS[t.radius];
-  const card = cardStyle(t.card);
+  const colors = thumbColors(t);
+  const card = cardStyle(t.card, colors);
   return (
-    <div aria-hidden className="relative aspect-[16/11] w-full overflow-hidden" style={{ background: t.background, color: t.ink, fontFamily: FONT_STACK[t.font] }}>
-      <div className={cn("flex items-center gap-1.5 px-3 py-2", t.header === "centered" && "justify-center", t.header !== "minimal" && "border-b border-black/5 bg-white/70")}>
-        <span className="grid size-4 place-items-center text-[8px] font-bold text-white" style={{ background: t.accent, borderRadius: radius }}>{storeName.charAt(0).toUpperCase()}</span>
+    <div aria-hidden className="relative aspect-[16/11] w-full overflow-hidden" style={{ background: t.background, color: colors.ink, fontFamily: FONT_STACK[t.font] }}>
+      <div className={cn("flex items-center gap-1.5 px-3 py-2", t.header === "centered" && "justify-center", t.header !== "minimal" && "border-b")} style={t.header === "minimal" ? undefined : { background: colors.bar, borderColor: colors.edge }}>
+        <span className="grid size-4 place-items-center text-[8px] font-bold" style={{ background: t.accent, color: colors.onAccent, borderRadius: radius }}>{storeName.charAt(0).toUpperCase()}</span>
         <span className="truncate text-[10px] font-bold" style={{ fontFamily: FONT_STACK[t.headingFont] }}>{storeName}</span>
       </div>
       <div className="mx-3 mt-2 flex h-[34%] flex-col justify-end gap-1 p-2" style={{ background: `linear-gradient(135deg, ${t.accent}, ${t.secondary})`, borderRadius: radius }}>
@@ -40,8 +41,8 @@ function ThemeThumbnail({ theme, storeName }: { theme: StoreThemeDefinition; sto
       <div className={cn("mx-3 mt-2 grid grid-cols-3", t.density === "compact" ? "gap-1" : "gap-1.5")}>
         {[0, 1, 2].map((i) => (
           <div key={i} className="overflow-hidden p-1" style={{ ...card, borderRadius: radius }}>
-            <div className="aspect-square w-full" style={{ background: `color-mix(in srgb, ${t.accent} ${12 + i * 6}%, #f4f4f5)`, borderRadius: `calc(${radius} - 2px)` }} />
-            <div className="mt-1 h-1 w-3/4 rounded-sm bg-black/20" />
+            <div className="aspect-square w-full" style={{ background: `color-mix(in srgb, ${t.accent} ${12 + i * 6}%, ${colors.photo})`, borderRadius: `calc(${radius} - 2px)` }} />
+            <div className="mt-1 h-1 w-3/4 rounded-sm" style={{ background: colors.text }} />
             <div className="mt-1 h-2.5 w-full" style={{ background: t.accent, borderRadius: t.radius === "pill" ? "999px" : radius }} />
           </div>
         ))}
@@ -130,7 +131,7 @@ export function ThemeMarketplace() {
         <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 space-y-2">
             <SegmentedTabs id="sb-gallery" value={tab} items={[{ value: "themes", label: "Themes", count: STORE_THEMES.length }, { value: "layouts", label: "Layouts", count: STORE_LAYOUTS.length }]} />
-            <p className="max-w-[68ch] text-[13px] text-muted">{tab === "themes" ? "Themes change the look: colours, fonts, header and cards. Your sections stay where they are unless you choose otherwise." : "Layouts change the structure: which sections your home page shows and in what order. Your colours and fonts stay the same."}</p>
+            <p className="max-w-[68ch] text-[13px] text-muted">{tab === "themes" ? "Themes change the look: colours, fonts, header and cards. Your sections stay where they are unless you choose otherwise." : "Layouts change the structure: which sections your home page shows and in what order. Your colours and fonts stay the same, unless you take the matching look of a premium layout."}</p>
           </div>
           <label className="flex shrink-0 flex-col gap-1 text-xs font-medium text-muted sm:w-64">
             Recommend for

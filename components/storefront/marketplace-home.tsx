@@ -9,12 +9,13 @@ import { PlainImage, StoreImage } from "./store-image";
 import { StorefrontFooter } from "./storefront-footer";
 import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory } from "./store-types";
 import { HeroDuo, HeroMoving, heroPhotos, mosaicTiles, PhotoStrip, ScrollingWords, shownWords, stripPhotos, TileMosaic, type PhotoLinks } from "./premium-photo-sections";
-import { lookPoints, ProductSpotlight, ShopLook, spotlightOf, TallCards, type ProductActions } from "./premium-product-sections";
+import { lookPoints, ProductSpotlight, ShopLook, TallCards, type ProductActions } from "./premium-product-sections";
 import { BeforeAfter, comparedPhotos, FestiveCountdown, StorySteps, storySteps } from "./premium-story-sections";
 import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { defaultSections, type LayoutSection, type MenuLink } from "@/modules/storefront/layout/schema";
 import { Action, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
 import { PreviewMark, usePreviewEditing } from "./preview-mark";
+import { homeFeatured, sectionContent } from "./section-content";
 import { ContactDetailsSection, FaqSection, ImageTextSection } from "./page-sections";
 import { pageHeadingFromHero, pageSlugFromHref } from "@/modules/storefront/pages/content";
 import { formatStorePrice } from "@/modules/storefront/pricing";
@@ -105,7 +106,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const cartCount = cart.reduce((n, l) => n + l.quantity, 0);
   // A page shows its own picks. The store-wide list belongs to the home page.
   const featured = useMemo(() => {
-    if (!page) return (store.products.featured ?? store.products.items.filter((p) => store.featuredProductIds.includes(p.id))).slice(0, 10);
+    if (!page) return homeFeatured(store);
     const picks = page.sections.find((section) => section.visible && section.type === "featured_products");
     return (picks && store.sectionProducts?.[picks.id]) ?? [];
   }, [page, store]);
@@ -173,7 +174,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   // Actions that scroll or filter on the home page open the store home, or the category, from a page.
   const toCatalog: ActionTarget = page ? { href: homeHref("#all-products") } : { onClick: scrollToCatalog };
   const toCategory = (category: StoreCategory): ActionTarget => (page ? { href: homeHref(`/category/${category.slug}`) } : { onClick: () => pickCategory(category.id) });
-  const autoProducts = store.sectionProducts?.[AUTO_PRODUCTS] ?? [];
+  const { auto: autoProducts, linked: linkedProducts, spotlight, featuredItems, isEmpty } = sectionContent(store, sections, featured);
   const photoLinks: PhotoLinks = {
     seller: (href) => (href && sectionLinkFor(href) ? { href: sectionLinkFor(href) } : undefined),
     category: toCategory,
@@ -182,15 +183,6 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
       const open = () => onOpenProduct(product);
       return href ? { href, open } : { onClick: open };
     },
-  };
-  const linkedProducts = (section: LayoutSection) => store.sectionProducts?.[section.id] ?? [];
-  const spotlight = (section: LayoutSection<"product_spotlight">) => spotlightOf(section, linkedProducts(section), featured, autoProducts);
-  /** Under a spotlight, the products beside the one it shows. */
-  const featuredItems = (section: LayoutSection<"featured_products">) => {
-    const items = featured.length || !section.settings.autoFill ? featured : autoProducts;
-    const above = sections.slice(0, sections.indexOf(section)).filter((one): one is LayoutSection<"product_spotlight"> => one.visible && one.type === "product_spotlight");
-    const spotlit = new Set(above.map((one) => spotlight(one)?.product.id));
-    return items.filter((product) => !cardIds(product).some((id) => spotlit.has(id)));
   };
   const productActions: ProductActions = { link: photoLinks.product, quantity: (product) => quantities.get(product.id) ?? 0, onAdd, onDecrease: (product) => onDecrease(product.id) };
   /** The first section with photos. They are on the first screen, so they load before the rest. */
@@ -205,13 +197,13 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const grid = section as LayoutSection<"category_grid">;
         return gridCategories(grid).some((c) => (grid.settings.style === "rows" ? rowProducts(grid, c).length : categoryPhoto(c)));
       }
-      case "photo_strip": return stripPhotos(section as LayoutSection<"photo_strip">, autoProducts, photoLinks).length > 0;
-      case "tile_mosaic": return mosaicTiles(section as LayoutSection<"tile_mosaic">, store.categories, autoProducts, photoLinks).length > 0;
       case "product_spotlight": return Boolean(spotlight(section as LayoutSection<"product_spotlight">)?.photos.length);
-      case "shop_look": return lookPoints(section as LayoutSection<"shop_look">, linkedProducts(section)).length > 0;
-      case "before_after": return comparedPhotos(section as LayoutSection<"before_after">).length > 0;
-      case "story_steps": return storySteps(section as LayoutSection<"story_steps">).length > 0;
-      case "featured_products": return featuredItems(section as LayoutSection<"featured_products">).length > 0;
+      case "photo_strip":
+      case "tile_mosaic":
+      case "shop_look":
+      case "before_after":
+      case "story_steps":
+      case "featured_products": return !isEmpty(section);
       case "best_sellers": return best.length > 0;
       case "collection": return Boolean(store.sectionProducts?.[section.id]?.length);
       case "catalog": return !page;

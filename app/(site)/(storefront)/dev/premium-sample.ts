@@ -11,6 +11,7 @@ const PHOTO = {
 };
 type Name = keyof typeof PHOTO;
 const url = (name: Name) => `/dev/fixture-photo/${PHOTO[name]}`;
+export const samplePhotoUrls = (Object.keys(PHOTO) as Name[]).map(url);
 const photo = (name: Name, href = "") => ({ url: url(name), alt: "", href });
 const step = (name: Name, title: string, body: string) => ({ imageUrl: url(name), imageAlt: "", title, body });
 const tile = (name: Name, label: string, href = "/category/home") => ({ imageUrl: url(name), imageAlt: "", label, href });

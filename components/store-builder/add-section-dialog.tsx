@@ -37,7 +37,7 @@ export function AddSectionDialog({ open, onOpenChange, types, context, sections,
                 <ul className={styles.picks}>
                   {inGroup.map((pick) => (
                     <li key={pick.key}>
-                      <button type="button" className={styles.pick} aria-labelledby={`pick-${pick.key}`} aria-describedby={`pick-${pick.key}-about`} onClick={() => onPick(pick)}>
+                      <button type="button" className={`${styles.pick} ${styles.plays}`} aria-labelledby={`pick-${pick.key}`} aria-describedby={`pick-${pick.key}-about`} onClick={() => onPick(pick)}>
                         <span aria-hidden className={styles.stage}><SectionPicture name={pick.key} /></span>
                         <span id={`pick-${pick.key}`} className="mt-2 block text-xs font-semibold text-ink">{pick.label}</span>
                         <span id={`pick-${pick.key}-about`} className="mt-0.5 block text-[11px] leading-4 text-muted">{pick.settings ? pick.description : sectionDescription(pick.type, context)}</span>

@@ -100,6 +100,8 @@ it("pictures move only while pointed at or focused, and never for people who ask
   const rules = [...block.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selector, body }));
   const moving = rules.filter(({ body }) => body.includes("animation"));
   expect(moving.length).toBeGreaterThan(0);
-  for (const { selector } of moving) expect(selector).toContain(".pick:is(:hover, :focus-visible)");
-  expect(css.slice(0, start) + css.slice(end)).not.toMatch(/\.pick[^{}]*\{[^{}]*animation/);
+  for (const { selector } of moving) expect(selector).toContain(".plays:is(:hover, :focus-visible)");
+  expect(css.slice(0, start) + css.slice(end)).not.toMatch(/\.(pick|plays)[^{}]*\{[^{}]*animation/);
+  // Nothing moves for more than 5 seconds, as there is no pause button.
+  expect(block).not.toContain("infinite");
 });
