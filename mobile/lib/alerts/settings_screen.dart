@@ -42,8 +42,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   }
 
   Future<void> _change({bool? sound, bool? vibrate, bool? quietOn, int? quietFrom, int? quietTo}) async {
-    await widget.alerts.settings
-        .update(sound: sound, vibrate: vibrate, quietOn: quietOn, quietFrom: quietFrom, quietTo: quietTo);
+    await widget.alerts.settings.update(
+      sound: sound,
+      vibrate: vibrate,
+      quietOn: quietOn,
+      quietFrom: quietFrom,
+      quietTo: quietTo,
+    );
     try {
       await widget.alerts.register(widget.session.api);
     } on ApiException catch (failure) {
@@ -76,7 +81,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 child: ListTile(
                   title: const Text('This phone is blocking PostBus alerts'),
                   subtitle: const Text(
-                      'Tap to allow them. If nothing happens, turn on notifications for PostBus in phone settings.'),
+                    'Tap to allow them. If nothing happens, turn on notifications for PostBus in phone settings.',
+                  ),
                   onTap: () async {
                     await widget.alerts.askPermission();
                     await _check();
@@ -87,42 +93,46 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             ],
             Card(
               clipBehavior: Clip.antiAlias,
-              child: Column(children: [
-                SwitchListTile(
-                  title: const Text('Sound'),
-                  subtitle: const Text('Play the PostBus chime for a new order'),
-                  value: settings.sound,
-                  onChanged: (value) => _change(sound: value),
-                ),
-                SwitchListTile(
-                  title: const Text('Vibrate'),
-                  value: settings.vibrate,
-                  onChanged: (value) => _change(vibrate: value),
-                ),
-                SwitchListTile(
-                  title: const Text('Quiet hours'),
-                  subtitle: const Text('Alerts still arrive, without sound or vibration'),
-                  value: settings.quietOn,
-                  onChanged: (value) => _change(quietOn: value),
-                ),
-                if (settings.quietOn) ...[
-                  ListTile(
-                    title: const Text('From'),
-                    trailing: Text(clock(settings.quietFrom)),
-                    onTap: () => _pickTime(settings.quietFrom, (value) => _change(quietFrom: value)),
+              child: Column(
+                children: [
+                  SwitchListTile(
+                    title: const Text('Sound'),
+                    subtitle: const Text('Play the PostBus chime for a new order'),
+                    value: settings.sound,
+                    onChanged: (value) => _change(sound: value),
                   ),
+                  SwitchListTile(
+                    title: const Text('Vibrate'),
+                    value: settings.vibrate,
+                    onChanged: (value) => _change(vibrate: value),
+                  ),
+                  SwitchListTile(
+                    title: const Text('Quiet hours'),
+                    subtitle: const Text('Alerts still arrive, without sound or vibration'),
+                    value: settings.quietOn,
+                    onChanged: (value) => _change(quietOn: value),
+                  ),
+                  if (settings.quietOn) ...[
+                    ListTile(
+                      title: const Text('From'),
+                      trailing: Text(clock(settings.quietFrom)),
+                      onTap: () => _pickTime(settings.quietFrom, (value) => _change(quietFrom: value)),
+                    ),
+                    ListTile(
+                      title: const Text('To'),
+                      trailing: Text(clock(settings.quietTo)),
+                      onTap: () => _pickTime(settings.quietTo, (value) => _change(quietTo: value)),
+                    ),
+                  ],
+                  if (settings.silentReason(DateTime.now()) case final reason?)
+                    ListTile(leading: const Icon(Icons.volume_off_outlined), title: Text(reason)),
                   ListTile(
-                    title: const Text('To'),
-                    trailing: Text(clock(settings.quietTo)),
-                    onTap: () => _pickTime(settings.quietTo, (value) => _change(quietTo: value)),
+                    leading: const Icon(Icons.notifications_active_outlined),
+                    title: const Text('Send a test alert'),
+                    onTap: widget.alerts.showTest,
                   ),
                 ],
-                ListTile(
-                  leading: const Icon(Icons.notifications_active_outlined),
-                  title: const Text('Send a test alert'),
-                  onTap: widget.alerts.showTest,
-                ),
-              ]),
+              ),
             ),
             const SizedBox(height: 16),
             Card(
