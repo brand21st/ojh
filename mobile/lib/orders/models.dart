@@ -14,6 +14,9 @@ String formatMoney(num? value) {
   return (amount == amount.roundToDouble() ? _rupees : _paise).format(amount);
 }
 
+final _count = NumberFormat.decimalPattern('en_IN');
+String formatCount(int value) => _count.format(value);
+
 class Address {
   const Address({this.name, this.phone, this.line1, this.line2, this.line3, this.city, this.state, this.pincode});
 

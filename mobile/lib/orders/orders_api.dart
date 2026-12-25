@@ -24,7 +24,7 @@ class OrdersApi {
   final ApiClient _api;
   static const pageSize = 20;
 
-  Future<OrderPage> list(OrderTab tab, {int page = 1, String search = ''}) async {
+  Future<OrderPage> list(OrderTab tab, {int page = 1, String search = '', int pageSize = OrdersApi.pageSize}) async {
     final data = await _api.get('/api/v1/orders', {
       'page': '$page',
       'pageSize': '$pageSize',

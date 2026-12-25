@@ -29,17 +29,32 @@ class OrdersScreen extends StatefulWidget {
   final Widget? banner;
 
   @override
-  State<OrdersScreen> createState() => _OrdersScreenState();
+  State<OrdersScreen> createState() => OrdersScreenState();
 }
 
-class _OrdersScreenState extends State<OrdersScreen> {
+class OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderStateMixin {
+  late final _tabs = TabController(length: OrderTab.values.length, vsync: this);
   final _search = TextEditingController();
   Timer? _typing;
   String _query = '';
   bool _searching = false;
 
+  /// Leaves any search and opens [tab]; the dashboard's totals lead here.
+  void showTab(OrderTab tab) {
+    if (_searching) _toggleSearch();
+    _tabs.index = tab.index;
+  }
+
+  void _toggleSearch() => setState(() {
+    _searching = !_searching;
+    _typing?.cancel();
+    _search.clear();
+    _query = '';
+  });
+
   @override
   void dispose() {
+    _tabs.dispose();
     _typing?.cancel();
     _search.dispose();
     super.dispose();
@@ -54,60 +69,54 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: OrderTab.values.length,
-      child: Scaffold(
-        appBar: AppBar(
-          title: _searching
-              ? TextField(
-                  controller: _search,
-                  autofocus: true,
-                  textInputAction: TextInputAction.search,
-                  decoration: const InputDecoration(
-                    hintText: 'Order number',
-                    filled: false,
-                    border: InputBorder.none,
-                  ),
-                  onChanged: _setQuery,
-                )
-              : Text(widget.title, overflow: TextOverflow.ellipsis),
-          actions: [
-            IconButton(
-              tooltip: _searching ? 'Close search' : 'Search orders',
-              icon: Icon(_searching ? Icons.close : Icons.search),
-              onPressed: () => setState(() {
-                _searching = !_searching;
-                _typing?.cancel();
-                _search.clear();
-                _query = '';
-              }),
-            ),
-            IconButton(
-              tooltip: 'Alerts and account',
-              icon: const Icon(Icons.settings_outlined),
-              onPressed: widget.onSettings,
-            ),
-          ],
-          bottom: _searching
-              ? null
-              : TabBar(
-                  isScrollable: true,
-                  tabAlignment: TabAlignment.start,
-                  tabs: [for (final tab in OrderTab.values) Tab(text: tab.label)],
-                ),
-        ),
-        body: Column(children: [
+    return Scaffold(
+      appBar: AppBar(
+        title: _searching
+            ? TextField(
+                controller: _search,
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                decoration: const InputDecoration(hintText: 'Order number', filled: false, border: InputBorder.none),
+                onChanged: _setQuery,
+              )
+            : Text(widget.title, overflow: TextOverflow.ellipsis),
+        actions: [
+          IconButton(
+            tooltip: _searching ? 'Close search' : 'Search orders',
+            icon: Icon(_searching ? Icons.close : Icons.search),
+            onPressed: _toggleSearch,
+          ),
+          IconButton(
+            tooltip: 'Alerts and account',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: widget.onSettings,
+          ),
+        ],
+        bottom: _searching
+            ? null
+            : TabBar(
+                controller: _tabs,
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
+                tabs: [for (final tab in OrderTab.values) Tab(text: tab.label)],
+              ),
+      ),
+      body: Column(
+        children: [
           ?widget.banner,
           Expanded(
             // A search looks through every order, whatever tab was open.
             child: _searching
                 ? _OrderList(key: const ValueKey('search'), tab: OrderTab.all, query: _query, screen: widget)
-                : TabBarView(children: [
-                    for (final tab in OrderTab.values)
-                      _OrderList(key: PageStorageKey(tab), tab: tab, query: '', screen: widget),
-                  ]),
+                : TabBarView(
+                    controller: _tabs,
+                    children: [
+                      for (final tab in OrderTab.values)
+                        _OrderList(key: PageStorageKey(tab), tab: tab, query: '', screen: widget),
+                    ],
+                  ),
           ),
-        ]),
+        ],
       ),
     );
   }
@@ -246,8 +255,10 @@ class _OrderListState extends State<_OrderList> with AutomaticKeepAliveClientMix
         separatorBuilder: (_, _) => const SizedBox(height: 10),
         itemBuilder: (context, index) {
           if (index == 0 && _error != null) {
-            return Text('$_error Showing the last orders this phone saw.',
-                style: TextStyle(color: Theme.of(context).colorScheme.error));
+            return Text(
+              '$_error Showing the last orders this phone saw.',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            );
           }
           if (orders.isEmpty) {
             return Padding(
@@ -257,8 +268,8 @@ class _OrderListState extends State<_OrderList> with AutomaticKeepAliveClientMix
                 title: widget.query.isNotEmpty
                     ? 'No order matches "${widget.query}".'
                     : widget.tab == OrderTab.toBook
-                        ? 'Nothing to book. New orders appear here by themselves.'
-                        : 'No orders here yet.',
+                    ? 'Nothing to book. New orders appear here by themselves.'
+                    : 'No orders here yet.',
               ),
             );
           }
@@ -279,14 +290,17 @@ class _Notice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 40, color: Theme.of(context).colorScheme.onSurfaceVariant),
-            const SizedBox(height: 12),
-            Text(title, textAlign: TextAlign.center),
-            if (action != null) ...[const SizedBox(height: 16), action!],
-          ]),
-        ),
-      );
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 40, color: Theme.of(context).colorScheme.onSurfaceVariant),
+          const SizedBox(height: 12),
+          Text(title, textAlign: TextAlign.center),
+          if (action != null) ...[const SizedBox(height: 16), action!],
+        ],
+      ),
+    ),
+  );
 }

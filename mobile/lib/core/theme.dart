@@ -44,6 +44,12 @@ ThemeData buildTheme(Brightness brightness) {
       style: OutlinedButton.styleFrom(minimumSize: const Size(64, 48), shape: shape),
     ),
     bottomSheetTheme: BottomSheetThemeData(backgroundColor: scheme.surface, surfaceTintColor: Colors.transparent),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: scheme.surface,
+      surfaceTintColor: Colors.transparent,
+      indicatorColor: brand.withValues(alpha: dark ? 0.35 : 0.12),
+      height: 68,
+    ),
     snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
   );
 }
