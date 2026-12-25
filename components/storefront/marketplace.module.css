@@ -115,6 +115,8 @@ a.primary { display: inline-flex; align-items: center; }
 .productName { font-size: 13px; line-height: 18px; min-height: 36px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: 550; }
 .productName:hover { text-decoration: underline; text-underline-offset: 2px; }
 .price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.price[data-size="lg"] { font-size: 24px; }
+.price[data-size="lg"] del { font-size: 15px; }
 .price del { font-size: 12px; font-weight: 400; color: var(--muted); }
 .saving { font-size: 12px; color: var(--ok); min-height: 16px; font-weight: 550; }
 .saving[data-tone="warn"] { color: var(--warn); }
@@ -695,6 +697,32 @@ a.textButton { display: inline-flex; align-items: center; min-height: 44px; marg
   .imageText[data-side]:has(.imageTextCopy) { grid-template-columns: 1fr 1fr; gap: 40px; }
   .imageText[data-side="right"] > img { order: 1; }
 }
+
+/* ---------- Tall product cards: the details on one large photo ---------- */
+.railWrap[data-tall] { --margin: 12px; margin-inline: calc(50% - 50cqw); }
+.railWrap[data-tall] > .rail { grid-auto-columns: minmax(clamp(240px, 34cqi, 520px), 1fr); gap: 14px; padding: 2px calc(max(0px, 50cqw - 720px) + var(--margin)) 12px; scroll-snap-type: x mandatory; }
+.railWrap[data-tall] > .rail > * { scroll-snap-align: center; }
+.railWrap[data-tall] > .railNav { top: calc(50% - 22px); width: 44px; height: 44px; }
+.railWrap[data-tall] > .railNav[data-side="left"] { left: 12px; }
+.railWrap[data-tall] > .railNav[data-side="right"] { right: 12px; }
+@container storefront (min-width: 600px) { .railWrap[data-tall] { --margin: 20px; } }
+@container storefront (min-width: 1280px) { .railWrap[data-tall] { --margin: 28px; } }
+.store .product[data-tall] { position: relative; justify-content: flex-end; height: max(360px, min(68svh, 130cqi)); border: 0; background: var(--photo); color: #fff; }
+.product[data-tall] .productImage { position: absolute; inset: 0; aspect-ratio: auto; }
+.product[data-tall] .productImage img { object-fit: cover; object-position: 50% 25%; }
+.product[data-tall] .label { inset: 8px 8px auto auto; }
+/* White text can be read on a white photo. A click on the shade opens the product like the rest of the photo. */
+.product[data-tall] .productBody { position: relative; flex: none; padding: 74px 18px 18px; background: linear-gradient(0deg, rgb(0 0 0 / .78), rgb(0 0 0 / .58) calc(100% - 74px), transparent); pointer-events: none; }
+.product[data-tall] .productBody :is(a, button) { pointer-events: auto; }
+.product[data-tall] .productName { min-height: 0; font-size: 17px; line-height: 1.3; font-weight: 700; }
+.product[data-tall] :is(.price del, .saving) { color: #fff; }
+.product[data-tall] .saving:empty { display: none; }
+.store .product[data-tall] :is(.add, .stepper) { margin-top: 6px; border-color: #fff; background: #fff; color: #111; }
+.store .product[data-tall] .add:hover:not(:disabled) { background: #e8e8e8; }
+.store .product[data-tall] .add:disabled { background: rgb(255 255 255 / .86); color: #3f3f46; }
+.store .product[data-tall] :is(a, button):focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.store .product[data-tall] :is(.productImage, .stepper button):focus-visible { outline-offset: -5px; }
+.store .product[data-tall] .stepper button:focus-visible { outline-color: #111; }
 
 /* ---------- Dark page: the colours come from darkSurface() in layout/contrast.ts ---------- */
 .store[data-surface="dark"] :is(.header, .inner) { color-scheme: dark; }

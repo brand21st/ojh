@@ -35,8 +35,8 @@ export const AUTO_PRODUCTS = "auto";
 /** The newest cards every store loads. Automatic products come from these, so they need no query of their own. */
 export const NEWEST_CARDS = 12;
 
-/** Whether a visible section can fall back to products. `featuredCount` is how many featured picks shoppers can see. */
-export function needsAutoProducts(sections: LayoutSection[], featuredCount: number): boolean {
+/** Whether a visible section can fall back to products. `featuredCount` is how many featured picks shoppers can see, `found` the products each section got. */
+export function needsAutoProducts(sections: LayoutSection[], featuredCount: number, found: Record<string, unknown[]> = {}): boolean {
   return sections.some((section) => {
     if (!section.visible) return false;
     switch (section.type) {
@@ -45,7 +45,7 @@ export function needsAutoProducts(sections: LayoutSection[], featuredCount: numb
       case "photo_strip":
         return !(section as LayoutSection<"photo_strip">).settings.photos.some((photo) => filled(photo.url));
       case "product_spotlight":
-        return !(section as LayoutSection<"product_spotlight">).settings.productId;
+        return !(section as LayoutSection<"product_spotlight">).settings.productId || found[section.id]?.length === 0;
       case "tile_mosaic":
         return !completeTiles((section as LayoutSection<"tile_mosaic">).settings.tiles).length;
       case "featured_products":
@@ -68,7 +68,7 @@ export function withAutoProducts<T extends { imageUrls: string[] }>(
 ): Record<string, T[]> {
   const list = sections.find((section) => section.visible && section.type === "featured_products");
   const picks = isPage ? (list && sectionProducts[list.id]) ?? [] : featured;
-  if (!needsAutoProducts(sections, picks.length)) return sectionProducts;
+  if (!needsAutoProducts(sections, picks.length, sectionProducts)) return sectionProducts;
   return { ...sectionProducts, [AUTO_PRODUCTS]: pickAutoProducts(newest.slice(0, NEWEST_CARDS)) };
 }
 

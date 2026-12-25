@@ -9,6 +9,7 @@ import { PlainImage, StoreImage } from "./store-image";
 import { StorefrontFooter } from "./storefront-footer";
 import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory } from "./store-types";
 import { HeroDuo, HeroMoving, heroPhotos, mosaicTiles, PhotoStrip, ScrollingWords, shownWords, stripPhotos, TileMosaic, type PhotoLinks } from "./premium-photo-sections";
+import { lookPoints, ProductSpotlight, ShopLook, spotlightOf, TallCards, type ProductActions } from "./premium-product-sections";
 import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { defaultSections, type LayoutSection, type MenuLink } from "@/modules/storefront/layout/schema";
 import { Action, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
@@ -114,12 +115,12 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const promises = useMemo(() => storePromises([...store.products.items, ...featured, ...best]), [store.products.items, featured, best]);
   const storeHref = useStoreHref();
   const productHref = (product: StoreProduct) => (product.slug ? storeHref(`/store/${store.workspace}/products/${product.slug}`) : undefined);
-  const card = (product: StoreProduct, options: { wide?: boolean; sizes?: string; preload?: boolean } = {}) => (
+  const card = (product: StoreProduct, options: { wide?: boolean; tall?: boolean; sizes?: string; preload?: boolean } = {}) => (
     <ProductTile {...options} key={product.id} product={product} href={productHref(product)} quantity={quantities.get(product.id) ?? 0} onOpen={() => onOpenProduct(product)} onAdd={() => onAdd(product)} onDecrease={() => onDecrease(product.id)} />
   );
   const cards = (items: StoreProduct[], first = false) => items.map((product, index) => card(product, { preload: first && index < FIRST_PHOTOS }));
-  const row = (label: string, items: StoreProduct[], first: boolean) => (
-    <ProductRow label={label} items={items} card={(product, options) => card(product, { ...options, preload: first && items.indexOf(product) < FIRST_PHOTOS })} />
+  const row = (label: string, items: StoreProduct[], first: boolean, Row: typeof ProductRow | typeof TallCards = ProductRow) => (
+    <Row label={label} items={items} card={(product, options) => card(product, { ...options, preload: first && items.indexOf(product) < FIRST_PHOTOS })} />
   );
   /** One or two products would leave a grid half empty. */
   const productGrid = (label: string, items: StoreProduct[], first: boolean) => (items.length < 3 ? row(label, items, first) : <div className={s.grid}>{cards(items, first)}</div>);
@@ -177,6 +178,10 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
       return href ? { href, open } : { onClick: open };
     },
   };
+  const linkedProducts = (section: LayoutSection) => store.sectionProducts?.[section.id] ?? [];
+  const spotlight = (section: LayoutSection<"product_spotlight">) => spotlightOf(section, linkedProducts(section), featured, autoProducts);
+  const featuredItems = ({ settings }: LayoutSection<"featured_products">) => (featured.length || !settings.autoFill ? featured : autoProducts);
+  const productActions: ProductActions = { link: photoLinks.product, quantity: (product) => quantities.get(product.id) ?? 0, onAdd, onDecrease: (product) => onDecrease(product.id) };
   /** The first section with photos. They are on the first screen, so they load before the rest. */
   const firstPictured = sections.find((section) => {
     if (!section.visible || (!page && !home && section.type !== "catalog")) return false;
@@ -191,7 +196,9 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
       }
       case "photo_strip": return stripPhotos(section as LayoutSection<"photo_strip">, autoProducts, photoLinks).length > 0;
       case "tile_mosaic": return mosaicTiles(section as LayoutSection<"tile_mosaic">, store.categories, autoProducts, photoLinks).length > 0;
-      case "featured_products": return featured.length > 0;
+      case "product_spotlight": return Boolean(spotlight(section as LayoutSection<"product_spotlight">)?.photos.length);
+      case "shop_look": return lookPoints(section as LayoutSection<"shop_look">, linkedProducts(section)).length > 0;
+      case "featured_products": return featuredItems(section as LayoutSection<"featured_products">).length > 0;
       case "best_sellers": return best.length > 0;
       case "collection": return Boolean(store.sectionProducts?.[section.id]?.length);
       case "catalog": return !page;
@@ -340,11 +347,13 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         </section>;
       }
       case "featured_products": {
-        const { title, display } = (section as LayoutSection<"featured_products">).settings;
-        if (!featured.length) return null;
+        const list = section as LayoutSection<"featured_products">;
+        const { title, display } = list.settings;
+        const items = featuredItems(list);
+        if (!items.length) return null;
         return display === "grid"
-          ? <section id={`section-${section.id}`} className={`${s.section} ${s.productGridSection}`} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} />{productGrid(title || "Featured picks", page ? featured : featured.slice(0, 6), first)}</section>
-          : <section className={s.section} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} />{row(title || "Featured picks", featured, first)}</section>;
+          ? <section id={`section-${section.id}`} className={`${s.section} ${s.productGridSection}`} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} />{productGrid(title || "Featured picks", page ? items : items.slice(0, 6), first)}</section>
+          : <section id={display === "tall" ? `section-${section.id}` : undefined} className={s.section} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} />{row(title || "Featured picks", items, first, display === "tall" ? TallCards : ProductRow)}</section>;
       }
       case "collection": {
         const collection = section as LayoutSection<"collection">;
@@ -423,6 +432,13 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
       }
       case "scrolling_words":
         return <ScrollingWords id={section.id} words={shownWords(section as LayoutSection<"scrolling_words">, store.categories)} />;
+      case "product_spotlight":
+        return <ProductSpotlight id={section.id} spotlight={spotlight(section as LayoutSection<"product_spotlight">)} actions={productActions} first={first} />;
+      case "shop_look": {
+        const look = section as LayoutSection<"shop_look">;
+        const { title, imageUrl, imageAlt } = look.settings;
+        return <ShopLook id={section.id} title={title} photo={{ url: imageUrl, alt: imageAlt }} points={lookPoints(look, linkedProducts(section))} actions={productActions} first={first} />;
+      }
       case "tile_mosaic": {
         const mosaic = section as LayoutSection<"tile_mosaic">;
         return <TileMosaic id={section.id} title={mosaic.settings.title} tiles={mosaicTiles(mosaic, store.categories, autoProducts, photoLinks)} first={first} />;

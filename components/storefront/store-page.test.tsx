@@ -194,20 +194,12 @@ describe("questions", () => {
   });
 });
 
-describe("premium settings that the store does not draw yet", () => {
+describe("premium sections that the store does not draw yet", () => {
   const home = (sections: LayoutSection[]) => show({ ...page([]), page: null, layout: normalizeStoreLayout({ sections }) });
 
-  it("tall featured products are the swipeable row", () => {
-    const html = (display: "rail" | "tall") => home([makeSection("featured_products", "picks", { display })]).innerHTML;
-    expect(html("rail")).toContain("Featured picks");
-    expect(html("tall")).toBe(html("rail"));
-  });
-
-  it("the other new sections draw nothing, on the home page and on a page", () => {
+  it("they draw nothing, on the home page and on a page", () => {
     const added = [
-      makeSection("product_spotlight", "c", { title: "Unseen" }),
       makeSection("before_after", "d", { title: "Unseen" }),
-      makeSection("shop_look", "e", { title: "Unseen" }),
       makeSection("story_steps", "g", { title: "Unseen" }),
     ];
     expect(home([text, ...added]).textContent).not.toContain("Unseen");

@@ -30,6 +30,46 @@ export function openHere(open: () => void) {
   };
 }
 
+/** The live price, the old one next to it when there is a saving, and how much is left. */
+export function ProductPrice({ product, size }: { product: StoreProduct; size?: "lg" }) {
+  const { min, max } = priceRange(product);
+  const inStock = cardInStock(product);
+  // "Only 3 left" is true of one variant, not of every size and colour on the card.
+  const note = product.group && inStock ? null : stockNote(product);
+  return (
+    <>
+      <div className={s.price} data-size={size}>
+        {priceLabel(product)}
+        {min === max && product.compareAtPrice && product.compareAtPrice > product.price ? <del>{formatStorePrice(product.compareAtPrice)}</del> : null}
+      </div>
+      <div className={s.saving} data-tone={!inStock ? "muted" : note ? "warn" : undefined}>{note ?? ""}</div>
+    </>
+  );
+}
+
+/** Adds to the cart, changes how many are in it, or opens the options. */
+export function ProductBuy({ product, quantity, onAdd, onDecrease, size }: { product: StoreProduct; quantity: number; onAdd: () => void; onDecrease: () => void; size?: "lg" }) {
+  if (product.group) {
+    const inStock = cardInStock(product);
+    return (
+      <button type="button" className={s.add} data-size={size} disabled={!inStock} aria-label={inStock ? `Choose options for ${cardName(product)}` : undefined} onClick={onAdd}>
+        {inStock ? "Choose options" : "Sold out"}
+      </button>
+    );
+  }
+  return quantity > 0 ? (
+    <div className={s.stepper} data-size={size}>
+      <button type="button" aria-label={`Decrease ${product.name}`} onClick={onDecrease}><Minus size={15} /></button>
+      <span aria-live="polite">{quantity} in cart</span>
+      <button type="button" disabled={quantity >= product.onHand} aria-label={`Increase ${product.name}`} onClick={onAdd}><Plus size={15} /></button>
+    </div>
+  ) : (
+    <button type="button" className={s.add} data-size={size} disabled={!product.inStock} onClick={onAdd}>
+      {product.inStock ? <><Plus size={15} />Add to cart</> : "Sold out"}
+    </button>
+  );
+}
+
 export function ProductTile({
   product,
   quantity,
@@ -38,6 +78,7 @@ export function ProductTile({
   onDecrease,
   href,
   wide = false,
+  tall = false,
   sizes = wide ? "(max-width: 899px) 42vw, 580px" : "(max-width: 599px) 46vw, (max-width: 899px) 30vw, 240px",
   preload,
 }: {
@@ -49,19 +90,19 @@ export function ProductTile({
   href?: string;
   /** The photo beside the details, for a product that has the row to itself. */
   wide?: boolean;
+  /** One large photo with the details on it. */
+  tall?: boolean;
   /** How wide the photo is drawn, when the tile is not in the usual grid or row. */
   sizes?: string;
   preload?: boolean;
 }) {
   const name = cardName(product);
   const { min, max } = priceRange(product);
-  // A saving or "Only 3 left" is true of one variant, not of every size and colour on the card.
+  // True of one variant, not of every size and colour on the card.
   const off = min < max ? null : savingsPercent(product);
-  const inStock = cardInStock(product);
-  const note = product.group && inStock ? null : stockNote(product);
   const open = openHere(onOpen);
   return (
-    <article className={s.product} data-soldout={!inStock || undefined} data-wide={wide || undefined}>
+    <article className={s.product} data-soldout={!cardInStock(product) || undefined} data-wide={wide || undefined} data-tall={tall || undefined}>
       <a className={s.productImage} href={href ?? "#"} onClick={open} aria-label={`View ${name}`}>
         <StoreImage src={product.imageUrls[0]} alt={name} sizes={sizes} preload={preload} />
         {off ? <span className={s.offTag}>{off}% off</span> : null}
@@ -69,26 +110,8 @@ export function ProductTile({
       </a>
       <div className={s.productBody}>
         <a className={s.productName} href={href ?? "#"} onClick={open}>{name}</a>
-        <div className={s.price}>
-          {priceLabel(product)}
-          {min === max && product.compareAtPrice && product.compareAtPrice > product.price ? <del>{formatStorePrice(product.compareAtPrice)}</del> : null}
-        </div>
-        <div className={s.saving} data-tone={!inStock ? "muted" : note ? "warn" : undefined}>{note ?? ""}</div>
-        {product.group ? (
-          <button type="button" className={s.add} disabled={!inStock} aria-label={inStock ? `Choose options for ${name}` : undefined} onClick={onAdd}>
-            {inStock ? "Choose options" : "Sold out"}
-          </button>
-        ) : quantity > 0 ? (
-          <div className={s.stepper}>
-            <button type="button" aria-label={`Decrease ${product.name}`} onClick={onDecrease}><Minus size={15} /></button>
-            <span aria-live="polite">{quantity} in cart</span>
-            <button type="button" disabled={quantity >= product.onHand} aria-label={`Increase ${product.name}`} onClick={onAdd}><Plus size={15} /></button>
-          </div>
-        ) : (
-          <button type="button" className={s.add} disabled={!product.inStock} onClick={onAdd}>
-            {product.inStock ? <><Plus size={15} />Add to cart</> : "Sold out"}
-          </button>
-        )}
+        <ProductPrice product={product} />
+        <ProductBuy product={product} quantity={quantity} onAdd={onAdd} onDecrease={onDecrease} />
       </div>
     </article>
   );
@@ -109,16 +132,18 @@ export function ProductRow({ label, items, card }: { label: string; items: Store
   );
 }
 
-export function Rail({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
+export function Rail({ label, children, wide, tall }: { label: string; children: ReactNode; wide?: boolean; /** Large cards, from edge to edge of the screen. */ tall?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
   const measure = useCallback(() => {
     const el = ref.current;
     if (!el) return;
-    setEdges({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 });
+    const [left, right] = [el.scrollLeft > 4, el.scrollLeft + el.clientWidth < el.scrollWidth - 4];
+    setEdges((current) => (current.left === left && current.right === right ? current : { left, right }));
   }, []);
+  // More or fewer cards leave the row itself as wide as it was.
+  useEffect(measure, [measure, children]);
   useEffect(() => {
-    measure();
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
@@ -130,7 +155,7 @@ export function Rail({ label, children, wide }: { label: string; children: React
     if (el) el.scrollBy({ left: direction * el.clientWidth * 0.85, behavior: "smooth" });
   };
   return (
-    <div className={s.railWrap}>
+    <div className={s.railWrap} data-tall={tall || undefined}>
       <div ref={ref} className={s.rail} data-wide={wide || undefined} role="region" aria-label={label} tabIndex={0} onScroll={measure}>
         {children}
       </div>

@@ -15,7 +15,7 @@ import { widestWord } from "./word-width";
 
 /** The premium sections that are made of photos and large words, and what each of them shows. */
 
-type Photo = { url: string; alt: string };
+export type Photo = { url: string; alt: string };
 type LinkedPhoto = Photo & { to?: ActionTarget; /** Names the link. */ label: string };
 type Tile = LinkedPhoto;
 
@@ -25,7 +25,7 @@ export type PhotoLinks = { seller: (href: string) => ActionTarget | undefined; c
 const MIN_STRIP_PHOTOS = 3;
 const MIN_TILES = 2;
 
-const withPhoto = <T extends { url: string }>(photos: T[]) => photos.filter((photo) => photo.url && !photo.url.startsWith("#"));
+export const withPhoto = <T extends { url: string }>(photos: T[]) => photos.filter((photo) => photo.url && !photo.url.startsWith("#"));
 
 const productPhotos = (products: StoreProduct[], links: PhotoLinks, max: number): LinkedPhoto[] =>
   products.filter((product) => product.imageUrls[0]).slice(0, max).map((product) => ({ url: product.imageUrls[0], alt: "", label: cardName(product), to: links.product(product) }));
@@ -65,7 +65,7 @@ export function EmptySection({ label, hint }: { label: string; hint: string }) {
 }
 
 /** Leaves out the photos that turn out not to load. */
-function useWorking<T extends Photo>(photos: T[]) {
+export function useWorking<T extends Photo>(photos: T[]) {
   const [failed, setFailed] = useState<string[]>([]);
   return { working: photos.filter((photo) => !failed.includes(photo.url)), fail: (url: string) => setFailed((current) => [...current, url]) };
 }
@@ -75,12 +75,14 @@ function useWorking<T extends Photo>(photos: T[]) {
 type HeroProps = { id: string; title: string; subtitle: string; ctaLabel: string; photos: Photo[]; cta: ActionTarget; heading: HeroHeading };
 
 const LONG_TITLE = 32;
+/** For a large heading (.heroTitle), so that it takes the size its words need. */
+export const titleFit = (title: string) => ({ "data-long": title.length > LONG_TITLE ? "" : undefined, style: { "--widest": widestWord(title) } as CSSProperties });
 
 function HeroCopy({ id, title, subtitle, ctaLabel, cta, heading: Heading }: Omit<HeroProps, "photos">) {
   const words = title.split(/\s+/).filter(Boolean);
   return (
     <div className={s.heroCopy}>
-      <Heading id={`hero-${id}`} className={s.heroTitle} data-reveal="" data-long={title.length > LONG_TITLE ? "" : undefined} style={{ "--widest": widestWord(title) } as CSSProperties}>
+      <Heading id={`hero-${id}`} className={s.heroTitle} data-reveal="" {...titleFit(title)}>
         {words.map((word, index) => (
           <span key={index}>{index ? " " : null}<span className={s.word}><span style={{ "--at": Math.min(index, 5) } as CSSProperties}>{word}</span></span></span>
         ))}

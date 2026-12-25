@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { completeSteps, completeTestimonials, completeTiles, FESTIVE_TEXT, isSampleReview, needsAutoProducts, pickAutoProducts } from "./premium";
+import { AUTO_PRODUCTS, completeSteps, completeTestimonials, completeTiles, FESTIVE_TEXT, isSampleReview, needsAutoProducts, pickAutoProducts, withAutoProducts } from "./premium";
 import { makeSection, normalizeSections, normalizeStoreLayout, SECTION_LABELS, SINGLETON_SECTIONS, storeLayoutSchema, type LayoutSection, type SectionType } from "./schema";
 
 const uuid = "00000000-0000-4000-8000-000000000001";
@@ -169,6 +169,13 @@ describe("automatic products", () => {
   ])("%s", (_, section, needed) => {
     expect(needsAutoProducts([section], 0)).toBe(needed);
     expect(needsAutoProducts([{ ...section, visible: false }], 0)).toBe(false);
+  });
+
+  it("a spotlight whose product is gone falls back too", () => {
+    const section = makeSection("product_spotlight", "a", { productId: uuid });
+    const auto = (found: object[]) => withAutoProducts<{ imageUrls: string[] }>({ a: found as Array<{ imageUrls: string[] }> }, { sections: [section], isPage: false, featured: [], newest: [{ imageUrls: [photo] }] })[AUTO_PRODUCTS];
+    expect(auto([])).toHaveLength(1);
+    expect(auto([{ imageUrls: [] }])).toBeUndefined();
   });
 
   it("featured picks stop the filling", () => {

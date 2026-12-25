@@ -748,8 +748,8 @@ describe("products and photos for the premium sections", () => {
     const spot = (id: string, productId: string) => makeSection("product_spotlight", id, { productId });
     for (const page of [false, true]) {
       const { products } = await both([spot("one", S), spot("two", hidden), { ...spot("off", mug), visible: false }, look(M, null, inactive, S, M, theirs)], { page });
-      // The chosen size stays, even sold out. A point finds its own product by id.
-      expect(products).toEqual({ one: [S], two: [], look: [M, S] });
+      // The chosen size stays, even sold out. The one that is gone asks for the automatic products: those with a photo. A point finds its own product by id.
+      expect(products).toEqual({ one: [S], two: [], look: [M, S], auto: [M] });
     }
   });
 
