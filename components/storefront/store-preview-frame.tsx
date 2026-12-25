@@ -12,6 +12,8 @@ import { isPreviewModeMessage, isPreviewPlayMessage, isStorePreviewMessage, STOR
 const MARK = "[data-preview-section], [data-preview-area]";
 const FORM_CONTROL = "input, select, textarea";
 const LABEL_HEIGHT = 20;
+/** The longest the builder keeps its skeleton for a slow download. */
+const READY_WITHIN_MS = 5_000;
 
 const markAt = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>(MARK) : null);
 const markOf = (id: string) => [...document.querySelectorAll<HTMLElement>("[data-preview-section]")].find((mark) => mark.dataset.previewSection === id);
@@ -122,13 +124,19 @@ export function StorePreviewFrame() {
     }
     window.addEventListener("message", onMessage);
     document.addEventListener("click", onClick, true);
-    let here = true;
-    // A section that is added or switched to then shows at once, whichever it is.
-    void loadParts().then(() => {
-      if (here) parent.postMessage({ type: STORE_PREVIEW_READY }, window.location.origin);
-    });
+    let waits = true;
+    function ready() {
+      if (!waits) return;
+      waits = false;
+      clearTimeout(timer);
+      parent.postMessage({ type: STORE_PREVIEW_READY }, window.location.origin);
+    }
+    // A section that is added or switched to then shows at once, whichever it is. One that is still on its way appears later.
+    const timer = setTimeout(ready, READY_WITHIN_MS);
+    void loadParts().then(ready);
     return () => {
-      here = false;
+      waits = false;
+      clearTimeout(timer);
       window.removeEventListener("message", onMessage);
       document.removeEventListener("click", onClick, true);
     };

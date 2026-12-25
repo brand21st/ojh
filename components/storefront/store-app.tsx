@@ -199,7 +199,7 @@ function storeThemeVars(store: StorePayload, dark: DarkStore) {
 export function StoreApp({ basePath, ...props }: StoreAppProps) {
   return (
     <StoreBaseProvider workspace={props.workspace ?? ""} basePath={props.preview ? undefined : basePath}>
-      <StoreParts><StoreAppInner {...props} /></StoreParts>
+      <StoreParts canWait={!props.preview}><StoreAppInner {...props} /></StoreParts>
     </StoreBaseProvider>
   );
 }

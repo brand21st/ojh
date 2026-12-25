@@ -118,14 +118,14 @@ const page = { takingOver: false };
 const Opening = createContext<() => boolean>(() => true);
 /**
  * Tells parts whether they may wait for their code: on the server, while React takes over its HTML, and in a store that
- * is opened from another page.
+ * is opened from another page. Not in the builder's preview (`canWait` false), which would stay empty until they came.
  * Anything that goes wrong while React takes over makes it draw the whole store anew. A part that waited then would put
  * the loading screen in the store's place.
  */
-export function StoreParts({ children }: { children: ReactNode }) {
+export function StoreParts({ canWait = true, children }: { canWait?: boolean; children: ReactNode }) {
   const serverHtml = useServerHtml();
   const [opening] = useState(() => {
-    let on = serverHtml || !page.takingOver;
+    let on = canWait && (serverHtml || !page.takingOver);
     if (serverHtml && typeof window !== "undefined") page.takingOver = true;
     return { is: () => on, end: () => { on = page.takingOver = false; } };
   });
