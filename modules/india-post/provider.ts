@@ -7,6 +7,7 @@ import { indiaPostBookingHasArticleOutcomes, indiaPostFormatBookingFailure, indi
 import {
   createIndiaPostLoginError,
   createIndiaPostRefreshError,
+  indiaPostLoginFailureMessage,
   isConfirmedIndiaPostRefreshAuthFailure,
   isIndiaPostRefreshError,
 } from "@/modules/india-post/login-auth";
@@ -131,12 +132,7 @@ export class IndiaPostProvider implements ShippingProvider {
     });
     const json = await response.json().catch(() => ({}));
     if (!response.ok || !json?.success) {
-      throw createIndiaPostLoginError(
-        response.status,
-        typeof json?.message === "string" && json.message.trim()
-          ? json.message
-          : "India Post authentication failed."
-      );
+      throw createIndiaPostLoginError(response.status, indiaPostLoginFailureMessage(json, username));
     }
     const tokens = parseIndiaPostSessionTokens(json);
     if (!tokens) {

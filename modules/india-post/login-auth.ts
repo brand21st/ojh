@@ -20,8 +20,28 @@ export function hasConfirmedIndiaPostLoginAuthPhrase(message: string | null | un
   return AUTH_FAILURE_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+const LOGIN_FAILED = "India Post authentication failed.";
+const MAX_REASON_LENGTH = 200;
+
+function replyText(value: unknown) {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+}
+
+/**
+ * India Post puts the login reason in `error.message`. The opening sentence stays the same because
+ * tracking holds recognise a refused login by it. The username is removed in case it is echoed back.
+ */
+export function indiaPostLoginFailureMessage(reply: unknown, username: string) {
+  const body = reply as { message?: unknown; error?: unknown } | null | undefined;
+  const nested = replyText((body?.error as { message?: unknown } | null | undefined)?.message) || replyText(body?.error);
+  if (!nested) return replyText(body?.message) || LOGIN_FAILED;
+  const user = username.trim();
+  const reason = (user ? nested.split(user).join("[username]") : nested).slice(0, MAX_REASON_LENGTH);
+  return `${LOGIN_FAILED} India Post said: ${reason}`;
+}
+
 export function createIndiaPostLoginError(status: number, message: string): IndiaPostLoginError {
-  const error = new Error(message || "India Post authentication failed.") as IndiaPostLoginError;
+  const error = new Error(message || LOGIN_FAILED) as IndiaPostLoginError;
   error.status = status;
   error.code = status === 401 ? "PERMANENT_AUTH_ERROR" : `HTTP_${status}`;
   error.indiaPostOperation = INDIA_POST_LOGIN_OPERATION;
