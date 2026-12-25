@@ -199,7 +199,7 @@ export function MarketplaceProduct({
     <>
       <nav className={s.crumbs} aria-label="Breadcrumb">
         <ol>
-          <li><a href={workspace ? storeHref(`/store/${workspace}`) : "#"} onClick={(e) => { e.preventDefault(); onBack(); }}>Shop</a></li>
+          <li><a data-opens-here="" href={workspace ? storeHref(`/store/${workspace}`) : "#"} onClick={(e) => { e.preventDefault(); onBack(); }}>Shop</a></li>
           {category ? <li>{workspace ? <a href={storeHref(`/store/${workspace}/category/${category.slug}`)}>{category.name}</a> : category.name}</li> : null}
           <li aria-current="page">{name}</li>
         </ol>

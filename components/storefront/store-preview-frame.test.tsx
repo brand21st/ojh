@@ -148,6 +148,16 @@ describe("the framed store", () => {
     expect(opened).toHaveBeenCalledTimes(1);
   });
 
+  it("in Browse, Shop above an open product goes back to the store here", async () => {
+    await mode(false);
+    await send();
+    await click(named(/^View /, mark("best"))!);
+    expect(document.querySelector("h1")!.textContent).not.toBe("Light up");
+    await click(named("Shop", element("[aria-label=Breadcrumb]"))!);
+    expect(document.querySelector("h1")!.textContent).toBe("Light up");
+    expect(opened).not.toHaveBeenCalled();
+  });
+
   it("a profile store's stories, photos and tabs work in Browse, and nothing leaves the page or records a visit", async () => {
     const list = [
       makeSection("hero", "hero", { style: "profile" }), makeSection("category_grid", "circles", { style: "round" }), makeSection("profile_tabs", "tabs"),
