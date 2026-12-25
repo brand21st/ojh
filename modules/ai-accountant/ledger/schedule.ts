@@ -42,30 +42,32 @@ export async function enqueueDueLedgerSyncJobs(supabase: SupabaseClient, now = n
   const recently = new Date(now.getTime() - RESYNC_AFTER_MS).toISOString();
   const jobs = () => supabase.from("background_jobs").select("organization_id, status").eq("job_type", UPDATE_JOB_TYPE);
   type JobRow = { organization_id: string; status: string };
-  const [settings, active, recent] = await Promise.all([
+  const [settings, active] = await Promise.all([
     fetchAllIn<{ organization_id: string; last_synced_at: string | null; books_start_date: string | null }>(live, (ids, from, to) =>
       supabase.from("accounting_settings").select("organization_id, last_synced_at, books_start_date").in("organization_id", ids).order("organization_id").range(from, to)
     ),
     fetchAllIn<JobRow>(live, (ids, from, to) =>
       jobs().in("status", ["PENDING", "QUEUED", "RUNNING", "RETRYING"]).in("organization_id", ids).order("id").range(from, to)
     ),
-    // A failed job's last change is its failure.
-    fetchAllIn<JobRow>(live, (ids, from, to) =>
-      jobs().gte("updated_at", recently).in("organization_id", ids).order("created_at").order("id").range(from, to)
-    ),
   ]);
   const books = new Map(settings.map((row) => [row.organization_id, row]));
   const busy = new Set(active.map((row) => row.organization_id));
+  const due = [...new Set(live)].filter((organizationId) => {
+    const last = books.get(organizationId)?.last_synced_at;
+    return !busy.has(organizationId) && !(last && now.getTime() - new Date(last).getTime() < RESYNC_AFTER_MS);
+  });
+  // A failed job's last change is its failure.
+  const recent = await fetchAllIn<JobRow>(due, (ids, from, to) =>
+    jobs().gte("updated_at", recently).in("organization_id", ids).order("created_at").order("id").range(from, to)
+  );
   // Oldest first, so the last one in is the latest.
   const latestStatus = new Map(recent.map((row) => [row.organization_id, row.status]));
   const today = istDate(now);
   let queued = 0;
-  for (const organizationId of new Set(live)) {
-    if (busy.has(organizationId) || latestStatus.get(organizationId) === "FAILED") continue;
-    const own = books.get(organizationId);
-    if (own?.last_synced_at && now.getTime() - new Date(own.last_synced_at).getTime() < RESYNC_AFTER_MS) continue;
+  for (const organizationId of due) {
+    if (latestStatus.get(organizationId) === "FAILED") continue;
     try {
-      await createUpdateJob(supabase, { organizationId, from: dailyStart(own, today), to: today });
+      await createUpdateJob(supabase, { organizationId, from: dailyStart(books.get(organizationId), today), to: today });
       queued += 1;
     } catch (error) {
       logError("ai_accountant.ledger_enqueue_failed", { organizationId, message: error instanceof Error ? error.message : "unknown" });

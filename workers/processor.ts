@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { classifyProviderError, delayForAttempt, MAX_ATTEMPTS } from "@/lib/jobs/retry";
 import { isAmbiguousCeptOutcome, saveBookingFailureOnShipments, shouldApplyBookingFailureUpdate } from "@/modules/india-post/booking-failure-state";
+import { usesDatabaseJobRunner } from "@/lib/env";
 import { logError, logInfo } from "@/lib/logger";
 import {
   AUTOMATION_DEFAULTS,
@@ -204,22 +205,29 @@ export async function processJob(queue: string, payload: JobPayload) {
     else if (queue === "accounting-rebuild") {
       const { data: job, error: jobError } = await supabase
         .from("background_jobs")
-        .select("progress")
+        .select("progress, locked_at")
         .eq("organization_id", payload.organizationId)
         .eq("id", jobId)
         .maybeSingle();
       if (jobError || !job) {
-        throw Object.assign(new Error("Could not read the update job."), { code: "TEMPORARY_PROVIDER_FAILURE" });
+        // Without the row this run cannot tell whether the job is still its own. It is claimed again later.
+        logError("ai_accountant.update_job_unread", { ...timing, message: jobError?.message ?? "not found" });
+        return;
       }
-      const { readUpdateProgress, runLedgerUpdate } = await import("@/modules/ai-accountant/ledger/update-job");
-      const { steppedAside } = await runLedgerUpdate(supabase, {
+      const { readUpdateProgress, runLedgerUpdate, STEP_ASIDE_MS } = await import("@/modules/ai-accountant/ledger/update-job");
+      const { outcome } = await runLedgerUpdate(supabase, {
         ...readUpdateProgress(job.progress),
         id: jobId,
         organizationId: payload.organizationId,
+        lockedAt: job.locked_at,
       });
-      if (steppedAside) {
-        // The job is waiting again, so it is neither done nor failed.
-        logInfo("job.stepped_aside", { ...timing, durationMs: Date.now() - started });
+      if (outcome !== "finished") {
+        // The job is waiting again or belongs to another run, so it is neither done nor failed here.
+        logInfo("job.not_finished", { ...timing, outcome, durationMs: Date.now() - started });
+        if (outcome === "stepped_aside" && !usesDatabaseJobRunner()) {
+          const { enqueueJob } = await import("@/lib/queue/queues");
+          await enqueueJob(queue, payload, { delay: STEP_ASIDE_MS, jobId: `${queue}:${jobId}:${Date.now()}` });
+        }
         return;
       }
     }

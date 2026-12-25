@@ -32,6 +32,7 @@ export function fakeDb(
     let range = [0, 999];
     let deleting = false;
     let patch: Row | null = null;
+    let returning = false;
     const run = () => {
       const kind = deleting ? ("delete" as const) : patch ? ("update" as const) : ("read" as const);
       if (options.fail?.({ table, kind })) return failure;
@@ -44,7 +45,7 @@ export function fakeDb(
       if (patch) {
         writes.push({ table, kind: "update" });
         for (const row of hits) Object.assign(row, patch);
-        return { data: null, error: null };
+        return { data: returning ? hits.map((row) => ({ ...row })) : null, error: null };
       }
       hits.sort((a, b) => {
         for (const { column, up } of orders) {
@@ -56,10 +57,11 @@ export function fakeDb(
       return { data: hits.slice(range[0]!, Math.min(range[1]! + 1, range[0]! + 1000)), error: null };
     };
     const query = {
-      select: () => query,
+      select: () => ((returning = true), query),
       delete: () => ((deleting = true), query),
       update: (values: Row) => ((patch = values), query),
       eq: (column: string, value: unknown) => (filters.push((row) => row[column] === value), query),
+      is: (column: string, value: null) => (filters.push((row) => (row[column] ?? null) === value), query),
       neq: (column: string, value: unknown) => (filters.push((row) => row[column] !== value), query),
       in: (column: string, values: unknown[]) => (filters.push((row) => values.includes(row[column])), query),
       gte: (column: string, value: string) => (filters.push((row) => row[column] != null && (row[column] as string) >= value), query),

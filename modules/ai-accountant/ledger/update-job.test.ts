@@ -50,7 +50,7 @@ afterEach(() => {
 function workspace(jobs: Row[], input: { settings?: Row; fail?: (write: Write | { table: string; kind: "read" }) => boolean } = {}) {
   const db = fakeDb({ background_jobs: jobs, accounting_settings: [settingsRow(input.settings)] }, { fail: input.fail });
   const job = (id: string) => db.tables.background_jobs!.find((row) => row.id === id)!;
-  const run = (id: string) => runLedgerUpdate(db.supabase, { id, organizationId: ORG, ...readUpdateProgress(job(id).progress, TODAY) }, () => clock);
+  const run = (id: string) => runLedgerUpdate(db.supabase, { id, organizationId: ORG, lockedAt: job(id).locked_at as string, ...readUpdateProgress(job(id).progress, TODAY) }, () => clock);
   const settings = () => db.tables.accounting_settings!.find((row) => row.organization_id === ORG)!;
   const withStatus = (status: string) => db.tables.background_jobs!.filter((row) => row.status === status);
   return { ...db, job, run, settings, withStatus };
@@ -60,7 +60,7 @@ const months = () => syncLedger.mock.calls.map((call) => [call[1], call[2].from,
 describe("runLedgerUpdate", () => {
   it("works month by month, clipped to the job's dates, and stamps the time at the end", async () => {
     const w = workspace([jobRow("a", { progress: { from: "2026-10-15", to: TODAY } })]);
-    expect(await w.run("a")).toEqual({ next: null, steppedAside: false });
+    expect(await w.run("a")).toEqual({ next: null, outcome: "finished" });
     expect(months()).toEqual([[ORG, "2026-10-15", "2026-10-31"], [ORG, "2026-11-01", "2026-11-30"], [ORG, "2026-12-01", TODAY]]);
     expect(w.settings()).toMatchObject({
       last_synced_at: ago(0),
@@ -72,7 +72,7 @@ describe("runLedgerUpdate", () => {
   it("a full year continues in a second job when time runs out", async () => {
     monthMs = 60_000;
     const w = workspace([jobRow("a", { progress: { from: "2026-04-01", to: TODAY } })]);
-    expect(await w.run("a")).toEqual({ next: { from: "2026-08-01", to: TODAY }, steppedAside: false });
+    expect(await w.run("a")).toEqual({ next: { from: "2026-08-01", to: TODAY }, outcome: "finished" });
     expect(syncLedger).toHaveBeenCalledTimes(4);
     expect(w.settings()).toMatchObject({ last_synced_at: OLD, update_state: { state: "running", through: "2026-07" } });
     expect(computeGstReturn).not.toHaveBeenCalled();
@@ -82,7 +82,7 @@ describe("runLedgerUpdate", () => {
     w.job("a").status = "SUCCEEDED";
     monthMs = 1000;
     Object.assign(next[0]!, { status: "RUNNING", locked_at: new Date(clock).toISOString() });
-    expect(await w.run(next[0]!.id as string)).toEqual({ next: null, steppedAside: false });
+    expect(await w.run(next[0]!.id as string)).toEqual({ next: null, outcome: "finished" });
     expect(syncLedger).toHaveBeenCalledTimes(9);
     expect(w.settings()).toMatchObject({
       last_synced_at: new Date(clock).toISOString(),
@@ -133,6 +133,17 @@ describe("runLedgerUpdate", () => {
     expect(w.settings().update_state).toMatchObject({ state: "idle", startedAt: ago(0), posted: 13, failed: 6 });
   });
 
+  it("stays queued on the page when another update is waiting", async () => {
+    const waiting = jobRow("b", { status: "RETRYING", progress: { from: "2026-04-01", to: TODAY } });
+    const w = workspace([jobRow("a", { progress: { from: "2026-12-01", to: TODAY } }), waiting, jobRow("c", { status: "QUEUED", organization_id: OTHER })]);
+    await w.run("a");
+    expect(w.settings()).toMatchObject({ last_synced_at: ago(0), update_state: { state: "queued", posted: 10, gst: { month: "2026-12" } } });
+    waiting.status = "SUCCEEDED";
+    Object.assign(w.job("a"), { status: "RUNNING" });
+    await w.run("a");
+    expect(w.settings().update_state).toMatchObject({ state: "idle" });
+  });
+
   it("shows no GST estimate for a workspace that is not registered", async () => {
     computeGstReturn.mockResolvedValue({ payload: { status: "INCOMPLETE", reason: "gst_registration_required" } });
     const w = workspace([jobRow("a", { progress: { from: "2026-12-01", to: TODAY } })]);
@@ -150,19 +161,19 @@ describe("one update per workspace at a time", () => {
   ])("of two running jobs only %s goes ahead", async (_name, locked) => {
     const w = workspace([jobRow("b", { locked_at: locked.b, progress }), jobRow("a", { locked_at: locked.a, progress })]);
     // b looks before a has started, and again while a is halfway.
-    expect(await w.run("b")).toEqual({ next: null, steppedAside: true });
+    expect(await w.run("b")).toEqual({ next: null, outcome: "stepped_aside" });
     expect(syncLedger).not.toHaveBeenCalled();
     let finishMonth = () => {};
     syncLedger.mockImplementationOnce(() => new Promise((resolve) => (finishMonth = () => resolve({ posted: 1, failed: 0 }))));
     const a = w.run("a");
     await vi.waitFor(() => expect(syncLedger).toHaveBeenCalledTimes(1));
     Object.assign(w.job("b"), { status: "RUNNING", locked_at: locked.b });
-    expect(await w.run("b")).toEqual({ next: null, steppedAside: true });
+    expect(await w.run("b")).toEqual({ next: null, outcome: "stepped_aside" });
     finishMonth();
-    expect(await a).toEqual({ next: null, steppedAside: false });
+    expect(await a).toEqual({ next: null, outcome: "finished" });
     expect(syncLedger).toHaveBeenCalledTimes(1);
     expect(w.job("b")).toMatchObject({ status: "RETRYING", attempt_count: 0, next_attempt_at: new Date(NOW + MINUTE).toISOString(), progress });
-    expect(w.settings().update_state).toMatchObject({ state: "idle" });
+    expect(w.settings().update_state).toMatchObject({ state: "queued" });
   });
 
   it.each([
@@ -172,7 +183,7 @@ describe("one update per workspace at a time", () => {
     ["a waiting job", { status: "RETRYING", locked_at: ago(1000) }],
   ])("does not wait for %s", async (_name, other) => {
     const w = workspace([jobRow("a", other), jobRow("b", { progress })]);
-    expect(await w.run("b")).toMatchObject({ steppedAside: false });
+    expect(await w.run("b")).toMatchObject({ outcome: "finished" });
     expect(syncLedger).toHaveBeenCalledTimes(1);
   });
 
@@ -182,14 +193,129 @@ describe("one update per workspace at a time", () => {
       w.tables.background_jobs!.push(jobRow("a", { locked_at: ago(1000) }));
       return { posted: 4, failed: 0 };
     });
-    expect(await w.run("b")).toMatchObject({ steppedAside: true });
+    expect(await w.run("b")).toMatchObject({ outcome: "stepped_aside" });
     expect(w.job("b")).toMatchObject({ status: "RETRYING", progress: { from: "2026-12-01", posted: 4 } });
+  });
+
+  it("checks again before a finish that only has the GST estimate left", async () => {
+    const done = { from: "2026-12-26", to: TODAY, posted: 5 };
+    const w = workspace([jobRow("a", { locked_at: ago(2000) }), jobRow("b", { locked_at: ago(1000), progress: done })]);
+    expect(await w.run("b")).toEqual({ next: null, outcome: "stepped_aside" });
+    expect(computeGstReturn).not.toHaveBeenCalled();
+    expect(w.job("b")).toMatchObject({ status: "RETRYING", progress: done });
+    expect(w.settings()).toEqual(settingsRow());
+  });
+
+  it("a job claimed while another works waits, whoever renewed last", async () => {
+    // "a" sorts first by id and was claimed later than "z" but before z renewed for its second month.
+    const w = workspace([jobRow("z", { progress: { from: "2026-11-01", to: TODAY } })]);
+    let working = 0;
+    let most = 0;
+    const finish: Array<() => void> = [];
+    syncLedger.mockImplementation(async () => {
+      most = Math.max(most, (working += 1));
+      await new Promise<void>((resolve) => finish.push(resolve));
+      working -= 1;
+      return { posted: 1, failed: 0 };
+    });
+    const start = (id: string) => {
+      w.job(id).locked_at = new Date((clock += 10)).toISOString();
+      return runLedgerUpdate(w.supabase, { id, organizationId: ORG, lockedAt: w.job(id).locked_at as string, ...readUpdateProgress(w.job(id).progress, TODAY) }, () => (clock += 1));
+    };
+    const z = start("z");
+    await vi.waitFor(() => expect(finish).toHaveLength(1));
+    w.tables.background_jobs!.push(jobRow("a", { progress }));
+    // Claimed but not started yet: z finishes its month, renews, and sees a's older claim first.
+    w.job("a").locked_at = new Date((clock += 10)).toISOString();
+    finish[0]!();
+    expect(await z).toEqual({ next: null, outcome: "stepped_aside" });
+    const a = start("a");
+    await vi.waitFor(() => expect(finish).toHaveLength(2));
+    Object.assign(w.job("z"), { status: "RUNNING" });
+    expect(await start("z")).toMatchObject({ outcome: "stepped_aside" });
+    finish[1]!();
+    expect(await a).toEqual({ next: null, outcome: "finished" });
+    expect(most).toBe(1);
   });
 
   it("does not go ahead when the other jobs cannot be read", async () => {
     const w = workspace([jobRow("a", { progress })], { fail: ({ table, kind }) => table === "background_jobs" && kind === "read" });
     await expect(w.run("a")).rejects.toThrow("database is down");
     expect(syncLedger).not.toHaveBeenCalled();
+  });
+});
+
+describe("a job claimed again by another run", () => {
+  const LATER = new Date(NOW + 20 * MINUTE).toISOString();
+  const twoMonths = { from: "2026-11-01", to: TODAY };
+  const snapshot = (w: ReturnType<typeof workspace>) => structuredClone({ jobs: w.tables.background_jobs, settings: w.settings() });
+
+  it("reclaimed during a month, the old run writes nothing more and the new run finishes", async () => {
+    const w = workspace([jobRow("a", { progress: twoMonths })]);
+    let before: unknown;
+    syncLedger.mockImplementationOnce(async () => {
+      w.job("a").locked_at = LATER;
+      // Even with its time used up it must not queue a continuation.
+      clock += 250_000;
+      before = snapshot(w);
+      return { posted: 9, failed: 0 };
+    });
+    expect(await w.run("a")).toEqual({ next: null, outcome: "lost" });
+    expect(snapshot(w)).toEqual(before);
+    expect(syncLedger).toHaveBeenCalledTimes(1);
+
+    expect(await w.run("a")).toEqual({ next: null, outcome: "finished" });
+    expect(months().slice(1)).toEqual([[ORG, "2026-11-01", "2026-11-30"], [ORG, "2026-12-01", TODAY]]);
+    expect(w.settings().update_state).toMatchObject({ state: "idle", posted: 20 });
+  });
+
+  it("reclaimed before the first month, it does no work", async () => {
+    const w = workspace([jobRow("a", { progress: twoMonths })]);
+    const old = { id: "a", organizationId: ORG, lockedAt: ago(1000), ...readUpdateProgress(twoMonths, TODAY) };
+    const before = snapshot(w);
+    expect(await runLedgerUpdate(w.supabase, old, () => clock)).toEqual({ next: null, outcome: "lost" });
+    expect(syncLedger).not.toHaveBeenCalled();
+    expect(snapshot(w)).toEqual(before);
+  });
+
+  it("reclaimed while the GST estimate was worked out, it does not mark the books as updated", async () => {
+    const w = workspace([jobRow("a", { progress: { from: "2026-12-26", to: TODAY } })]);
+    computeGstReturn.mockImplementationOnce(async () => {
+      w.job("a").locked_at = LATER;
+      return { payload: { status: "INCOMPLETE" } };
+    });
+    expect(await w.run("a")).toEqual({ next: null, outcome: "lost" });
+    expect(w.settings()).toEqual(settingsRow());
+  });
+
+  it("a run that fails after losing the job does not throw or show a failure", async () => {
+    const w = workspace([jobRow("a", { progress: twoMonths })]);
+    let before: unknown;
+    syncLedger.mockImplementationOnce(async () => {
+      w.job("a").locked_at = LATER;
+      before = snapshot(w);
+      throw new Error("statement timeout");
+    });
+    expect(await w.run("a")).toEqual({ next: null, outcome: "lost" });
+    expect(snapshot(w)).toEqual(before);
+  });
+
+  it("a finished row is not started again by an old run", async () => {
+    const w = workspace([jobRow("a", { status: "SUCCEEDED", progress: twoMonths })]);
+    expect(await w.run("a")).toMatchObject({ outcome: "lost" });
+    expect(syncLedger).not.toHaveBeenCalled();
+  });
+
+  it("each renewal is later than the stored time, even when that is ahead of this clock", async () => {
+    const ahead = "2026-12-25T06:30:05.123456+00:00";
+    const w = workspace([jobRow("a", { locked_at: ahead, progress: { from: "2026-12-01", to: TODAY } })]);
+    let during = "";
+    syncLedger.mockImplementationOnce(async () => {
+      during = w.job("a").locked_at as string;
+      return { posted: 1, failed: 0 };
+    });
+    expect(await w.run("a")).toMatchObject({ outcome: "finished" });
+    expect(during).toBe("2026-12-25T06:30:05.124Z");
   });
 });
 
@@ -211,6 +337,7 @@ describe("queueLedgerUpdate", () => {
   it.each([
     ["is running", { status: "RUNNING", progress: { from: "2026-04-01", to: TODAY } }],
     ["has already finished the first months", { status: "RETRYING", progress: { from: "2026-09-01", to: TODAY } }],
+    ["stops yesterday", { status: "QUEUED", progress: { from: "2026-04-01", to: "2026-12-24" } }],
     ["belongs to another workspace", { status: "QUEUED", organization_id: OTHER, progress: { from: "2026-04-01", to: TODAY } }],
   ])("queues when the other update %s", async (_name, other) => {
     const w = workspace([jobRow("a", other)]);

@@ -48,7 +48,7 @@ writes a `background_jobs` row that nothing ever executes, and shipments sit in
 `SUPABASE_SERVICE_ROLE_KEY` is not optional: jobs write across tenants and bypass RLS,
 so without it every drain fails and shipments stay `QUEUED`.
 
-Then add **four** scheduled tasks on the **same** PostBus web container (do not create a second Coolify application). Overlapping runs are safe: `claim_background_jobs` uses `FOR UPDATE SKIP LOCKED`. Keep frequency `* * * * *`. Do not raise `INDIA_POST_BOOKING_CONCURRENCY` or `INDIA_POST_BOOKING_BATCH_SIZE` in this phase.
+Then add these scheduled tasks on the **same** PostBus web container (do not create a second Coolify application). Overlapping runs are safe: `claim_background_jobs` uses `FOR UPDATE SKIP LOCKED`. Keep frequency `* * * * *`. Do not raise `INDIA_POST_BOOKING_CONCURRENCY` or `INDIA_POST_BOOKING_BATCH_SIZE` in this phase.
 
 | Lane | Command |
 | --- | --- |
@@ -57,6 +57,7 @@ Then add **four** scheduled tasks on the **same** PostBus web container (do not 
 | Sales invoices | `JOB_TYPES=sales-invoice-issue node scripts/drain-jobs.mjs` |
 | WhatsApp | `JOB_TYPES=vachat-notify,wati-notify node scripts/drain-jobs.mjs` (own lane: a bulk tracking sync can hold the Other lane for minutes) |
 | Other | `JOB_TYPES=invoice-generation,tracking-sync,shopify-fulfillment,shopify-address-correction,wati-notify,vachat-notify,manifest-generation,manifest-email,manifest-whatsapp,webhook-processing,shopify-sync,woocommerce-sync,woocommerce-tracking,india-post-events,notifications,cleanup,reports node scripts/drain-jobs.mjs` |
+| AI Accountant (`postbus-accounting-drain`, timeout 300) | `JOB_TYPES=accounting-rebuild,gst-draft node scripts/drain-jobs.mjs` (**not created yet on the live server**; until it is, books never update) |
 
 `scripts/drain-jobs.mjs` appends `JOB_TYPES` as `?types=` on `POST /api/cron/jobs`. Unknown types are rejected. A job type that no enabled task lists is never claimed and waits in `QUEUED` with no error, so add every new job type to a lane here and in Coolify. Coolify rejects a command over 255 characters, so a full lane needs a second task. An untyped drain (`node scripts/drain-jobs.mjs` with no `JOB_TYPES`) still claims every due job.
 

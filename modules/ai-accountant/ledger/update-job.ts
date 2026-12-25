@@ -1,6 +1,6 @@
 /** Updates a workspace's books in the background, one month at a time. */
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { logError } from "@/lib/logger";
+import { logError, logInfo } from "@/lib/logger";
 import { fetchAll } from "@/lib/supabase/fetch-all";
 import { addDays, fiscalYearPeriod, isIsoDate, istDate, monthPeriod } from "@/modules/ai-accountant/period";
 import { createBackgroundJob } from "@/modules/jobs/service";
@@ -10,8 +10,9 @@ export const UPDATE_JOB_TYPE = "accounting-rebuild";
 const WORK_MS = 200_000;
 /** After this long claim_background_jobs takes a RUNNING job for dead and claims it again. */
 const STALE_LOCK_MS = 15 * 60_000;
-const STEP_ASIDE_MS = 60_000;
+export const STEP_ASIDE_MS = 60_000;
 const WAITING = ["PENDING", "QUEUED", "RETRYING"];
+const UNFINISHED = [...WAITING, "RUNNING"];
 
 type GstEstimate = { month: string; payablePaise: number; ordersMissingRate: number };
 
@@ -30,7 +31,14 @@ export type UpdateState = {
 /** What a job still has to do (`from` moves on after each month) and the totals so far. */
 type UpdateProgress = { from: string; to: string; posted: number; failed: number; startedAt?: string; through?: string };
 
-export type UpdateJob = { id: string; organizationId: string; from: string; to: string } & Partial<UpdateProgress>;
+/**
+ * `finished`: this job's part is done. `stepped_aside`: another update of the workspace is
+ * running, so the job is back in the queue. `lost`: another run has claimed this same job.
+ */
+export type UpdateOutcome = "finished" | "stepped_aside" | "lost";
+
+/** `lockedAt` is the row's `locked_at` as read by this run. It proves the job is still its own. */
+export type UpdateJob = { id: string; organizationId: string; lockedAt: string | null; from: string; to: string } & Partial<UpdateProgress>;
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isTimestamp = (value: unknown): value is string => typeof value === "string" && !Number.isNaN(Date.parse(value));
@@ -103,9 +111,10 @@ async function trySaveUpdateState(supabase: SupabaseClient, organizationId: stri
 }
 
 /**
- * Two updates at once could post a corrected cost after a return, so of a workspace's running
- * jobs only the one claimed first goes ahead. A job cannot see one whose claim is not committed
- * yet, so this is asked before every month, not just at the start.
+ * Whether another running job of the workspace was claimed or renewed before this one. Two updates
+ * at once could post a corrected cost after a return, and that order would stay wrong.
+ * Only safe straight after renewing this job's own claim: a job that is working is then always
+ * seen by one that wants to start, and is older than it.
  */
 async function anotherUpdateGoesFirst(supabase: SupabaseClient, job: UpdateJob, nowMs: number) {
   const { data: first, error } = await supabase
@@ -123,9 +132,41 @@ async function anotherUpdateGoesFirst(supabase: SupabaseClient, job: UpdateJob, 
   return Boolean(first && first.id !== job.id);
 }
 
-async function updateJobRow(supabase: SupabaseClient, job: UpdateJob, values: Record<string, unknown>) {
-  const { error } = await supabase.from("background_jobs").update(values).eq("organization_id", job.organizationId).eq("id", job.id);
+/** This run's claim on its job row. Every write goes through it and fails once another run has the row. */
+function holdClaim(supabase: SupabaseClient, job: UpdateJob, now: () => number) {
+  // Kept exactly as the database returned it: Postgres stores microseconds.
+  let token = job.lockedAt;
+
+  const write = async (values: Record<string, unknown>) => {
+    const row = supabase.from("background_jobs").update(values).eq("organization_id", job.organizationId).eq("id", job.id).eq("status", "RUNNING");
+    const { data, error } = await (token === null ? row.is("locked_at", null) : row.eq("locked_at", token)).select("locked_at").maybeSingle();
+    assertDone(error);
+    if (!data) return false;
+    token = data.locked_at as string | null;
+    return true;
+  };
+
+  return {
+    /** Renews the claim, saving `values` with it. False when the job is no longer this run's. */
+    renew: (values: Record<string, unknown> = {}) =>
+      write({ ...values, locked_at: new Date(Math.max(now(), token === null ? 0 : Date.parse(token) + 1)).toISOString() }),
+    /** Puts the job back in the queue without using an attempt. */
+    stepAside: () => write({ status: "RETRYING", next_attempt_at: new Date(now() + STEP_ASIDE_MS).toISOString(), locked_at: null }),
+  };
+}
+
+async function hasOtherUnfinishedUpdate(supabase: SupabaseClient, job: UpdateJob) {
+  const { data, error } = await supabase
+    .from("background_jobs")
+    .select("id")
+    .eq("organization_id", job.organizationId)
+    .eq("job_type", UPDATE_JOB_TYPE)
+    .in("status", UNFINISHED)
+    .neq("id", job.id)
+    .limit(1)
+    .maybeSingle();
   assertDone(error);
+  return Boolean(data);
 }
 
 async function estimateGst(supabase: SupabaseClient, organizationId: string, today: string): Promise<GstEstimate | null> {
@@ -138,16 +179,22 @@ async function estimateGst(supabase: SupabaseClient, organizationId: string, tod
 
 /**
  * Runs a claimed update job. `next` is what a new job carries on with when time ran out.
- * `steppedAside` means another update of this workspace is running: the job is already back
- * in the queue and must not be marked as done.
+ * Unless the outcome is `finished`, the caller must not touch the job row.
  */
 export async function runLedgerUpdate(
   supabase: SupabaseClient,
   job: UpdateJob,
   now: () => number = Date.now
-): Promise<{ next: { from: string; to: string } | null; steppedAside: boolean }> {
+): Promise<{ next: { from: string; to: string } | null; outcome: UpdateOutcome }> {
   const { organizationId, to } = job;
   const begun = now();
+  const claim = holdClaim(supabase, job, now);
+  const lost = (reason?: unknown) => {
+    const fields = { organizationId, jobId: job.id };
+    if (reason) logError("ai_accountant.update_job_lost", { ...fields, message: reason instanceof Error ? reason.message : "unknown" });
+    else logInfo("ai_accountant.update_job_lost", fields);
+    return { next: null, outcome: "lost" as const };
+  };
   const progress: UpdateProgress = {
     from: job.from,
     to,
@@ -163,11 +210,13 @@ export async function runLedgerUpdate(
 
   try {
     const { syncLedger } = await import("@/modules/ai-accountant/ledger/post");
-    while (progress.from <= to) {
+    for (;;) {
+      // In this order: see anotherUpdateGoesFirst.
+      if (!(await claim.renew())) return lost();
       if (await anotherUpdateGoesFirst(supabase, job, now())) {
-        await updateJobRow(supabase, job, { status: "RETRYING", next_attempt_at: new Date(now() + STEP_ASIDE_MS).toISOString(), locked_at: null });
-        return { next: null, steppedAside: true };
+        return (await claim.stepAside()) ? { next: null, outcome: "stepped_aside" } : lost();
       }
+      if (progress.from > to) break;
       await saveUpdateState(supabase, organizationId, shown("running"));
 
       const [year, month] = progress.from.split("-").map(Number);
@@ -179,20 +228,27 @@ export async function runLedgerUpdate(
       progress.through = chunk.from.slice(0, 7);
       progress.from = addDays(chunk.to, 1);
       // Saved after every month, so a job killed later is claimed again from here.
-      await updateJobRow(supabase, job, { progress: { ...progress } });
+      if (!(await claim.renew({ progress: { ...progress } }))) return lost();
 
       if (progress.from <= to && now() - begun > WORK_MS) {
         await createBackgroundJob(supabase, { organizationId, jobType: UPDATE_JOB_TYPE, progress: { ...progress } });
         await trySaveUpdateState(supabase, organizationId, shown("running"));
-        return { next: { from: progress.from, to }, steppedAside: false };
+        return { next: { from: progress.from, to }, outcome: "finished" };
       }
     }
 
     const finished = new Date(now());
     const gst = await estimateGst(supabase, organizationId, istDate(finished));
-    await saveUpdateState(supabase, organizationId, { ...shown("idle"), gst }, { last_synced_at: finished.toISOString() });
-    return { next: null, steppedAside: false };
+    // The page keeps checking while another update is still to come.
+    const state = (await hasOtherUnfinishedUpdate(supabase, job)) ? "queued" : "idle";
+    if (!(await claim.renew())) return lost();
+    await saveUpdateState(supabase, organizationId, { ...shown(state), gst }, { last_synced_at: finished.toISOString() });
+    return { next: null, outcome: "finished" };
   } catch (error) {
+    // The caller marks the job as failed when this throws, so only throw while the job is still
+    // this run's. Renewing keeps it that way for 15 minutes. When even that cannot be asked, the
+    // row stays as it is and the job is claimed again later.
+    if (!(await claim.renew().catch(() => false))) return lost(error);
     await trySaveUpdateState(supabase, organizationId, shown("failed"));
     // Repeating an update posts nothing twice, so whatever went wrong the job is tried again.
     throw Object.assign(new Error(error instanceof Error ? error.message : "Could not update the books.", { cause: error }), {
@@ -244,7 +300,10 @@ export async function queueLedgerUpdate(
       .order("id")
       .range(start, end)
   );
-  const covering = waiting.filter((job) => readUpdateProgress(job.progress, today).from <= from);
+  const covering = waiting.filter((job) => {
+    const range = readUpdateProgress(job.progress, today);
+    return range.from <= from && range.to >= today;
+  });
   if (covering.length) {
     const isHeldBack = (job: { next_attempt_at: string | null }) => Boolean(job.next_attempt_at && Date.parse(job.next_attempt_at) > Date.now());
     if (covering.every(isHeldBack)) await releaseWaitingJob(supabase, organizationId, covering[0]!.id);

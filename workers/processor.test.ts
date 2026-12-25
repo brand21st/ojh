@@ -5,6 +5,10 @@ const syncLedger = vi.hoisted(() => vi.fn());
 let db: ReturnType<typeof fakeDb>;
 vi.mock("@/lib/supabase/admin", () => ({ hasAdminClient: () => true, createAdminClient: () => db.supabase }));
 vi.mock("@/modules/ai-accountant/ledger/post", () => ({ syncLedger }));
+const usesDatabaseJobRunner = vi.hoisted(() => vi.fn(() => true));
+const enqueueJob = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/env", async (original) => ({ ...(await original<typeof import("@/lib/env")>()), usesDatabaseJobRunner }));
+vi.mock("@/lib/queue/queues", () => ({ enqueueJob }));
 
 import { processJob } from "@/workers/processor";
 
@@ -51,9 +55,36 @@ describe("accounting-rebuild jobs", () => {
     expect(row("a")).toMatchObject({ status: "RETRYING", attempt_count: 2, progress: { from: "2026-12-01", posted: 1 } });
   });
 
+  it.each([
+    ["finishes", async () => ({ posted: 1, failed: 0 })],
+    ["throws", async () => Promise.reject(new Error("statement timeout"))],
+  ])("leaves the row alone when a run that lost it %s", async (_name, end) => {
+    db = fakeDb({ background_jobs: [job("a")], accounting_settings: [{ organization_id: ORG, last_synced_at: null }] });
+    let before: Row = {};
+    syncLedger.mockImplementationOnce(async () => {
+      row("a").locked_at = new Date(Date.now() + 60_000).toISOString();
+      before = structuredClone(row("a"));
+      return end();
+    });
+    await process("a");
+    expect(row("a")).toEqual(before);
+    expect(db.tables.shipment_job_attempts ?? []).toEqual([]);
+    expect(db.tables.accounting_settings).toMatchObject([{ last_synced_at: null, update_state: { state: "running" } }]);
+  });
+
+  it("with the Redis runner a job that stepped aside is sent again", async () => {
+    usesDatabaseJobRunner.mockReturnValueOnce(false);
+    db = fakeDb({ background_jobs: [job("a", { locked_at: new Date(Date.now() - 5000).toISOString() }), job("b", { locked_at: null })] });
+    await process("b");
+    expect(row("b")).toMatchObject({ status: "RETRYING" });
+    expect(enqueueJob).toHaveBeenCalledWith("accounting-rebuild", { organizationId: ORG, jobId: "b" }, expect.objectContaining({ delay: 60_000 }));
+  });
+
   it("does not run a job whose dates cannot be read", async () => {
     db = fakeDb({ background_jobs: [job("a")] }, { fail: ({ table, kind }) => table === "background_jobs" && kind === "read" });
-    await expect(process("a")).rejects.toThrow();
+    // Without the row this run cannot know whether the job is still its own, so it changes nothing.
+    await process("a");
+    expect(row("a")).toMatchObject({ status: "RUNNING", attempt_count: 1 });
     expect(syncLedger).not.toHaveBeenCalled();
   });
 });
