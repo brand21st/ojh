@@ -277,6 +277,23 @@ describe("the framed store", () => {
       expect(playing()).toContain("best");
     });
 
+    it("when nothing on the screen can move, playing the screen goes to the first section that can", async () => {
+      await mode(true);
+      await send(moving);
+      const message = { type: STORE_PREVIEW_PLAY, sectionId: null };
+      await post(message);
+      expect(playing().length).toBeGreaterThan(0);
+      expect(scrollTo).not.toHaveBeenCalled();
+      settle();
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 900, 300, 200));
+      await post(message);
+      expect(playing()).toEqual([]);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      await send();
+      await post(message);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+    });
+
     it("plays nothing in a store with Motion off", async () => {
       await mode(true, "best");
       await send();

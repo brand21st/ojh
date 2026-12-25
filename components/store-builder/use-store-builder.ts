@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "@/lib/hooks/use-api";
 import { useMe } from "@/lib/hooks/use-me";
@@ -76,6 +76,13 @@ export function useStoreBuilder() {
   return useQuery({ queryKey: BUILDER_KEY, queryFn: () => api<StoreBuilderState>("/api/v1/inventory/storefront/builder") });
 }
 
+const DRAFT_SCOPE = "store-builder-draft";
+
+/** A save of the draft is on its way, for example the last one of an editor that was just closed. */
+export function useIsSavingDraft() {
+  return useIsMutating({ predicate: ({ options }) => options.scope?.id === DRAFT_SCOPE }) > 0;
+}
+
 export function useBuilderMutations() {
   const queryClient = useQueryClient();
   /** Stops a read that started before the change, so it can't put the old copy back. */
@@ -88,7 +95,7 @@ export function useBuilderMutations() {
     void queryClient.invalidateQueries({ queryKey: STOREFRONT_KEY });
   };
   const saveDraft = useMutation({
-    scope: { id: "store-builder-draft" },
+    scope: { id: DRAFT_SCOPE },
     mutationFn: (input: StoreDraft & { expectedDraftUpdatedAt?: string | null }) =>
       api<StoreBuilderState>("/api/v1/inventory/storefront/builder/draft", { method: "PUT", body: JSON.stringify(input) }),
     onSuccess: setState,

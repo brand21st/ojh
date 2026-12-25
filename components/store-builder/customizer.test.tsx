@@ -10,10 +10,13 @@ import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules
 
 /** Customize with a server that tidies what it stores, as the real one does. */
 
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
+type Shown = { motion: string; play: { id: number; sectionId: string | null } | undefined };
+/** What the preview got, render by render. */
+const shown = vi.hoisted(() => ({ list: [] as Shown[] }));
 vi.mock("sonner", () => ({ toast }));
 vi.mock("@/lib/images/optimize-client", () => ({ optimizeImageFile: async (file: File) => file }));
-vi.mock("@/components/store-builder/parts", async (original) => ({ ...(await original<typeof import("@/components/store-builder/parts")>()), StorefrontPreviewPane: () => null }));
+vi.mock("@/components/store-builder/parts", async (original) => ({ ...(await original<typeof import("@/components/store-builder/parts")>()), StorefrontPreviewPane: ({ store, playRequest }: { store: { layout: { motion: string } }; playRequest?: Shown["play"] }) => { shown.list.push({ motion: store.layout.motion, play: playRequest }); return null; } }));
 
 const BUILDER = "/api/v1/inventory/storefront/builder";
 const LAMP = "00000000-0000-4000-8000-000000000001";
@@ -26,6 +29,8 @@ let clean: (draft: StoreDraft) => StoreDraft;
 let hold: { url: string; release: () => void; until: Promise<void> } | null;
 /** What goes wrong with saves: refused, or stored while the answer gets lost. */
 let trouble: "refused" | "answer lost" | null;
+/** A discard or restore: refused before it happens, or done while the answer gets lost. */
+let replaceTrouble: "not done" | "answer lost" | null;
 /** What a restore puts in the draft, and what a discard goes back to. */
 let older: StoreDraft;
 let client: QueryClient;
@@ -79,6 +84,8 @@ beforeEach(() => {
   clean = (draft) => draft;
   hold = null;
   trouble = null;
+  replaceTrouble = null;
+  shown.list = [];
   state = { draftUpdatedAt: null, publishedLayout: null, publishedAt: null, hasUnpublishedChanges: false, businessCategory: null } as unknown as StoreBuilderState;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -98,12 +105,19 @@ beforeEach(() => {
       state = { ...state, draft: store(draft), draftUpdatedAt: `s${++stamp}`, hasUnpublishedChanges: true };
       if (trouble === "answer lost") return refuse("Bad gateway", "INTERNAL_ERROR", 502);
     }
-    if (url === `${BUILDER}/draft` && method === "DELETE") state = { ...state, draft: older, draftUpdatedAt: null, hasUnpublishedChanges: false };
-    if (url.endsWith("/versions")) return reply([{ id: "v1", label: "published", publishedAt: "2026-01-01T00:00:00.000Z", publishedBy: null, themeId: null, sectionCount: 2, accentColor: null }]);
+    const replaces = (url === `${BUILDER}/draft` && method === "DELETE") || url.endsWith("/restore");
+    const lost = () => refuse("Bad gateway", "INTERNAL_ERROR", 502);
+    if (replaces && replaceTrouble === "not done") return lost();
+    if (url === `${BUILDER}/draft` && method === "DELETE") {
+      state = { ...state, draft: older, draftUpdatedAt: null, hasUnpublishedChanges: false };
+      if (replaceTrouble) return lost();
+    }
+    if (url.endsWith("/versions")) return reply([{ id: "v1", label: "published", publishedAt: "2026-01-01T00:00:00.000Z", publishedBy: null, themeId: older.layout.themeId, sectionCount: older.layout.sections.length, accentColor: older.layout.tokens.accent.toUpperCase() }]);
     if (url.endsWith("/versions/v1/restore")) {
       state = { ...state, draft: older, draftUpdatedAt: `s${++stamp}`, hasUnpublishedChanges: true };
-      return reply(state);
+      return replaceTrouble ? lost() : reply(state);
     }
+    if (url === `${BUILDER}/publish` && !state.draftUpdatedAt) return refuse("There are no changes to publish.", "VALIDATION_ERROR", 422);
     if (url === `${BUILDER}/publish` && input.expectedDraftUpdatedAt !== state.draftUpdatedAt) return stale();
     if (url === `${BUILDER}/publish`) state = { ...state, draftUpdatedAt: null, publishedLayout: state.draft.layout, hasUnpublishedChanges: false };
     if (url.startsWith(BUILDER) && !url.includes("summaries")) return reply(state);
@@ -431,4 +445,243 @@ it("a save whose answer got lost is recognised and not called someone else’s c
   await autosave();
   expect(stored()).toMatchObject({ title: "One two" });
   expect(host.textContent).not.toContain("Someone else changed this draft.");
+});
+
+const motion = (name: string) => [...host.querySelectorAll<HTMLInputElement>("[role=radiogroup] input")].find((item) => item.closest("label")!.textContent === name)!;
+const choose = async (name: string) => { await act(async () => motion(name).click()); await settle(); };
+/** The requests that reached the preview, each with the motion the preview had by then. */
+const plays = () => shown.list.filter(({ play }, index) => play && play.id !== shown.list.slice(0, index).findLast((item) => item.play)?.play!.id).map((item) => [item.motion, item.play!.sectionId]);
+
+it("Theme starts with Motion, and a change is saved and played once with the new motion", async () => {
+  await open(makeSection("rich_text", "story"));
+  await click("Theme");
+  expect(host.querySelector("fieldset section h3")!.textContent).toBe("Motion");
+  expect([...host.querySelectorAll("[role=radiogroup] label")].map((label) => label.textContent)).toEqual(["Off", "Gentle", "Lively"]);
+  expect(motion("Off").checked).toBe(true);
+  expect(button("Play")!.disabled).toBe(true);
+  expect(plays()).toEqual([]);
+
+  await choose("Lively");
+  expect(plays()).toEqual([["lively", null]]);
+  await autosave();
+  expect(state.draft.layout.motion).toBe("lively");
+  expect(plays()).toHaveLength(1);
+  await choose("Gentle");
+  expect(plays()).toEqual([["lively", null], ["gentle", null]]);
+  await click("Play");
+  await click("Play");
+  expect(plays()).toHaveLength(4);
+});
+
+it("turning Motion off plays nothing", async () => {
+  await open(makeSection("rich_text", "story"), { motion: "lively" });
+  await click("Theme");
+  await choose("Off");
+  await autosave();
+  expect(state.draft.layout.motion).toBe("off");
+  expect(plays()).toEqual([]);
+});
+
+it("editing text, a colour or a photo never plays", async () => {
+  await open(makeSection("image_text", "photo", { title: "A" }), { motion: "lively" });
+  await type("Heading", "Hand made");
+  const input = host.querySelector<HTMLInputElement>("input[type=file]")!;
+  Object.defineProperty(input, "files", { configurable: true, value: [new File(["x"], "a.jpg", { type: "image/jpeg" })] });
+  await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+  await settle();
+  await click("Theme");
+  await type("Accent colour", "#445566");
+  await autosave();
+  expect(stored()).toMatchObject({ title: "Hand made", imageUrl: "/new.jpg" });
+  expect(state.draft.layout.tokens.accent).toBe("#445566");
+  expect(plays()).toEqual([]);
+});
+
+it("a half-written review and story step are still there after an autosave finishes while typing", async () => {
+  await open(makeSection("testimonials", "reviews"));
+  await click("Add review");
+  await type("Review", "Lovely ");
+  const finish = waiting(`${BUILDER}/draft`);
+  await autosave();
+  await type("Review", "Lovely work ");
+  await finish();
+  expect(field("Review").value).toBe("Lovely work ");
+  await autosave();
+  expect(field("Review").value).toBe("Lovely work ");
+  await act(async () => root.render(null));
+  await settle();
+
+  await open(makeSection("story_steps", "steps"));
+  await click("Add step");
+  await type("Step 1 heading", "We ");
+  const finishSteps = waiting(`${BUILDER}/draft`);
+  await autosave();
+  await type("Step 1 heading", "We spin ");
+  await finishSteps();
+  expect(field("Step 1 heading").value).toBe("We spin ");
+  await autosave();
+  expect(field("Step 1 heading").value).toBe("We spin ");
+});
+
+const leave = async () => { await act(async () => root.render(<QueryClientProvider client={client}>{null}</QueryClientProvider>)); await settle(); };
+const comeBack = async () => { await act(async () => root.render(<QueryClientProvider client={client}><StoreCustomizer /></QueryClientProvider>)); await settle(); };
+
+it("leaving Customize saves what was just typed", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  await type("Heading", "Last words");
+  await leave();
+  expect(stored()).toMatchObject({ title: "Last words" });
+  await autosave();
+  expect(attempts()).toBe(1);
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
+it("leaving while a save is running saves the newer edit after it, and Customize opens again with it", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  const finish = waiting(`${BUILDER}/draft`);
+  await type("Heading", "One");
+  await autosave();
+  await type("Heading", "One two");
+  await leave();
+  await comeBack();
+  expect(host.querySelector("[aria-label='Loading store editor']")).not.toBeNull();
+  await finish();
+  await settle();
+  expect(stored()).toMatchObject({ title: "One two" });
+  expect(host.querySelector("ol li button")!.textContent).toContain("One two");
+  expect(host.textContent).not.toContain("Someone else changed this draft");
+  expect(attempts()).toBe(2);
+});
+
+it("leaving with everything saved, or without an edit, sends nothing", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  await leave();
+  expect(attempts()).toBe(0);
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  await type("Heading", "One");
+  await autosave();
+  await leave();
+  expect(attempts()).toBe(1);
+});
+
+it("leaving with a refused draft tries once more and says the edits are lost", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  trouble = "refused";
+  await type("Heading", "One");
+  await autosave();
+  await leave();
+  for (let i = 0; i < 3; i++) await autosave();
+  expect(attempts()).toBe(2);
+  expect(toast.error.mock.calls).toEqual([["Your last changes to the store design could not be saved."]]);
+});
+
+it("leaving with an unfinished row saves the rest once and names what was left out", async () => {
+  await open(makeSection("video_shopping", "videos", { videos: [video(LINK)] }));
+  await type("Heading", "Watch");
+  await type("YouTube or Vimeo link", "");
+  await leave();
+  await autosave();
+  expect(stored()).toMatchObject({ title: "Watch", videos: [{ url: LINK }] });
+  expect(attempts()).toBe(1);
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(toast.warning).toHaveBeenCalledTimes(1);
+  expect(toast.warning.mock.calls[0][0]).toContain("1 video wasn’t finished");
+});
+
+it("leaving never overwrites someone else’s version", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  await type("Heading", "Mine");
+  // This screen has not read it yet.
+  state = { ...state, draft: draftOf(makeSection("rich_text", "story", { title: "Theirs" })), draftUpdatedAt: `s${++stamp}`, hasUnpublishedChanges: true };
+  await leave();
+  expect(stored()).toMatchObject({ title: "Theirs" });
+  expect(toast.error).toHaveBeenCalledTimes(1);
+
+  toast.error.mockClear();
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  await type("Heading", "Mine");
+  await someoneElseSaves(draftOf(makeSection("rich_text", "story", { title: "Theirs again" })));
+  const before = attempts();
+  await leave();
+  expect(stored()).toMatchObject({ title: "Theirs again" });
+  expect(attempts()).toBe(before);
+});
+
+it.each([["Publish", "Publish", `${BUILDER}/publish`, "POST", "Cancel"], ["Discard", "Discard draft", `${BUILDER}/draft`, "DELETE", "Keep editing"]])("%s waiting for an autosave can’t be pressed twice", async (opener, confirm, url, method, cancel) => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  await type("Heading", "One");
+  await autosave();
+  const finish = waiting(`${BUILDER}/draft`);
+  await type("Heading", "One two");
+  await autosave();
+  await click(opener);
+  await click(confirm);
+  const pressed = [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((item) => item.textContent === confirm)!;
+  expect(pressed.disabled).toBe(true);
+  expect(pressed.querySelector(".animate-spin")).not.toBeNull();
+  expect(button(cancel)!.disabled).toBe(true);
+  await click(confirm);
+  await act(async () => document.querySelector("[role=dialog]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(document.querySelector("[role=dialog]")).not.toBeNull();
+  await finish();
+  await settle();
+  expect(vi.mocked(fetch).mock.calls.filter(([to, init]) => to === url && init?.method === method)).toHaveLength(1);
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
+it("a discard whose answer got lost is done", async () => {
+  await open(makeSection("rich_text", "story", { title: "Live" }));
+  await type("Heading", "Draft");
+  await autosave();
+  replaceTrouble = "answer lost";
+  await click("Discard");
+  await click("Discard draft");
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(toast.success).toHaveBeenLastCalledWith("Draft discarded.");
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(host.querySelector("ol li button")!.textContent).toContain("Live");
+});
+
+it("a discard that did not happen says so and keeps the draft", async () => {
+  await open(makeSection("rich_text", "story", { title: "Live" }));
+  await type("Heading", "Draft");
+  await autosave();
+  replaceTrouble = "not done";
+  await click("Discard");
+  await click("Discard draft");
+  expect(toast.error).toHaveBeenLastCalledWith("Bad gateway");
+  expect(toast.success).not.toHaveBeenCalled();
+  expect(document.querySelector("[role=dialog]")).not.toBeNull();
+  expect(field("Heading").value).toBe("Draft");
+  expect(button("Discard draft")!.disabled).toBe(false);
+});
+
+it("a restore whose answer got lost is done", async () => {
+  await open(makeSection("rich_text", "story", { title: "Old" }));
+  await type("Heading", "New");
+  await autosave();
+  await click("History");
+  replaceTrouble = "answer lost";
+  await click("Restore to draft");
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(toast.success).toHaveBeenLastCalledWith("Version copied to your draft. Review it, then publish.");
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(host.querySelector("ol li button")!.textContent).toContain("Old");
+});
+
+it("a restore that did not happen says so, also when someone else changed the draft meanwhile", async () => {
+  await open(makeSection("rich_text", "story", { title: "Old" }));
+  await type("Heading", "New");
+  await autosave();
+  await click("History");
+  replaceTrouble = "not done";
+  await click("Restore to draft");
+  expect(toast.error).toHaveBeenLastCalledWith("Bad gateway");
+  expect(field("Heading").value).toBe("New");
+  state = { ...state, draft: draftOf(makeSection("rich_text", "story", { title: "Theirs" }), { themeId: "midnight" }), draftUpdatedAt: `s${++stamp}` };
+  await click("Restore to draft");
+  expect(toast.error).toHaveBeenCalledTimes(2);
+  expect(toast.success).not.toHaveBeenCalled();
 });

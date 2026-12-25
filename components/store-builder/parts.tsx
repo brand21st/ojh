@@ -68,7 +68,18 @@ export function focusFirst(...ids: Array<string | null>) {
 export function showOpened(tabsId: string, focusId?: string) {
   const tabs = document.getElementById(tabsId);
   tabs?.scrollIntoView({ block: "nearest" });
-  (focusId ? document.getElementById(focusId) : tabs?.querySelector<HTMLElement>("[aria-selected=true]"))?.focus();
+  // It is right at the tabs. Scrolling to it as well would stop the scroll above and leave it behind the bars that stick.
+  (focusId ? document.getElementById(focusId) : tabs?.querySelector<HTMLElement>("[aria-selected=true]"))?.focus({ preventScroll: true });
+}
+
+/** Asks the preview to play its motion. `upToDate` is false while the preview still shows an older draft, and then the request waits. */
+export function usePreviewPlay(upToDate: boolean) {
+  const [asked, setAsked] = useState<{ id: number; sectionId: string | null }>();
+  return {
+    playRequest: upToDate ? asked : undefined,
+    /** One section, or with null everything from the top of the screen down. */
+    play: (sectionId: string | null) => setAsked((last) => ({ id: (last?.id ?? 0) + 1, sectionId })),
+  };
 }
 
 /** Stays focusable while busy: a disabled button loses the keyboard's place. */

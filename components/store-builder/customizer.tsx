@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { flushSync } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -27,12 +27,13 @@ import type { StoreBuilderState } from "@/modules/storefront/builder";
 import type { Paginated, ProductRecord } from "@/types/api";
 import { StorefrontFooterForm } from "./storefront-footer-form";
 import { StoreFactsNotice } from "./pages-panel";
-import { RetryButton, showOpened, StorefrontPreviewPane, useRetry } from "./parts";
+import { RetryButton, showOpened, StorefrontPreviewPane, usePreviewPlay, useRetry } from "./parts";
 import { HeaderForm, ProductPageForm, SectionSettingsForm, ThemeTokensForm, WhatsAppButtonForm } from "./section-editors";
+import { MotionControl } from "./motion-control";
 import { SectionList } from "./section-list";
 import { VersionHistoryDialog } from "./version-history";
 import styles from "./store-builder.module.css";
-import { uploadSectionImage, useCanEditStore, useStoreBuilder, useStorefront, type Storefront } from "./use-store-builder";
+import { uploadSectionImage, useCanEditStore, useIsSavingDraft, useStoreBuilder, useStorefront, type Storefront } from "./use-store-builder";
 import { useStoreDraft } from "./use-store-draft";
 import { useStoreFacts } from "./use-store-pages";
 
@@ -51,8 +52,11 @@ const BACK_ID = "customize-back";
 export function StoreCustomizer() {
   const storefront = useStorefront();
   const builder = useStoreBuilder();
-  // Once open, the editor stays: a later read that fails must not take unsaved edits with it.
-  if (storefront.data && builder.data) return <Customizer storefront={storefront.data} builder={builder.data} refetch={builder.refetch} />;
+  const saving = useIsSavingDraft();
+  // Not before the last save of an editor that was just closed. Once open, it stays: a later read that fails must not take unsaved edits with it.
+  const [opened, setOpened] = useState(false);
+  if (!opened && !saving && storefront.data && builder.data) setOpened(true);
+  if (opened && storefront.data && builder.data) return <Customizer storefront={storefront.data} builder={builder.data} refetch={builder.refetch} />;
   if (storefront.isError || builder.isError) {
     const error = storefront.error ?? builder.error;
     return (
@@ -88,6 +92,8 @@ function Customizer({ storefront, builder, refetch }: { storefront: Storefront; 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  /** Pressed and not finished. It can first have to wait for a save. */
+  const [acting, setActing] = useState<"publish" | "discard" | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const saveRetry = useRetry(store.save);
   const reload = useRetry(async () => {
@@ -109,6 +115,14 @@ function Customizer({ storefront, builder, refetch }: { storefront: Storefront; 
     [bundles.data, categories.data, draft, facts.data, products.data, storefront]
   );
   const deferredPreview = useDeferredValue(preview);
+  const { playRequest, play } = usePreviewPlay(deferredPreview === preview);
+  const previewPane = useRef<HTMLElement>(null);
+  const sectionOpened = useRef(false);
+  useEffect(() => {
+    // The row or window that was used is gone, so the keyboard moves into the section.
+    if (sectionOpened.current) showOpened(TABS_ID, BACK_ID);
+    sectionOpened.current = false;
+  }, [selectedId]);
 
   const sections = draft.layout.sections;
   const selected = sections.find((section) => section.id === selectedId) ?? null;
@@ -125,15 +139,23 @@ function Customizer({ storefront, builder, refetch }: { storefront: Storefront; 
     });
     showOpened(TABS_ID, target.area === "section" ? BACK_ID : undefined);
   }
+  function replay() {
+    // On a phone the preview is below the settings.
+    const pane = previewPane.current;
+    if (pane && pane.getBoundingClientRect().top > window.innerHeight / 2) pane.scrollIntoView({ block: "start" });
+    play(null);
+  }
   async function doPublish() {
-    const { ok, problem } = await store.publish();
+    setActing("publish");
+    const { ok, problem } = await store.publish().finally(() => setActing(null));
     // What went wrong with a save is shown behind the dialog.
     setConfirmPublish(false);
     if (ok) toast.success(unfinished ? "Published, except what isn’t finished." : "Published. Your store is updated.");
     else if (problem) toast.error(problem);
   }
   async function doDiscard() {
-    const { ok, problem } = await store.discard();
+    setActing("discard");
+    const { ok, problem } = await store.discard().finally(() => setActing(null));
     if (!ok) return toast.error(problem);
     setSelectedId(null);
     setConfirmDiscard(false);
@@ -173,8 +195,8 @@ function Customizer({ storefront, builder, refetch }: { storefront: Storefront; 
             <Button type="button" size="xs" variant="secondary" disabled={!dirty || conflict || busy !== null} onClick={() => void store.save().then((ok) => ok && toast.success(unfinished ? "Draft saved, except what isn’t finished." : "Draft saved."))}>Save draft</Button>
           ) : null}
           {canWrite ? (
-            <Button type="button" size="xs" disabled={!unpublished || busy === "publishing" || conflict} onClick={() => setConfirmPublish(true)}>
-              {busy === "publishing" ? <Loader2 className="animate-spin" /> : <Rocket />}Publish
+            <Button type="button" size="xs" disabled={!unpublished || acting !== null || conflict} onClick={() => setConfirmPublish(true)}>
+              {acting === "publish" ? <Loader2 className="animate-spin" /> : <Rocket />}Publish
             </Button>
           ) : null}
         </div>
@@ -233,17 +255,19 @@ function Customizer({ storefront, builder, refetch }: { storefront: Storefront; 
                     intro={<>Drag or use the arrows to reorder. Hidden sections stay saved. Or start from a <Link href="/dashboard/store-builder/themes?tab=layouts" className="font-medium text-brand underline-offset-2 hover:underline">ready-made layout</Link>.</>}
                     canWrite={canWrite}
                     onChange={(next) => setLayout({ sections: next })}
-                    onSelect={setSelectedId}
+                    onSelect={(id) => { sectionOpened.current = true; setSelectedId(id); }}
+                    onRestyled={play}
                   />
                 )}
               </section>
             ) : null}
 
             {panel === "theme" ? (
-              <section aria-labelledby="theme-title">
-                <div className="flex items-start justify-between gap-2">
+              <section aria-label="Theme">
+                <MotionControl value={draft.layout.motion} onChange={(motion) => { setLayout({ motion }); if (motion !== "off") play(null); }} onPlay={replay} />
+                <div className="mt-5 flex items-start justify-between gap-2">
                   <div>
-                    <h3 id="theme-title" className="text-sm font-semibold">{theme.name} theme</h3>
+                    <h3 className="text-sm font-semibold">{theme.name} theme</h3>
                     <p className="mt-1 text-xs text-muted">{theme.description}</p>
                   </div>
                   <Link href="/dashboard/store-builder/themes" className={cn(buttonVariants({ size: "xs", variant: "secondary" }), "shrink-0")}>Change theme</Link>
@@ -280,13 +304,13 @@ function Customizer({ storefront, builder, refetch }: { storefront: Storefront; 
           </fieldset>
         </div>
 
-        <aside className="w-full min-w-0 space-y-2 lg:sticky lg:top-28 lg:self-start">
+        <aside ref={previewPane} className="w-full min-w-0 scroll-mt-32 space-y-2 lg:sticky lg:top-28 lg:self-start">
           <StoreFactsNotice facts={facts} sections={sections} />
-          <StorefrontPreviewPane store={deferredPreview} published={storefront.published} label="Draft preview" note="your draft · customers see it after you publish" onSelect={openFromPreview} selectedId={panel === "sections" ? selected?.id ?? null : null} />
+          <StorefrontPreviewPane store={deferredPreview} published={storefront.published} label="Draft preview" note="your draft · customers see it after you publish" onSelect={openFromPreview} selectedId={panel === "sections" ? selected?.id ?? null : null} playRequest={playRequest} />
         </aside>
       </div>
 
-      <Dialog open={confirmPublish} onOpenChange={setConfirmPublish}>
+      <Dialog open={confirmPublish} onOpenChange={(isOpen) => acting === null && setConfirmPublish(isOpen)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Publish your store design?</DialogTitle>
@@ -298,21 +322,21 @@ function Customizer({ storefront, builder, refetch }: { storefront: Storefront; 
           {!storefront.published ? <p className="rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-200">Your store is hidden, so customers won’t see it until you turn on Store visible in Settings.</p> : null}
           {unfinished ? <p className="rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-200">{unfinished}</p> : null}
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => setConfirmPublish(false)}>Cancel</Button>
-            <Button type="button" disabled={busy === "publishing"} onClick={() => void doPublish()}>{busy === "publishing" ? <Loader2 className="animate-spin" /> : <Rocket />}Publish</Button>
+            <Button type="button" variant="ghost" disabled={acting !== null} onClick={() => setConfirmPublish(false)}>Cancel</Button>
+            <Button type="button" disabled={acting !== null} onClick={() => void doPublish()}>{acting === "publish" ? <Loader2 className="animate-spin" /> : <Rocket />}Publish</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <Dialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
+      <Dialog open={confirmDiscard} onOpenChange={(isOpen) => acting === null && setConfirmDiscard(isOpen)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Discard draft changes?</DialogTitle>
             <DialogDescription>The editor goes back to what customers see now. Published versions in History are not affected.</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => setConfirmDiscard(false)}>Keep editing</Button>
-            <Button type="button" className="bg-red-600 hover:bg-red-700" disabled={busy === "discarding"} onClick={() => void doDiscard()}>Discard draft</Button>
+            <Button type="button" variant="ghost" disabled={acting !== null} onClick={() => setConfirmDiscard(false)}>Keep editing</Button>
+            <Button type="button" className="bg-red-600 hover:bg-red-700" disabled={acting !== null} onClick={() => void doDiscard()}>{acting === "discard" ? <Loader2 className="animate-spin" /> : null}Discard draft</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -187,7 +187,12 @@ export function StorePreviewFrame() {
   }, [mode, store]);
 
   useEffect(() => {
-    if (playing) motion.current?.play(playing.sectionId);
+    if (!playing) return;
+    motion.current?.play(playing.sectionId);
+    if (playing.sectionId !== null || document.querySelector("[data-arrive]")) return;
+    // Nothing on screen can move, as with a plain hero. Then Play would seem to do nothing, so it goes to the first section that arrives.
+    const next = document.querySelector("[data-wait]")?.closest<HTMLElement>("[data-preview-section]")?.dataset.previewSection;
+    if (next) scrollToSection(next);
   }, [playing]);
 
   if (!store) return <StoreSkeleton />;

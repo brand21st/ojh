@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { ApiError } from "@/lib/hooks/use-api";
-import type { StoreBuilderState, StoreDraft } from "@/modules/storefront/builder";
+import type { StoreBuilderState, StoreDraft, StoreLayoutVersion } from "@/modules/storefront/builder";
 import { normalizeStorefrontFooterConfig } from "@/modules/storefront/footer";
-import { normalizeStoreLayout, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
+import { defaultSections, normalizeStoreLayout, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
 import { RowHistory, type StoredRows, type Unfinished } from "@/modules/storefront/pages/unfinished-rows";
 import { withServerCleaning } from "./server-cleaning";
-import { AUTOSAVE_MS, useBuilderMutations } from "./use-store-builder";
+import { AUTOSAVE_MS, useBuilderMutations, VERSIONS_KEY } from "./use-store-builder";
 import { mayHaveWorked } from "./use-store-pages";
 
 /** A draft on its way: `draft` is what was on screen, `stored` is what the server gets. */
@@ -54,6 +56,14 @@ const canAutosave = (state: State) => isDirty(state) && !state.conflict && !(sta
 const tidy = ({ layout, footer, featuredProductIds }: StoreDraft) => [normalizeStoreLayout(layout), normalizeStorefrontFooterConfig(footer), featuredProductIds];
 const holds = (server: StoreBuilderState, { stored }: Sent) => same(tidy(server.draft), tidy(stored));
 
+const isDiscarded = (server: StoreBuilderState) => server.draftUpdatedAt === null && !server.hasUnpublishedChanges;
+/** All that is known here of a version is its summary. A classic one has no theme or sections, and becomes the classic design. */
+function isRestored({ draft: { layout } }: StoreBuilderState, version: StoreLayoutVersion) {
+  return layout.themeId === (version.themeId ?? "classic")
+    && layout.sections.length === (version.sectionCount || defaultSections().length)
+    && (!version.accentColor || layout.tokens.accent.toLowerCase() === version.accentColor.toLowerCase());
+}
+
 const isStale = (error: unknown) => error instanceof ApiError && error.code === "CONFLICT";
 const reason = (error: unknown) => (error instanceof ApiError ? error.message : "Check your connection and try again.");
 
@@ -65,6 +75,7 @@ type Outcome = { ok: boolean; problem: string | null };
  * Saves the way use-page-draft.ts does. `incoming` is the copy that was read last.
  */
 export function useStoreDraft(incoming: StoreBuilderState, { canWrite, refetch }: { canWrite: boolean; refetch: Refetch }) {
+  const queryClient = useQueryClient();
   const mutations = useBuilderMutations();
   const [state, setState] = useState(() => open(incoming));
   const [history] = useState(() => {
@@ -183,21 +194,35 @@ export function useStoreDraft(incoming: StoreBuilderState, { canWrite, refetch }
     });
   }
 
-  /** Puts another draft on the server and on screen. */
-  async function swap(request: () => Promise<StoreBuilderState>): Promise<Outcome> {
+  /** Puts another draft on the server and on screen. `happened` recognises it on the server when the answer got lost. */
+  async function swap(request: () => Promise<StoreBuilderState>, happened: (server: StoreBuilderState) => boolean): Promise<Outcome> {
     try {
       replace(await request());
       return { ok: true, problem: null };
     } catch (error) {
-      // It may have happened all the same. Then the copy read here is shown, or is a conflict.
-      if (mayHaveWorked(error)) await refetch();
+      if (mayHaveWorked(error)) {
+        const { isSuccess, data: server } = await refetch();
+        if (isSuccess && server && happened(server)) {
+          replace(server);
+          return { ok: true, problem: null };
+        }
+        // Another copy than the one known here is shown, or is a conflict.
+      }
       return { ok: false, problem: reason(error) };
     }
   }
   /** Goes back to the live copy. */
-  const discard = () => run("discarding", () => swap(() => mutations.discard.mutateAsync()));
+  const discard = () => run("discarding", () => swap(() => mutations.discard.mutateAsync(), isDiscarded));
   /** Takes a published version as the draft. */
-  const restore = (versionId: string) => run("restoring", () => swap(() => mutations.restore.mutateAsync(versionId)));
+  const restore = (versionId: string) => run("restoring", () => {
+    const { draftUpdatedAt } = latest.current.server;
+    const version = queryClient.getQueryData<StoreLayoutVersion[]>(VERSIONS_KEY)?.find(({ id }) => id === versionId);
+    return swap(
+      () => mutations.restore.mutateAsync(versionId),
+      // A new stamp can also come from a save of this screen whose answer got lost.
+      (server) => version !== undefined && server.draftUpdatedAt !== draftUpdatedAt && isRestored(server, version) && !latest.current.unanswered.some((item) => holds(server, item))
+    );
+  });
 
   /** Drops what is on screen for the server's copy. */
   function reload(): Promise<Outcome> {
@@ -259,6 +284,17 @@ export function useStoreDraft(incoming: StoreBuilderState, { canWrite, refetch }
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsaved]);
+
+  const leave = useEffectEvent(() => {
+    const { conflict, busy, unfinished } = latest.current;
+    if (!canWrite || conflict || !(isDirty(latest.current) || busy === "saving" || unfinished)) return;
+    void run("saving", saveAll).then(() => {
+      const { unfinished } = latest.current;
+      if (isDirty(latest.current)) toast.error("Your last changes to the store design could not be saved.");
+      else if (unfinished) toast.warning(unfinished.left);
+    });
+  });
+  useEffect(() => () => leave(), []);
 
   return {
     draft: state.draft,

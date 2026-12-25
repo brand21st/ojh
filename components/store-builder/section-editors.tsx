@@ -22,6 +22,7 @@ import {
   type StoreLayout,
 } from "@/modules/storefront/layout/schema";
 import { isSampleReview } from "@/modules/storefront/layout/premium";
+import { sectionDescription, type SectionContext } from "@/modules/storefront/layout/section-picks";
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import { STORE_POLICY_SLUGS, STORE_POLICY_TITLES } from "@/modules/storefront/footer";
 import { pagePath, pageSlugFromHref, type StorePageLink } from "@/modules/storefront/pages/content";
@@ -31,7 +32,6 @@ import { ACCENT_PRESETS, AreaField, Choice, Field, HEX_COLOR, TextField, selectC
 import { BeforeAfterForm, CountdownForm, HeroPhotosForm, PhotoStripForm, ProductSpotlightForm, ScrollingWordsForm, StoryStepsForm, TileMosaicForm } from "./premium-section-editors";
 import { ProductPicker, type PickedProduct } from "./product-picker";
 import { editRow, rowKey } from "./row-identity";
-import { sectionDescription, type SectionContext } from "./section-list";
 import styles from "./store-builder.module.css";
 
 export type EditorCategory = { id: string; name: string };
