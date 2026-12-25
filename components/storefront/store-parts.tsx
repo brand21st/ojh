@@ -34,14 +34,15 @@ const ALL = Object.keys(FILES) as File[];
 
 /** Gets parts before they are shown, so that they are there at once. Never fails: a part that did not come is asked for again when it is shown. */
 export async function loadParts(files: Iterable<File> = ALL) {
-  await Promise.allSettled([...files].map(async (file) => keep(file, await FILES[file]())));
+  // What the page came with is here already, in files of its own: asking again would download it twice.
+  await Promise.allSettled([...files].filter((file) => !loaded[file]).map(async (file) => keep(file, await FILES[file]())));
 }
 
 /** The parts this page of a store shows, or the store behind an opened product. */
 export function partsOf(store: StorePayload): Set<File> {
   const parts = new Set<File>();
   if (!store.marketplace) return parts;
-  if (store.layout && store.layout.motion !== "off") parts.add("motion");
+  if ((store.layout?.motion ?? "off") !== "off") parts.add("motion");
   if (profileOf(store)) parts.add("profile");
   const sections = store.page?.content.sections ?? store.layout?.sections ?? [];
   const { isEmpty } = sectionContent(store, sections, homeFeatured(store));

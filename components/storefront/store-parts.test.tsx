@@ -61,6 +61,8 @@ it("a store loads the parts it shows, and one of the first layouts loads none", 
     }
   `);
   expect([...partsOf(marketplaceFixture)]).toEqual([]);
+  // As saved before stores had motion.
+  expect([...partsOf({ ...store([]), layout: { ...store([]).layout!, motion: undefined as never } })]).toEqual([]);
   expect([...partsOf(store([strip]))]).toEqual(["photo"]);
   expect([...partsOf(store([{ ...strip, visible: false }, makeSection("before_after", "empty")]))]).toEqual([]);
 });
