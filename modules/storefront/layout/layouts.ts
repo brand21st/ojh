@@ -1,16 +1,16 @@
 import { makeSection, normalizeSections, SECTION_SETTINGS, type LayoutSection, type SectionType, type StoreLayout, storeLayoutSchema, defaultSections } from "./schema";
-import { FESTIVE_TEXT } from "./premium";
+import { FESTIVE_TEXT, PREMIUM_TITLES } from "./premium";
 import {
   arrangeSections,
   BUSINESS_CATEGORY_IDS,
   findTheme,
-  isPremiumDesign,
+  sectionsWithoutPremium,
   starterMenu,
   themedHeader,
   themedTokens,
   withAutomaticEnd,
   withoutAutomaticEnd,
-  withoutPremiumDisplay,
+  withoutTitles,
   type BusinessCategory,
 } from "./themes";
 
@@ -249,8 +249,8 @@ export const STORE_LAYOUTS: StoreLayoutPreset[] = [
     blocks: [
       { type: "hero", style: "moving" },
       { type: "scrolling_words" },
-      { type: "featured_products", display: "grid", title: "New this week", autoFill: true },
-      { type: "tile_mosaic", title: "Shop by category" },
+      { type: "featured_products", display: "grid", title: "New arrivals", autoFill: true },
+      { type: "tile_mosaic", title: "Explore the store" },
       { type: "photo_strip" },
       { type: "catalog" },
     ],
@@ -298,14 +298,14 @@ export const STORE_LAYOUTS: StoreLayoutPreset[] = [
     look: "spotlight",
     name: "Spotlight",
     tagline: "One star product",
-    description: "One product gets the whole stage, then how it works in steps and what goes with it. For stores with a few products.",
+    description: "One product gets the whole stage, then how it works in steps and more from your store. For stores with a few products.",
     goal: "single-product",
     recommendedFor: ["beauty", "wellness", "ayurveda"],
     blocks: [
       { type: "product_spotlight" },
       { type: "scrolling_words" },
       { type: "story_steps" },
-      { type: "featured_products", display: "rail", title: "Goes well with it", autoFill: true },
+      { type: "featured_products", display: "rail", title: "More from the store", autoFill: true },
       { type: "catalog" },
     ],
     needsContent: ["story_steps"],
@@ -323,7 +323,7 @@ export const STORE_LAYOUTS: StoreLayoutPreset[] = [
       { type: "tile_mosaic" },
       { type: "shop_look", title: "Shop this room" },
       { type: "before_after" },
-      { type: "featured_products", display: "grid", title: "Picked for you", autoFill: true },
+      { type: "featured_products", display: "grid", title: "More to explore", autoFill: true },
       { type: "catalog" },
     ],
     needsContent: ["shop_look", "before_after"],
@@ -340,7 +340,7 @@ export const STORE_LAYOUTS: StoreLayoutPreset[] = [
     blocks: [
       { type: "countdown", style: "festive", title: FESTIVE_TEXT.title },
       { type: "tile_mosaic", title: "Pick a gift" },
-      { type: "featured_products", display: "grid", title: "Festive favourites", autoFill: true },
+      { type: "featured_products", display: "grid", title: "Festive picks", autoFill: true },
       { type: "photo_strip" },
       { type: "catalog" },
     ],
@@ -376,17 +376,12 @@ export function isLayoutRecommended(layout: StoreLayoutPreset, category: string 
   return Boolean(category) && layout.recommendedFor.includes(category as BusinessCategory);
 }
 
-const titlesOf = (layouts: StoreLayoutPreset[], type: SectionType) =>
-  layouts.flatMap((layout) => layout.blocks).flatMap((block) => (block.type === type && "title" in block && block.title !== undefined ? [block.title] : []));
-
-/** Titles that count as built in for this change, because a layout supplied them. Between older layouts a title stays. */
-function suppliedTitles(type: SectionType, toPremium: boolean, fromPremium: boolean): string[] {
-  if (toPremium) return titlesOf(STORE_LAYOUTS, type);
-  return fromPremium || type === "countdown" ? titlesOf(STORE_LAYOUTS.filter((layout) => layout.premium), type) : [];
-}
+/** Titles that a premium layout replaces, because a layout supplied them. Between older layouts a title stays. */
+const suppliedTitles = (type: SectionType) =>
+  STORE_LAYOUTS.flatMap((layout) => layout.blocks).flatMap((block) => (block.type === type && "title" in block && block.title !== undefined ? [block.title] : []));
 
 /** Applies a block's presentation (styles only) to a section, plus the block's title where the merchant has not set one. */
-function styled(section: LayoutSection, block: LayoutBlock, fresh: boolean, supplied: string[]): LayoutSection {
+function styled(section: LayoutSection, block: LayoutBlock, fresh: boolean): LayoutSection {
   const settings = { ...(section.settings as Record<string, unknown>) };
   if ("display" in block && block.display) settings.display = block.display;
   if ("autoFill" in block && block.autoFill) settings.autoFill = true;
@@ -397,7 +392,6 @@ function styled(section: LayoutSection, block: LayoutBlock, fresh: boolean, supp
   }
   // Retitle fresh sections, and reused ones still showing the built-in default; a merchant's own title stays.
   const defaultTitle = (SECTION_SETTINGS[block.type].parse({}) as { title?: string }).title;
-  if (supplied.includes(settings.title as string)) settings.title = defaultTitle;
   // An empty block title hides the heading (e.g. story-style category circles).
   if ("title" in block && block.title !== undefined && (fresh || !settings.title || settings.title === defaultTitle)) settings.title = block.title;
   if (block.type === "category_grid" && block.eyebrow && !settings.eyebrow) settings.eyebrow = block.eyebrow;
@@ -421,22 +415,22 @@ function undated(section: LayoutSection): LayoutSection {
 export function applyLayoutPreset(current: StoreLayout | null, preset: StoreLayoutPreset, options: { look?: boolean; keepBrandColors?: boolean } = {}): StoreLayout {
   const base = current ?? storeLayoutSchema.parse({ sections: defaultSections() });
   const toPremium = Boolean(preset.premium);
-  const fromPremium = isPremiumDesign(base);
-  const existing = fromPremium && !toPremium ? base.sections.map(withoutPremiumDisplay) : base.sections;
+  const existing = toPremium ? base.sections : sectionsWithoutPremium(base);
   const fresh = new Set<string>();
   const arranged = arrangeSections(existing, preset.blocks.map((block) => block.type), (type) => {
     const section = makeSection(type, type === "catalog" ? "catalog" : undefined);
     fresh.add(section.id);
     return section;
   });
-  // arrangeSections keeps the plan's order for the first blocks.length entries, except where it
-  // inserted hidden kept sections before the catalog; match blocks to sections by position among planned ones.
-  let blockIndex = 0;
+  // The visible sections are the planned ones, in the plan's order. Some are missing when the design was full.
+  const blocks = [...preset.blocks];
   const withStyles = arranged.map((section) => {
-    const block = preset.blocks[blockIndex];
-    if (!section.visible || !block || block.type !== section.type) return section;
-    blockIndex += 1;
-    return styled(section, block, fresh.has(section.id), suppliedTitles(block.type, toPremium, fromPremium));
+    if (!section.visible) return section;
+    const [block] = blocks.splice(0, blocks.findIndex((one) => one.type === section.type) + 1).slice(-1);
+    if (!block) return section;
+    // The festive title belongs to the festive style, however the section got here.
+    const titles = toPremium ? suppliedTitles(section.type) : section.type === "countdown" ? PREMIUM_TITLES.countdown : [];
+    return styled(withoutTitles(section, titles), block, fresh.has(section.id));
   });
   const sections = normalizeSections(toPremium ? withStyles.map(undated) : withStyles);
   const look = options.look && preset.look ? findTheme(preset.look) : null;

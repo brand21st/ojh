@@ -3,10 +3,18 @@
  * and some sections fall back to the store's own products. The live store and the dashboard preview both pick from here.
  * Client-safe. Imports only types from schema.ts, so the two files can never depend on each other in a circle.
  */
-import type { LayoutSection } from "./schema";
+import type { LayoutSection, SectionType } from "./schema";
 
 /** The festive countdown's words when the seller has not set any, and after its end date. */
 export const FESTIVE_TEXT = { title: "Festive picks are here", ctaLabel: "Shop now" } as const;
+
+/** Every title the premium layouts supply, by section, so that it can be told from the seller's own when another design comes. */
+export const PREMIUM_TITLES: Partial<Record<SectionType, string[]>> = {
+  featured_products: ["New arrivals", "New in", "The collection", "More from the store", "More to explore", "Festive picks"],
+  tile_mosaic: ["Explore the store", "Pick a gift"],
+  shop_look: ["Shop this room"],
+  countdown: [FESTIVE_TEXT.title],
+};
 
 const SAMPLE_REVIEW = { name: "Customer", quote: "Lovely quality and quick delivery!" };
 

@@ -15,7 +15,7 @@ import {
 } from "./schema";
 import { AI_THEMES, BUSINESS_CATEGORIES, BUSINESS_CATEGORY_IDS, STORE_THEMES, findTheme, hasMerchantContent, installTheme, isRecommended, recommendThemes } from "./themes";
 import { applyLayoutPreset, findLayout, isLayoutRecommended, recommendLayouts, STORE_LAYOUTS } from "./layouts";
-import { FESTIVE_TEXT } from "./premium";
+import { FESTIVE_TEXT, PREMIUM_TITLES } from "./premium";
 import { videoEmbed } from "./video";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -571,12 +571,12 @@ describe("premium layouts", () => {
   });
 
   it.each<[string, string, string[], Array<[type: string, settings: object]>]>([
-    ["cinema", "brand", ["ethnic", "fashion"], [["hero", { style: "moving" }], ["scrolling_words", {}], ["featured_products", { display: "grid", title: "New this week", autoFill: true }], ["tile_mosaic", { title: "Shop by category" }], ["photo_strip", {}]]],
+    ["cinema", "brand", ["ethnic", "fashion"], [["hero", { style: "moving" }], ["scrolling_words", {}], ["featured_products", { display: "grid", title: "New arrivals", autoFill: true }], ["tile_mosaic", { title: "Explore the store" }], ["photo_strip", {}]]],
     ["runway", "brand", ["fashion", "sports"], [["scrolling_words", {}], ["featured_products", { display: "tall", title: "New in", autoFill: true }], ["shop_look", { title: "Shop the look" }], ["photo_strip", {}]]],
     ["maison", "brand", ["jewellery", "gifts"], [["hero", { style: "duo" }], ["story_steps", {}], ["featured_products", { display: "grid", title: "The collection", autoFill: true }], ["product_spotlight", {}]]],
-    ["spotlight", "single-product", ["beauty", "wellness", "ayurveda"], [["product_spotlight", {}], ["scrolling_words", {}], ["story_steps", {}], ["featured_products", { display: "rail", title: "Goes well with it", autoFill: true }]]],
-    ["living", "browse", ["home-decor", "furniture", "kitchen"], [["tile_mosaic", { title: "" }], ["shop_look", { title: "Shop this room" }], ["before_after", {}], ["featured_products", { display: "grid", title: "Picked for you", autoFill: true }]]],
-    ["utsav", "offer", ["gifts", "food", "handicrafts"], [["countdown", { style: "festive", title: "Festive picks are here", endsAt: null }], ["tile_mosaic", { title: "Pick a gift" }], ["featured_products", { display: "grid", title: "Festive favourites", autoFill: true }], ["photo_strip", {}]]],
+    ["spotlight", "single-product", ["beauty", "wellness", "ayurveda"], [["product_spotlight", {}], ["scrolling_words", {}], ["story_steps", {}], ["featured_products", { display: "rail", title: "More from the store", autoFill: true }]]],
+    ["living", "browse", ["home-decor", "furniture", "kitchen"], [["tile_mosaic", { title: "" }], ["shop_look", { title: "Shop this room" }], ["before_after", {}], ["featured_products", { display: "grid", title: "More to explore", autoFill: true }]]],
+    ["utsav", "offer", ["gifts", "food", "handicrafts"], [["countdown", { style: "festive", title: "Festive picks are here", endsAt: null }], ["tile_mosaic", { title: "Pick a gift" }], ["featured_products", { display: "grid", title: "Festive picks", autoFill: true }], ["photo_strip", {}]]],
   ])("%s arranges its sections in order and turns motion on", (id, goal, recommendedFor, blocks) => {
     expect(findLayout(id)).toMatchObject({ goal, recommendedFor });
     const layout = apply(null, id);
@@ -646,8 +646,8 @@ describe("premium layouts", () => {
 
   it("titles that a layout supplied go with it, and the seller's stay", () => {
     const titleAfter = (type: LayoutSection["type"], ...ids: string[]) => settingsOf(apply(null, ...ids), type).title;
-    expect(titleAfter("featured_products", "spotlight", "cinema")).toBe("New this week");
-    expect(titleAfter("featured_products", "hero-product", "cinema")).toBe("New this week");
+    expect(titleAfter("featured_products", "spotlight", "cinema")).toBe("New arrivals");
+    expect(titleAfter("featured_products", "hero-product", "cinema")).toBe("New arrivals");
     expect(titleAfter("shop_look", "living", "runway")).toBe("Shop the look");
     expect(titleAfter("tile_mosaic", "utsav", "living")).toBe("");
     expect(titleAfter("featured_products", "spotlight", "lookbook")).toBe("New arrivals");
@@ -676,5 +676,125 @@ describe("premium layouts", () => {
         }
       }
     }
+  });
+
+  it("titles that a premium layout supplied go with it when an older theme is installed, and the seller's stay", () => {
+    const atelier = (start: StoreLayout) => installTheme(start, findTheme("atelier"), { applyLayout: true });
+    for (const id of PREMIUM) expect(settingsOf(atelier(apply(null, id)), "featured_products").title).toBe("Featured picks");
+    expect(settingsOf(apply(atelier(apply(null, "spotlight")), "hero-product"), "featured_products").title).toBe("Our bestseller");
+    expect(settingsOf(atelier(installTheme(apply(null, "spotlight"), findTheme("maison"), { applyLayout: true })), "featured_products").title).toBe("Featured picks");
+    expect(settingsOf(atelier(apply(null, "utsav")), "countdown").title).toBe("Ends soon");
+    const own = store(makeSection("featured_products", "f", { title: "Amma's choice" }));
+    expect(settingsOf(atelier(apply(own, "spotlight")), "featured_products").title).toBe("Amma's choice");
+    // Lookbook supplied this one, and stays in place when only the look changes.
+    const lookbook = installTheme(apply(null, "lookbook"), findTheme("cinema"));
+    expect(settingsOf(installTheme(lookbook, findTheme("nest")), "featured_products")).toMatchObject({ title: "New arrivals", autoFill: false });
+  });
+
+  it("the premium titles listed for clearing are the ones the layouts use", () => {
+    const used: Record<string, string[]> = {};
+    for (const block of STORE_LAYOUTS.filter((layout) => layout.premium).flatMap((layout) => layout.blocks)) if ("title" in block && block.title) (used[block.type] ??= []).push(block.title);
+    expect(PREMIUM_TITLES).toEqual(used);
+  });
+});
+
+describe("what the seller has when the design changes", () => {
+  const apply = (start: StoreLayout, ...ids: string[]) => ids.reduce((layout, id) => applyLayoutPreset(layout, findLayout(id)!), start);
+  const byId = (layout: StoreLayout, id: string) => layout.sections.find((s) => s.id === id);
+
+  it("a grid of chosen categories is kept, hidden, and comes back with its title", () => {
+    const settings = { title: "Our weaves", categoryIds: [uuid(1), uuid(2)] };
+    const base = storeLayoutSchema.parse({ sections: [makeSection("category_grid", "cats", settings), makeSection("catalog", "catalog")] });
+    for (const preset of STORE_LAYOUTS.filter((layout) => layout.premium)) {
+      const during = apply(base, preset.id);
+      expect(byId(during, "cats")).toMatchObject({ visible: false, settings });
+      expect(byId(apply(during, "category-explorer"), "cats")).toMatchObject({ visible: true, settings });
+    }
+    expect(byId(apply(base, "minimal"), "cats")).toMatchObject({ visible: false, settings });
+    expect(byId(installTheme(base, findTheme("couture"), { applyLayout: true }), "cats")).toMatchObject({ visible: false, settings });
+    expect(hasMerchantContent(makeSection("category_grid", "a", { title: "Our weaves" }))).toBe(false);
+  });
+
+  describe.each([28, 30])("with %i sections", (count) => {
+    const written = Array.from({ length: count - 2 }, (_, n) => makeSection("rich_text", `text-${n}`, { body: `Text ${n}` }));
+    const full = storeLayoutSchema.parse({ sections: [makeSection("hero", "hero", { title: "Diwali drop" }), ...written, makeSection("catalog", "catalog", { title: "Everything we make" })] });
+    const changes: Array<[string, (layout: StoreLayout) => StoreLayout, string[]]> = [
+      ...STORE_LAYOUTS.map((preset): [string, (layout: StoreLayout) => StoreLayout, string[]] => [`layout ${preset.id}`, (layout) => applyLayoutPreset(layout, preset), preset.blocks.map((block) => block.type)]),
+      ...STORE_THEMES.map((theme): [string, (layout: StoreLayout) => StoreLayout, string[]] => [`theme ${theme.id}`, (layout) => installTheme(layout, theme, { applyLayout: true }), theme.sections]),
+    ];
+
+    it.each(changes)("%s leaves out its own empty sections, never the seller's", (_, change, plan) => {
+      const next = change(full);
+      expect(next.sections.length).toBeLessThanOrEqual(30);
+      for (const { id, settings } of written) expect(byId(next, id)?.settings).toEqual(settings);
+      expect(byId(next, "hero")?.settings).toMatchObject({ title: "Diwali drop" });
+      expect(next.sections.at(-1)).toMatchObject({ id: "catalog", visible: true, settings: { title: "Everything we make" } });
+      const added = next.sections.filter((s) => !full.sections.some((own) => own.id === s.id)).map((s) => s.type);
+      // The first ones of the design are those that fit.
+      const missing = plan.filter((type, index) => !["hero", "catalog"].includes(type) && !(type === "rich_text" && plan.indexOf(type) === index));
+      expect(added).toEqual(missing.slice(0, 30 - count));
+      expect(change(next)).toEqual(next);
+    });
+
+    it("the sections that fit still get the layout's styles", () => {
+      const styles = (id: string) => apply(full, id).sections.filter((s) => s.visible).map((s) => { const own = s.settings as Record<string, unknown>; return [s.type, own.style ?? own.display ?? ""]; });
+      const some = count === 28;
+      expect(styles("cinema")).toEqual([["hero", "moving"], ...(some ? [["scrolling_words", ""], ["featured_products", "grid"]] : []), ["catalog", ""]]);
+      expect(styles("category-explorer")).toEqual([["hero", "covers"], ...(some ? [["category_grid", "round"], ["best_sellers", "rail"]] : []), ["catalog", ""]]);
+    });
+  });
+});
+
+describe("older layouts on a store that never had a premium design", () => {
+  const start = () =>
+    storeLayoutSchema.parse({
+      themeId: "nest",
+      motion: "gentle",
+      tokens: { accent: "#123456" },
+      header: { menu: [{ label: "Sale", kind: "url", value: "https://example.com" }] },
+      sections: [
+        makeSection("hero", "hero", { title: "Diwali drop", style: "split" }),
+        makeSection("category_grid", "cats", { title: "Our weaves", categoryIds: [uuid(1)], style: "mosaic" }),
+        makeSection("featured_products", "picks", { title: "New arrivals", display: "tall", autoFill: true }),
+        makeSection("countdown", "drop", { style: "festive", body: "Until Sunday" }),
+        makeSection("testimonials", "reviews", { items: [{ name: "Asha", quote: "Great!", rating: 5, location: "" }] }),
+        makeSection("catalog", "catalog", { title: "Everything" }),
+      ],
+    });
+  /** One line per section: "-" when hidden, its id (type for a new one), style, title and what else a layout can set. */
+  const lines = (layout: StoreLayout) => {
+    const own = start().sections.map((s) => s.id);
+    return layout.sections.map(({ id, type, visible, settings }) => {
+      const { style, display, layout: videos, title, eyebrow, autoFill, endsAt } = settings as Record<string, unknown>;
+      const days = typeof endsAt === "string" ? `${Math.round((new Date(endsAt).getTime() - Date.now()) / 86_400_000)} days` : "";
+      return [`${visible ? "" : "-"}${own.includes(id) ? id : type}`, style ?? display ?? videos, title && `"${title}"`, type === "category_grid" && eyebrow, autoFill && "autoFill", days].filter(Boolean).join(" ");
+    });
+  };
+  const hero = (style: string) => `hero ${style} "Diwali drop"`;
+  const picks = 'picks tall "New arrivals" autoFill';
+  const [cats, drop, reviews, catalog] = ['-cats mosaic "Our weaves"', '-drop festive "Ends soon"', '-reviews "What customers say"', 'catalog "Everything"'];
+
+  it.each<[string, string[]]>([
+    ["catalog-first", [hero("covers"), "trust_badges", cats, drop, reviews, catalog]],
+    ["category-explorer", [hero("covers"), 'cats round "Our weaves"', 'best_sellers rail "Best sellers"', 'category_grid rows "Top picks in every category" Browse', drop, reviews, catalog]],
+    ["lookbook", [hero("statement"), picks, 'video_shopping reels "Style it"', 'cats rows "Our weaves" Curated for you', 'reviews "What customers say"', drop, catalog]],
+    ["brand-story", [hero("intro"), "rich_text", picks, 'reviews "What customers say"', "trust_badges", cats, drop, catalog]],
+    ["offer-led", ['drop standard "Ends soon" 7 days', 'promo_banner "Limited time offer"', hero("covers"), 'bundles "Better together"', 'best_sellers rail "Best sellers"', cats, reviews, catalog]],
+    ["video-first", [hero("split"), 'video_shopping reels "Watch and shop"', picks, 'upsell "You may also like"', 'reviews "What customers say"', cats, drop, catalog]],
+    ["hero-product", [hero("split"), picks, "trust_badges", "rich_text", 'reviews "What customers say"', 'upsell "Goes well with"', cats, drop, catalog]],
+    ["quick-reorder", ['best_sellers rail "Buy again"', 'cats tiles "Our weaves"', 'bundles "Combo packs"', picks, '-hero split "Diwali drop"', drop, reviews, catalog]],
+    ["gallery", [hero("covers"), 'cats photo "Our weaves" Explore', picks, "rich_text", 'reviews "What customers say"', drop, catalog]],
+    ["profile", [hero("profile"), 'cats round "Our weaves"', "profile_tabs", 'picks grid "New arrivals" autoFill', 'best_sellers grid "Trending now"', drop, reviews, catalog]],
+    ["minimal", [hero("intro"), cats, drop, reviews, catalog]],
+  ])("%s", (id, expected) => {
+    const base = start();
+    const next = applyLayoutPreset(base, findLayout(id)!);
+    expect(lines(next)).toEqual(expected);
+    expect(next).toMatchObject({ themeId: "nest", layoutId: id, motion: "gentle", tokens: base.tokens });
+    expect(next.header).toEqual({ ...base.header, showCategoryBar: id !== "profile", announcement: { ...base.header.announcement, style: id === "offer-led" ? "marquee" : "static" } });
+  });
+
+  it("covers every older layout", () => {
+    expect(STORE_LAYOUTS.filter((layout) => !layout.premium)).toHaveLength(11);
   });
 });

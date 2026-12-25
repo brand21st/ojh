@@ -1,5 +1,6 @@
-import { FESTIVE_TEXT, isSampleReview } from "./premium";
+import { FESTIVE_TEXT, isSampleReview, PREMIUM_TITLES } from "./premium";
 import {
+  MAX_SECTIONS,
   SECTION_SETTINGS,
   defaultSections,
   layoutTokensSchema,
@@ -314,9 +315,6 @@ export const AI_THEMES = STORE_THEMES.filter((theme) => !theme.premium);
 /** A premium theme or layout. Each layout has the id of its look. */
 const isPremium = (id: string) => STORE_THEMES.some((theme) => theme.id === id && theme.premium);
 
-/** Whether a premium look or layout set how these sections show. */
-export const isPremiumDesign = ({ themeId, layoutId }: Pick<StoreLayout, "themeId" | "layoutId">) => isPremium(themeId) || isPremium(layoutId);
-
 export function findTheme(id: string | null | undefined) {
   return STORE_THEMES.find((theme) => theme.id === id) ?? STORE_THEMES[0];
 }
@@ -383,6 +381,8 @@ export function hasMerchantContent(section: LayoutSection): boolean {
       return Boolean(settings.body || settings.ctaHref || settings.imageUrl);
     case "collection":
       return Boolean(settings.categoryId);
+    case "category_grid":
+      return (section as LayoutSection<"category_grid">).settings.categoryIds.length > 0;
     default:
       return false;
   }
@@ -407,8 +407,8 @@ export function installTheme(
   const base = current ?? storeLayoutSchema.parse({ sections: defaultSections() });
   const tokens = themedTokens(base, theme, options.keepBrandColors);
   // With only the style changing, a premium layout stays in place.
-  const leavesPremium = !theme.premium && isPremiumDesign(base) && (options.applyLayout || !isPremium(base.layoutId));
-  const existing = leavesPremium ? base.sections.map(withoutPremiumDisplay) : base.sections;
+  const keepsDesign = theme.premium || (!options.applyLayout && isPremium(base.layoutId));
+  const existing = keepsDesign ? base.sections : sectionsWithoutPremium(base);
   if (!options.applyLayout) {
     const sections = existing.map((section) => withPresentation(section, theme));
     return { ...base, themeId: theme.id, tokens, header: themedHeader(base, theme, sections), sections };
@@ -423,7 +423,8 @@ export function installTheme(
  * Orders sections to match `plan` (a list of section types). Existing sections are reused by
  * type, in their current order, so a plan asking for two category grids takes the merchant's
  * first two. Missing types get a fresh section from `create`. Filled-in sections the plan does
- * not use are kept, hidden, just before the catalog. The result is not normalized.
+ * not use are kept, hidden, just before the catalog. When that is more than a design can hold,
+ * the last fresh sections are left out, never an existing one. The result is not normalized.
  */
 export function arrangeSections<T extends SectionType>(
   current: LayoutSection[],
@@ -431,21 +432,42 @@ export function arrangeSections<T extends SectionType>(
   create: (type: T, index: number) => LayoutSection = (type) => makeSection(type, type === "catalog" ? "catalog" : undefined)
 ): LayoutSection[] {
   const pool = [...current];
-  const ordered: LayoutSection[] = plan.map((type, index) => {
+  const reused = plan.map((type) => {
     const at = pool.findIndex((section) => section.type === type);
-    return at === -1 ? create(type, index) : { ...pool.splice(at, 1)[0], visible: true };
+    return at === -1 ? null : { ...pool.splice(at, 1)[0], visible: true };
+  });
+  const kept = pool.filter(hasMerchantContent).map((section) => ({ ...section, visible: false }));
+  // The catalog is always there, so a fresh one takes its place first.
+  const needsCatalog = plan.some((type, index) => type === "catalog" && !reused[index]);
+  let room = MAX_SECTIONS - kept.length - reused.filter(Boolean).length - (needsCatalog ? 1 : 0);
+  const ordered = plan.flatMap((type, index): LayoutSection[] => {
+    const own = reused[index];
+    if (own) return [own];
+    return type === "catalog" || room-- > 0 ? [create(type, index)] : [];
   });
   const catalogIndex = ordered.findIndex((section) => section.type === "catalog");
-  const kept = pool.filter(hasMerchantContent).map((section) => ({ ...section, visible: false }));
   ordered.splice(catalogIndex === -1 ? ordered.length : catalogIndex, 0, ...kept);
   return ordered;
 }
 
-/** Undoes what the premium looks and layouts set on featured products and the older ones do not know. */
-export function withoutPremiumDisplay(section: LayoutSection): LayoutSection {
-  if (section.type !== "featured_products") return section;
-  const settings = section.settings as LayoutSection<"featured_products">["settings"];
-  return { ...section, settings: { ...settings, display: settings.display === "tall" ? "grid" : settings.display, autoFill: false } as LayoutSection["settings"] };
+/** The sections without what a premium look or layout set and the older designs do not know: its titles, and how featured products show. */
+export function sectionsWithoutPremium({ themeId, layoutId, sections }: StoreLayout): LayoutSection[] {
+  if (!isPremium(themeId) && !isPremium(layoutId)) return sections;
+  // An older layout under a premium look brought its own titles.
+  const titled = isPremium(layoutId || themeId);
+  return sections.map((section) => {
+    const next = titled ? withoutTitles(section, PREMIUM_TITLES[section.type]) : section;
+    if (next.type !== "featured_products") return next;
+    const settings = next.settings as LayoutSection<"featured_products">["settings"];
+    return { ...next, settings: { ...settings, display: settings.display === "tall" ? "grid" : settings.display, autoFill: false } as LayoutSection["settings"] };
+  });
+}
+
+/** The section with its built-in title when it has one of `titles`, which a layout supplied. */
+export function withoutTitles(section: LayoutSection, titles: string[] = []): LayoutSection {
+  if (!titles.includes((section.settings as { title?: string }).title ?? "")) return section;
+  const { title } = SECTION_SETTINGS[section.type].parse({}) as { title?: string };
+  return { ...section, settings: { ...section.settings, title } as LayoutSection["settings"] };
 }
 
 /** Gives a countdown without an end date one a week out, as it needs one to show. A festive one shows without. */
