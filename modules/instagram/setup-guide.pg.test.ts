@@ -93,7 +93,7 @@ const events = (tag: string) => ["comment", "comment-2", "message"].map((kind) =
 it("deletes one customer of one shop and nobody else", async () => {
   const find = fill(FIND_CHAT, { "THE-WORD": "delete-4821" });
   const found = await rows<{ chat_id: string }>(find);
-  expect(found).toEqual([{ chat_id: expect.any(String), customer: "asha.k", shop: "demoshop" }]);
+  expect(found).toEqual([{ chat_id: expect.any(String), customer: "asha.k", shop: "demoshop", has_the_word: true }]);
   await pg.exec(fill(DELETE_CHAT, { "CHAT-ID": found[0].chat_id }));
 
   expect(await left()).toEqual({
@@ -112,6 +112,29 @@ it("deletes one customer of one shop and nobody else", async () => {
   // Instagram repeats the event: its key is still known, so it is not saved again, and nothing works on the empty one.
   expect(await rows("select status, payload from instagram_events where dedupe_key = 'ours:asha.k:message'")).toEqual([{ status: "done", payload: {} }]);
   expect(await rows("insert into instagram_events (dedupe_key, organization_id, connection_id, kind, payload) select 'ours:asha.k:message', organization_id, id, 'message', '{\"text\":\"again\"}' from instagram_connections where organization_id = $1 on conflict (dedupe_key) do nothing returning id", [ORG])).toEqual([]);
+});
+
+it("finds and deletes the second chat of a person whose campaign DM was not confirmed", async () => {
+  // Each shop has one, under the id that the comment had.
+  await rows("insert into instagram_chats (organization_id, connection_id, customer_igsid, username) select organization_id, id, 'other-501', 'Asha.K' from instagram_connections");
+  await rows("update instagram_campaign_sends s set chat_id = c.id, state = 'unknown' from instagram_chats c where s.connection_id = c.connection_id and c.customer_igsid = 'other-501' and s.media_id like '%asha.k:by-name'");
+  const found = await rows<{ chat_id: string }>(fill(FIND_CHAT, { "THE-WORD": "delete-4821" }));
+  expect(found).toMatchObject([{ customer: "asha.k", shop: "demoshop", has_the_word: true }, { customer: "Asha.K", shop: "demoshop", has_the_word: false }]);
+  for (const { chat_id } of found) await pg.exec(fill(DELETE_CHAT, { "CHAT-ID": chat_id }));
+  const { chats, campaignSends: sends } = await left();
+  expect(chats.sort()).toEqual(["demoshop:ravi", "rivalshop:Asha.K", "rivalshop:asha.k"]);
+  expect(sends.filter((row) => row.startsWith("ours:asha.k"))).toEqual(["by-chat", "by-id", "by-name", "by-same-id", "old"].map((name) => `ours:asha.k:${name} nobody gone`));
+});
+
+it.each([null, ""])("matches nobody else when the chat has no username (%j)", async (username) => {
+  await rows("update instagram_chats set username = $1 where organization_id = $2", [username, ORG]);
+  await rows("update instagram_events set payload = jsonb_set(payload, '{from,username}', '\"\"') where organization_id = $1 and kind = 'comment'", [ORG]);
+  const found = await rows<{ chat_id: string }>(fill(FIND_CHAT, { "THE-WORD": "delete-4821" }));
+  expect(found).toHaveLength(1);
+  await pg.exec(fill(DELETE_CHAT, { "CHAT-ID": found[0].chat_id }));
+  const { chats, events: kept, campaignSends: sends } = await left();
+  expect([chats.length, kept.filter((key) => key.startsWith("ours:ravi"))]).toEqual([2, events("ours:ravi")]);
+  expect(sends.filter((row) => row.startsWith("ours:ravi"))).toEqual(sent("ours:ravi", "502"));
 });
 
 it("deletes one shop as a request from Meta does, and leaves the other shop alone", async () => {

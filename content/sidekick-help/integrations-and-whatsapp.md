@@ -53,15 +53,17 @@ Owners and admins can connect Instagram and make campaigns:
 1. Click **Connect Instagram** and leave every permission on. The account must be professional (Business or Creator) and public.
 2. Open **Campaigns** and click **New campaign**.
 3. Choose posts, any comment or your own words, products, and the message. A public reply is optional.
-4. Click **Launch**. This also turns on **Campaign replies**.
+4. Click **Launch**. If campaign replies are off, as for your first campaign, the button says **Launch and turn on campaign replies**.
 
 **Why did no DM go out?** Check these:
 
 - **Campaign replies** is off, or the campaign is paused, ended or not started yet. Comments made in that time are never answered later.
 - The comment was made before you launched.
 - The comment has none of your words. Only whole words count.
+- It was an answer to somebody else's comment. Only comments on the post itself count.
 - This person already got a DM for this post in the last 24 hours.
-- The products are sold out or hidden, or your Mini Store is not published. The campaign then says "No product available".
+- The products are sold out or hidden, or **Let AI choose** found no product that fits the post. The campaign then says "No product available".
+- Your Mini Store is not published.
 - Your Instagram account is private, needs **Reconnect**, or your PostBus plan has ended.
 - Instagram's limit is reached. The page says until when DMs wait. They go out by themselves, up to 7 days after the comment.
 - It did go out: people who do not follow you find it in their message requests.

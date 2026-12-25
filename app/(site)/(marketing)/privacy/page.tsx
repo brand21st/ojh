@@ -94,22 +94,23 @@ export default function PrivacyPage() {
               <li>
                 <strong>The shop&apos;s posts.</strong> We save the link, the picture&apos;s address,
                 the caption and the date of the shop&apos;s posts and reels. If the shop allows it, we
-                also save Instagram&apos;s own numbers for them, one set for each day: views, reach, likes,
-                comments, saves and shares. These are totals and name nobody.
+                also save Instagram&apos;s own numbers for the posts in its campaigns, one set for each
+                day: views, reach, likes, comments, saves and shares. These are totals and name nobody.
               </li>
               <li>
                 <strong>Comments and campaigns.</strong> A shop can choose to send a message with its
                 products to people who comment on its posts, and to reply under the comment. We read
-                each comment to see whether it asks for this. For a comment that such a campaign takes
-                up, we keep a record of the post, the comment&apos;s number at Instagram, the
-                person&apos;s Instagram account number, the time, and whether a message was sent and
-                answered. The message itself is saved as a chat, with the person&apos;s username.
+                each comment to see whether it asks for this. If it does, we keep a campaign record:
+                the post, the comment&apos;s number at Instagram, the person&apos;s Instagram account
+                number, the time, and whether a message was sent and answered. The message itself is
+                saved as a chat, with the person&apos;s username.
               </li>
               <li>
-                <strong>Product links.</strong> We keep a record of each product link that we send, with
-                the product, the time, and the chat or the campaign&apos;s message. When someone taps
-                it, we record the tap. If they then order, we also record which order followed, so that
-                the shop can see what its chats and campaigns sold.
+                <strong>Product links.</strong> We keep a record of each product link that we send: the
+                product, the time, and the chat or the campaign record it belongs to. When someone taps
+                it, we record the tap, and their browser remembers the link&apos;s code for 7 days. If
+                they order from the shop in that time, the browser sends the code with the order, and we
+                record which order followed. This shows the shop what its chats and campaigns sold.
               </li>
               <li>
                 <strong>What we use it for.</strong> To answer customers, show them the shop&apos;s
@@ -117,13 +118,13 @@ export default function PrivacyPage() {
               </li>
               <li>
                 <strong>AI.</strong> To write an answer, we send the latest messages of that chat to an
-                outside AI provider, together with details of the shop and its products. Before that, we
-                remove phone numbers, email addresses, long numbers and postal addresses that we
-                recognise. This can miss some, and other things a person writes, such as a name, are
-                not removed. If the chat began with a campaign, we also send the caption of that post.
-                When a shop lets the AI choose the products for a post, we send the caption and a list
-                of the shop&apos;s products. The same is removed from captions. Comments are not sent
-                to the AI.
+                outside AI provider, together with details of the shop and its products. For 7 days
+                after a campaign&apos;s message in a chat, we also send the caption of that post. When a
+                shop lets the AI choose the products for a post, we send the caption and a list of the
+                shop&apos;s products. Before we send messages or captions, we remove phone numbers, email
+                addresses, long numbers and postal addresses that we recognise. This can miss some, and
+                other things a person writes, such as a name, are not removed. Comments are not sent to
+                the AI.
               </li>
               <li>
                 <strong>How long we keep it.</strong> A chat is deleted after 180 days without a new
@@ -137,16 +138,18 @@ export default function PrivacyPage() {
               </li>
               <li>
                 <strong>Campaign records.</strong> After 180 days we remove the person&apos;s Instagram
-                account number and the comment&apos;s number from the record. The rest stays, so that the
-                shop&apos;s results stay right: the post, the time, the result, and a random number with
-                which we count each person once. While the chat with that person
-                still exists, the record also shows which chat it is. A separate note, which stops a
-                second message for the same post within 24 hours, is deleted after 2 days.
+                account number and the comment&apos;s number. The post, the time, the result and a random
+                number, which we use to count people, stay for the shop&apos;s results. The record also
+                shows the chat, for as long as that chat exists. A separate note, which stops a second
+                message for the same post within 24 hours, is deleted after 2 days.
               </li>
               <li>
                 <strong>What stays after a deletion.</strong> Orders, the number of automatic replies,
-                and the product links we sent, with any taps on them and the order that followed. A
-                product link no longer shows its chat once that chat is deleted.
+                and the product links we sent, with any taps on them and the order that followed. When a
+                customer asks, the campaign record also stays, without their account number and the
+                comment&apos;s number: the post, the time, the result and a random number. If they
+                ordered through a product link, the link and the campaign record still lead to that
+                order. When a shop asks, its campaign records are deleted too.
               </li>
               <li>
                 <strong>How to have it deleted.</strong> A shop can remove PostBus in its Instagram

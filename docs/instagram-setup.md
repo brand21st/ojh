@@ -58,7 +58,7 @@ PostBus asks for these four at every login. **[Owner]** adds all four to the app
 
 Meta also ties the event that shows a seller's own replies to the comments permission **[Assumed]** (test 3).
 
-A seller who left the last one off can add it later by logging in again: with Reconnect in the Analytics tab, or with Disconnect and then Connect. Disconnecting also turns AI replies and campaign replies off, so turn both on again after it.
+A seller who left the last one off can add it later by logging in again. **Disconnect** and then **Connect Instagram** always works, but it turns AI replies and campaign replies off, so turn both on again after it. The Analytics tab also has a **Reconnect** button, which leaves both on. It shows only when a post with campaign activity misses a number.
 
 ## 2. Server settings
 
@@ -248,8 +248,8 @@ A person gets one DM per post in 24 hours, across all campaigns. So use another 
 52. **[Owner]** **Public reply.** Add two public replies and comment from two accounts. Expected: a reply shows under each comment, first one text and then the other. It is written only after the DM was sent.
 53. **[Owner]** Answer somebody else's comment from the customer account. Expected: no DM. **[Assumed]** Meta describes the mark for such answers only for its other login. If a DM comes, that is not dangerous, but report it.
 54. **[Owner]** **Do captions arrive?** Look at the posts in New campaign. Under a post with a caption, its text must show. **[Assumed]** If every post says "No caption", campaigns work, but "Let AI choose" cannot be chosen.
-55. **[Developer]** **Do all six numbers arrive?** For a reel and a photo post in a running campaign, look the next day and again after two days: views, reach, likes, comments, saves and shares. Compare them with the Instagram app. They can be up to 48 hours late **[Meta]**. The log line `instagram.post_numbers_empty` means that Instagram gave none, which is normal for a new post.
-56. **[Owner]** Connect once with the fourth permission switched off. Expected: connecting works, campaigns work, and the numbers say "Not shared". Then log in again with it on.
+55. **[Owner]** **The fourth permission left off.** Press Disconnect. Connect again with that permission switched off, and turn AI replies and Campaign replies on again. Then publish a new post, launch a campaign for it and comment on it. Expected: connecting works, the DM arrives, and Analytics shows "Not shared" for the new post. It must be a new one: numbers that PostBus saved earlier stay visible, so an older post does not show "Not shared". Then press Reconnect in Analytics and leave every permission on.
+56. **[Developer]** **Do all six numbers arrive?** For a reel and a photo post in a running campaign, look the next day and again after two days: views, reach, likes, comments, saves and shares. Compare them with the Instagram app. They can be up to 48 hours late **[Meta]**. The log line `instagram.post_numbers_empty` means that Instagram gave none, which is normal for a new post.
 57. **[Developer]** **Does the echo keep the `/ig/` link?** After a campaign DM, open the chat in PostBus. Expected: the DM is there once, marked "Campaign", and the AI is not paused. **[Assumed]** If the DM is there twice, or once as "Seller", Instagram changed the link, and the AI pauses itself after every campaign DM.
 58. **[Owner]** **Deleted post.** Delete a test post that is in a running campaign with another post. Expected: within about 6 hours it says "Deleted on Instagram", the campaign goes on for the other post, and the numbers stay.
 59. **[Owner]** Sold out: set the stock of the campaign's only product to zero and comment. Expected: no DM, and the campaign says "No product available". With stock again, new comments get a DM.
@@ -358,7 +358,7 @@ Copy these into the form.
 
 > PostBus is a shipping and online store service for small shops in India. A shop owner connects their own Instagram professional account to PostBus.
 >
-> How we use it: we read the account's id, username and account type, to show which account is connected and to accept professional accounts only. We also read the account's own posts and reels (link, picture, caption and date), so that the owner can choose the posts for which commenters get a message with products.
+> How we use it: we read the account's id, username and account type, to show which account is connected and to accept professional accounts only. We also read the account's own posts and reels (link, picture, caption and date), so that the owner can choose the posts for which commenters get a message with products. If the owner lets the AI choose the products, it chooses them by the caption. The caption also tells the AI what a post is about when a person answers the message.
 >
 > Why we need it: without it the owner cannot see which account is connected and cannot choose posts.
 >
@@ -366,7 +366,7 @@ Copy these into the form.
 
 **`instagram_business_manage_messages`**
 
-> How we use it: when a customer writes to the shop on Instagram, PostBus shows the message to the shop's team and can answer it. If the owner turns on AI replies, an AI answers from the shop's own products, prices and policies, and can send product cards with a Buy now button that opens the shop's online store. The team can also answer by hand. When a person comments on a post that the owner has chosen, PostBus sends that person one message with the chosen products.
+> How we use it: when a customer writes to the shop on Instagram, PostBus shows the message to the shop's team and can answer it. We also read the customer's username and name and show them to the team, so that they know who is writing. If the owner turns on AI replies, an AI answers from the shop's own products, prices and policies, and can send product cards with a Buy now button that opens the shop's online store. For this, the latest messages of the chat are sent to an outside AI provider. Phone numbers, email addresses, long numbers and postal addresses that we recognise are removed first. The team can also answer by hand. When a person comments on a post that the owner has chosen, PostBus sends that person one message with the chosen products.
 >
 > Why we need it: small shops get many questions about price and stock in messages, and lose orders when they answer late.
 >
@@ -382,11 +382,11 @@ Copy these into the form.
 
 **`instagram_business_manage_insights`**
 
-> How we use it: for the posts in the shop's campaigns we read views, reach, likes, comments, saves and shares, and show them to the shop beside the messages, taps, orders and sales that came from the same post. We only read totals. They name no person.
+> How we use it: for the posts in the shop's campaigns we read views, reach, likes, comments, saves and shares, and show them to the shop on the same page as the messages, taps, orders and sales that came from these posts. We only read totals. They name no person.
 >
 > Why we need it: the owner sees which posts bring orders and which only bring views, and can decide what to post next.
 >
-> What the person sees: the numbers per post in the Analytics tab and on the page of a campaign. This permission is optional. Without it everything else works, and these numbers show "Not shared".
+> What the person sees: a table "Your posts on Instagram" in the Analytics tab and on the page of a campaign, below the campaign's own results. This permission is optional. Without it everything else works, and these numbers show "Not shared".
 
 ### Record the video
 
@@ -399,7 +399,7 @@ Record in this order. Do not cut between the steps, so that the reviewer can see
 5. Back in PostBus, open **Chats** and show the same DM. PostBus has no list of comments: this chat and the campaign's numbers are where the seller sees the result.
 6. **`instagram_business_manage_messages`.** In PostBus open **Overview** and turn on **AI replies**. On the second phone, answer the DM with a question, such as "Do you have it in blue?". Show the AI reply with its first line about the automated assistant, and the product card if one comes. If none comes, ask "Show me your products". Tap **Buy now** and show the product in the store.
 7. On the second phone, write "I want to talk to a person". Show the reply, and in PostBus the chat marked "Needs you". Answer it by hand from PostBus and show the answer on the phone.
-8. **`instagram_business_manage_insights`.** Open **Analytics** and show the posts with views, reach, likes, comments, saves and shares. Then open the campaign from two days before and show the same numbers beside its DMs, taps and orders.
+8. **`instagram_business_manage_insights`.** Open **Analytics** and show the results. Scroll down to the table **Your posts on Instagram** and show the views, reach, likes, comments, saves and shares. Then open **Campaigns** and the campaign from two days before. Show its DMs, taps and orders, and scroll down to the same table.
 9. **How the seller stops it.** In **Campaigns**, turn off **Campaign replies**. In **Overview**, turn off **AI replies**. Then press **Disconnect** and confirm.
 
 ### Notes for the reviewer
@@ -408,6 +408,9 @@ Record in this order. Do not cut between the steps, so that the reviewer can see
 > After the login, open Integrations, then Instagram. To connect, use your own Instagram professional account that is public.
 > The shop for the test is [SHOP NAME], and its store is [ADDRESS OF THE STORE].
 > To test a campaign: press New campaign, choose a post, choose "Any comment", choose a product, write a message and launch. Then comment on that post from another account. Comments made before the launch are not answered, and one person gets one message per post in 24 hours.
+> To test AI replies: open Overview and turn on AI replies. Write to the connected account from another account and ask about a product.
+> To answer by hand: open Chats, choose that chat, write an answer and send it. This works for 24 hours after the customer's last message, and the AI then pauses in that chat.
+> Instagram's numbers: open Analytics and scroll down to "Your posts on Instagram". Only posts with campaign activity are listed, and Instagram can need up to 48 hours to give the numbers. The video shows them, in step 8.
 > Data deletion: [https://www.postbus.in/instagram-data]. Privacy policy: [https://www.postbus.in/privacy].
 
 If the reviewer connects an account of their own to this workspace, yours must be disconnected first: a workspace holds one Instagram account at a time.
@@ -432,20 +435,27 @@ Database backups keep the old data until they are replaced. Say so if the person
 2. **[Developer]** Find the chat with that word:
 
    ```sql
-   select c.id as chat_id, c.username as customer, conn.username as shop
-     from instagram_messages m
-     join instagram_chats c on c.id = m.chat_id
+   with wrote as (
+     select distinct c.id, c.connection_id, nullif(c.username, '') as username
+       from instagram_messages m
+       join instagram_chats c on c.id = m.chat_id
+      where m.direction = 'inbound' and m.text ilike '%THE-WORD%'
+   )
+   select c.id as chat_id, c.username as customer, conn.username as shop, c.id = w.id as has_the_word
+     from wrote w
+     join instagram_chats c on c.connection_id = w.connection_id and (c.id = w.id or lower(c.username) = lower(w.username))
      join instagram_connections conn on conn.id = c.connection_id
-    where m.direction = 'inbound' and m.text ilike '%THE-WORD%';
+    order by has_the_word desc;
    ```
 
-   Go on only if there is one row, and the customer and the shop are those in the email. If the word cannot arrive, because the shop is no longer connected, do not delete on a username alone. Ask for another proof first.
-3. **[Developer]** Delete it. The whole block runs together, or not at all:
+   Go on only if exactly one row has `true` in the last column, and the customer and the shop are those in the email. More rows are other chats of the same person with that shop: a campaign's DM that was "not confirmed" can stand in a chat of its own. Write down every `chat_id` now, because the word is gone after step 3. If the word cannot arrive, because the shop is no longer connected, do not delete on a username alone. Ask for another proof first.
+3. **[Developer]** Run this once for each `chat_id`. The whole block runs together, or not at all:
 
    ```sql
    begin;
    -- First, because a comment can name the person by another id than their messages do, and the events below show which.
-   -- The campaign's counts stay. New keys, so that nothing shows which DMs went to the same person.
+   -- The campaign's number of DMs stays. New keys, so that nothing shows which DMs went to the same person. So the reports
+   -- can count this person more than once from now on.
    with chat as (
      select * from instagram_chats where id = 'CHAT-ID'
    ), sends as (
@@ -456,7 +466,7 @@ Database backups keep the old data until they are replaced. Say so if the person
          or s.comment_id in (
               select e.payload ->> 'commentId' from instagram_events e
                where e.connection_id = c.connection_id and e.kind = 'comment'
-                 and lower(e.payload #>> '{from,username}') = lower(c.username))
+                 and lower(e.payload #>> '{from,username}') = lower(nullif(c.username, '')))
    ), theirs as (
      select id, comment_id from instagram_campaign_sends
       where connection_id = (select connection_id from chat)
@@ -483,12 +493,13 @@ Database backups keep the old data until they are replaced. Say so if the person
     where c.id = 'CHAT-ID' and e.connection_id = c.connection_id
       and (e.payload ->> 'igsid' = c.customer_igsid
         or e.payload #>> '{from,id}' = c.customer_igsid
-        or lower(e.payload #>> '{from,username}') = lower(c.username));
+        or lower(e.payload #>> '{from,username}') = lower(nullif(c.username, '')));
    delete from notifications n
     using instagram_chats c
     where c.id = 'CHAT-ID' and n.organization_id = c.organization_id
       and n.entity_type = 'instagram_chat' and n.entity_id = c.id;
    -- The messages go with the chat. Counted replies, campaign counts and sent links stay, without the chat they belonged to.
+   -- A link that led to an order still shows its order and its campaign DM.
    delete from instagram_chats where id = 'CHAT-ID';
    commit;
    ```

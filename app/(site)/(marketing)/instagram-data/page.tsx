@@ -75,17 +75,21 @@ export default async function InstagramDataPage({ searchParams }: { searchParams
             <h2>What is deleted when a customer asks</h2>
             <p>
               Your chat with that shop, your messages, the comments we received from you, and your Instagram account number and the
-              comment&apos;s number in the records of its campaigns. A campaign still counts that a message was sent. For up to 7 days we
-              keep only the numbers of your messages and comments, so that a repeat from Instagram is not answered. Your comment on
-              Instagram itself stays until you or the shop delete it there.
+              comment&apos;s number in the shop&apos;s campaign records. Your comment on Instagram itself stays until you or the shop
+              delete it there.
             </p>
           </section>
           <section>
             <h2>What is kept</h2>
             <p>
-              Orders placed in the shop, the number of automatic replies for billing, and the product links we
-              sent, with any taps on them and the order that followed. None of these hold messages or Instagram names, and a link no
-              longer shows which chat it was sent in.
+              Orders placed in the shop, the number of automatic replies for billing, and the product links we sent, with any taps on
+              them and the order that followed. The links hold no messages or Instagram names, and no longer show which chat they were
+              sent in.
+            </p>
+            <p>
+              When a customer asks, the shop&apos;s campaign record also stays: the post, the time, the result and a random number. If you
+              ordered through a product link, the link and the campaign record still lead to that order. The numbers that Instagram gave
+              your messages and comments stay for up to 7 days, so that we do not answer one again if Instagram repeats it.
             </p>
           </section>
         </div>
