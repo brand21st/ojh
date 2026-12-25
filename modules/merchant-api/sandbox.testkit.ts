@@ -21,6 +21,8 @@ class Query implements PromiseLike<unknown> {
   private op: "select" | "insert" | "update" | "delete" = "select";
   private columns = "*";
   private payload: Record<string, unknown> = {};
+  /** Set by insert with a list. All rows must have the same keys. */
+  private list: Record<string, unknown>[] | null = null;
   /** Set by upsert: rows to insert, skipping any that clash on these columns. */
   private upserts: { rows: Record<string, unknown>[]; onConflict: string } | null = null;
   private values: unknown[] = [];
@@ -47,9 +49,10 @@ class Query implements PromiseLike<unknown> {
     this.head = Boolean(options?.head);
     return this;
   }
-  insert(row: Record<string, unknown>) {
+  insert(row: Record<string, unknown> | Record<string, unknown>[]) {
     this.op = "insert";
-    this.payload = row;
+    if (Array.isArray(row)) this.list = row;
+    else this.payload = row;
     return this;
   }
   /** Only the skip-duplicates form. All rows must have the same keys. */
@@ -124,7 +127,7 @@ class Query implements PromiseLike<unknown> {
       const where = this.where.length ? ` where ${this.where.join(" and ")}` : "";
       let sql: string;
       if (this.op === "insert") {
-        const rows = this.upserts?.rows ?? [this.payload];
+        const rows = this.upserts?.rows ?? this.list ?? [this.payload];
         const keys = Object.keys(rows[0]);
         const tuples = rows.map((row) => `(${keys.map((key) => this.param(row[key])).join(", ")})`);
         const skip = this.upserts

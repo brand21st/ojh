@@ -245,7 +245,7 @@ export async function sendText(token: string, igUserId: string, to: Recipient, t
 }
 
 /** Cuts between whole letters, so an Indian letter with its vowel signs, or an emoji, stays in one piece. */
-function shorten(value: string) {
+export function shorten(value: string) {
   if (value.length <= MAX_CARD_CHARS) return value;
   let kept = "";
   for (const { segment } of new Intl.Segmenter().segment(value)) {

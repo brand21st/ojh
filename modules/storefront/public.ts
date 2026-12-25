@@ -504,6 +504,16 @@ export async function loadPublicProductCards(supabase: SupabaseClient, organizat
   return toCards(cards, await readStoreGroups(supabase, organizationId, cards));
 }
 
+/** The same cards with every option, for answers that name sizes and prices. A failed read is an error, not an empty list. */
+export async function loadPublicProductDetails(supabase: SupabaseClient, organizationId: string, ids: string[]) {
+  const unique = [...new Set(ids)].slice(0, MAX_CARD_IDS);
+  const { rows, error } = await readPublicRows(supabase, organizationId, unique);
+  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
+  const cards = takeCards(unique, rows, MAX_CARDS);
+  const groups = await readStoreGroups(supabase, organizationId, cards);
+  return collapseGroups(cards.map((row) => toDetail(row, groups))).map((card) => inStockCard(card));
+}
+
 export async function getPublicProduct(supabase: SupabaseClient, organizationId: string, id: string) {
   const { data, error } = await supabase
     .from("products")
