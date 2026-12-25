@@ -8,6 +8,7 @@ import { ProductTile, Rail } from "./marketplace-tile";
 import { StoreImage } from "./store-image";
 import { StorefrontFooter } from "./storefront-footer";
 import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory } from "./store-types";
+import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { defaultSections, type LayoutSection, type MenuLink } from "@/modules/storefront/layout/schema";
 import { Action, onImageFailure, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
 import { PreviewMark, usePreviewEditing } from "./preview-mark";
@@ -182,7 +183,8 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const hero = section as LayoutSection<"hero">;
         const title = hero.settings.title || page?.title || store.storeName;
         const heading: HeroHeading = heroIsHeading ? "h1" : "h2";
-        const showcase = page ? [...Object.values(store.sectionProducts ?? {}).flat(), ...best, ...store.products.items] : [...featured, ...best, ...store.products.items];
+        const sectionPicks = Object.entries(store.sectionProducts ?? {}).flatMap(([key, items]) => (key === AUTO_PRODUCTS ? [] : items));
+        const showcase = page ? [...sectionPicks, ...best, ...store.products.items] : [...featured, ...best, ...store.products.items];
         const pictured = showcase.filter((p) => p.imageUrls[0]);
         // The home page shows a product's photo again when it is in two of these lists. A page shows it once.
         const photos = (page ? [...new Map(pictured.map((p) => [p.id, p])).values()] : pictured).map((p) => p.imageUrls[0]);

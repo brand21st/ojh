@@ -114,6 +114,9 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   order(column: string, options: { ascending?: boolean; referencedTable?: string } = {}) {
     if (options.referencedTable === "product_category_members") {
       const related = /^products\((\w+)\)$/.exec(column);
+      // PostgREST sorts on the embedded rows, which hold only the selected columns.
+      const embedded = this.fields.embeds.find((embed) => embed.table === options.referencedTable)?.fields.embeds.find((embed) => embed.table === "products");
+      if (related && !embedded?.fields.names.includes(related[1])) throw new Error(`column products.${related[1]} is not selected, so it cannot be sorted on`);
       this.members.sort.push(`${related ? `p.${related[1]}` : `m.${column}`} ${options.ascending === false ? "desc" : "asc"}`);
       return this;
     }

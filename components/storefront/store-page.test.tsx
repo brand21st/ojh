@@ -8,6 +8,7 @@ import { StoreApp } from "@/components/storefront/store-app";
 import type { StorePayload } from "@/components/storefront/store-types";
 import { api } from "@/lib/hooks/use-api";
 import { pageStructuredData } from "@/modules/storefront/host-seo";
+import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import type { StoreFacts } from "@/modules/storefront/pages/facts";
@@ -109,6 +110,14 @@ describe("sections", () => {
         expect(other).not.toContain("cover.jpg");
       }
     }
+  });
+
+  it("a page hero prefers a best seller's photo to an automatic product's", () => {
+    const [auto, best] = [{ ...first, imageUrls: ["/auto.jpg"] }, { ...second, imageUrls: ["/best.jpg"] }];
+    const products = { ...marketplaceFixture.products, items: [auto], featured: [], bestSellers: [best], related: [] };
+    const html = show(page([makeSection("hero", "hero", { style: "split" })], { products, sectionProducts: { [AUTO_PRODUCTS]: [auto] } })).innerHTML;
+    expect(html).toContain("best.jpg");
+    expect(html).not.toContain("auto.jpg");
   });
 
   it("featured products show the page's own list, or nothing", () => {

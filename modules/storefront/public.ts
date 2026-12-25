@@ -215,7 +215,8 @@ async function readCategoryPhotos(supabase: SupabaseClient, organizationId: stri
   const members = { referencedTable: "product_category_members" };
   const { data, error } = await supabase
     .from("product_categories")
-    .select("id, product_category_members(products!inner(image_urls))")
+    // created_at is there for the order below: embedded rows can only be sorted on columns they select.
+    .select("id, product_category_members(products!inner(image_urls, created_at))")
     .eq("organization_id", organizationId)
     .in("id", categoryIds)
     // Also lets the member lookup use its index, which starts with the workspace.

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { StoreApp } from "@/components/storefront/store-app";
 import type { StorePayload } from "@/components/storefront/store-types";
 import {
@@ -17,7 +18,8 @@ import { cardIds, summaryCard } from "@/modules/storefront/variants";
 
 export const dynamic = "force-dynamic";
 
-async function loadProductPage(workspace: string, slug: string) {
+/** Shared by the metadata and the page. Pass both arguments in lower case, or it loads twice. */
+const loadProductPage = cache(async (workspace: string, slug: string) => {
   const supabase = publicStoreClient();
   const ref = { kind: "path" as const, workspace };
   const organizationId = await organizationFromLink(supabase, ref);
@@ -37,7 +39,7 @@ async function loadProductPage(workspace: string, slug: string) {
     ];
   }
   return { store, product };
-}
+});
 
 export async function generateMetadata({
   params,
@@ -46,7 +48,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { workspace, slug } = await params;
   try {
-    const { store, product } = await loadProductPage(workspace, slug);
+    const { store, product } = await loadProductPage(workspace.toLowerCase(), slug.toLowerCase());
     const url = storeCanonicalUrl(workspace, `/products/${canonicalProductSlug(product, slug)}`);
     const description = product.description || `Buy ${product.name} from ${store.storeName}.`;
     return {
