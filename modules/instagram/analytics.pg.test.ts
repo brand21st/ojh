@@ -362,6 +362,35 @@ describe("a shop worked out by hand", () => {
   });
 });
 
+describe("the campaign list", () => {
+  it("says how many comments of the last 7 days got no DM because no product was left", async () => {
+    const id = await campaign("Onam");
+    const quiet = await campaign("Quiet", { created_at: at("9 10:00") });
+    const none = { count: 0, lastAt: null };
+    const read = async () => (await campaignList(admin, ORG)).map((row) => [row.id, row.noProducts]);
+    expect(await read()).toEqual([[id, none], [quiet, none]]);
+    await dm(id, "asha", "reel", "18 17:29", { state: "no_products" });
+    await dm(id, "asha", "reel", "24 10:00", { state: "failed" });
+    await dm(id, "asha", "reel", "24 11:00");
+    expect(await read()).toEqual([[id, none], [quiet, none]]);
+    await dm(id, "asha", "reel", "18 17:31", { state: "no_products" });
+    await dm(id, "binu", "photo", "22 10:00", { state: "no_products" });
+    const [[, found], [, other]] = await read();
+    expect(found).toEqual({ count: 2, lastAt: expect.any(String) });
+    expect(new Date((found as { lastAt: string }).lastAt).toISOString()).toBe(at("22 10:00"));
+    expect(other).toEqual(none);
+    expect((await accountReport(admin, ORG, 7)).campaigns[0].noProducts.count).toBe(2);
+  });
+
+  it("gives archived campaigns only when asked", async () => {
+    const { a, b, c, d } = await scenario();
+    const ids = async (options?: { archived?: boolean }) => (await campaignList(admin, ORG, options)).map((row) => row.id);
+    for (const options of [undefined, {}, { archived: false }]) expect(await ids(options)).toEqual([c, b, a]);
+    expect(await ids({ archived: true })).toEqual([d]);
+    expect(await campaignList(admin, ORG, { archived: true })).toMatchObject([{ status: "archived", ...funnel(1, 0, 1, 0, 0, 0, 0) }]);
+  });
+});
+
 const sum = (list: Totals[]) => {
   const add = (key: keyof Totals) => list.reduce((total, row) => total + Math.round(row[key] * 100), 0) / 100;
   return totals(add("chats"), add("taps"), add("orders"), add("sales"));

@@ -50,7 +50,11 @@ export type CampaignDay = { day: string; dms: number; taps: number; orders: numb
 export type CampaignSummary = Pick<
   Campaign,
   "id" | "connectionId" | "name" | "posts" | "launchedAt" | "startsAt" | "endsAt" | "pausedAt" | "archivedAt" | "createdAt"
-> & { status: CampaignStatus };
+> & {
+  status: CampaignStatus;
+  /** Comments of the last 7 days that got no DM because no product was left, and the time of the newest. For "No product available". */
+  noProducts: { count: number; lastAt: string | null };
+};
 
 /**
  * The numbers are Instagram's own totals since the post was published, whatever the period: of each the newest that is
@@ -114,10 +118,20 @@ const isId = (id: string) => z.guid().safeParse(id).success;
 type Dates = Omit<CampaignSummary, "status">;
 const withStatus = <T extends Dates>(row: T, now: Date) => ({ ...row, status: campaignStatus(row, now) });
 
-/** Every campaign that is not archived, the newest first, also drafts and those of an earlier account. People steps of its whole life. */
-export async function campaignList(admin: SupabaseClient, organizationId: string): Promise<Array<CampaignSummary & Funnel>> {
+/**
+ * Every campaign that is not archived, or with `archived` only those that are. The newest first, also drafts and those of an
+ * earlier account. People steps of its whole life.
+ */
+export async function campaignList(
+  admin: SupabaseClient,
+  organizationId: string,
+  { archived = false }: { archived?: boolean } = {}
+): Promise<Array<CampaignSummary & Funnel>> {
   const now = new Date();
-  const rows = unwrap<Array<Dates & Funnel>>("read the campaign results", await admin.rpc("instagram_campaign_list", { p_org: organizationId }));
+  const rows = unwrap<Array<Dates & Funnel>>(
+    "read the campaign results",
+    await admin.rpc("instagram_campaign_list", { p_org: organizationId, p_archived: archived, p_now: now.toISOString() })
+  );
   return rows.map((row) => withStatus(row, now));
 }
 

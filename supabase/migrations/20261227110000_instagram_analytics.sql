@@ -88,17 +88,23 @@ as $$
     'tapped', coalesce(p_tapped, 0), 'ordered', coalesce(p_ordered, 0), 'orders', coalesce(p_orders, 0), 'sales', coalesce(p_sales, 0));
 $$;
 
-create or replace function public.instagram_campaign_json(c public.instagram_campaigns)
+-- noProducts: comments of the last 7 days that got no DM because no product was left.
+create or replace function public.instagram_campaign_json(c public.instagram_campaigns, p_now timestamptz)
 returns jsonb
 language sql
 stable
+security invoker
 set search_path = public
 as $$
   select jsonb_build_object(
     'id', c.id, 'connectionId', c.connection_id, 'name', c.name,
     'posts', case when c.all_posts then '"all"'::jsonb else to_jsonb(c.post_ids) end,
     'launchedAt', c.launched_at, 'startsAt', c.starts_at, 'endsAt', c.ends_at, 'pausedAt', c.paused_at,
-    'archivedAt', c.archived_at, 'createdAt', c.created_at);
+    'archivedAt', c.archived_at, 'createdAt', c.created_at,
+    'noProducts', (
+      select jsonb_build_object('count', count(*), 'lastAt', max(s.created_at))
+        from public.instagram_campaign_sends s
+       where s.organization_id = c.organization_id and s.campaign_id = c.id and s.state = 'no_products' and s.created_at > p_now - interval '7 days'));
 $$;
 
 -- What a post looks like and Instagram's numbers for it: of each number the newest that is known, which can be from
@@ -128,8 +134,8 @@ as $$
    where n.id = p_connection and n.organization_id = p_org;
 $$;
 
--- Every campaign that is not archived, the newest first, with the people steps of its whole life.
-create or replace function public.instagram_campaign_list(p_org uuid)
+-- Every campaign that is not archived, or with p_archived only those that are, the newest first, with the people steps of its whole life.
+create or replace function public.instagram_campaign_list(p_org uuid, p_archived boolean, p_now timestamptz)
 returns jsonb
 language sql
 stable
@@ -137,12 +143,12 @@ security invoker
 set search_path = public
 as $$
   select coalesce(jsonb_agg(
-      public.instagram_campaign_json(c)
+      public.instagram_campaign_json(c, p_now)
         || public.instagram_funnel_json(f.dmed, f.not_confirmed, f.answered, f.tapped, f.ordered, f.orders, f.sales)
       order by c.created_at desc, c.id), '[]'::jsonb)
     from public.instagram_campaigns c
     left join public.instagram_campaign_funnels(p_org, null, '-infinity', 'infinity') f on f.campaign_id = c.id and f.media_id is null
-   where c.organization_id = p_org and c.archived_at is null;
+   where c.organization_id = p_org and (c.archived_at is not null) = p_archived;
 $$;
 
 -- One campaign. Null when it is not this workspace's. Without p_from and p_to: its whole life.
@@ -300,7 +306,7 @@ as $$
       'campaigns', jsonb_build_object('chats', t.campaign_chats, 'taps', t.campaign_taps, 'orders', t.campaign_orders, 'sales', t.campaign_sales),
       'chats', jsonb_build_object('chats', t.chats - t.campaign_chats, 'taps', t.taps - t.campaign_taps, 'orders', t.orders - t.campaign_orders, 'sales', t.sales - t.campaign_sales)),
     'campaigns', (select coalesce(jsonb_agg(
-        public.instagram_campaign_json(c) || jsonb_build_object('dms', x.dms, 'chats', x.chats, 'taps', x.taps, 'orders', x.orders, 'sales', x.sales)
+        public.instagram_campaign_json(c, p_now) || jsonb_build_object('dms', x.dms, 'chats', x.chats, 'taps', x.taps, 'orders', x.orders, 'sales', x.sales)
         order by x.sales desc, x.orders desc, x.taps desc, x.dms desc, c.created_at desc, c.id), '[]'::jsonb)
       from campaigns x join public.instagram_campaigns c on c.id = x.campaign_id and c.organization_id = p_org),
     'posts', (select coalesce(jsonb_agg(
@@ -326,12 +332,12 @@ revoke all on function public.instagram_campaign_funnels(uuid, uuid, timestamptz
 grant execute on function public.instagram_campaign_funnels(uuid, uuid, timestamptz, timestamptz) to service_role;
 revoke all on function public.instagram_funnel_json(bigint, bigint, bigint, bigint, bigint, bigint, numeric) from public, anon, authenticated;
 grant execute on function public.instagram_funnel_json(bigint, bigint, bigint, bigint, bigint, bigint, numeric) to service_role;
-revoke all on function public.instagram_campaign_json(public.instagram_campaigns) from public, anon, authenticated;
-grant execute on function public.instagram_campaign_json(public.instagram_campaigns) to service_role;
+revoke all on function public.instagram_campaign_json(public.instagram_campaigns, timestamptz) from public, anon, authenticated;
+grant execute on function public.instagram_campaign_json(public.instagram_campaigns, timestamptz) to service_role;
 revoke all on function public.instagram_post_json(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.instagram_post_json(uuid, uuid, text) to service_role;
-revoke all on function public.instagram_campaign_list(uuid) from public, anon, authenticated;
-grant execute on function public.instagram_campaign_list(uuid) to service_role;
+revoke all on function public.instagram_campaign_list(uuid, boolean, timestamptz) from public, anon, authenticated;
+grant execute on function public.instagram_campaign_list(uuid, boolean, timestamptz) to service_role;
 revoke all on function public.instagram_campaign_report(uuid, uuid, date, date, timestamptz) from public, anon, authenticated;
 grant execute on function public.instagram_campaign_report(uuid, uuid, date, date, timestamptz) to service_role;
 revoke all on function public.instagram_account_report(uuid, int, timestamptz) from public, anon, authenticated;
