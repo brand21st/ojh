@@ -316,11 +316,11 @@ Database backups keep the old data until they are replaced. Say so if the person
    ```sql
    begin;
    -- First, because a comment can name the person by another id than their messages do, and the events below show which.
-   -- The campaign's counts stay.
+   -- The campaign's counts stay. New keys, so that nothing shows which DMs went to the same person.
    with chat as (
      select * from instagram_chats where id = 'CHAT-ID'
    ), sends as (
-     select s.id, s.person_id
+     select s.id, s.person_id, s.person_key
        from instagram_campaign_sends s
        join chat c on c.connection_id = s.connection_id
       where s.chat_id = c.id or s.person_id = c.customer_igsid
@@ -329,9 +329,10 @@ Database backups keep the old data until they are replaced. Say so if the person
                where e.connection_id = c.connection_id and e.kind = 'comment'
                  and lower(e.payload #>> '{from,username}') = lower(c.username))
    ), cleared as (
-     update instagram_campaign_sends set person_id = null
+     update instagram_campaign_sends set person_id = null, person_key = gen_random_uuid()
       where connection_id = (select connection_id from chat)
-        and (id in (select id from sends) or person_id in (select person_id from sends))
+        and (id in (select id from sends) or person_id in (select person_id from sends)
+          or person_key in (select person_key from sends))
    )
    delete from instagram_rule_sends s
     using chat c

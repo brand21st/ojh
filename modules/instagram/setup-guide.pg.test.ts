@@ -50,6 +50,9 @@ async function campaignSends(org: string, igsid: string, username: string, chatI
     await rows("insert into instagram_campaign_sends (organization_id, connection_id, campaign_id, media_id, comment_id, person_id, chat_id, state) values ($1, $2, $3, 'post', $4, $5, $6, 'sent')", [org, connection, campaign, `${tag}:${comment}`, person, chat]);
     await rows("insert into instagram_rule_sends (organization_id, connection_id, kind, person_id, target_id) values ($1, $2, 'comment', $3, 'post') on conflict do nothing", [org, connection, person]);
   }
+  // One from more than 180 days ago: only the key still shows whose it is.
+  await rows("insert into instagram_campaign_sends (organization_id, connection_id, campaign_id, media_id, comment_id, state) values ($1, $2, $3, 'post', $4, 'sent')", [org, connection, campaign, `${tag}:old`]);
+  await rows("update instagram_campaign_sends set person_key = (select person_key from instagram_campaign_sends where comment_id = $2) where comment_id like $1", [`${tag}:%`, `${tag}:by-chat`]);
   await rows("update instagram_events set payload = payload || jsonb_build_object('commentId', $2::text) where dedupe_key = $1", [`${tag}:comment-2`, `${tag}:by-name`]);
 }
 
@@ -84,7 +87,7 @@ const left = async () => ({
   clicks: await list("select code as v from instagram_clicks"),
 });
 const people = (org: string, igsid: string) => [igsid, `other-${igsid}`, `third-${igsid}`].map((person) => `${org}:${person}`);
-const sent = (tag: string, igsid: string) => [`${tag}:by-chat third-${igsid}`, `${tag}:by-id ${igsid}`, `${tag}:by-name other-${igsid}`, `${tag}:by-same-id other-${igsid}`];
+const sent = (tag: string, igsid: string) => [`${tag}:by-chat third-${igsid}`, `${tag}:by-id ${igsid}`, `${tag}:by-name other-${igsid}`, `${tag}:by-same-id other-${igsid}`, `${tag}:old nobody`];
 const events = (tag: string) => ["comment", "comment-2", "message"].map((kind) => `${tag}:${kind}`);
 
 it("deletes one customer of one shop and nobody else", async () => {
@@ -98,10 +101,13 @@ it("deletes one customer of one shop and nobody else", async () => {
     messages: ["ours:ravi", "theirs:asha.k"],
     events: [...events("ours:ravi"), ...events("theirs:asha.k")],
     sends: [...people(ORG, "502"), ...people(OTHER_ORG, "501")],
-    campaignSends: [...["by-chat", "by-id", "by-name", "by-same-id"].map((name) => `ours:asha.k:${name} nobody`), ...sent("ours:ravi", "502"), ...sent("theirs:asha.k", "501")],
+    campaignSends: [...["by-chat", "by-id", "by-name", "by-same-id", "old"].map((name) => `ours:asha.k:${name} nobody`), ...sent("ours:ravi", "502"), ...sent("theirs:asha.k", "501")],
     notices: ["ours:ravi", "theirs:asha.k"],
     clicks: ["ours:asha.k", "ours:ravi", "theirs:asha.k"],
   });
+  // Their sends are not linked to each other any more. Everybody else's are.
+  const keys = (tag: string) => rows("select count(*)::int as sends, count(distinct person_key)::int as keys from instagram_campaign_sends where comment_id like $1", [`${tag}:%`]);
+  expect([await keys("ours:asha.k"), await keys("ours:ravi"), await keys("theirs:asha.k")]).toEqual([[{ sends: 5, keys: 5 }], [{ sends: 5, keys: 1 }], [{ sends: 5, keys: 1 }]]);
   expect(await rows(find)).toEqual([]);
   // Instagram repeats the event: its key is still known, so it is not saved again, and nothing works on the empty one.
   expect(await rows("select status, payload from instagram_events where dedupe_key = 'ours:asha.k:message'")).toEqual([{ status: "done", payload: {} }]);

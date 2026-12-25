@@ -217,6 +217,42 @@ describe("one campaign send", () => {
     expect([await count("instagram_campaign_sends"), await count("instagram_rule_sends")]).toEqual([0, 0]);
   });
 
+  it("gives one person of an account one key for all their DMs, that is not their id and outlives it", async () => {
+    const key = (send: string | null | undefined) => one<string>("select person_key as value from instagram_campaign_sends where id = $1", [send]);
+    const claimFor = async (org: string, conn: string, inCampaign: string, comment: string, person = "person") =>
+      key(await one<string>("select instagram_claim_campaign_send($1, $2, $3, gen_random_uuid(), $4, $4, $5, 24) as value", [org, conn, inCampaign, comment, person]));
+    const first = await claimFor(ORG, connection, campaign, "c1");
+    // A row that no DM belongs to has a key of its own, and does not break the chain.
+    await rows("update instagram_campaign_sends set created_at = created_at - interval '1 hour'");
+    await rows("insert into instagram_campaign_sends (organization_id, connection_id, campaign_id, media_id, comment_id, person_id, state) values ($1, $2, $3, 'p', 'none', 'person', 'no_products')", [ORG, connection, campaign]);
+    expect(await claimFor(ORG, connection, await newCampaign(ORG, connection), "c2")).toBe(first);
+
+    const someone = await claimFor(ORG, connection, campaign, "c3", "someone else");
+    const old = await connect(ORG, "old", "DISCONNECTED");
+    const sameShop = await claimFor(ORG, old, await newCampaign(ORG, old), "c4");
+    const theirs = await connect(OTHER_ORG, "2");
+    const otherShop = await claimFor(OTHER_ORG, theirs, await newCampaign(OTHER_ORG, theirs), "c1");
+    expect(new Set([first, someone, sameShop, otherShop]).size).toBe(4);
+
+    await rows("update instagram_campaign_sends set created_at = created_at - interval '181 days'");
+    await rows("select instagram_forget_people(100)");
+    expect(await rows("select distinct person_id, person_key from instagram_campaign_sends where comment_id in ('c1', 'c2') and organization_id = $1", [ORG])).toEqual([{ person_id: null, person_key: first }]);
+    // Nothing connects the person to their old sends any more.
+    expect(await claimFor(ORG, connection, campaign, "c5")).not.toBe(first);
+  });
+
+  it("adds the key to a table that was made without it, a different one for each row", async () => {
+    await take("c1");
+    await newSend(ORG, connection, campaign, "c2");
+    await db.exec("alter table instagram_campaign_sends drop column person_key");
+    const file = readFileSync("supabase/migrations/20261227100000_instagram_campaigns.sql", "utf8");
+    await db.exec(file);
+    const keys = await rows<{ person_key: string }>("select person_key from instagram_campaign_sends order by comment_id");
+    expect(new Set(keys.map(({ person_key }) => person_key)).size).toBe(2);
+    await db.exec(file);
+    expect(await rows("select person_key from instagram_campaign_sends order by comment_id")).toEqual(keys);
+  });
+
   it("lets go only while the DM is being sent, and only of its own claim", async () => {
     const first = (await take("c1"))!;
     expect(await letGo(first, false, OTHER_ORG)).toBe(false);

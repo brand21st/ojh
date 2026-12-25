@@ -67,6 +67,11 @@ create table if not exists public.instagram_campaign_sends (
   foreign key (connection_id, campaign_id) references public.instagram_campaigns(connection_id, id),
   foreign key (organization_id, chat_id) references public.instagram_chats(organization_id, id) on delete set null (chat_id)
 );
+-- The same for all DMs of one person from this account, so that people can be counted after person_id is gone. Random, so it
+-- leads back to nobody. Never log or show it. Two DMs claimed at the same moment can get two keys.
+alter table public.instagram_campaign_sends add column if not exists person_key uuid not null default gen_random_uuid();
+create index if not exists instagram_campaign_sends_person_key_idx on public.instagram_campaign_sends (connection_id, person_id, created_at)
+  where person_id is not null;
 create index if not exists instagram_campaign_sends_campaign_idx on public.instagram_campaign_sends (campaign_id, created_at);
 create index if not exists instagram_campaign_sends_chat_idx on public.instagram_campaign_sends (chat_id, created_at desc);
 -- Also finds an account's posts with sends, without reading every send.
@@ -174,8 +179,14 @@ security invoker
 set search_path = public
 as $$
 begin
-  insert into public.instagram_campaign_sends (id, organization_id, connection_id, campaign_id, media_id, comment_id, person_id)
-  values (p_send, p_org, p_connection, p_campaign, p_media, p_comment, p_person)
+  insert into public.instagram_campaign_sends (id, organization_id, connection_id, campaign_id, media_id, comment_id, person_id, person_key)
+  values (p_send, p_org, p_connection, p_campaign, p_media, p_comment, p_person, coalesce(
+    -- Only rows with a DM: the others have a key of their own.
+    (select s.person_key from public.instagram_campaign_sends s
+      where s.organization_id = p_org and s.connection_id = p_connection and s.person_id = p_person
+        and s.state in ('sending', 'sent', 'unknown')
+      order by s.created_at desc limit 1),
+    gen_random_uuid()))
   on conflict (organization_id, comment_id) do nothing;
   if not found then
     return null;
