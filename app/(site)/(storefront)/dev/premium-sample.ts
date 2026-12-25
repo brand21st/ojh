@@ -43,7 +43,6 @@ const SAMPLES: Record<string, () => LayoutSection[]> = {
     makeSection("countdown", "festive", { style: "festive", title: "The big festive sale", body: "Gift hampers packed and posted anywhere in India.", ctaLabel: "Shop the sale", endsAt: new Date(Date.now() + 2.6 * 86_400_000).toISOString(), endsAtAuto: false }),
     makeSection("tile_mosaic", "tiles", { title: "Pick a gift", tiles: [tile("rani", "For her"), tile("ring", "Jewellery"), tile("bottle", "Beauty boxes")] }),
   ],
-
   /** Product sections. Products are picked by their place in the fixture's list, see linked(). */
   spotlight: () => [
     settle("product_spotlight", "spot", { title: "One bottle. Your whole routine.", body: "A light face oil for morning and night. Six ingredients, nothing hidden.", imageUrl: url("bottle"), productId: "p1" }),
@@ -63,6 +62,12 @@ const SAMPLES: Record<string, () => LayoutSection[]> = {
     settle("shop_look", "look", { title: "Shop this room", imageUrl: url("lounge"), points: [{ id: "a", x: 78, y: 82, productId: "p2" }, { id: "b", x: 46, y: 70, productId: "block-print-tee-1" }, { id: "c", x: 16, y: 80, productId: "p4" }, { id: "d", x: 0, y: 0, productId: "p1" }, { id: "e", x: 100, y: 100, productId: "p3" }] }),
     makeSection("featured_products", "featured", { title: "Loved right now", display: "tall", autoFill: true }),
   ],
+  /** One of each section that a layout can leave to the seller. */
+  full: () => {
+    const first = new Map<string, LayoutSection>();
+    for (const name of ["cinema", "maison", "living", "utsav", "spotlight", "runway"]) for (const section of SAMPLES[name]()) if (!first.has(section.type)) first.set(section.type, section);
+    return [...first.values()];
+  },
   /** Nothing set by the seller. */
   none: () => [],
   auto: () => [makeSection("hero", "hero", { style: "moving" }), makeSection("scrolling_words", "words"), makeSection("product_spotlight", "spot"), makeSection("tile_mosaic", "tiles"), makeSection("photo_strip", "strip")],
@@ -89,10 +94,11 @@ function withUuids<T>(value: T, ids: string[]): T {
   return JSON.parse(JSON.stringify(value), (_, held) => (typeof held === "string" ? uuids.get(held) ?? held : held)) as T;
 }
 
-/** Dev-only. Puts photos on the fixture's products and shows the premium sections of one mockup layout, or null. `count` limits the products, `ends` is the festive end date in seconds from now, or "none". `arrange` applies a layout to those sections. */
-export function withPremiumSample<T extends StorePayload>(store: T, name: string | undefined, photos: boolean, count?: number, ends?: string, arrange?: (layout: StoreLayout) => StoreLayout): T | null {
-  const sections = name ? SAMPLES[name]?.() : undefined;
-  if (!sections || !store.layout) return null;
+/** Dev-only. Puts photos on the fixture's products and shows the premium sections of one mockup layout, or null. `count` limits the products, `ends` is the festive end date in seconds from now, or "none". `arrange` applies a layout to those sections. `fill` adds one of each section that the mockup lacks. */
+export function withPremiumSample<T extends StorePayload>(store: T, name: string | undefined, photos: boolean, count?: number, ends?: string, arrange?: (layout: StoreLayout) => StoreLayout, fill = false): T | null {
+  const own = name ? SAMPLES[name]?.() : undefined;
+  if (!own || !store.layout) return null;
+  const sections = fill ? [...own, ...SAMPLES.full().filter(({ type }) => !own.some((section) => section.type === type))] : own;
   const names = Object.keys(PHOTO) as Name[];
   const listed = store.products.items.slice(0, count).map((product, index) => ({ ...product, imageUrls: photos ? [url(names[index % names.length])] : [] }));
   const endsAt = ends === "none" ? null : ends ? new Date(Date.now() + Number(ends) * 1000).toISOString() : undefined;

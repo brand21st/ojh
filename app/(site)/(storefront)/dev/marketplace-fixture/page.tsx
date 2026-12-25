@@ -20,17 +20,41 @@ function withPhotos(store: typeof marketplaceFixture): typeof marketplaceFixture
   return { ...store, products: { ...store.products, items, featured: items.slice(0, 7), bestSellers: items.slice(7, 13) } };
 }
 
-/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top, `&motion=gentle|lively` animates it. `?classic=1` renders the classic store. `&policy=1` shows a policy page. `&premium=cinema|maison|living|spotlight|utsav|runway|room|auto` shows the premium sections with the mockup's photos, `&photos=0` without photos on products, `&photos=all` (also without `premium`) with a photo on every product and several products in each category, `&count=<n>` with only that many products, `&ends=none|<seconds>` with another end date for the festive countdown. `&layout=<premium id>` with `&premium=<name>|none` applies that layout and its matching look to a store with (or without) those sections filled in, `&match=0` without the look, `&brand=1` with the theme's brand colours. For the look, see ../look.ts. */
-export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string; layout?: string; classic?: string; motion?: string; policy?: string; premium?: string; photos?: string; count?: string; ends?: string; match?: string; brand?: string } & LookParams> }) {
+const CASES = ["full", "products", "one", "nophotos", "empty"] as const;
+type Case = (typeof CASES)[number];
+
+/** The fixture's store as one of the cases that every layout must look right in. */
+function storeOf(example: Case): typeof marketplaceFixture {
+  const full = withPhotos(marketplaceFixture);
+  if (example === "full" || example === "products") return full;
+  const items = example === "empty" ? [] : example === "one" ? full.products.items.slice(0, 1) : full.products.items.map((product) => ({ ...product, imageUrls: [] }));
+  return {
+    ...full,
+    bundles: example === "nophotos" ? full.bundles : [],
+    products: { ...full.products, items, featured: items.slice(0, 7), bestSellers: items.slice(7, 13), related: [], total: items.length },
+  };
+}
+
+/** For a premium layout, what a case shows comes from the sections of ../premium-sample.ts. */
+function paramsOf(example: Case, { layout, premium, photos }: { layout?: string; premium?: string; photos?: string }) {
+  const design = findLayout(layout ?? premium);
+  const written = example === "products" || example === "empty" ? undefined : premium;
+  return { layout: layout ?? design?.id, premium: design?.premium || premium ? written ?? (example === "full" ? "full" : "none") : undefined, photos: example === "nophotos" ? "0" : photos };
+}
+
+/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top, `&motion=off|gentle|lively` sets its Motion. `&case=full|products|one|nophotos|empty` shows a layout with everything filled in, products only (nothing written), one product, products without photos, or no products; `premium` then says whose words and photos are used, and alone also which layout, and the last four write nothing without it (`products` and `empty` never do). With `motion` or `case` the theme can be left out. `?classic=1` renders the classic store. `&policy=1` shows a policy page. `&premium=cinema|maison|living|spotlight|utsav|runway|room|auto` shows the premium sections with the mockup's photos, `&photos=0` without photos on products, `&photos=all` (also without `premium`) with a photo on every product and several products in each category, `&count=<n>` with only that many products, `&ends=none|<seconds>` with another end date for the festive countdown. `&layout=<premium id>` with `&premium=<name>|none` applies that layout and its matching look to a store with (or without) those sections filled in, `&match=0` without the look, `&brand=1` with the theme's brand colours. For the look, see ../look.ts. */
+export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string; layout?: string; classic?: string; motion?: string; case?: string; policy?: string; premium?: string; photos?: string; count?: string; ends?: string; match?: string; brand?: string } & LookParams> }) {
   if (process.env.NODE_ENV === "production") notFound();
-  const params = await searchParams;
+  const asked = await searchParams;
+  const example = CASES.find((one) => one === asked.case);
+  const params = example ? { ...asked, ...paramsOf(example, asked) } : asked;
   const empty = params.empty === "1";
-  const base = empty
+  const base = example ? storeOf(example) : empty
     ? { ...marketplaceFixture, bundles: [], products: { ...marketplaceFixture.products, items: [], featured: [], bestSellers: [], total: 0 } }
     : params.photos === "all" ? withPhotos(marketplaceFixture) : marketplaceFixture;
-  if (!params.theme) return <StoreApp preview={params.classic === "1" ? { ...base, marketplace: false } : base} workspace="samanga" />;
+  if (!params.theme && !params.motion && !example) return <StoreApp preview={params.classic === "1" ? { ...base, marketplace: false } : base} workspace="samanga" />;
 
-  const theme = findTheme(params.theme);
+  const theme = findTheme(params.theme ?? "classic");
   const sample = storeLayoutSchema.parse({
     header: {
       announcement: { enabled: true, text: "Free shipping on prepaid orders above ₹999", href: "#all-products" },
@@ -38,7 +62,7 @@ export default async function MarketplaceFixturePage({ searchParams }: { searchP
     },
     whatsappButton: { enabled: true },
     productPage: { highlights: [{ title: "Handwoven", body: "Made on traditional looms" }, { title: "Pure cotton", body: "Soft and breathable" }], guarantee: "Packed with care and shipped within 24 hours.", relatedTitle: "Complete the look" },
-    sections: [
+    sections: example && example !== "full" ? [makeSection("catalog", "catalog")] : [
       makeSection("promo_banner", "promo", { title: "Festive sale is live", body: "Flat 15% off on prepaid orders this week.", ctaLabel: "Shop the sale", ctaHref: "#all-products" }),
       makeSection("testimonials", "reviews", { items: [{ name: "Asha", quote: "Beautiful quality and it reached in 4 days.", rating: 5, location: "Kochi" }, { name: "Ravi", quote: "COD made it easy to try.", rating: 4, location: "Pune" }] }),
       makeSection("video_shopping", "videos", {
@@ -97,5 +121,5 @@ export default async function MarketplaceFixturePage({ searchParams }: { searchP
         return params.motion ? { ...applied, motion: visible.motion } : applied;
       }
     : undefined;
-  return <StoreApp preview={withPremiumSample(store, params.premium, params.photos !== "0", Number(params.count) || undefined, params.ends, arrange) ?? store} workspace="samanga" />;
+  return <StoreApp preview={withPremiumSample(store, params.premium, params.photos !== "0", Number(params.count) || undefined, params.ends, arrange, example === "full") ?? store} workspace="samanga" />;
 }
