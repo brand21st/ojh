@@ -3,6 +3,7 @@ import { getOrderTool, getTotalsTool, listFailedBookingsTool, listOrdersTool } f
 import { listDeliveryProblemsTool, trackParcelTool } from "@/modules/ai-connect/tools/parcels";
 import { lookupPincodeTool } from "@/modules/ai-connect/tools/places";
 import { getShippingRateTool } from "@/modules/ai-connect/tools/rates";
+import { getRevenueTool } from "@/modules/ai-connect/tools/revenue";
 
 export const AI_TOOLS: readonly AiTool[] = [
   listOrdersTool,
@@ -11,6 +12,7 @@ export const AI_TOOLS: readonly AiTool[] = [
   trackParcelTool,
   listDeliveryProblemsTool,
   getTotalsTool,
+  getRevenueTool,
   getShippingRateTool,
   lookupPincodeTool,
 ];
