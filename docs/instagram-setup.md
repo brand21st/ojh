@@ -112,6 +112,8 @@ Do not change this order.
    | `20261227100000_instagram_campaigns.sql` | Campaigns, their DMs, posts and post numbers | Connecting fails, chats are not answered, and the minute job does not work |
    | `20261227110000_instagram_analytics.sql` | The numbers of campaigns and of the whole account | The Campaigns and Analytics tabs fail |
 
+   **Do not use an automatic "push new migrations" for these files.** The live database already has two later ones, `20261227150000` and `20261227160000`. An automatic push looks at the numbers, so it may refuse our files or skip them. Apply them by hand as described here, and check afterwards that each one was applied.
+
    **If an earlier Instagram migration is ever run again, run `20261227100000` again after it.** It replaces some functions of the earlier files, and the old ones would come back. Running it twice does no harm.
 
    **After a large number of rows was loaded at once** (a restored copy or test data), run this, or the reports can be slow until the database does it by itself:
@@ -240,7 +242,7 @@ A person gets one DM per post in 24 hours, across all campaigns. So use another 
 44. **[Owner]** Make the shop's account private for a moment and comment from an account that follows it. Expected: no DM. **[Assumed]** Make it public again. Then comment from a customer account that is private: the DM arrives. **[Assumed]**
 45. **[Developer]** **The comment is deleted before the DM goes out.** This is hard to time: comment and delete at once, several times. Expected: no DM, and no second try. Note the code in the log line `instagram.campaign_dm_failed`. If Meta gives a code that we do not know, the DM is counted as "not confirmed".
 46. **[Owner]** **Pause.** Pause the campaign, comment, wait a minute, and press Resume. Expected: no DM, also not after Resume. A new comment after Resume gets one.
-47. **[Owner]** **End.** End the campaign and comment. Expected: no DM. The campaign cannot be started again, and its numbers stay.
+47. **[Owner]** **End.** End the campaign and comment. Expected: no DM. The campaign cannot be started again, and its numbers stay. Ending it by hand also drops comments that still wait for Instagram's limit. A planned end date does not: comments made before it are still answered.
 48. **[Owner]** Turn **Campaign replies** off and comment. Expected: no DM, and the page says that comments are not answered. Turn it on again: the old comment still gets none.
 49. **[Owner]** Comment on a post, then launch a campaign for it. Expected: that comment gets no DM.
 50. **[Owner]** **Words.** Set the words "price", "വില" and "कीमत". Comments with "PRICE?", "price😍", "വില എത്ര" and "कीमत" get a DM. "priceless" and "@price.shop" get none. A word inside a longer word does not count, so try the forms that your customers really write.
@@ -256,6 +258,7 @@ A person gets one DM per post in 24 hours, across all campaigns. So use another 
 60. **[Developer]** Instagram's limit for DMs in an hour: do not cause it on purpose. If it happens, the Campaigns tab says until when DMs wait, and they go out later, up to 7 days after the comment. Note the code in the log.
 61. **[Owner]** An operator sees the campaigns and their numbers but cannot create, change or stop one. A viewer sees none of it.
 62. **[Owner]** Compare the numbers in the Campaigns and Analytics tabs with what you did in these tests. A person counts once in DMs and taps of a campaign, however often they commented.
+63. **[Owner]** **Refused DMs.** After a DM that Instagram refused, for example in test 45, look at the campaign. Expected: it says how many messages Instagram refused in the last 7 days. A DM that is "not confirmed" is not counted there, because it may have arrived.
 
 ## 7. Scoring the answers
 
@@ -421,7 +424,7 @@ If the reviewer connects an account of their own to this workspace, yours must b
 - The wallet command in part 4.
 - The labels in Meta's dashboard and review form may have changed.
 - Everything marked "check on Meta's page" in part 8.
-- Campaigns were never tried with a real Instagram account. Tests 41 to 62 do that.
+- Campaigns were never tried with a real Instagram account. Tests 41 to 63 do that.
 
 ## 10. When someone asks by email for their data to be deleted
 
@@ -443,12 +446,16 @@ Database backups keep the old data until they are replaced. Say so if the person
    )
    select c.id as chat_id, c.username as customer, conn.username as shop, c.id = w.id as has_the_word
      from wrote w
-     join instagram_chats c on c.connection_id = w.connection_id and (c.id = w.id or lower(c.username) = lower(w.username))
+     join instagram_chats c on c.connection_id = w.connection_id and (c.id = w.id or (
+            -- Never the chat of someone who wrote: a username can belong to another person by now.
+            not exists (select 1 from instagram_messages i where i.chat_id = c.id and i.direction = 'inbound')
+            and (lower(c.username) = lower(w.username)
+              or c.customer_igsid in (select s.person_id from instagram_campaign_sends s where s.chat_id = w.id))))
      join instagram_connections conn on conn.id = c.connection_id
     order by has_the_word desc;
    ```
 
-   Go on only if exactly one row has `true` in the last column, and the customer and the shop are those in the email. More rows are other chats of the same person with that shop: a campaign's DM that was "not confirmed" can stand in a chat of its own. Write down every `chat_id` now, because the word is gone after step 3. If the word cannot arrive, because the shop is no longer connected, do not delete on a username alone. Ask for another proof first.
+   Go on only if exactly one row has `true` in the last column, and the customer and the shop are those in the email. Rows with `false` are chats in which nobody ever answered, with the same username or with an id from this person's campaign records: a campaign's DM that was "not confirmed" can stand in a chat of its own. Write down every `chat_id` now, because the word is gone after step 3. If such a chat has another username and no such id, this query cannot find it. It holds only the shop's own DM and is deleted after 180 days. If the word cannot arrive, because the shop is no longer connected, do not delete on a username alone. Ask for another proof first.
 3. **[Developer]** Run this once for each `chat_id`. The whole block runs together, or not at all:
 
    ```sql

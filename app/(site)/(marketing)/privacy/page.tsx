@@ -99,18 +99,18 @@ export default function PrivacyPage() {
               </li>
               <li>
                 <strong>Comments and campaigns.</strong> A shop can choose to send a message with its
-                products to people who comment on its posts, and to reply under the comment. We read
-                each comment to see whether it asks for this. If it does, we keep a campaign record:
-                the post, the comment&apos;s number at Instagram, the person&apos;s Instagram account
-                number, the time, and whether a message was sent and answered. The message itself is
+                products to people who comment on its posts, and to reply under the comment. We check
+                whether each comment fits a campaign. If it does, we keep a campaign record: the post,
+                the comment&apos;s number at Instagram, the person&apos;s Instagram account number, the
+                time, and whether a message was sent and answered. The message itself is
                 saved as a chat, with the person&apos;s username.
               </li>
               <li>
                 <strong>Product links.</strong> We keep a record of each product link that we send: the
                 product, the time, and the chat or the campaign record it belongs to. When someone taps
-                it, we record the tap, and their browser remembers the link&apos;s code for 7 days. If
-                they order from the shop in that time, the browser sends the code with the order, and we
-                record which order followed. This shows the shop what its chats and campaigns sold.
+                it, we record the tap, and their browser stores the link&apos;s code. We use the code for
+                7 days: if they order from the shop in that time, the browser sends it with the order,
+                and we record which order followed. This shows the shop what its chats and campaigns sold.
               </li>
               <li>
                 <strong>What we use it for.</strong> To answer customers, show them the shop&apos;s

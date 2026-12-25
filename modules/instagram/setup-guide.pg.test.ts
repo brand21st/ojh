@@ -126,6 +126,26 @@ it("finds and deletes the second chat of a person whose campaign DM was not conf
   expect(sends.filter((row) => row.startsWith("ours:asha.k"))).toEqual(["by-chat", "by-id", "by-name", "by-same-id", "old"].map((name) => `ours:asha.k:${name} nobody gone`));
 });
 
+it("does not list the chat of somebody who took over a username", async () => {
+  await customer(ORG, "900", "Asha.K", "Hello, I am new here");
+  const found = await rows(fill(FIND_CHAT, { "THE-WORD": "delete-4821" }));
+  expect(found).toMatchObject([{ customer: "asha.k", has_the_word: true }]);
+});
+
+it.each([
+  ["no username", null, null],
+  ["another username since", "asha.new", "asha.k"],
+])("finds the second chat by the id in a campaign record when the person has %s", async (_, name, before) => {
+  await rows("update instagram_chats set username = $1 where customer_igsid = '501' and organization_id = $2", [name, ORG]);
+  // The person's id in the comment: a DM for it arrived in the first chat. The other shop's chat has the same id.
+  await rows("insert into instagram_chats (organization_id, connection_id, customer_igsid, username) select organization_id, id, 'third-501', $1 from instagram_connections", [before]);
+  await rows("insert into instagram_chats (organization_id, connection_id, customer_igsid, username) select organization_id, id, 'stranger', $1 from instagram_connections where organization_id = $2", [before && "someone", ORG]);
+  const found = await rows<{ chat_id: string }>(fill(FIND_CHAT, { "THE-WORD": "delete-4821" }));
+  expect(found).toMatchObject([{ customer: name, shop: "demoshop", has_the_word: true }, { customer: before, shop: "demoshop", has_the_word: false }]);
+  for (const { chat_id } of found) await pg.exec(fill(DELETE_CHAT, { "CHAT-ID": chat_id }));
+  expect(await list("select organization_id || ':' || customer_igsid as v from instagram_chats")).toEqual([`${ORG}:502`, `${ORG}:stranger`, `${OTHER_ORG}:501`, `${OTHER_ORG}:third-501`]);
+});
+
 it.each([null, ""])("matches nobody else when the chat has no username (%j)", async (username) => {
   await rows("update instagram_chats set username = $1 where organization_id = $2", [username, ORG]);
   await rows("update instagram_events set payload = jsonb_set(payload, '{from,username}', '\"\"') where organization_id = $1 and kind = 'comment'", [ORG]);
