@@ -11,7 +11,8 @@ export const exportReportTool = defineAiTool({
   name: "export_report",
   title: "Export a report",
   description:
-    "A whole list as one PDF, Excel (xlsx) or CSV file, for Indian dates. Use this when the seller asks to export or download orders, booked parcels (by booking date), daily revenue, or a list of invoices. " +
+    "A whole list as one PDF, Excel (xlsx) or CSV file, for Indian dates. Use this when the seller asks to export or download orders (by the date added to PostBus), booked parcels (by booking date), daily revenue, or a list of invoices (by invoice date; sales drafts have none and are left out). " +
+    "Revenue is order value, not money received: its `Not COD` column includes part-paid and unpaid orders. " +
     "For the PDF of a single label, manifest or invoice use the list tools. Returns a link that opens in PostBus after signing in. Give the seller the link; you cannot open it.",
   input: z.object({
     report: z.enum(REPORT_NAMES),
@@ -37,7 +38,7 @@ export const exportReportTool = defineAiTool({
     }
     const request = { report, format, from, to, status: status ?? null };
     const rows = await countReport(db, tenant.organizationId, request);
-    if (!rows) return { error: `There are no ${info.label.toLowerCase()} for these dates.` };
+    if (!rows) return { error: `There are no ${info.label.toLowerCase()}${status ? ` with the status ${status}` : ""} for these dates.` };
     if (rows > maxRows(format)) return { error: tooManyRows(rows, format) };
     return { report: info.label, from, to, rows, format, download: reportLink(tenant.organizationId, request) };
   },

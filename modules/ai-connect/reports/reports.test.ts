@@ -25,25 +25,33 @@ const place = { name: "Asha", line1: "12 Beach Road", phone: "9876543210", city:
 
 let tables: Record<string, Record<string, unknown>[]>;
 let calls: unknown[][];
-/** Answers at most 1,000 rows a time, like the live database. */
+/** Runs before each page of rows is read, to change data during a download. */
+let beforePage: (() => void) | null;
+/** Answers at most 1,000 rows a time, sorted and filtered by the cursor, like the live database. */
 const db = {
   from(table: string) {
     calls.push(["from", table]);
     let head = false;
-    let span: [number, number] = [0, 999];
+    let after: { column: string; value: string; id: string } | null = null;
     const query: Record<string, unknown> = {
-      then: (resolve: (value: unknown) => unknown) =>
-        Promise.resolve({
-          data: head ? null : tables[table].slice(span[0], Math.min(span[1] + 1, span[0] + 1000)),
-          count: tables[table].length,
-          error: null,
-        }).then(resolve),
+      then: (resolve: (value: unknown) => unknown) => {
+        if (!head) beforePage?.();
+        const rows = tables[table].filter((row) => {
+          if (!after) return true;
+          const value = String(row[after.column]);
+          return value > after.value || (value === after.value && String(row.id) > after.id);
+        });
+        return Promise.resolve({ data: head ? null : rows.slice(0, 1000), count: rows.length, error: null }).then(resolve);
+      },
     };
-    for (const method of ["select", "eq", "in", "gte", "lte", "not", "order", "range"]) {
+    for (const method of ["select", "eq", "in", "gte", "lte", "not", "order", "limit", "or"]) {
       query[method] = (...args: unknown[]) => {
         calls.push([method, ...args]);
         if (method === "select") head = Boolean((args[1] as { head?: boolean } | undefined)?.head);
-        if (method === "range") span = args as [number, number];
+        if (method === "or") {
+          const [, column, value, id] = /^(\w+)\.gt\."([^"]+)",id\.gt\.(.+)$/.exec(String(args[0]))!;
+          after = { column, value, id };
+        }
         return query;
       };
     }
@@ -63,7 +71,7 @@ const db = {
 } as unknown as SupabaseClient;
 
 const order = (n: number) => ({
-  id: `o${n}`, order_number: `SHOP-${n}`, source: "SHOPIFY", status: "IN_TRANSIT", payment_status: "COD", total_amount: "499.50",
+  id: `o${String(n).padStart(6, "0")}`, order_number: `SHOP-${n}`, source: "SHOPIFY", status: "IN_TRANSIT", payment_status: "COD", total_amount: "499.50",
   created_at: "2026-12-24T19:00:00Z", customers: person, shipping_address: place,
 });
 const request = (extra: Partial<ReportRequest> = {}): ReportRequest => ({ report: "orders", ...DAYS, status: null, format: "csv", ...extra });
@@ -73,6 +81,7 @@ const run = (args: Record<string, unknown>, member = tenant) =>
 
 beforeEach(() => {
   calls = [];
+  beforePage = null;
   mocks.planRefusal.mockReset().mockResolvedValue(null);
   tables = {
     orders: [order(1), order(2)],
@@ -93,6 +102,7 @@ it("reads back exactly the links it writes, and nothing else", () => {
     "", "orders", "orders_2026-12-01_2026-12-25_all_exe", "users_2026-12-01_2026-12-25_all_csv", "constructor_2026-12-01_2026-12-25_all_csv",
     "orders_2026-12-25_2026-12-01_all_csv", "orders_2026-02-30_2026-12-01_all_csv", "orders_2026-12-01_2026-12-25_nope_csv",
     "revenue_2026-12-01_2026-12-25_booked_csv", "revenue_2024-12-01_2026-12-25_all_csv", "orders_2026-12-01_2026-12-25_all_csv_x",
+    "orders_0000-01-01_2026-12-25_all_csv",
   ]) expect(parseReport(wrong), wrong).toBeNull();
 });
 
@@ -107,7 +117,7 @@ it("writes orders in Indian time without phone, email or address", async () => {
   const { bytes, name, type } = await reportFile(request(), await loadReport(db, tenant.organizationId, request()));
   const text = new TextDecoder().decode(bytes);
   expect(parseCsv(text)).toEqual([
-    ["Order number", "Date", "Store", "Status", "Payment", "Amount (Rs)", "Customer", "City", "State", "PIN code"],
+    ["Order number", "Date added", "Channel", "Status", "Payment", "Amount (Rs)", "Customer", "City", "State", "PIN code"],
     ["SHOP-1", "2026-12-25 00:30", "Shopify", "In transit", "COD", "499.5", "Asha =1+1", "Kochi", "Kerala", "682001"],
     ["SHOP-2", "2026-12-25 00:30", "Shopify", "In transit", "COD", "499.5", "Asha =1+1", "Kochi", "Kerala", "682001"],
   ]);
@@ -130,7 +140,11 @@ it("lists booked parcels by booking date, with a booked parcel never shown as fa
   expect(statuses).not.toContain("DELIVERED");
 });
 
-it("adds revenue per day and store, and both kinds of invoice", async () => {
+it("adds revenue per day and channel, and both kinds of invoice", async () => {
+  // Not every order outside COD has been paid, so the file must not call it prepaid.
+  expect((await loadReport(db, ORG, request({ report: "revenue" }))).columns.map((column) => column.title)).toEqual([
+    "Date", "Channel", "Orders", "COD (Rs)", "Not COD (Rs)", "Total (Rs)",
+  ]);
   expect((await loadReport(db, ORG, request({ report: "revenue" }))).rows).toEqual([
     ["2026-12-02", "Shopify", 3, 100.1, 50.2, 150.3],
     ["2026-12-03", "Manual", 1, 0, 10, 10],
@@ -149,11 +163,46 @@ it("reads past the 1,000 rows one answer can hold, and refuses rather than cuts"
   await expect(loadReport(db, ORG, request())).rejects.toThrow("10,000");
 });
 
+it("misses no order when others leave the list during the download", async () => {
+  tables.orders = Array.from({ length: 2500 }, (_, i) => order(i));
+  let page = 0;
+  beforePage = () => {
+    page += 1;
+    if (page === 2) tables.orders = tables.orders.slice(5);
+  };
+  const numbers = new Set((await loadReport(db, ORG, request({ status: "READY" }))).rows.map((row) => row[0]));
+  for (let n = 5; n < 2500; n += 1) expect(numbers.has(`SHOP-${n}`), `SHOP-${n}`).toBe(true);
+});
+
+it("lets other requests in while it draws a PDF", async () => {
+  tables.orders = Array.from({ length: 200 }, (_, i) => ({ ...order(i), customers: { name: `ആശ മേനോൻ ${i}` } }));
+  const table = await loadReport(db, ORG, request({ format: "pdf" }));
+  let turns = 0;
+  let drawing = true;
+  let turnsBeforeSave = 0;
+  const save = PDFDocument.prototype.save;
+  const saving = vi.spyOn(PDFDocument.prototype, "save").mockImplementation(function (this: PDFDocument, ...args) {
+    turnsBeforeSave = turns;
+    return save.apply(this, args);
+  });
+  const other = () => {
+    turns += 1;
+    if (drawing) setImmediate(other);
+  };
+  setImmediate(other);
+  await reportFile(request({ format: "pdf" }), table);
+  drawing = false;
+  saving.mockRestore();
+  expect(turnsBeforeSave).toBeGreaterThanOrEqual(200);
+}, 30_000);
+
 it("makes an Excel file with numbers and a PDF that holds every row", async () => {
-  tables.orders = Array.from({ length: 120 }, (_, i) => ({ ...order(i), customers: { name: i % 2 ? "ആശ മേനോൻ 😀" : "A".repeat(90) } }));
+  tables.orders = Array.from({ length: 120 }, (_, i) => ({ ...order(i), customers: { name: i % 2 ? "ആശ മേനോൻ 😀" : `\ufffe${"A".repeat(90)}` } }));
   const excel = await reportFile(request({ format: "xlsx" }), await loadReport(db, ORG, request({ format: "xlsx" })));
   const sheet = await (await JSZip.loadAsync(excel.bytes)).file("xl/worksheets/sheet1.xml")!.async("string");
   expect(sheet).toContain("<v>499.5</v>");
+  // XML forbids this character, and Excel may refuse a file that has it.
+  expect(sheet).not.toContain("\ufffe");
   expect(sheet.match(/<row /g)).toHaveLength(121);
   const pdf = await reportFile(request({ format: "pdf" }), await loadReport(db, ORG, request({ format: "pdf" })));
   expect(pdf.type).toBe("application/pdf");
@@ -175,7 +224,8 @@ it("explains what cannot be exported", async () => {
   expect(await run({ ...wrong, status: "NDR" })).toEqual({ error: expect.stringContaining("IN_TRANSIT") });
   expect(await run({ ...wrong, report: "revenue", from: "2025-01-01" })).toEqual({ error: expect.stringContaining("366") });
   tables.orders = [];
-  expect(await run(wrong)).toEqual({ error: expect.stringContaining("no orders") });
+  expect(await run(wrong)).toEqual({ error: "There are no orders for these dates." });
+  expect(await run({ ...wrong, status: "FAILED" })).toEqual({ error: "There are no orders with the status FAILED for these dates." });
 });
 
 it("checks the permission and plan of the report asked for", async () => {

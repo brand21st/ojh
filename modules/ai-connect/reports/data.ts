@@ -49,7 +49,7 @@ const SOURCES: Record<Exclude<ReportRequest["report"], "revenue">, Source> = {
     select: `id, order_number, source, status, payment_status, total_amount, created_at, customers(name), shipping_address:addresses!shipping_address_id(name, ${PLACE})`,
     date: "created_at",
     columns: [
-      { title: "Order number", width: 13 }, { title: "Date", width: 11 }, { title: "Store", width: 9 }, { title: "Status", width: 9 },
+      { title: "Order number", width: 13 }, { title: "Date added", width: 11 }, { title: "Channel", width: 9 }, { title: "Status", width: 9 },
       { title: "Payment", width: 8 }, { title: "Amount (Rs)", width: 9, number: true }, ...CUSTOMER,
     ],
     row: (row) => [
@@ -96,8 +96,8 @@ const SOURCES: Record<Exclude<ReportRequest["report"], "revenue">, Source> = {
 };
 
 const REVENUE_COLUMNS: ReportColumn[] = [
-  { title: "Date", width: 16 }, { title: "Store", width: 20 }, { title: "Orders", width: 12, number: true },
-  { title: "COD (Rs)", width: 16, number: true }, { title: "Prepaid (Rs)", width: 16, number: true }, { title: "Total (Rs)", width: 16, number: true },
+  { title: "Date", width: 16 }, { title: "Channel", width: 20 }, { title: "Orders", width: 12, number: true },
+  { title: "COD (Rs)", width: 16, number: true }, { title: "Not COD (Rs)", width: 16, number: true }, { title: "Total (Rs)", width: 16, number: true },
 ];
 
 async function revenueRows(db: SupabaseClient, organizationId: string, { from, to }: ReportRequest): Promise<SheetCell[][]> {
@@ -149,11 +149,11 @@ export async function loadReport(db: SupabaseClient, organizationId: string, req
   const source = SOURCES[request.report];
   const found: Row[] = [];
   for (;;) {
-    // Oldest first, so an order arriving meanwhile lands at the end and moves no page.
-    const { data, error } = await rowsQuery(db, organizationId, request, source)
-      .order(source.date)
-      .order("id")
-      .range(found.length, found.length + PAGE - 1);
+    let query = rowsQuery(db, organizationId, request, source);
+    // Each page starts after the last row read, not at a row number: an order whose status changes meanwhile leaves the list and would shift the rest.
+    const last = found.at(-1);
+    if (last) query = query.gte(source.date, last[source.date]).or(`${source.date}.gt."${last[source.date]}",id.gt.${last.id}`);
+    const { data, error } = await query.order(source.date).order("id").limit(PAGE);
     if (error) throw new Error(`Could not read ${request.report}: ${error.message}`);
     const page = (data ?? []) as unknown as Row[];
     found.push(...page);

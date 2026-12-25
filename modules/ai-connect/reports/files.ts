@@ -68,7 +68,11 @@ async function pdf(title: string, { columns, rows }: ReportTable) {
         await drawPaintedText(doc, page, { text, x: column.number ? x + width : x, y, size: SIZE, font, color: INK, align: column.number ? "right" : "left" });
       }
       y -= ROW;
+      // Drawing Indian scripts is slow and never pauses by itself: let other requests in after each row.
+      await new Promise((resolve) => setImmediate(resolve));
     }
+    // Adds this page's pictures of text now. Left to the end, they all go in at once without a pause.
+    await doc.flush();
   }
   return doc.save();
 }

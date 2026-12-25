@@ -12,7 +12,7 @@ const isRealDate = (value: string) => {
 
 export const dateArg = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.")
+  .regex(/^2\d{3}-\d{2}-\d{2}$/, "Use YYYY-MM-DD, from the year 2000.")
   .refine(isRealDate, "That date does not exist.")
   .describe("Indian date, YYYY-MM-DD");
 
