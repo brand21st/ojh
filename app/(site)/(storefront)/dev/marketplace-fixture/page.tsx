@@ -4,11 +4,13 @@ import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { makeSection, STORE_MOTION, storeLayoutSchema } from "@/modules/storefront/layout/schema";
 import { findTheme, installTheme } from "@/modules/storefront/layout/themes";
 import { applyLayoutPreset, findLayout } from "@/modules/storefront/layout/layouts";
+import { StorePolicyScreen } from "@/components/storefront/store-policy-screen";
+import { withLook, type LookParams } from "../look";
 
 export const dynamic = "force-dynamic";
 
-/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top, `&motion=gentle|lively` animates it. `?classic=1` renders the classic store. */
-export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string; layout?: string; classic?: string; motion?: string }> }) {
+/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top, `&motion=gentle|lively` animates it. `?classic=1` renders the classic store. `&policy=1` shows a policy page. For the look, see ../look.ts. */
+export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string; layout?: string; classic?: string; motion?: string; policy?: string } & LookParams> }) {
   if (process.env.NODE_ENV === "production") notFound();
   const params = await searchParams;
   const empty = params.empty === "1";
@@ -42,7 +44,7 @@ export default async function MarketplaceFixturePage({ searchParams }: { searchP
     ],
   });
   const preset = findLayout(params.layout);
-  const themed = installTheme(sample, theme, { applyLayout: true });
+  const themed = withLook(installTheme(sample, theme, { applyLayout: true }), params);
   const installed = preset ? applyLayoutPreset(themed, preset) : themed;
   const catStyle = ["tiles", "round", "mosaic", "photo", "rows"].includes(params.cats ?? "") ? params.cats : null;
   const layout = catStyle
@@ -77,5 +79,6 @@ export default async function MarketplaceFixturePage({ searchParams }: { searchP
       ),
     },
   };
+  if (params.policy === "1") return <StorePolicyScreen store={store} title="Shipping policy" body={"We pack every order within 24 hours.\n\nIndia Post then delivers it in 4 to 7 days."} />;
   return <StoreApp preview={store} workspace="samanga" />;
 }

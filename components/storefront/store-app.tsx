@@ -8,6 +8,7 @@ import marketStyles from "./marketplace.module.css";
 import premiumStyles from "./premium.module.css";
 import { MotionContext, useMotionLevel, useStoreMotion, type StoreMotionHandle } from "./store-motion";
 import { contrastText, onAccent } from "@/modules/storefront/config";
+import { darkSurface, tileText } from "@/modules/storefront/layout/contrast";
 import { bundleCartLine, cartRequest, ungroupBundle } from "@/modules/storefront/cart";
 import { isMissingProduct, mergeRefreshedCart, readCart, writeCart } from "@/modules/storefront/cart-storage";
 import type { OptionsFailure } from "@/components/storefront/variant-picker";
@@ -118,17 +119,28 @@ function storeThemeAttributes(store: StorePayload) {
     "data-density": tokens.density,
     "data-theme": store.layout?.themeId,
     "data-mobile-nav": tokens.mobileNav ? "true" : undefined,
+    "data-surface": darkStore(store) ? "dark" : undefined,
+    "data-scale": store.marketplace && tokens.scale === "display" ? "display" : undefined,
   };
+}
+
+/** The colours of a store with a dark page. The classic store is always light. */
+function darkStore(store: StorePayload) {
+  const tokens = store.marketplace ? store.layout?.tokens : undefined;
+  return tokens ? darkSurface(tokens) : null;
 }
 
 function storeThemeVars(store: StorePayload) {
   const tokens = store.layout?.tokens;
   const accent = tokens?.accent ?? store.accentColor;
+  const accentText = contrastText(accent);
   return {
     "--accent": accent,
-    "--accent-text": contrastText(accent),
+    "--accent-text": accentText,
+    ...(tileText(accent) === accentText ? {} : { "--tile-text": tileText(accent) }),
     "--secondary": tokens?.secondary ?? store.theme?.secondaryColor,
     ...(tokens ? { "--page": tokens.background, "--ink": tokens.ink } : {}),
+    ...darkStore(store),
   };
 }
 
@@ -693,7 +705,7 @@ function StoreAppInner({
           <button type="button" className="underline underline-offset-2" onClick={storeCoupon.dismissNotice}>Dismiss</button>
         </div>
       ) : bannerCoupon && !promoDismissed && !product ? (
-        <CouponBanner {...bannerCoupon} accentColor={store.accentColor} onDismiss={() => setPromoDismissed(true)} />
+        <CouponBanner {...bannerCoupon} accentColor={store.accentColor} textColor={darkStore(store) ? contrastText(store.accentColor) : undefined} onDismiss={() => setPromoDismissed(true)} />
       ) : null}
       {store.marketplace ? <MarketplaceHome store={store} cart={cart} query={query} categoryId={categoryId} searching={searching} filters={filters} onFilters={setFilters} onSearch={isPreview ? (event) => event.preventDefault() : undefined} onQueryChange={(value) => { setQuery(value); if (product && !onPage) { pushedProduct.current = false; onProductPath.current = false; setProduct(null); } }} onCategoryChange={setCategoryId} onOpenCart={openCart} onOpenProduct={openProduct} onAdd={addToCart} onDecrease={decrease} onLoadMore={() => void loadMore()} onBundle={addBundle} onHome={closeProduct} onCoverEvent={(type, slideId) => {
           if (type === "COVER_IMPRESSION") {
@@ -724,7 +736,7 @@ function StoreAppInner({
       />}
 
       {count > 0 && !sheet && !product ? (
-        <div className="fixed inset-x-0 bottom-0 z-40 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 lg:inset-x-auto lg:bottom-5 lg:right-6 lg:w-[22rem] lg:px-0 lg:pb-0">
+        <div className={premiumStyles.light}><div className="fixed inset-x-0 bottom-0 z-40 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 lg:inset-x-auto lg:bottom-5 lg:right-6 lg:w-[22rem] lg:px-0 lg:pb-0">
           <button
             type="button"
             className="mx-auto flex h-12 w-full max-w-xl items-center gap-2 rounded-2xl bg-white px-2 text-left shadow-[0_12px_40px_rgba(0,0,0,0.22)] ring-1 ring-zinc-200 transition active:scale-[0.99] sm:h-14 sm:gap-3 sm:px-3 lg:mx-0 lg:max-w-none"
@@ -741,7 +753,7 @@ function StoreAppInner({
               Cart
             </span>
           </button>
-        </div>
+        </div></div>
       ) : null}
 
       {product && !store.marketplace ? (
@@ -762,7 +774,7 @@ function StoreAppInner({
       ) : null}
 
       {sheet ? (
-        <CartSheet
+        <div className={premiumStyles.light}><CartSheet
           onUngroup={(id) => setCart((current) => ungroupBundle(current, id))}
           cart={cart}
           accent={store.accentColor}
@@ -897,7 +909,7 @@ function StoreAppInner({
           onAdd={addToCart}
           onDecrease={decrease}
           onRemove={remove}
-        />
+        /></div>
       ) : null}
       {store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}
     </div>

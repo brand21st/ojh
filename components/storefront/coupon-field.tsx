@@ -145,16 +145,19 @@ export function CouponBanner({
   label,
   description,
   accentColor,
+  textColor,
   onDismiss,
 }: {
   code: string;
   label: string;
   description?: string | null;
   accentColor: string;
+  /** White unless set. */
+  textColor?: string;
   onDismiss?: () => void;
 }) {
   return (
-    <div role="status" className="flex items-center justify-center gap-2 px-4 py-2 text-center text-xs font-medium text-white sm:text-sm" style={{ backgroundColor: accentColor }}>
+    <div role="status" className="flex items-center justify-center gap-2 px-4 py-2 text-center text-xs font-medium text-white sm:text-sm" style={{ backgroundColor: accentColor, color: textColor }}>
       <Tag className="size-3.5 shrink-0" aria-hidden />
       <p className="min-w-0">
         <span className="font-semibold">{label}</span>

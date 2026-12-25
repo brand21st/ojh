@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreApp } from "@/components/storefront/store-app";
+import { StorePolicyScreen } from "@/components/storefront/store-policy-screen";
 import { saveStoredCoupon, setSkipAutoCoupon } from "@/components/storefront/coupon-storage";
 import type { CartLine, StoreProduct, StoreProductDetail } from "@/components/storefront/store-types";
 import { ApiError } from "@/lib/hooks/use-api";
@@ -735,5 +737,44 @@ describe("StoreApp cart", () => {
       await act(async () => window.dispatchEvent(new StorageEvent("storage", { key: MARKER })));
       expect(noticeShown()).toBe(false);
     });
+  });
+});
+
+describe("the look on the store root", () => {
+  const themed = (tokens: Record<string, unknown>, marketplace = true) => {
+    const store = { ...marketplaceFixture, marketplace, layout: storeLayoutSchema.parse({ tokens, sections: [makeSection("catalog", "catalog")] }) };
+    const host = document.createElement("div");
+    host.innerHTML = renderToString(<QueryClientProvider client={new QueryClient()}><StoreApp preview={store} workspace="demo" /></QueryClientProvider>);
+    return host.querySelector<HTMLElement>("[data-font]")!;
+  };
+  const MAISON = { background: "#14110f", ink: "#f3e9dc", accent: "#d9b36c" };
+
+  it("says dark only for a dark page, and display only when chosen", () => {
+    const light = themed({ background: "#fbf7f4" });
+    expect([light.hasAttribute("data-surface"), light.hasAttribute("data-scale")]).toEqual([false, false]);
+    expect(light.style.getPropertyValue("--surface")).toBe("");
+    const dark = themed({ ...MAISON, scale: "display" });
+    expect([dark.dataset.surface, dark.dataset.scale]).toEqual(["dark", "display"]);
+    expect([dark.style.getPropertyValue("--ink"), dark.style.getPropertyValue("--surface")]).toEqual(["#f3e9dc", "#211e1b"]);
+  });
+  it("leaves the classic store alone", () => {
+    const classic = themed({ ...MAISON, scale: "display" }, false);
+    expect([classic.hasAttribute("data-surface"), classic.hasAttribute("data-scale")]).toEqual([false, false]);
+  });
+  it("reaches the policy pages, which are light otherwise", () => {
+    const policy = (background: string) => {
+      const store = { ...marketplaceFixture, marketplace: true, layout: storeLayoutSchema.parse({ tokens: { ...MAISON, background }, sections: [] }) };
+      const host = document.createElement("div");
+      host.innerHTML = renderToString(<StorePolicyScreen store={store} title="Shipping" body="Packed in a day." />);
+      return host.firstElementChild as HTMLElement;
+    };
+    expect(policy(MAISON.background).dataset.surface).toBe("dark");
+    expect(policy(MAISON.background).style.getPropertyValue("--ink")).toBe("#f3e9dc");
+    expect(policy("#fbf7f4").hasAttribute("data-surface")).toBe(false);
+    expect(policy("#fbf7f4").hasAttribute("style")).toBe(false);
+  });
+  it("gives a text tile its own colour only where the button's can't be read", () => {
+    expect(themed({ accent: "#7a7a7a" }).style.getPropertyValue("--tile-text")).toBe("#000000");
+    expect(themed({ accent: "#e11d48" }).style.getPropertyValue("--tile-text")).toBe("");
   });
 });
