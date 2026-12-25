@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadCostBook, loadOrderLines, orderCogsPaise } from "@/modules/ai-accountant/items";
-import { NOT_DISPATCHED } from "@/modules/ai-accountant/ledger/post";
+import { NOT_DISPATCHED } from "@/modules/ai-accountant/ledger/collect";
 import { paiseFromNumeric } from "@/modules/ai-accountant/money";
 import { istDate } from "@/modules/ai-accountant/period";
 

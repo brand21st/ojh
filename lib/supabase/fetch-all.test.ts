@@ -47,6 +47,16 @@ describe("fetchAll", () => {
     await expect(fetchAll(async () => ({ data: null, error: { message: "boom" } }))).rejects.toThrow("boom");
   });
 
+  it.each([0, -1, 1.5, 1001, Number.NaN])("refuses a page size of %s", async (pageSize) => {
+    const page = pageOver(rows(5));
+    await expect(fetchAll(page, pageSize)).rejects.toThrow("pageSize");
+    expect(page).not.toHaveBeenCalled();
+  });
+
+  it("throws when a read gives neither rows nor an error", async () => {
+    await expect(fetchAll(async () => ({ data: null, error: null }))).rejects.toThrow("no data");
+  });
+
   it("throws rather than return part of the rows when a later page fails", async () => {
     const good = pageOver(rows(2500));
     await expect(
@@ -84,13 +94,15 @@ describe("fetchAllIn", () => {
     const all = await fetchAllIn(ids(450), page);
     expect(all).toHaveLength(1350);
     expect(new Set(all).size).toBe(1350);
-    expect(page.mock.calls.map(([chunk]) => chunk.length)).toEqual([200, 200, 50]);
+    expect(page.mock.calls.map(([chunk]) => chunk.length)).toEqual([100, 100, 100, 100, 50]);
   });
 
   it("reads every page of a chunk that has more than 1,000 rows", async () => {
-    const all = await fetchAllIn(ids(450), pageWithRowsPerId(12));
-    expect(new Set(all).size).toBe(5400);
-    expect(all).toHaveLength(5400);
+    const page = pageWithRowsPerId(12);
+    const all = await fetchAllIn(ids(150), page);
+    expect(new Set(all).size).toBe(1800);
+    expect(all).toHaveLength(1800);
+    expect(page).toHaveBeenCalledTimes(3);
   });
 
   it("reads a repeated id once, even across chunks", async () => {

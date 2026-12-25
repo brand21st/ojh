@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { fakeDb, type Row } from "@/modules/ai-accountant/fake-db.testkit";
 import {
   itemKey,
   listSoldItems,
@@ -18,90 +18,6 @@ import { orderContribution } from "@/modules/ai-accountant/profit";
 const ORG = "org-1";
 const OTHER = "org-2";
 const TODAY = "2026-12-25";
-type Row = Record<string, unknown>;
-type Write = { table: string; kind: "upsert" | "insert" | "delete" };
-
-const PRIMARY_KEYS: Record<string, string[]> = {
-  accounting_items: ["organization_id", "item_key"],
-  accounting_item_costs: ["organization_id", "item_key", "effective_from"],
-};
-
-/** In-memory tables that, like PostgREST, return at most 1,000 rows a read. */
-function fakeDb(tables: Record<string, Row[]> = {}, options: { fail?: (write: Write | { table: string; kind: "read" }) => boolean } = {}) {
-  const writes: Write[] = [];
-  const rpcs: Array<{ name: string; args: Row }> = [];
-  const failure = { data: null, error: { message: "database is down" } };
-
-  function read(table: string, source: Row[]) {
-    const filters: Array<(row: Row) => boolean> = [];
-    const orders: Array<{ column: string; up: boolean }> = [];
-    let range = [0, 999];
-    let deleting = false;
-    const run = () => {
-      const kind = deleting ? ("delete" as const) : ("read" as const);
-      if (options.fail?.({ table, kind })) return failure;
-      const hits = source.filter((row) => filters.every((test) => test(row)));
-      if (deleting) {
-        writes.push({ table, kind: "delete" });
-        tables[table] = source.filter((row) => !hits.includes(row));
-        return { data: null, error: null };
-      }
-      hits.sort((a, b) => {
-        for (const { column, up } of orders) {
-          if (a[column] === b[column]) continue;
-          return (a[column]! < b[column]! ? -1 : 1) * (up ? 1 : -1);
-        }
-        return 0;
-      });
-      return { data: hits.slice(range[0]!, Math.min(range[1]! + 1, range[0]! + 1000)), error: null };
-    };
-    const query = {
-      select: () => query,
-      delete: () => ((deleting = true), query),
-      eq: (column: string, value: unknown) => (filters.push((row) => row[column] === value), query),
-      neq: (column: string, value: unknown) => (filters.push((row) => row[column] !== value), query),
-      in: (column: string, values: unknown[]) => (filters.push((row) => values.includes(row[column])), query),
-      order: (column: string, how?: { ascending?: boolean }) => (orders.push({ column, up: how?.ascending ?? true }), query),
-      range: (from: number, to: number) => ((range = [from, to]), query),
-      limit: (count: number) => ((range = [0, count - 1]), query),
-      maybeSingle: async () => {
-        const result = run();
-        return result.error ? result : { data: result.data?.[0] ?? null, error: null };
-      },
-      then: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) => Promise.resolve(run()).then(resolve, reject),
-    };
-    return query;
-  }
-
-  const client = {
-    from: (table: string) => ({
-      ...read(table, (tables[table] ??= [])),
-      insert: async (row: Row) => {
-        writes.push({ table, kind: "insert" });
-        tables[table]!.push(row);
-        return { error: null };
-      },
-      upsert: async (rows: Row[]) => {
-        if (options.fail?.({ table, kind: "upsert" })) return failure;
-        writes.push({ table, kind: "upsert" });
-        // PostgREST writes the columns of every row in the list, so rows must share one shape.
-        expect(new Set(rows.map((row) => Object.keys(row).sort().join())).size).toBe(1);
-        for (const row of rows) {
-          const old = tables[table]!.find((have) => PRIMARY_KEYS[table]!.every((column) => have[column] === row[column]));
-          if (old) Object.assign(old, row);
-          else tables[table]!.push({ ...row });
-        }
-        return { error: null };
-      },
-    }),
-    rpc: (name: string, args: Row) => {
-      rpcs.push({ name, args });
-      return read(name, tables[name] ?? []);
-    },
-  };
-  return { supabase: client as unknown as SupabaseClient, tables, writes, rpcs };
-}
-
 const cost = (key: string, from: string, paise: number, org = ORG): Row => ({
   organization_id: org,
   item_key: key,
@@ -128,6 +44,10 @@ afterEach(() => {
 describe("itemKey", () => {
   it.each(ITEM_KEY_CASES)("$name", ({ line, key }) => {
     expect(itemKey(line)).toBe(key);
+  });
+
+  it("lowers a final sigma and a dotted I as the live database does", () => {
+    expect(itemKey({ variantId: null, sku: null, title: "ΟΔΟΣ İzmir", variant: null })).toBe("t:οδο\u03c2 i\u0307zmir|");
   });
 });
 

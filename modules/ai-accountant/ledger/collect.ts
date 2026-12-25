@@ -1,0 +1,471 @@
+/** Works out which ledger entries a period needs. Reads only; posting is in post.ts. */
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { logError } from "@/lib/logger";
+import { fetchAll, fetchAllIn } from "@/lib/supabase/fetch-all";
+import type { BooksContext } from "@/modules/ai-accountant/books-context";
+import { stateCodeFromName } from "@/modules/ai-accountant/gst";
+import { loadCostBook, loadOrderLines, orderCogsPaise } from "@/modules/ai-accountant/items";
+import {
+  codRemittanceEntry,
+  cogsEntry,
+  cogsFixEntry,
+  inclusiveGst,
+  orderSaleEntry,
+  platformPaymentEntry,
+  returnFromPosted,
+  shipmentChargeEntry,
+  splitTax,
+  ZERO_GST,
+  type GstComponent,
+  type GstSplit,
+  type PostingEntry,
+  type PostingLine,
+} from "@/modules/ai-accountant/ledger/posting-rules";
+import { paiseFromNumeric } from "@/modules/ai-accountant/money";
+import { istDate, istDayEndExclusiveUtc, istDayStartUtc } from "@/modules/ai-accountant/period";
+
+export const NOT_DISPATCHED = new Set(["DRAFT", "VALIDATING", "QUEUED", "BOOKING", "FAILED", "CANCELLED", "RECOVERY_REQUIRED"]);
+const COST_EVENT = /^cogs(?:_fix_(\d+))?$/;
+
+type Numeric = string | number | null;
+type Period = { from: string; to: string };
+/** `failed` counts the records no entry could be made for. */
+export type Collected = { entries: PostingEntry[]; failed: number };
+
+/** One log line for many problems. Messages must not name customers. */
+export function logProblems(event: string, organizationId: string, messages: string[]) {
+  if (messages.length) logError(event, { organizationId, count: messages.length, first: messages.slice(0, 3) });
+}
+
+function entryList(organizationId: string) {
+  const entries: PostingEntry[] = [];
+  const problems: string[] = [];
+  return {
+    /** A record that breaks a posting rule is counted and left out; the rest carry on. */
+    add(make: () => PostingEntry[]) {
+      try {
+        entries.push(...make());
+      } catch (error) {
+        problems.push(error instanceof Error ? error.message : "unknown");
+      }
+    },
+    finish(): Collected {
+      logProblems("ai_accountant.entry_rule_failed", organizationId, problems);
+      return { entries, failed: problems.length };
+    },
+  };
+}
+
+/** Output GST for an order. Uses the channel's tax when present, else the default rate. */
+export function orderGst(
+  ctx: BooksContext,
+  order: { totalPaise: number; shippingPaise: number; taxPaise: number },
+  placeOfSupply: string | null
+): GstSplit {
+  if (!ctx.gstRegistered) return ZERO_GST;
+  if (order.taxPaise > 0) return splitTax(order.taxPaise, ctx.merchantState, placeOfSupply);
+  if (ctx.defaultRateBps > 0 && ctx.taxInclusive) {
+    return inclusiveGst(Math.max(0, order.totalPaise - order.shippingPaise), ctx.defaultRateBps, ctx.merchantState, placeOfSupply)
+      .gst;
+  }
+  return ZERO_GST;
+}
+
+type BookEntry = { id: string; event: string; date: string; reversed: boolean };
+
+/** What the books already hold for each order, by order id. */
+async function loadOrderEntries(supabase: SupabaseClient, organizationId: string, orderIds: string[]) {
+  const [rows, reversals] = await Promise.all([
+    fetchAllIn<{ id: string; source_id: string; source_event: string | null; entry_date: string }>(orderIds, (ids, from, to) =>
+      supabase
+        .from("journal_entries")
+        .select("id, source_id, source_event, entry_date")
+        .eq("organization_id", organizationId)
+        .eq("source_type", "order")
+        .in("source_id", ids)
+        .order("id")
+        .range(from, to)
+    ),
+    fetchAll<{ reversal_of: string }>((from, to) =>
+      supabase
+        .from("journal_entries")
+        .select("reversal_of")
+        .eq("organization_id", organizationId)
+        .not("reversal_of", "is", null)
+        .order("id")
+        .range(from, to)
+    ),
+  ]);
+  const reversed = new Set(reversals.map((row) => row.reversal_of));
+  const books = new Map<string, BookEntry[]>();
+  for (const row of rows) {
+    const list = books.get(row.source_id) ?? [];
+    list.push({ id: row.id, event: row.source_event ?? "", date: row.entry_date, reversed: reversed.has(row.id) });
+    books.set(row.source_id, list);
+  }
+  return books;
+}
+
+/** The lines of posted entries, by entry id. */
+async function loadPostedLines(supabase: SupabaseClient, organizationId: string, entryIds: string[]) {
+  type Account = { system_key: string | null };
+  const rows = await fetchAllIn<{
+    entry_id: string;
+    debit_paise: string | number;
+    credit_paise: string | number;
+    memo: string | null;
+    party: string | null;
+    gst_component: GstComponent | null;
+    ledger_accounts: Account | Account[] | null;
+  }>(entryIds, (ids, from, to) =>
+    supabase
+      .from("journal_lines")
+      .select("entry_id, debit_paise, credit_paise, memo, party, gst_component, ledger_accounts(system_key)")
+      .eq("organization_id", organizationId)
+      .in("entry_id", ids)
+      .order("id")
+      .range(from, to)
+  );
+  const lines = new Map<string, PostingLine[]>();
+  for (const row of rows) {
+    const account = Array.isArray(row.ledger_accounts) ? row.ledger_accounts[0] : row.ledger_accounts;
+    const list = lines.get(row.entry_id) ?? [];
+    list.push({
+      // An account without a key is refused by the database rather than guessed.
+      accountKey: account?.system_key ?? "",
+      debitPaise: Number(row.debit_paise),
+      creditPaise: Number(row.credit_paise),
+      memo: row.memo,
+      party: row.party,
+      gstComponent: row.gst_component,
+    });
+    lines.set(row.entry_id, list);
+  }
+  return lines;
+}
+
+/** Sales with their product cost, and postage, recognised at booking. */
+async function collectSales(supabase: SupabaseClient, organizationId: string, ctx: BooksContext, period: Period) {
+  const shipments = await fetchAll<{
+    id: string;
+    order_id: string;
+    barcode: string | null;
+    tracking_number: string | null;
+    tariff_amount: Numeric;
+    cod_amount: Numeric;
+    payment_mode: string | null;
+    status: string;
+    booked_at: string;
+    shipping_address_id: string | null;
+  }>((from, to) =>
+    supabase
+      .from("shipments")
+      .select("id, order_id, barcode, tracking_number, tariff_amount, cod_amount, payment_mode, status, booked_at, shipping_address_id")
+      .eq("organization_id", organizationId)
+      .gte("booked_at", istDayStartUtc(period.from))
+      .lt("booked_at", istDayEndExclusiveUtc(period.to))
+      .order("booked_at")
+      .order("id")
+      .range(from, to)
+  );
+  const dispatched = shipments.filter((row) => !NOT_DISPATCHED.has(row.status));
+  const orderIds = dispatched.map((row) => row.order_id);
+  const [orderRows, itemLines, costBook, books] = await Promise.all([
+    fetchAllIn<{
+      id: string;
+      order_number: string | null;
+      total_amount: Numeric;
+      shipping_amount: Numeric;
+      tax_amount: Numeric;
+      shipping_address_id: string | null;
+    }>(orderIds, (ids, from, to) =>
+      supabase
+        .from("orders")
+        .select("id, order_number, total_amount, shipping_amount, tax_amount, shipping_address_id")
+        .eq("organization_id", organizationId)
+        .in("id", ids)
+        .order("id")
+        .range(from, to)
+    ),
+    loadOrderLines(supabase, organizationId, orderIds),
+    loadCostBook(supabase, organizationId),
+    loadOrderEntries(supabase, organizationId, orderIds),
+  ]);
+  const orders = new Map(orderRows.map((row) => [row.id, row]));
+  const addressIds = dispatched
+    .map((row) => row.shipping_address_id ?? orders.get(row.order_id)?.shipping_address_id)
+    .filter((id): id is string => Boolean(id));
+  const addresses = await fetchAllIn<{ id: string; state: string | null }>(addressIds, (ids, from, to) =>
+    supabase.from("addresses").select("id, state").eq("organization_id", organizationId).in("id", ids).order("id").range(from, to)
+  );
+  const states = new Map(addresses.map((row) => [row.id, stateCodeFromName(row.state)]));
+
+  const list = entryList(organizationId);
+  const seenOrders = new Set<string>();
+  for (const shipment of dispatched) {
+    const date = istDate(shipment.booked_at);
+    const tariffPaise = paiseFromNumeric(shipment.tariff_amount);
+    if (tariffPaise > 0) {
+      const reference = shipment.barcode ?? shipment.tracking_number ?? shipment.id;
+      list.add(() => [shipmentChargeEntry({ shipmentId: shipment.id, reference, entryDate: date, tariffPaise })]);
+    }
+    const order = orders.get(shipment.order_id);
+    if (!order || seenOrders.has(order.id)) continue;
+    seenOrders.add(order.id);
+    const totalPaise = paiseFromNumeric(order.total_amount);
+    if (totalPaise <= 0) continue;
+    list.add(() => {
+      const shippingPaise = paiseFromNumeric(order.shipping_amount);
+      const addressId = shipment.shipping_address_id ?? order.shipping_address_id;
+      const orderNumber = order.order_number ?? order.id;
+      const sale = orderSaleEntry({
+        orderId: order.id,
+        orderNumber,
+        entryDate: date,
+        totalPaise,
+        shippingPaise,
+        codPaise: String(shipment.payment_mode).toUpperCase() === "COD" ? paiseFromNumeric(shipment.cod_amount) : 0,
+        gst: orderGst(
+          ctx,
+          { totalPaise, shippingPaise, taxPaise: paiseFromNumeric(order.tax_amount) },
+          addressId ? states.get(addressId) ?? null : null
+        ),
+      });
+      const posted = books.get(order.id) ?? [];
+      const postedSale = posted.find((entry) => entry.event === "sale");
+      // A cost first known after the order came back, or after its sale was reversed, would never be taken out again.
+      if (postedSale?.reversed || posted.some((entry) => entry.event === "rto")) return [sale];
+      // A second parcel in a later month must not move the cost away from the month of the sale.
+      const entryDate = postedSale?.date ?? date;
+      const cogsPaise = orderCogsPaise(itemLines.get(order.id) ?? [], costBook, entryDate);
+      return cogsPaise ? [sale, cogsEntry({ orderId: order.id, orderNumber, entryDate, cogsPaise })] : [sale];
+    });
+  }
+  return list.finish();
+}
+
+async function collectCodRemittances(supabase: SupabaseClient, organizationId: string, period: Period) {
+  const matched = await fetchAll<{ report_row_id: string; created_at: string }>((from, to) =>
+    supabase
+      .from("cod_reconciliations")
+      .select("report_row_id, created_at")
+      .eq("organization_id", organizationId)
+      .eq("status", "RECONCILED")
+      .gte("created_at", istDayStartUtc(period.from))
+      .lt("created_at", istDayEndExclusiveUtc(period.to))
+      .order("id")
+      .range(from, to)
+  );
+  const matchedAt = new Map(matched.map((row) => [row.report_row_id, row.created_at]));
+  const rows = await fetchAllIn<{
+    id: string;
+    article_barcode: string;
+    delivered_on: string | null;
+    commission_amount: Numeric;
+    net_amount: Numeric;
+  }>([...matchedAt.keys()], (ids, from, to) =>
+    supabase
+      .from("cod_report_rows")
+      .select("id, article_barcode, delivered_on, commission_amount, net_amount")
+      .eq("organization_id", organizationId)
+      .in("id", ids)
+      .order("id")
+      .range(from, to)
+  );
+  const list = entryList(organizationId);
+  for (const row of rows) {
+    const netPaise = paiseFromNumeric(row.net_amount);
+    const commissionPaise = paiseFromNumeric(row.commission_amount);
+    if (netPaise + commissionPaise <= 0) continue;
+    const entryDate = row.delivered_on ?? istDate(matchedAt.get(row.id));
+    list.add(() => [codRemittanceEntry({ reportRowId: row.id, article: row.article_barcode, entryDate, netPaise, commissionPaise })]);
+  }
+  return list.finish();
+}
+
+/** PostBus payments: subscription, add-ons and AI credits. */
+async function collectPayments(supabase: SupabaseClient, organizationId: string, ctx: BooksContext, period: Period) {
+  const payments = await fetchAll<{
+    id: string;
+    amount_paise: Numeric;
+    payment_purpose: string | null;
+    paid_at: string | null;
+    created_at: string;
+  }>((from, to) =>
+    supabase
+      .from("payments")
+      .select("id, amount_paise, payment_purpose, paid_at, created_at")
+      .eq("organization_id", organizationId)
+      .eq("status", "CAPTURED")
+      .gte("created_at", istDayStartUtc(period.from))
+      .lt("created_at", istDayEndExclusiveUtc(period.to))
+      .order("id")
+      .range(from, to)
+  );
+  const invoices = await fetchAllIn<{ payment_id: string; cgst_paise: Numeric; sgst_paise: Numeric; igst_paise: Numeric }>(
+    ctx.gstRegistered ? payments.map((row) => row.id) : [],
+    (ids, from, to) =>
+      supabase
+        .from("subscription_tax_invoices")
+        .select("payment_id, cgst_paise, sgst_paise, igst_paise")
+        .eq("organization_id", organizationId)
+        .in("payment_id", ids)
+        .order("id")
+        .range(from, to)
+  );
+  const inputTax = new Map<string, GstSplit>(
+    invoices.map((row) => [
+      row.payment_id,
+      { cgstPaise: Number(row.cgst_paise ?? 0), sgstPaise: Number(row.sgst_paise ?? 0), igstPaise: Number(row.igst_paise ?? 0) },
+    ])
+  );
+  const list = entryList(organizationId);
+  for (const payment of payments) {
+    const amountPaise = Number(payment.amount_paise ?? 0);
+    if (!Number.isInteger(amountPaise) || amountPaise <= 0) continue;
+    list.add(() => [
+      platformPaymentEntry({
+        paymentId: payment.id,
+        entryDate: istDate(payment.paid_at ?? payment.created_at),
+        amountPaise,
+        purpose: payment.payment_purpose ?? "subscription",
+        itc: inputTax.get(payment.id),
+      }),
+    ]);
+  }
+  return list.finish();
+}
+
+/** Sales, postage, first product costs, COD remittances and PostBus payments of a period. Throws when a read fails. */
+export async function collectEntries(
+  supabase: SupabaseClient,
+  organizationId: string,
+  ctx: BooksContext,
+  period: Period
+): Promise<Collected> {
+  const parts = [
+    await collectSales(supabase, organizationId, ctx, period),
+    await collectCodRemittances(supabase, organizationId, period),
+    await collectPayments(supabase, organizationId, ctx, period),
+  ];
+  return { entries: parts.flatMap((part) => part.entries), failed: parts.reduce((sum, part) => sum + part.failed, 0) };
+}
+
+type Parcel = { status: string; booked_at: string | null; rto_initiated_at: string | null; updated_at: string };
+
+/** The IST day an order's last parcel came back; null while any sent parcel is not returned. */
+function returnDate(parcels: Parcel[]): string | null {
+  const sent = parcels.filter((parcel) => parcel.booked_at && !NOT_DISPATCHED.has(parcel.status));
+  if (!sent.length || sent.some((parcel) => parcel.status !== "RTO")) return null;
+  return sent.map((parcel) => istDate(parcel.rto_initiated_at ?? parcel.updated_at)).sort().at(-1)!;
+}
+
+/**
+ * Returns that came back in the period, and cost corrections for orders booked in it. Both are worked
+ * out from what is posted, so call this after the period's sales are in. Throws when a read fails.
+ */
+export async function collectCorrections(supabase: SupabaseClient, organizationId: string, period: Period): Promise<Collected> {
+  const fromUtc = istDayStartUtc(period.from);
+  const toUtc = istDayEndExclusiveUtc(period.to);
+  const shipments = () => supabase.from("shipments").select("order_id").eq("organization_id", organizationId);
+  const [booked, returned, returnedUndated] = await Promise.all([
+    fetchAll<{ order_id: string }>((from, to) =>
+      shipments().gte("booked_at", fromUtc).lt("booked_at", toUtc).order("id").range(from, to)
+    ),
+    fetchAll<{ order_id: string }>((from, to) =>
+      shipments().eq("status", "RTO").gte("rto_initiated_at", fromUtc).lt("rto_initiated_at", toUtc).order("id").range(from, to)
+    ),
+    fetchAll<{ order_id: string }>((from, to) =>
+      shipments()
+        .eq("status", "RTO")
+        .is("rto_initiated_at", null)
+        .gte("updated_at", fromUtc)
+        .lt("updated_at", toUtc)
+        .order("id")
+        .range(from, to)
+    ),
+  ]);
+  const bookedIds = new Set(booked.map((row) => row.order_id));
+  const orderIds = [...new Set([...booked, ...returned, ...returnedUndated].map((row) => row.order_id))];
+  const [parcelRows, books] = await Promise.all([
+    fetchAllIn<Parcel & { order_id: string }>(orderIds, (ids, from, to) =>
+      supabase
+        .from("shipments")
+        .select("order_id, status, booked_at, rto_initiated_at, updated_at")
+        .eq("organization_id", organizationId)
+        .in("order_id", ids)
+        .order("id")
+        .range(from, to)
+    ),
+    loadOrderEntries(supabase, organizationId, orderIds),
+  ]);
+  const parcels = new Map<string, Parcel[]>();
+  for (const row of parcelRows) parcels.set(row.order_id, [...(parcels.get(row.order_id) ?? []), row]);
+
+  const returns: Array<{ orderId: string; saleId: string; costs: BookEntry[]; date: string }> = [];
+  const costed: Array<{ orderId: string; costs: BookEntry[]; date: string }> = [];
+  for (const orderId of orderIds) {
+    const posted = books.get(orderId) ?? [];
+    const sale = posted.find((entry) => entry.event === "sale");
+    // Not in the books, taken out by hand, or already returned.
+    if (!sale || sale.reversed || posted.some((entry) => entry.event === "rto")) continue;
+    const costs = posted.filter((entry) => COST_EVENT.test(entry.event));
+    const returnedOn = returnDate(parcels.get(orderId) ?? []);
+    if (returnedOn) {
+      // A return dated outside the period is posted when its own period is updated.
+      if (returnedOn >= period.from && returnedOn <= period.to) returns.push({ orderId, saleId: sale.id, costs, date: returnedOn });
+      continue;
+    }
+    const cogs = costs.find((entry) => entry.event === "cogs");
+    // A cost the seller reversed by hand stays out.
+    if (cogs && bookedIds.has(orderId) && !costs.some((entry) => entry.reversed)) costed.push({ orderId, costs, date: cogs.date });
+  }
+
+  const changing = [...returns, ...costed];
+  const [postedLines, itemLines, costBook, orderRows] = await Promise.all([
+    loadPostedLines(supabase, organizationId, [
+      ...returns.map((order) => order.saleId),
+      ...changing.flatMap((order) => order.costs.map((entry) => entry.id)),
+    ]),
+    loadOrderLines(supabase, organizationId, costed.map((order) => order.orderId)),
+    loadCostBook(supabase, organizationId),
+    fetchAllIn<{ id: string; order_number: string | null }>(
+      changing.map((order) => order.orderId),
+      (ids, from, to) =>
+        supabase.from("orders").select("id, order_number").eq("organization_id", organizationId).in("id", ids).order("id").range(from, to)
+    ),
+  ]);
+  const orderNumbers = new Map(orderRows.map((row) => [row.id, row.order_number]));
+  const costInBooks = (costs: BookEntry[]) =>
+    costs
+      .filter((entry) => !entry.reversed)
+      .flatMap((entry) => postedLines.get(entry.id) ?? [])
+      .filter((line) => line.accountKey === "cogs")
+      .reduce((sum, line) => sum + line.debitPaise - line.creditPaise, 0);
+
+  const list = entryList(organizationId);
+  for (const { orderId, saleId, costs, date } of returns) {
+    list.add(() => {
+      const orderNumber = orderNumbers.get(orderId) ?? orderId;
+      const entry = returnFromPosted({ orderId, orderNumber, lines: postedLines.get(saleId) ?? [] }, date);
+      const cogsPaise = costInBooks(costs);
+      return cogsPaise ? [cogsEntry({ orderId, orderNumber, entryDate: date, cogsPaise, returned: true }), entry] : [entry];
+    });
+  }
+  for (const { orderId, costs, date } of costed) {
+    const expectedPaise = orderCogsPaise(itemLines.get(orderId) ?? [], costBook, date);
+    if (expectedPaise === null) continue;
+    list.add(() => {
+      const fix = cogsFixEntry({
+        orderId,
+        orderNumber: orderNumbers.get(orderId) ?? orderId,
+        entryDate: date,
+        postedPaise: costInBooks(costs),
+        expectedPaise,
+        fixNumber: Math.max(...costs.map((entry) => Number(COST_EVENT.exec(entry.event)?.[1] ?? 0))) + 1,
+      });
+      return fix ? [fix] : [];
+    });
+  }
+  return list.finish();
+}

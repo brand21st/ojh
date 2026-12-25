@@ -35,18 +35,13 @@ function sqlTrim(value: string | null) {
   return (value ?? "").replace(/^ +| +$/g, "");
 }
 
-/** SQL lower(): one character at a time. String.toLowerCase() treats a final Σ and İ differently. */
-function sqlLower(value: string) {
-  return Array.from(value, (char) => (char === "İ" ? "i" : char.toLowerCase())).join("");
-}
-
 /** Variant id, else SKU, else name plus variant. Must match accounting_item_key in SQL; items.testkit.ts checks both. */
 export function itemKey(line: Omit<ItemLine, "quantity">): string {
   const variantId = sqlTrim(line.variantId);
   if (variantId) return `v:${variantId}`;
   const sku = sqlTrim(line.sku);
-  if (sku) return `s:${sqlLower(sku)}`;
-  return `t:${sqlLower(sqlTrim(line.title))}|${sqlLower(sqlTrim(line.variant))}`;
+  if (sku) return `s:${sku.toLowerCase()}`;
+  return `t:${sqlTrim(line.title).toLowerCase()}|${sqlTrim(line.variant).toLowerCase()}`;
 }
 
 /** The latest cost that had started by `date`. */

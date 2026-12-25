@@ -146,18 +146,20 @@ export function orderSaleEntry(input: OrderSaleInput): PostingEntry {
   });
 }
 
-/** RTO: reverses the sale into sales returns and reverses output GST (credit note). */
-export function orderReturnEntry(input: OrderSaleInput): PostingEntry {
-  const sale = orderSaleEntry(input);
+/**
+ * RTO: reverses the sale exactly as it was posted, with its tax (credit note).
+ * Sales and shipping income go to sales returns.
+ */
+export function returnFromPosted(sale: { orderId: string; orderNumber: string; lines: PostingLine[] }, entryDate: string): PostingEntry {
   return assertBalanced({
-    ...sale,
+    sourceType: "order",
+    sourceId: sale.orderId,
     sourceEvent: "rto",
-    memo: `RTO ${input.orderNumber}`,
-    lines: sale.lines.map((line) => ({
+    entryDate,
+    memo: `RTO ${sale.orderNumber}`,
+    lines: reversalLines(sale.lines).map((line) => ({
       ...line,
       accountKey: line.accountKey === "sales" || line.accountKey === "shipping_income" ? "sales_returns" : line.accountKey,
-      debitPaise: line.creditPaise,
-      creditPaise: line.debitPaise,
     })),
   });
 }

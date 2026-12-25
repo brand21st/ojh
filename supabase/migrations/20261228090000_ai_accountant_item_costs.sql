@@ -75,7 +75,7 @@ $$;
 -- ---------------------------------------------------------------------------
 -- Posts many entries in one call. Input: [{ entry, lines }], each as taken by
 -- accounting_post_entry. Returns one row per input with its position from 0
--- and either the entry id or the reason it was refused.
+-- and either the entry id or why it was refused, as "SQLSTATE: message".
 -- ---------------------------------------------------------------------------
 create or replace function public.accounting_post_entries(
   p_org uuid,
@@ -109,7 +109,7 @@ begin
       set constraints all immediate;
     exception when others then
       entry_id := null;
-      error := sqlerrm;
+      error := sqlstate || ': ' || sqlerrm;
     end;
     -- Back to deferred: the next entry's first line cannot balance on its own.
     set constraints all deferred;
@@ -206,6 +206,7 @@ as $$
     from public.journal_entries e
     where e.organization_id = p_org
       and e.source_type = 'order'
+      and e.source_id is not null -- lets the planner use journal_entries_source_uidx
       and e.source_event in ('sale', 'cogs', 'rto')
       and e.status = 'POSTED'
     group by e.source_id

@@ -10,7 +10,7 @@ export type BooksContext = {
 };
 
 export async function loadBooksContext(supabase: SupabaseClient, organizationId: string): Promise<BooksContext> {
-  const [{ data: settings }, { data: registration }] = await Promise.all([
+  const [{ data: settings, error: settingsError }, { data: registration, error: registrationError }] = await Promise.all([
     supabase.from("accounting_settings").select("*").eq("organization_id", organizationId).maybeSingle(),
     supabase
       .from("gst_registrations")
@@ -20,6 +20,9 @@ export async function loadBooksContext(supabase: SupabaseClient, organizationId:
       .limit(1)
       .maybeSingle(),
   ]);
+  // Without these, sales would be posted with no GST and could not be edited afterwards.
+  const error = settingsError ?? registrationError;
+  if (error) throw new Error(error.message, { cause: error });
   return {
     gstRegistered: Boolean(settings?.gst_registered && registration?.gstin),
     merchantState: registration?.state_code ?? gstinStateCode(registration?.gstin) ?? null,

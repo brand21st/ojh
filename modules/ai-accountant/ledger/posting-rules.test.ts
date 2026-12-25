@@ -7,10 +7,10 @@ import {
   entryTotals,
   expenseEntry,
   inclusiveGst,
-  orderReturnEntry,
   orderSaleEntry,
   platformPaymentEntry,
   purchaseEntry,
+  returnFromPosted,
   shipmentChargeEntry,
   splitTax,
   ZERO_GST,
@@ -61,9 +61,10 @@ describe("order sale", () => {
   });
 
   it("RTO mirrors the sale into sales returns", () => {
-    const entry = orderReturnEntry(base);
+    const { orderId, orderNumber } = base;
+    const entry = returnFromPosted({ orderId, orderNumber, lines: orderSaleEntry(base).lines }, "2026-12-25");
     balanced(entry);
-    expect(entry.sourceEvent).toBe("rto");
+    expect(entry).toMatchObject({ sourceType: "order", sourceId: orderId, sourceEvent: "rto", entryDate: "2026-12-25" });
     expect(amount(entry, "sales_returns", "D")).toBe(15000);
     expect(amount(entry, "accounts_receivable", "C")).toBe(16800);
     expect(amount(entry, "gst_output_cgst", "D")).toBe(900);

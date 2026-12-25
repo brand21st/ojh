@@ -206,7 +206,7 @@ describe("accounting_post_entries", () => {
     const rows = await postBatch(org, [entry(randomUUID(), "sale"), entry(randomUUID(), "sale", "2026-12-05", 100, 90), entry(randomUUID(), "sale")]);
     expect(rows.map((row) => [row.idx, Boolean(row.entry_id), row.error])).toEqual([
       [0, true, null],
-      [1, false, expect.stringMatching(/unbalanced/)],
+      [1, false, expect.stringMatching(/^23514: journal entry .* is unbalanced/)],
       [2, true, null],
     ]);
     expect(await storedEntries(org)).toEqual({ entries: 2, lines: 4 });
@@ -216,7 +216,7 @@ describe("accounting_post_entries", () => {
     const org = await newOrg();
     const badDate = entry(randomUUID(), "sale", "not-a-date");
     const rows = await postBatch(org, [badDate, { entry: { memo: "no lines" } }, { lines: entry(randomUUID(), "sale").lines }, entry(randomUUID(), "sale")]);
-    expect(rows.map((row) => Boolean(row.error))).toEqual([true, true, true, false]);
+    expect(rows.map((row) => row.error?.slice(0, 7) ?? null)).toEqual(["22007: ", "23514: ", "22023: ", null]);
     expect(await storedEntries(org)).toEqual({ entries: 1, lines: 2 });
     await expect(postBatch(org, { not: "a list" } as unknown as unknown[])).rejects.toThrow(/array/);
   });
@@ -275,6 +275,7 @@ describe("accounting_cost_coverage", () => {
       entry(returned, "rto", "2027-01-04"),
       entry(plain, "sale"),
       entry(earlier, "sale", "2026-11-30"),
+      { ...entry(plain, "sale"), entry: { ...entry(plain, "sale").entry, source_id: null } },
     ]);
     expect(await coverage(org, "2026-12-01", "2026-12-31")).toEqual([{ orders: 2, costed: 1 }]);
     expect(await coverage(org, null, null)).toEqual([{ orders: 3, costed: 1 }]);
