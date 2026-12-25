@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rangeProblem } from "@/components/instagram/campaign-report";
@@ -11,7 +11,7 @@ import { permissionsFor } from "@/lib/permissions/rbac";
 import type { MemberRole } from "@/types/domain";
 
 /** The analytics tab and a campaign's results, on a pretend server. The address is the browser's own, as in Next.js. */
-const state = vi.hoisted(() => ({ me: {} as unknown, connection: {} as Record<string, unknown>, campaign: {} as Record<string, unknown>, report: {} as Record<string, unknown>, account: {} as Record<string, unknown>, calls: [] as string[], error: null as Error | null }));
+const state = vi.hoisted(() => ({ me: {} as unknown, connection: {} as Record<string, unknown>, campaign: {} as Record<string, unknown>, report: {} as Record<string, unknown>, account: {} as Record<string, unknown>, calls: [] as string[], error: null as Error | null, campaigns: [] as unknown[], wait: null as Promise<void> | null }));
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
@@ -28,8 +28,9 @@ vi.mock("@/lib/hooks/use-api", async (original) => ({
     if (address === "me") return state.me;
     if (address === "instagram") return { connection: state.connection, freeReplies: { left: 80, total: 100 }, storeProblem: null, billing: "credits", replyPrice: null };
     if (address.startsWith("instagram/stats")) return state.account.now;
-    if (address === "instagram/campaigns") return { campaigns: [], repliesWaitUntil: null };
+    if (address === "instagram/campaigns") return { campaigns: state.campaigns, repliesWaitUntil: null };
     if (address === "instagram/campaigns/c1") return state.campaign;
+    await state.wait;
     if (state.error) throw state.error;
     if (address.startsWith("instagram/campaigns/c1/report")) return state.report;
     if (address.startsWith("instagram/analytics")) return { ...state.account, days: Number(address.split("=")[1]) };
@@ -79,6 +80,11 @@ async function openTab(name: string) {
   await act(async () => void tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
   await settle();
 }
+/** Without waiting for the answer. */
+async function openTabOnly(name: string) {
+  const tab = all('[role="tab"]').find((item) => item.textContent === name)!;
+  await act(async () => void tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+}
 const table = (label: string) => all(`table[aria-label="${label}"] tbody tr`).map((row) => [...row.querySelectorAll("[data-value]")].map((cell) => cell.textContent));
 const asked = (part: string) => state.calls.filter((call) => call.includes(part));
 async function type(id: string, value: string) {
@@ -89,12 +95,40 @@ async function type(id: string, value: string) {
   });
 }
 const signIn = (role: MemberRole) => (state.me = { user: { id: "u", email: "a@b.c", fullName: "Asha" }, role, permissions: permissionsFor(role), organization: { id: "o", name: "Shop", slug: "shop" }, instagram: { open: true, connected: true } });
-const original = { push: window.history.pushState, replace: window.history.replaceState };
+/** The next answers wait until this is called. */
+function holdAnswers() {
+  let release = () => {};
+  state.wait = new Promise((resolve) => (release = resolve));
+  return async () => {
+    state.wait = null;
+    release();
+    await settle();
+  };
+}
+/** Presses without waiting for the answer. */
+async function pressOnly(name: string) {
+  await act(async () => button(name)!.click());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 15)); });
+}
+async function goOnline(online: boolean) {
+  await act(async () => onlineManager.setOnline(online));
+}
+const original = { push: window.history.pushState, replace: window.history.replaceState, back: window.history.back };
+/** The addresses that the browser's back button would go through. */
+let visited: string[] = [];
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  window.history.pushState = (...args) => (original.push.apply(window.history, args), void window.dispatchEvent(new Event("address")));
-  window.history.replaceState = (...args) => (original.replace.apply(window.history, args), void window.dispatchEvent(new Event("address")));
+  visited = [""];
+  const moved = () => void window.dispatchEvent(new Event("address"));
+  window.history.pushState = (...args) => (original.push.apply(window.history, args), visited.push(window.location.search), moved());
+  window.history.replaceState = (...args) => (original.replace.apply(window.history, args), (visited[visited.length - 1] = window.location.search), moved());
+  // happy-dom would load the page again.
+  window.history.back = () => {
+    visited.pop();
+    original.replace.call(window.history, null, "", `${window.location.pathname}${visited.at(-1)}`);
+    moved();
+  };
   Object.assign(state, {
     connection: { status: "CONNECTED", username: "aurimo", aiOn: true, commentsOn: true, storiesOn: false, pauseReason: null, tone: "friendly", shopFacts: "", couponIds: [], insightsAllowed: true },
     campaign: { id: "c1", name: "Onam sarees", status: "active", current: true, ...dates, posts: ["p1"], words: [], products: { mode: "ai" }, message: "Here it is", publicReplies: [], chosenPosts: [post("p1")], chosenProducts: [] },
@@ -106,9 +140,10 @@ beforeEach(() => {
       products: Array.from({ length: 12 }, (_, index) => ({ id: index ? `s${index}` : null, name: index ? `Saree ${index}` : null, taps: 12 - index, orders: 1, sales: 1499 })),
       ai: { replies: 310, handedOver: 7 },
     },
-    calls: [], error: null,
+    calls: [], error: null, campaigns: [], wait: null,
   });
   signIn("OWNER");
+  window.sessionStorage.clear();
   client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -116,7 +151,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
-  Object.assign(window.history, { pushState: original.push, replaceState: original.replace });
+  onlineManager.setOnline(true);
+  Object.assign(window.history, { pushState: original.push, replaceState: original.replace, back: original.back });
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -246,6 +282,7 @@ it("opens a launched campaign with its results, and the editor with Edit", async
   expect(table("Posts")).toEqual([["214", "121", "96", "18", "18", "₹26,982"]]);
   expect(table("Products")).toEqual([["99", "18", "₹26,982"]]);
   expect(table("Your posts on Instagram")).toEqual([["48,200", "31,900", "50", "12", "412", "9"]]);
+  expect(all('[aria-label="Numbers by day"] thead button').map((item) => item.textContent)).toEqual(["DMs", "Taps", "Orders"]);
   expect(all('[aria-label="Numbers by day"] tbody tr').map((row) => row.textContent)).toEqual(["21 Dec 2026010", "20 Dec 20262319919"]);
   expect(["Edit", "Pause", "End", "Archive", "Save changes"].filter(button)).toEqual(["Edit", "Pause", "End", "Archive"]);
   await press("Edit");
@@ -291,7 +328,7 @@ it("asks for days in India, and refuses a range that is too long", async () => {
   await show("tab=campaigns&campaign=c1");
   await press("Choose dates");
   expect(asked("report").at(-1)).toBe("GET instagram/campaigns/c1/report?from=2026-11-27&to=2026-12-26");
-  expect(text()).toContain("People messaged in this period, and what they did since, also after it.");
+  expect(text()).toContain("People messaged from 27 Nov 2026 to 26 Dec 2026, and what they did since, also after that.");
   const before = asked("report").length;
   await type("report-from", "2025-12-25");
   await press("Show");
@@ -319,4 +356,138 @@ it("never asks to log in again for a campaign of an earlier account", async () =
   expect(text()).toContain("Not shared");
   expect(button("Reconnect")).toBeUndefined();
   expect(button("Edit")).toBeUndefined();
+});
+
+it("names the people that the shown figures are about while others load", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T20:00:00Z") });
+  const FIRST = "People messaged from 27 Nov 2026 to 26 Dec 2026";
+  const SECOND = "People messaged from 1 Dec 2026 to 26 Dec 2026";
+  const WHOLE = "Everyone messaged by this campaign";
+  const shown = () => [FIRST, SECOND, WHOLE].filter((part) => text().includes(part));
+  await show("tab=campaigns&campaign=c1");
+  let answer = holdAnswers();
+  await pressOnly("Choose dates");
+  expect(shown()).toEqual([WHOLE]);
+  await answer();
+  expect(shown()).toEqual([FIRST]);
+  // From dates to other dates.
+  answer = holdAnswers();
+  await type("report-from", "2026-12-01");
+  await pressOnly("Show");
+  expect(shown()).toEqual([FIRST]);
+  await answer();
+  expect(shown()).toEqual([SECOND]);
+  // From dates to the whole campaign, which is not known any more.
+  client.removeQueries({ queryKey: ["instagram", "report", "c1", null, null] });
+  answer = holdAnswers();
+  await pressOnly("Whole campaign");
+  expect(shown()).toEqual([SECOND]);
+  await answer();
+  expect(shown()).toEqual([WHOLE]);
+});
+
+it("says so when there is no internet, with and without earlier figures", async () => {
+  const OFFLINE = "You are offline";
+  await show("tab=campaigns&campaign=c1");
+  expect(text()).not.toContain(OFFLINE);
+  await goOnline(false);
+  await pressOnly("Choose dates");
+  expect(text()).toContain("You are offline. These are still the earlier numbers.");
+  expect(text()).toContain("Everyone messaged by this campaign");
+  expect(all('[aria-busy="true"]')).toEqual([]);
+  await goOnline(true);
+  await settle();
+  expect(text()).not.toContain(OFFLINE);
+  expect(text()).toContain("People messaged from");
+
+  await show("tab=analytics");
+  await goOnline(false);
+  await pressOnly("7 days");
+  expect(text()).toContain("You are offline. These are still the earlier numbers.");
+  expect(text()).toContain("What happened in the last 30 days.");
+  await goOnline(true);
+  await settle();
+  expect(text()).toContain("What happened in the last 7 days.");
+  expect(text()).not.toContain(OFFLINE);
+
+  // Nothing to show yet.
+  await goOnline(false);
+  await act(async () => client.removeQueries({ queryKey: ["instagram", "analytics"] }));
+  await openTabOnly("Chats");
+  await openTabOnly("Analytics");
+  expect(text()).toContain("You are offline. Your numbers load when you are connected again.");
+  await goOnline(true);
+  await settle();
+  expect(text()).toContain("All of Instagram");
+});
+
+it("asks for no results of a campaign that has not started, and leads back to it by its right name", async () => {
+  Object.assign(state.campaign, { startsAt: "2099-01-01T05:00:00Z", status: "scheduled" });
+  await show("tab=campaigns&campaign=c1");
+  expect(asked("report")).toEqual([]);
+  expect(text()).toContain("What this campaign does");
+  await press("Edit");
+  expect(button("Results")).toBeUndefined();
+  await press("Campaign details");
+  expect(window.location.search).toBe("?tab=campaigns&campaign=c1");
+  expect(asked("report")).toEqual([]);
+});
+
+it("leaves one step for the browser's back button after Edit and Results", async () => {
+  await show("tab=campaigns");
+  await act(async () => window.history.pushState(null, "", "?tab=campaigns&campaign=c1"));
+  await settle();
+  const before = [...visited];
+  await press("Edit");
+  expect(visited).toHaveLength(before.length + 1);
+  await press("Results");
+  expect(visited).toEqual(before);
+  // Opened by its address: there is no step to go back to.
+  await show("tab=campaigns&campaign=c1&edit=1");
+  await press("Results");
+  expect(window.location.search).toBe("?tab=campaigns&campaign=c1");
+  expect(visited).toHaveLength(before.length);
+});
+
+it("reads the campaign again before the editor opens", async () => {
+  await show("tab=campaigns&campaign=c1");
+  state.campaign = { ...state.campaign, message: "Newer text", updatedAt: "v2" };
+  await press("Edit");
+  expect(text()).toContain("Newer text");
+  expect(all("textarea").map((item) => (item as HTMLTextAreaElement).value)).toContain("Newer text");
+  // Without an answer it opens with what is known. Saving over a newer version is refused as always.
+  await press("Results");
+  await goOnline(false);
+  await pressOnly("Edit");
+  expect(button("Save changes")).toBeDefined();
+});
+
+it("says on the results page that unsaved text is waiting", async () => {
+  await show("tab=campaigns&campaign=c1&edit=1");
+  await type("campaign-name", "Diwali");
+  // Another page opens by itself.
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await show("tab=campaigns&campaign=c1");
+  expect(text()).toContain("You have changes that were not saved");
+  await press("Open the editor");
+  expect(window.location.search).toContain("edit=1");
+  await press("Use them");
+  expect((document.getElementById("campaign-name") as HTMLInputElement).value).toBe("Diwali");
+  await press("Results");
+  await press("Leave");
+  expect(text()).not.toContain("were not saved");
+});
+
+it("explains the numbers in the campaign list on a phone too", async () => {
+  state.campaigns = [{ id: "c1", connectionId: "x", name: "Onam sarees", posts: ["p1"], status: "active", current: true, products: null, ...dates, noProducts: { count: 0, lastAt: null }, ...people }];
+  await show("tab=campaigns");
+  expect(all("tbody td button").map((item) => item.textContent)).toEqual(["Onam sarees", "DMs", "Taps", "Orders", "Sales"]);
+});
+
+it("says that the analytics list only posts with campaign activity", async () => {
+  await show("tab=analytics");
+  expect(text()).toContain("Only posts with campaign activity in this period.");
+  await show("tab=campaigns&campaign=c1");
+  expect(text()).not.toContain("Only posts with campaign activity");
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Megaphone, Plus } from "lucide-react";
 import { CampaignEditor, NEW_CAMPAIGN } from "@/components/instagram/campaign-editor";
@@ -85,7 +85,7 @@ const COLUMNS: Array<{ label: string; meaning?: string; value: (row: CampaignRow
   },
   { label: "Taps", meaning: MEANING.tapped, value: ({ tapped }) => formatNumber(tapped) },
   { label: "Orders", meaning: MEANING.peopleOrders, value: ({ orders }) => formatNumber(orders) },
-  { label: "Sales", meaning: MEANING.sales, value: ({ sales }) => rupees(sales) },
+  { label: "Sales", meaning: MEANING.peopleSales, value: ({ sales }) => rupees(sales) },
 ];
 
 /** A table. On a phone each row is a card with its own labels. */
@@ -123,9 +123,9 @@ function CampaignTable({ campaigns, onOpen }: { campaigns: CampaignRow[]; onOpen
                 <td className="align-top max-lg:col-span-3 lg:px-4 lg:py-3">
                   <CampaignStatusBadge status={statusNow(campaign)} />
                 </td>
-                {COLUMNS.map(({ label, value }) => (
+                {COLUMNS.map(({ label, meaning, value }) => (
                   <td key={label} className="align-top font-medium tabular-nums text-ink lg:px-4 lg:py-3 lg:text-right">
-                    <span className="block text-xs font-normal text-muted lg:hidden">{label}</span>
+                    <span className="block text-xs font-normal text-muted lg:hidden">{meaning ? <Defined label={label} meaning={meaning} /> : label}</span>
                     {value(campaign)}
                   </td>
                 ))}
@@ -251,6 +251,13 @@ export function Campaigns({
   const list = useCampaigns(false);
   /** Got its id while it was open. The editor stays the same one, with what is typed in it. */
   const [created, setCreated] = useState<string | null>(null);
+  /** The campaign whose editor was opened with Edit, so that its page is one step back in the browser. */
+  const pageBehind = useRef<string | null>(null);
+  const edit = (on: boolean) => {
+    if (!on && editing && pageBehind.current === campaignId) window.history.back();
+    else onOpen(campaignId, on ? "push" : "replace", on);
+    pageBehind.current = on ? campaignId : null;
+  };
   if (!campaignId) return <CampaignList view={view} connection={connection} canManage={canManage} onOpen={(id) => onOpen(id, "push")} />;
   return (
     <CampaignEditor
@@ -263,7 +270,7 @@ export function Campaigns({
       campaigns={list.data?.campaigns ?? []}
       guard={guard}
       editing={editing}
-      onEdit={(on) => onOpen(campaignId, on ? "push" : "replace", on)}
+      onEdit={edit}
       onBack={() => onOpen(null, "replace")}
       onCreated={(id) => {
         setCreated(id);

@@ -5,13 +5,15 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { CAMPAIGNS, hasStarted } from "@/components/instagram/campaign-parts";
 import { DayChart } from "@/components/instagram/day-chart";
 import { FunnelSteps } from "@/components/instagram/funnel";
-import { indiaToday } from "@/components/instagram/india-time";
+import { dateText, indiaToday } from "@/components/instagram/india-time";
 import {
+  COUNTED,
   ESTIMATE,
   Figure,
   HowToShare,
   InstagramNumbers,
   MEANING,
+  Offline,
   PostName,
   Pressed,
   REPORT_QUERY,
@@ -37,7 +39,7 @@ import type { CampaignDetail } from "@/modules/instagram/campaign-dashboard";
 type Range = { from: string; to: string };
 const MAX_DAYS = 366;
 
-/** What is wrong with the dates, in words. The server checks the same. */
+/** What is wrong with the dates, in words. The server checks the same, but lets the last day be after today and then stops at today. */
 export function rangeProblem({ from, to }: Range): string | null {
   if (!from || !to) return "Choose the first and the last day.";
   if (from > to) return "The first day must not be after the last day.";
@@ -103,15 +105,16 @@ const POST_COLUMNS: Column<PostResult & Funnel>[] = [
   { label: "Tapped", meaning: MEANING.tapped, value: ({ tapped }) => formatNumber(tapped) },
   { label: "Ordered", meaning: MEANING.ordered, value: ({ ordered }) => formatNumber(ordered) },
   { label: "Orders", meaning: MEANING.peopleOrders, value: ({ orders }) => formatNumber(orders) },
-  { label: "Sales", meaning: MEANING.sales, value: ({ sales }) => rupees(sales) },
+  { label: "Sales", meaning: MEANING.peopleSales, value: ({ sales }) => rupees(sales) },
 ];
 const PRODUCT_COLUMNS: Column<ProductResult>[] = [
   { label: "Taps", meaning: "Links to this product that these people opened. This counts links, not people.", value: ({ taps }) => formatNumber(taps) },
-  { label: "Orders", meaning: `Orders placed after a tap on a link to this product. ${MEANING.peopleOrders}`, value: ({ orders }) => formatNumber(orders) },
-  { label: "Sales", meaning: "The full amount of these orders, also when they hold other products.", value: ({ sales }) => rupees(sales) },
+  { label: "Orders", meaning: `Orders that these people placed after a tap on a link to this product. ${COUNTED}`, value: ({ orders }) => formatNumber(orders) },
+  { label: "Sales", meaning: `The full amount of the orders placed after a tap on a link to this product, with the other products in them. ${COUNTED}`, value: ({ sales }) => rupees(sales) },
 ];
 
-function Results({ report, whole, howToShare }: { report: Report; whole: boolean; howToShare: boolean | null }) {
+/** `range` is what the report is about, which can differ from what is chosen while another one loads. */
+function Results({ report, range, howToShare }: { report: Report; range: Range | null; howToShare: boolean | null }) {
   const { funnel, days, posts, products } = report;
   const anyone = funnel.dmed + funnel.notConfirmed > 0;
   const anyDay = days.some((day) => day.dms || day.taps || day.orders);
@@ -119,11 +122,15 @@ function Results({ report, whole, howToShare }: { report: Report; whole: boolean
     <>
       <Section
         title="From DM to order"
-        text={whole ? "Everyone messaged by this campaign, and what they did since." : "People messaged in this period, and what they did since, also after it."}
+        text={
+          range
+            ? `People messaged ${range.from === range.to ? `on ${dateText(range.from)}` : `from ${dateText(range.from)} to ${dateText(range.to)}`}, and what they did since, also after that.`
+            : "Everyone messaged by this campaign, and what they did since."
+        }
       >
         {anyone ? null : (
           <p className="rounded-xl bg-surface-soft p-4 text-sm">
-            {whole ? "No DMs yet. The numbers start when someone comments and gets a DM." : "Nobody was messaged in this period."}
+            {range ? "Nobody was messaged in this period." : "No DMs yet. The numbers start when someone comments and gets a DM."}
           </p>
         )}
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
@@ -132,7 +139,7 @@ function Results({ report, whole, howToShare }: { report: Report; whole: boolean
             <Figure label="Orders" meaning={MEANING.peopleOrders}>
               <dd className={figureText}>{formatNumber(funnel.orders)}</dd>
             </Figure>
-            <Figure label="Sales" meaning={MEANING.sales}>
+            <Figure label="Sales" meaning={MEANING.peopleSales}>
               <dd className={figureText}>{rupees(funnel.sales)}</dd>
             </Figure>
             <Figure label="Average order" meaning={MEANING.average}>
@@ -174,14 +181,18 @@ function Results({ report, whole, howToShare }: { report: Report; whole: boolean
 /** What a campaign that was launched has brought. */
 export function CampaignReport({ campaign, connection, canManage }: { campaign: CampaignDetail; connection: InstagramConnection; canManage: boolean }) {
   const [range, setRange] = useState<Range | null>(null);
+  const started = hasStarted(campaign);
   const query = useQuery({
     ...REPORT_QUERY,
     queryKey: ["instagram", "report", campaign.id, range?.from ?? null, range?.to ?? null],
-    queryFn: () => api<Report>(`${CAMPAIGNS}/${campaign.id}/report?${toSearchParams({ ...range })}`),
+    // With its dates, so that they stay together when the figures of one period stand in for those of the next.
+    queryFn: async () => ({ range, report: await api<Report>(`${CAMPAIGNS}/${campaign.id}/report?${toSearchParams({ ...range })}`) }),
+    enabled: started,
     placeholderData: keepPreviousData,
     retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
   });
-  if (!hasStarted(campaign)) return null;
+  if (!started) return null;
+  const offline = query.fetchStatus === "paused";
   // Logging in again helps only for the account that is connected now.
   const askToShare = campaign.current && connection.status !== "DISCONNECTED" && !connection.insightsAllowed;
   return (
@@ -191,10 +202,12 @@ export function CampaignReport({ campaign, connection, canManage }: { campaign: 
         <Period range={range} onChange={setRange} />
       </div>
       {query.data ? (
-        <Stale stale={query.isPlaceholderData}>
-          {query.isError ? <NotRefreshing what="This page" /> : null}
-          <Results report={query.data} whole={(query.isPlaceholderData ? null : range) === null} howToShare={askToShare ? canManage : null} />
+        <Stale stale={query.isPlaceholderData && !offline}>
+          {offline ? <Offline what="The results" earlier /> : query.isError ? <NotRefreshing what="This page" /> : null}
+          <Results {...query.data} howToShare={askToShare ? canManage : null} />
         </Stale>
+      ) : offline ? (
+        <Offline what="The results" earlier={false} />
       ) : query.isError ? (
         <Card>
           <LoadError what="The results" onRetry={() => void query.refetch()} />

@@ -207,7 +207,7 @@ export function reportCsv(report: Pick<AccountReport, "campaigns" | "posts">): s
     ]),
   ];
   const posts = [
-    ["Post", "Type", "Published", "On Instagram", "Caption", "Views", "Reach", "Likes", "Comments", "Saves", "Shares", ...counted],
+    ["Post", "Type", "Published", "On Instagram", "Caption", ...["Views", "Reach", "Likes", "Comments", "Saves", "Shares"].map((name) => `${name} (since published)`), ...counted],
     ...report.posts.map((row) => [
       // A bare id is a long number, which Excel would round.
       row.permalink ?? `Post ${row.id}`,

@@ -13,6 +13,7 @@ import {
   HowToShare,
   InstagramNumbers,
   MEANING,
+  Offline,
   PostName,
   Pressed,
   REPORT_QUERY,
@@ -71,7 +72,7 @@ function Results({ report, howToShare, onOpenCampaign }: { report: AnalyticsView
   const nothing = !campaigns.length && !products.length && !Object.values(now).some(Boolean) && !ai.replies && !ai.handedOver;
   return (
     <>
-      <Section title="All of Instagram" text="What happened in this period.">
+      <Section title="All of Instagram" text={`What happened in the last ${days} days.`}>
         <Figures now={now} before={before} />
         <p className="text-xs text-muted">
           {Object.values(before).some(Boolean) ? `Compared with the ${days} days before, up to the same time of day. ` : null}
@@ -143,7 +144,7 @@ function Results({ report, howToShare, onOpenCampaign }: { report: AnalyticsView
               </Figure>
             </dl>
           </Section>
-          <InstagramNumbers posts={posts} howToShare={howToShare === null ? null : <HowToShare canManage={howToShare} />} />
+          <InstagramNumbers posts={posts} onlyActive howToShare={howToShare === null ? null : <HowToShare canManage={howToShare} />} />
         </>
       )}
     </>
@@ -171,6 +172,7 @@ export function Analytics({
     placeholderData: keepPreviousData,
     retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
   });
+  const offline = query.fetchStatus === "paused";
   const askToShare = connection.status !== "DISCONNECTED" && !connection.insightsAllowed;
   return (
     <div className="space-y-6">
@@ -185,10 +187,12 @@ export function Analytics({
         <DownloadButton days={days} />
       </div>
       {query.data ? (
-        <Stale stale={query.isPlaceholderData}>
-          {query.isError ? <NotRefreshing what="This page" /> : null}
+        <Stale stale={query.isPlaceholderData && !offline}>
+          {offline ? <Offline what="Your numbers" earlier /> : query.isError ? <NotRefreshing what="This page" /> : null}
           <Results report={query.data} howToShare={askToShare ? canManage : null} onOpenCampaign={onOpenCampaign} />
         </Stale>
+      ) : offline ? (
+        <Offline what="Your numbers" earlier={false} />
       ) : query.isError ? (
         <Card>
           <LoadError what="Your numbers" onRetry={() => void query.refetch()} />

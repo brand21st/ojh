@@ -70,8 +70,10 @@ export function DayChart({ days }: { days: CampaignDay[] }) {
             <thead className="sticky top-0 bg-card text-xs text-muted">
               <tr>
                 <th scope="col" className="py-2 text-left font-medium">Day</th>
-                {SERIES.map(({ key, label }) => (
-                  <th key={key} scope="col" className="py-2 pl-3 text-right font-medium">{label}</th>
+                {SERIES.map(({ key, label, meaning }) => (
+                  <th key={key} scope="col" className="py-2 pl-3 text-right font-medium">
+                    <Defined label={label} meaning={meaning} />
+                  </th>
                 ))}
               </tr>
             </thead>

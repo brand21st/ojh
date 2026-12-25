@@ -679,7 +679,7 @@ describe("reportCsv", () => {
           "Campaign,Status,Started,Ends,DMs,Chats,Taps,Orders,Sales (Rs)",
           '"Onam ""sale"", ഓണം\nsarees",Active,2026-12-19,2026-12-26,2,0,1,1,1499.5',
           "",
-          "Post,Type,Published,On Instagram,Caption,Views,Reach,Likes,Comments,Saves,Shares,DMs,Chats,Taps,Orders,Sales (Rs)",
+          "Post,Type,Published,On Instagram,Caption,Views (since published),Reach (since published),Likes (since published),Comments (since published),Saves (since published),Shares (since published),DMs,Chats,Taps,Orders,Sales (Rs)",
           'https://www.instagram.com/reel/x/,Reel,2026-12-09,"Deleted, seen on 2026-12-24",\'=Sarees,48200,Not shared,0,Not shared,Not shared,Not shared,1,0,1,1,1499.5',
           "Post 17912345678901234,Post,Not available yet,Yes,Not given by Instagram,Not shared,Not shared,Not shared,Not shared,Not shared,Not shared,1,0,0,0,0",
           "",

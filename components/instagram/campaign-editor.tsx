@@ -426,7 +426,7 @@ function CampaignForm({
 
   return (
     <div ref={root} className="space-y-6">
-      <TopBar campaign={now} notConfirmed={notConfirmed} back={now?.launchedAt ? "Results" : undefined} onBack={onBack}>
+      <TopBar campaign={now} notConfirmed={notConfirmed} back={started ? "Results" : now?.launchedAt ? "Campaign details" : undefined} onBack={onBack}>
         {now && !notConfirmed ? (
           <CampaignActions
             campaign={now}
@@ -780,6 +780,9 @@ export function CampaignEditor({
   const [startedNew] = useState(isNew);
   /** Opened as a draft: the editor stays after the launch, with what it says about it, until the seller leaves it. */
   const [asDraft, setAsDraft] = useState(isNew);
+  /** After Edit: the editor waits for the newest version. */
+  const [opening, setOpening] = useState(false);
+  const organizationId = useMe().data?.organization?.id;
   const query = useQuery({
     queryKey: campaignKey(campaignId),
     queryFn: () => read(campaignId),
@@ -816,7 +819,8 @@ export function CampaignEditor({
       </div>
     );
   }
-  if (!isNew && (!campaign || !(startedNew || query.isFetchedAfterMount))) {
+  // Without internet it opens with what is known. The version check keeps it from saving over a newer one.
+  if (!isNew && (!campaign || !(startedNew || query.isFetchedAfterMount) || (opening && query.fetchStatus === "fetching"))) {
     return (
       <div aria-busy="true" className="space-y-6">
         <span className="sr-only" role="status">Loading the campaign</span>
@@ -836,15 +840,25 @@ export function CampaignEditor({
   if (campaign && (!changeable || !(editing || asDraft))) {
     const status = statusNow(campaign);
     const sending = campaign.current && ["active", "scheduled"].includes(status) && connection.status !== "DISCONNECTED";
+    const left = changeable && organizationId ? asUnsaved(readUnsavedCampaign(unsavedCampaignKey(organizationId, campaign.id))) : null;
     const problems = sending ? <CampaignProblems view={view} repliesOff={SENDS_NOTHING} waitUntil={status === "active" ? waitUntil : null} canManage={canManage} /> : null;
     return (
       <CampaignFacts
         campaign={campaign}
         warning={warning}
         problems={problems}
+        unsaved={left !== null && JSON.stringify(left.form) !== JSON.stringify(toForm(campaign))}
         canManage={canManage}
         report={<CampaignReport campaign={campaign} connection={connection} canManage={canManage} />}
-        onEdit={changeable ? () => onEdit(true) : undefined}
+        onEdit={
+          changeable
+            ? () => {
+                setOpening(true);
+                void query.refetch().finally(() => setOpening(false));
+                onEdit(true);
+              }
+            : undefined
+        }
         onBack={onBack}
       />
     );

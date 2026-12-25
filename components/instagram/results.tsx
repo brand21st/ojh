@@ -19,13 +19,15 @@ export const REPORT_QUERY = { staleTime: 60_000, refetchInterval: 60_000 };
 
 export const rupees = (value: number | undefined) => formatCurrency(value === undefined ? undefined : Math.round(value)).replace(/\.00$/, "");
 
-const COUNTED = "COD orders count when placed, online orders when paid. Cancelled orders are left out.";
+/** As instagram_order_counts does it. */
+export const COUNTED =
+  "COD orders count when placed, or if an advance is due, once it is confirmed. Other orders count when paid. Cancelled and refunded orders are left out.";
 
 /** From the table in the design. One wording for each number, wherever it stands. */
 export const MEANING = {
   dmed: "People who were sent a DM by this campaign. Someone with more than one DM counts once.",
   dmedPost: "People who were sent a DM for a comment on this post.",
-  answered: "Of the people DMed, those who wrote back within 7 days.",
+  answered: "Of the people DMed, those who wrote back within 7 days. A reply counts for the newest DM before it.",
   tapped: "Of the people DMed, those who opened a Buy now link from this campaign.",
   ordered: `Of the people who tapped, those whose tap led to an order. ${COUNTED}`,
   peopleOrders: `Orders of the people who ordered. One person can order more than once. ${COUNTED}`,
@@ -34,7 +36,8 @@ export const MEANING = {
   campaignChats: "Chats in which the customer wrote in this period. A chat belongs to a campaign when they wrote within 7 days of its DM.",
   taps: "Buy now links that were opened for the first time. This counts links, not people.",
   orders: `Orders placed after a tap on a Buy now link. ${COUNTED}`,
-  sales: "The full amount of these orders.",
+  sales: `The full amount of orders placed after a tap on a Buy now link. ${COUNTED}`,
+  peopleSales: `The full amount of the orders of the people who ordered. ${COUNTED}`,
   dms: "DMs that campaigns sent in this period. This counts messages, not people.",
   aiReplies: "Answers that the AI wrote and sent.",
   handedOver: "Chats that the AI passed to you because a person had to answer, also those you have dealt with since.",
@@ -54,6 +57,15 @@ export function Section({ title, text, children }: { title: string; text: string
       </CardHeader>
       <CardContent className="space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">{children}</CardContent>
     </Card>
+  );
+}
+
+/** A request without internet waits, and that is no error. `earlier`: there are numbers from before to look at. */
+export function Offline({ what, earlier }: { what: string; earlier: boolean }) {
+  return (
+    <p role="status" className="rounded-xl border border-border bg-surface-soft p-4 text-sm text-foreground">
+      You are offline. {earlier ? "These are still the earlier numbers. The new ones load" : `${what} load`} when you are connected again.
+    </p>
   );
 }
 
@@ -306,10 +318,13 @@ export function HowToShare({ canManage }: { canManage: boolean }) {
 }
 
 /** `howToShare` is shown once, when a number is missing because it is not shared. */
-export function InstagramNumbers({ posts, howToShare }: { posts: PostResult[]; howToShare: ReactNode }) {
+export function InstagramNumbers({ posts, onlyActive = false, howToShare }: { posts: PostResult[]; /** The list leaves out posts without campaign activity. */ onlyActive?: boolean; howToShare: ReactNode }) {
   if (!posts.length) return null;
   return (
-    <Section title="Your posts on Instagram" text="Instagram's own totals since each post was published, whatever period you choose here. Views from ads are left out.">
+    <Section
+      title="Your posts on Instagram"
+      text={`${onlyActive ? "Only posts with campaign activity in this period. " : ""}Instagram's own totals since each post was published, whatever period you choose here. Views from ads are left out.`}
+    >
       {posts.some(isNotShared) ? howToShare : null}
       {posts.every((post) => hasNone(post) && isNotShared(post)) ? (
         <p className="text-sm">Views, reach, likes, comments, saves and shares: Not shared.</p>

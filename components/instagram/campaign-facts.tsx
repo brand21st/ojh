@@ -25,6 +25,7 @@ export function CampaignFacts({
   campaign,
   warning,
   problems,
+  unsaved = false,
   canManage,
   report,
   onEdit,
@@ -34,6 +35,8 @@ export function CampaignFacts({
   warning: string | null;
   /** What stops it, while it should be sending. */
   problems: ReactNode;
+  /** Text for it was typed in the editor and is still waiting there. */
+  unsaved?: boolean;
   canManage: boolean;
   /** What it brought. */
   report?: ReactNode;
@@ -58,6 +61,18 @@ export function CampaignFacts({
           <p>This campaign belongs to an account that is not connected now, so it answers no comments.{over ? "" : " It can only be ended or archived."}</p>
         </Notice>
       )}
+      {unsaved && onEdit ? (
+        <Notice
+          title="You have changes that were not saved"
+          action={
+            <Button type="button" size="sm" variant="secondary" className="max-sm:h-11" onClick={onEdit}>
+              Open the editor
+            </Button>
+          }
+        >
+          <p>You can use or discard them in the editor.</p>
+        </Notice>
+      ) : null}
       {problems}
       {warning ? <ProductWarning>{warning}</ProductWarning> : null}
       {report}
