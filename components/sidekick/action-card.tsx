@@ -65,7 +65,7 @@ function SkippedList({ skipped, heading }: { skipped: Array<{ label: string; rea
       <p className="text-xs font-medium text-muted">{heading}</p>
       <ul className="space-y-1">
         {skipped.map((item, index) => (
-          <li key={`${item.label}-${index}`} className="flex gap-2 text-xs">
+          <li key={`${item.label}-${index}`} className="flex gap-2 text-[13px]">
             <CircleSlash className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden />
             <span>
               <span className="font-medium text-ink">{item.label}</span>
@@ -104,12 +104,12 @@ export function ActionCard({
 
   return (
     <div
-      className="space-y-3 rounded-xl border border-border bg-card p-3 shadow-sm"
+      className="max-w-[68ch] space-y-3 rounded-2xl border border-border bg-card p-4"
       data-sidekick-action={card.actionId}
       data-status={status}
     >
       <div className="flex items-start justify-between gap-2">
-        <p className="text-sm font-semibold text-ink">{preview.title}</p>
+        <p className="text-[15px] font-semibold text-ink">{preview.title}</p>
         {badge ? (
           <Badge variant={badge.variant} className="shrink-0">
             {status === "expired" ? <Clock className="mr-1 size-3" aria-hidden /> : null}
@@ -121,7 +121,7 @@ export function ActionCard({
       {preview.items.length > 0 ? (
         <ul className="space-y-1">
           {preview.items.map((item, index) => (
-            <li key={`${item.label}-${index}`} className="text-xs">
+            <li key={`${item.label}-${index}`} className="text-[13px]">
               <span className="font-medium text-ink">{item.label}</span>
               {item.detail ? <span className="text-muted"> — {item.detail}</span> : null}
             </li>
@@ -134,11 +134,11 @@ export function ActionCard({
       {result && (status === "done" || status === "failed" || status === "running") ? (
         <div
           className={cn(
-            "space-y-2 rounded-lg border p-2.5",
+            "space-y-2 rounded-xl border p-3",
             status === "failed" ? "border-red-200 bg-red-50/60 dark:border-red-900/50 dark:bg-red-950/20" : "border-border bg-surface"
           )}
         >
-          <p className="flex gap-2 text-xs text-ink">
+          <p className="flex gap-2 text-[13px] text-ink">
             {status === "done" ? (
               <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600" aria-hidden />
             ) : status === "failed" ? (
@@ -149,7 +149,7 @@ export function ActionCard({
             <span>{result.message}</span>
           </p>
           {result.applied.length > 0 ? (
-            <ul className="space-y-0.5 pl-5 text-xs text-ink">
+            <ul className="space-y-0.5 pl-5 text-[13px] text-ink">
               {result.applied.map((label, index) => (
                 <li key={`${label}-${index}`} className="list-disc">
                   {label}

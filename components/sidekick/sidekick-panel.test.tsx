@@ -62,6 +62,7 @@ beforeEach(() => {
   sent = [];
   routes = { "/unread": () => ({ data: { unread: 0 } }), [`/threads/${THREAD}`]: () => threadData() };
   localStorage.setItem("postbus.sidekick.open", "1");
+  localStorage.removeItem("postbus.sidekick.layout");
   sessionStorage.clear();
   host = document.createElement("div");
   document.body.append(host);
@@ -209,5 +210,99 @@ describe("SidekickPanel", () => {
     expect(sessionStorage.getItem(KEY)).toBeNull();
     expect(host.textContent).not.toContain("Could not load this chat.");
     expect(host.querySelector('[aria-label="Suggested questions"]')).toBeTruthy();
+  });
+});
+
+describe("floating bar", () => {
+  const panel = () => host.querySelector("#postbus-sidekick");
+  const bar = () => host.querySelector<HTMLButtonElement>("[data-sidekick-bar]");
+  const press = (init: KeyboardEventInit) =>
+    act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true })));
+
+  it("shows the bar while closed, and the panel instead of it once opened", async () => {
+    localStorage.setItem("postbus.sidekick.open", "0");
+    await open();
+    expect(panel()).toBeNull();
+    await act(async () => bar()!.click());
+    await settle();
+    expect(panel()).toBeTruthy();
+    expect(bar()).toBeNull();
+    expect(document.activeElement).toBe(box());
+    await click("Close Sidekick");
+    expect(panel()).toBeNull();
+    expect(bar()).toBeTruthy();
+  });
+
+  it("opens and closes with Ctrl or Cmd and slash", async () => {
+    localStorage.setItem("postbus.sidekick.open", "0");
+    await open();
+    await press({ key: "/" });
+    expect(panel()).toBeNull();
+    await press({ key: "/", ctrlKey: true });
+    expect(panel()).toBeTruthy();
+    await press({ key: "/", metaKey: true });
+    expect(panel()).toBeNull();
+  });
+
+  it("keeps the draft when closed and opened again", async () => {
+    await open();
+    await type(PROBLEM);
+    await click("Close Sidekick");
+    await act(async () => bar()!.click());
+    expect(box().value).toBe(PROBLEM);
+  });
+
+  it("keeps thinking while closed, then says the answer is ready until it is opened", async () => {
+    await open();
+    await type(PROBLEM);
+    let finish = () => {};
+    const original = fetch;
+    vi.stubGlobal("fetch", vi.fn((path: string, init?: RequestInit) => {
+      if (!path.endsWith("/ask")) return original(path, init);
+      return new Promise((resolve) => {
+        finish = () => resolve(Response.json({ success: true, message: "", errors: [], data: { threadId: THREAD, answer: "All good now.", actions: [], tools: [] } }));
+      });
+    }));
+    await click("Send");
+    await click("Close Sidekick");
+    expect(bar()!.textContent).toContain("Thinking");
+    await act(async () => finish());
+    await settle();
+    expect(bar()!.textContent).toContain("Answer ready");
+    await act(async () => bar()!.click());
+    await settle();
+    expect(host.textContent).toContain("All good now.");
+    await click("Close Sidekick");
+    expect(bar()!.textContent).toContain("Ask Sidekick");
+  });
+
+  it("says so when a question fails while closed", async () => {
+    await open();
+    await type(PROBLEM);
+    let finish = () => {};
+    const original = fetch;
+    vi.stubGlobal("fetch", vi.fn((path: string, init?: RequestInit) => {
+      if (!path.endsWith("/ask")) return original(path, init);
+      return new Promise((resolve) => {
+        finish = () => resolve(Response.json({ success: false, message: "Down.", data: null, errors: [{ code: "PROVIDER_ERROR" }] }, { status: 422 }));
+      });
+    }));
+    await click("Send");
+    await click("Close Sidekick");
+    await act(async () => finish());
+    await settle();
+    expect(bar()!.textContent).toContain("Could not answer");
+  });
+
+  it("moves to the side and remembers it", async () => {
+    await open();
+    expect(panel()!.getAttribute("data-layout")).toBe("center");
+    await click("Move to side");
+    expect(panel()!.getAttribute("data-layout")).toBe("side");
+    await act(async () => root.unmount());
+    await open();
+    expect(panel()!.getAttribute("data-layout")).toBe("side");
+    await click("Move to center");
+    expect(panel()!.getAttribute("data-layout")).toBe("center");
   });
 });

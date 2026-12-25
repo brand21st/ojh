@@ -2,17 +2,18 @@
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, Headset, History, Loader2, SquarePen, X } from "lucide-react";
+import { ArrowUp, Headset, History, Loader2, PanelBottom, PanelRight, SquarePen, X } from "lucide-react";
 import { toast } from "sonner";
 import { RechargeDialog } from "@/components/wallet/recharge-dialog";
 import { AiMark } from "@/components/ui/ai-mark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import type { SidekickActionResult, SidekickCardStatus } from "@/components/sidekick/action-card";
 import { sendQuestion, type AskBody, type AskResponse } from "@/components/sidekick/ask-client";
 import { withLocalAnswer, type AskedAction, type LocalAnswer } from "@/components/sidekick/local-answer";
 import { MessageList, type SidekickMessage } from "@/components/sidekick/message-list";
+import { SidekickBar, ThinkingWave, type SidekickBarState } from "@/components/sidekick/sidekick-bar";
+import { setSidekickLayout, useSidekickLayout } from "@/components/sidekick/sidekick-layout";
 import {
   SIDEKICK_UNREAD_KEY,
   consumeSidekickFocusRequest,
@@ -91,8 +92,8 @@ function closePanel() {
 }
 
 /**
- * PostBus Sidekick: a non-modal panel docked on the right (full screen on small screens), so the
- * merchant can keep working while it is open. Mounted once in the dashboard shell, so the open
+ * PostBus Sidekick: a small bar at the bottom of the page that opens into a floating, non-modal
+ * panel (full screen on phones), so the merchant can keep working while it is open. Mounted once in the dashboard shell, so the open
  * conversation survives navigation. Hidden while the Sidekick routes 404 (flag off).
  */
 export function SidekickPanel({ enabled }: { enabled: boolean }) {
@@ -100,6 +101,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
   const { available, unread } = useSidekickUnread(enabled);
   const open = useSidekickOpen();
   const visible = available && open;
+  const layout = useSidekickLayout();
   const page = usePageContext();
   const now = useNow();
 
@@ -115,6 +117,9 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
   const [announcement, setAnnouncement] = useState("");
   const [draft, setDraft] = useState("");
   const [asking, setAsking] = useState<string | null>(null);
+  // How the last question ended while the panel was closed; the bar shows it until the panel opens.
+  const [unseen, setUnseen] = useState<"ready" | "failed" | null>(null);
+  const visibleRef = useRef(visible);
   const [askError, setAskError] = useState<string | null>(null);
   // The question behind askError. Sending it again keeps its requestId, so it is never asked twice.
   const [failed, setFailed] = useState<FailedQuestion | null>(null);
@@ -153,6 +158,23 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
     enabled: visible && Boolean(threadId),
   });
   const messages = withLocalAnswer(threadId ? thread.data?.messages ?? [] : [], localAnswer, threadId);
+
+  useEffect(() => {
+    visibleRef.current = visible;
+  }, [visible]);
+  if (visible && unseen) setUnseen(null);
+
+  useEffect(() => {
+    if (!available) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "/" || !(event.ctrlKey || event.metaKey) || event.altKey || event.defaultPrevented) return;
+      event.preventDefault();
+      if (visibleRef.current) closePanel();
+      else setSidekickOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [available]);
 
   // Focus moves in only when the merchant opened the panel, not when it is restored on load.
   useEffect(() => {
@@ -218,8 +240,10 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
         answer: data.answer,
         actions: Array.isArray(data.actions) ? data.actions : [],
       });
+      if (!visibleRef.current) setUnseen("ready");
     } catch (error) {
       setAskError(error instanceof Error ? error.message : "Sidekick could not answer. Try again.");
+      if (!visibleRef.current) setUnseen("failed");
       setDraft((current) => current || text);
       // Trying again belongs to the chat it was asked in; elsewhere the text goes out as a new question.
       if (currentThread.current === startedIn) setFailed({ text, requestId });
@@ -311,6 +335,8 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
   }
 
   const suggestions = suggestionsFor(page);
+  const moveLabel = layout === "side" ? "Move to center" : "Move to side";
+  const barState: SidekickBarState = asking ? "thinking" : unseen ?? "idle";
   // On a second try the open chat already shows the saved question.
   const lastMessage = messages.at(-1);
   const askingIsShown = lastMessage?.role === "user" && lastMessage.content.text === asking;
@@ -330,50 +356,65 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
               closePanel();
             }
           }}
-          className="fixed inset-0 z-40 flex flex-col bg-background shadow-2xl sm:inset-y-0 sm:left-auto sm:right-0 sm:w-[400px] sm:border-l sm:border-border"
+          data-layout={layout}
+          className={cn(
+            "sidekick-panel-in fixed inset-0 z-40 flex flex-col bg-background md:overflow-hidden md:rounded-[28px] md:bg-card md:shadow-[0_32px_80px_-20px_rgb(9_9_11/0.45)] md:ring-1 md:ring-ink/10 dark:md:ring-white/15",
+            layout === "side"
+              ? "md:inset-y-4 md:left-auto md:right-4 md:w-[460px]"
+              : "md:inset-x-0 md:bottom-5 md:top-auto md:mx-auto md:h-[min(780px,calc(100dvh-6rem))] md:w-[min(780px,calc(100vw-3rem))]"
+          )}
         >
-          <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
-            <AiMark size="sm" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-ink">Sidekick</p>
-            </div>
-            {ticket ? (
-              <Badge variant="outline" className="shrink-0">
-                Ticket {ticket.publicNumber} · {TICKET_STATUS[ticket.status] ?? ticket.status}
+          <header className="flex h-16 shrink-0 items-center gap-1 px-4 md:px-5">
+            <AiMark size="sm" className="mr-1.5 size-6 rounded-full" />
+            <p className="mr-auto shrink-0 pr-2 text-[15px] font-semibold text-ink">
+              {view === "threads" ? "Past chats" : "Sidekick"}
+            </p>
+            {ticket && view === "chat" ? (
+              <Badge variant="outline" title="Your ticket with the PostBus team" className="mr-1 min-w-0 shrink">
+                <span className="truncate">
+                  <span className="max-md:hidden">{ticket.publicNumber}: </span>
+                  {TICKET_STATUS[ticket.status] ?? ticket.status}
+                </span>
               </Badge>
             ) : null}
             <Button
               type="button"
               variant="ghost"
               size="icon-xs"
+              title={view === "threads" ? "Back to chat" : "Past chats"}
               aria-label={view === "threads" ? "Back to chat" : "Past chats"}
               aria-pressed={view === "threads"}
               onClick={() => (view === "threads" ? showChat() : setView("threads"))}
             >
               <History />
             </Button>
-            <Button type="button" variant="ghost" size="icon-xs" aria-label="New chat" onClick={newChat}>
+            <Button type="button" variant="ghost" size="icon-xs" title="New chat" aria-label="New chat" onClick={newChat}>
               <SquarePen />
             </Button>
-            <Button type="button" variant="ghost" size="icon-xs" aria-label="Close Sidekick" onClick={closePanel}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="hidden md:inline-flex"
+              title={moveLabel}
+              aria-label={moveLabel}
+              onClick={() => setSidekickLayout(layout === "side" ? "center" : "side")}
+            >
+              {layout === "side" ? <PanelBottom /> : <PanelRight />}
+            </Button>
+            <Button type="button" variant="ghost" size="icon-xs" title="Close (Esc)" aria-label="Close Sidekick" onClick={closePanel}>
               <X />
             </Button>
           </header>
 
           {view === "threads" ? (
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <div className="mb-3 flex items-center justify-between">
-                <p className="text-sm font-semibold text-ink">Past chats</p>
-                <Button type="button" size="xs" variant="secondary" onClick={newChat}>
-                  <SquarePen /> New chat
-                </Button>
-              </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 md:px-4">
               {threads.isLoading ? (
-                <p className="text-sm text-muted">Loading…</p>
+                <p className="px-3 text-sm text-muted">Loading…</p>
               ) : threads.isError ? (
-                <p className="text-sm text-error">Could not load your chats.</p>
+                <p className="px-3 text-sm text-error">Could not load your chats.</p>
               ) : (threads.data?.threads.length ?? 0) === 0 ? (
-                <p className="text-sm text-muted">No chats yet.</p>
+                <p className="px-3 text-sm text-muted">No chats yet.</p>
               ) : (
                 <ul className="space-y-1">
                   {threads.data?.threads.map((item) => (
@@ -386,15 +427,15 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
                           showChat();
                         }}
                         className={cn(
-                          "flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-surface-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                          "flex w-full items-start gap-2 rounded-2xl px-3 py-3 text-left hover:bg-surface-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
                           item.id === threadId && "bg-surface-soft"
                         )}
                       >
                         <span className="min-w-0 flex-1">
-                          <span className={cn("block truncate text-sm text-ink", item.unread && "font-semibold")}>
+                          <span className={cn("block truncate text-[15px] text-ink", item.unread && "font-semibold")}>
                             {item.title || "Untitled chat"}
                           </span>
-                          <span className="block text-[11px] text-muted">{formatRelative(item.updatedAt)}</span>
+                          <span className="mt-0.5 block text-xs text-muted">{formatRelative(item.updatedAt)}</span>
                         </span>
                         {item.unread ? (
                           <span className="mt-1.5 size-2 shrink-0 rounded-full bg-brand" aria-label="New reply from PostBus team" />
@@ -406,22 +447,20 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
               )}
             </div>
           ) : (
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6 pt-2 md:px-7">
               {showWelcome ? (
-                <div className="space-y-3">
-                  <div className="rounded-xl border border-border bg-surface p-3">
-                    <p className="text-sm font-semibold text-ink">Hi, I&apos;m PostBus Sidekick.</p>
-                    <p className="mt-1 text-sm text-muted">
-                      Ask about orders, bookings, manifests or your wallet. I&apos;ll ask before changing anything.
-                    </p>
-                  </div>
-                  <ul className="space-y-1.5" aria-label="Suggested questions">
+                <div className="mt-auto">
+                  <p className="text-balance text-[26px] font-semibold leading-tight tracking-tight text-ink">What do you need help with?</p>
+                  <p className="mt-2 max-w-[52ch] text-[15px] leading-relaxed text-muted">
+                    Ask about orders, bookings, manifests or your wallet. Sidekick asks before changing anything.
+                  </p>
+                  <ul className={cn("mt-6 grid gap-2", layout === "center" && "md:grid-cols-3")} aria-label="Suggested questions">
                     {suggestions.map((question) => (
                       <li key={question}>
                         <button
                           type="button"
                           onClick={() => void ask(question)}
-                          className="w-full rounded-lg border border-border bg-card px-3 py-2 text-left text-sm text-ink hover:bg-surface-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                          className="h-full w-full rounded-2xl bg-surface-soft px-4 py-3 text-left text-[15px] leading-snug text-ink transition-colors hover:bg-border/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                         >
                           {question}
                         </button>
@@ -441,21 +480,21 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
                 onCancel={(id) => void decide(id, "cancel")}
               />
               {asking ? (
-                <div className="mt-4 space-y-4">
+                <div className={cn("space-y-6", messages.length > 0 && "mt-6")}>
                   {askingIsShown ? null : (
                     <div className="flex justify-end">
-                      <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-brand px-3 py-2 text-sm text-white">
+                      <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-3xl rounded-br-lg bg-surface-soft px-4 py-2.5 text-[15px] leading-relaxed text-ink">
                         {asking}
                       </p>
                     </div>
                   )}
-                  <p className="flex items-center gap-2 text-sm text-muted" aria-hidden>
-                    <Loader2 className="size-4 animate-spin" /> Thinking…
+                  <p className="flex items-center gap-3 text-[15px] text-muted" aria-hidden>
+                    <ThinkingWave className="text-brand" /> Thinking…
                   </p>
                 </div>
               ) : null}
               {askError ? (
-                <div role="alert" className="mt-3 space-y-2 rounded-lg border border-red-200 bg-red-50/60 px-3 py-2 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-300">
+                <div role="alert" className="mt-5 space-y-2 rounded-2xl border border-red-200 bg-red-50/60 px-4 py-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-300">
                   <p>{askError}</p>
                   {failed ? (
                     <Button type="button" size="xs" variant="secondary" onClick={() => void ask(failed.text)}>
@@ -467,51 +506,56 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
               <p className="sr-only" role="status" aria-live="polite">
                 {asking ? "Thinking…" : announcement}
               </p>
-              <div ref={bottom} />
+              <div ref={bottom} className="scroll-mb-6" />
             </div>
           )}
 
-          <form onSubmit={onSubmit} className="shrink-0 space-y-2 border-t border-border p-3">
-            <div className="relative">
-              <Textarea
+          <form onSubmit={onSubmit} className="shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-4 md:pb-4">
+            {teamHint ? (
+              <p role="status" className="px-3 pb-2 text-sm text-muted">
+                {TEAM_HINT}
+              </p>
+            ) : null}
+            <div
+              className="rounded-[26px] bg-zinc-950 p-2 text-white ring-1 ring-white/10 focus-within:ring-2 focus-within:ring-brand/70 dark:bg-zinc-800"
+              onClick={(event) => {
+                if (event.target === event.currentTarget) input.current?.focus();
+              }}
+            >
+              <textarea
                 ref={input}
                 value={draft}
                 onChange={(event) => setDraft(event.target.value.slice(0, QUESTION_MAX))}
                 onKeyDown={onInputKeyDown}
                 maxLength={QUESTION_MAX}
-                rows={2}
-                placeholder="Ask Sidekick…"
+                rows={1}
+                placeholder="Ask about an order, a booking or your wallet"
                 aria-label="Ask Sidekick"
-                className="min-h-[64px] resize-none pr-12"
+                className="field-sizing-content block max-h-40 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-base leading-relaxed text-white placeholder:text-zinc-400 focus:outline-none md:text-[15px]"
               />
-              <Button
-                type="submit"
-                size="icon-xs"
-                aria-label="Send"
-                disabled={Boolean(asking) || contactingTeam || draft.trim().length < 2}
-                className="absolute bottom-2 right-2"
-              >
-                {asking ? <Loader2 className="animate-spin" /> : <ArrowUp />}
-              </Button>
-            </div>
-            {teamHint ? (
-              <p role="status" className="text-xs text-muted">
-                {TEAM_HINT}
-              </p>
-            ) : null}
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                disabled={Boolean(asking) || contactingTeam}
-                onClick={() => void talkToTeam()}
-              >
-                {contactingTeam ? <Loader2 className="animate-spin" /> : <Headset />} Talk to PostBus team
-              </Button>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(asking) || contactingTeam}
+                  onClick={() => void talkToTeam()}
+                  className="inline-flex h-9 items-center gap-2 rounded-full px-3 text-[13px] font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-50"
+                >
+                  {contactingTeam ? <Loader2 className="size-4 animate-spin" /> : <Headset className="size-4" />} Talk to PostBus team
+                </button>
+                <button
+                  type="submit"
+                  aria-label="Send"
+                  disabled={Boolean(asking) || contactingTeam || draft.trim().length < 2}
+                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-brand text-white transition-colors hover:bg-brand-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:bg-white/10 disabled:text-zinc-400"
+                >
+                  {asking ? <Loader2 className="size-5 animate-spin" /> : <ArrowUp className="size-5" />}
+                </button>
+              </div>
             </div>
           </form>
         </aside>
+      ) : available ? (
+        <SidekickBar state={barState} unread={unread} onOpen={() => setSidekickOpen(true)} />
       ) : null}
       {recharge ? (
         <RechargeDialog

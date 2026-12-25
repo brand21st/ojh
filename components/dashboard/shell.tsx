@@ -11,7 +11,9 @@ import { WebusbJobListener } from "@/components/dashboard/webusb-job-listener";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { Topbar } from "@/components/dashboard/topbar";
 import { SidekickPanel } from "@/components/sidekick/sidekick-panel";
+import { useSidekickLayout } from "@/components/sidekick/sidekick-layout";
 import { useSidekickOpen, useSidekickUnread } from "@/components/sidekick/sidekick-launcher";
+import { cn } from "@/lib/utils";
 import { WalletBalanceBanner } from "@/components/wallet/wallet-balance-banner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isConfirmedSessionLoss, isTransientApiAuthError } from "@/lib/hooks/use-api";
@@ -156,8 +158,9 @@ export function DashboardShell({
   const sidekickEnabled = Boolean(me.data?.organization) && !confirmedLoss;
   const sidekickOpen = useSidekickOpen();
   const sidekick = useSidekickUnread(sidekickEnabled);
-  // On wide screens the docked Sidekick panel takes room from the page instead of covering it.
-  const sidekickDocked = sidekickOpen && sidekick.available;
+  const sidekickLayout = useSidekickLayout();
+  // On wide screens the panel at the side takes room from the page instead of covering it.
+  const sidekickBeside = sidekickOpen && sidekick.available && sidekickLayout === "side";
 
   useEffect(() => {
     if (
@@ -199,7 +202,14 @@ export function DashboardShell({
         onCollapsedChange={tablet ? undefined : setCollapsed}
         className="hidden md:flex"
       />
-      <div className={sidekickDocked ? "flex min-w-0 flex-1 flex-col lg:mr-[400px]" : "flex min-w-0 flex-1 flex-col"}>
+      <div
+        className={cn(
+          "flex min-w-0 flex-1 flex-col",
+          sidekickBeside && "xl:mr-[476px]",
+          // Room to scroll the end of the page clear of the floating Sidekick bar.
+          sidekick.available && "md:pb-16"
+        )}
+      >
         {trialCopy ? <TrialStatusBar {...trialCopy} /> : announcement}
         <div className="sticky top-0 z-30 bg-background">
           <Topbar me={me.data} onMenuClick={() => setMobileOpen(true)} />
