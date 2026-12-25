@@ -1,7 +1,7 @@
 # Automation
 
 > DRAFT — needs PostBus team review
-> Covers: auto booking, automatic booking, auto shipment creation, Shopify auto sync, WooCommerce sync, AI address check, auto label printing, auto manifest, auto tracking sync, Shopify fulfillment, WhatsApp notifications, Wati, Vachat, AutoPack, what does this switch do
+> Covers: auto booking, automatic booking, auto shipment creation, Shopify auto sync, WooCommerce sync, auto label printing, auto manifest, auto tracking sync, Shopify fulfillment, WhatsApp notifications, Wati, Vachat, AutoPack, what does this switch do
 
 Open [Automation](/dashboard/automation). Switches save straight away.
 
@@ -20,7 +20,6 @@ Only owners, admins and managers see this page. If your plan lacks a feature, th
 - **Auto shipment creation**: creates a shipment when a Shopify or WooCommerce order is imported.
 - **AutoPack box selection**: reuses a box you marked as measured when a new Shopify order has exactly the same items and quantities. Sizes you enter yourself are never replaced.
 - **Auto booking**: queues India Post booking for automatically created shipments, so it needs **Auto shipment creation** on. Orders still awaiting payment are not booked. If your workspace uses the Bulk Booking queue, imported orders go there instead (see "Setting up India Post and booking").
-- **AI address check**: uses AI to tidy messy Shopify and WooCommerce address lines before booking. Off until you turn it on. PIN lookup and manual edits work either way. It also powers **Fix address and book** (see "Fixing order and booking errors").
 
 ## Labels and manifests
 
@@ -46,4 +45,4 @@ Connecting Wati or Vachat in [Integrations](/dashboard/integrations) pauses Post
 
 ## Starting values
 
-New workspaces start with **Auto shipment creation**, **Auto booking**, **Shopify Auto Processing**, **AutoPack box selection**, **AI address check**, **Auto Label Printing** and **Auto WooCommerce tracking** off, and the rest on.
+New workspaces start with **Auto shipment creation**, **Auto booking**, **Shopify Auto Processing**, **AutoPack box selection**, **Auto Label Printing** and **Auto WooCommerce tracking** off, and the rest on.

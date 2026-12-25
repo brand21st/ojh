@@ -481,11 +481,9 @@ describe("runIndiaPostBooking idempotency", () => {
         },
       }),
     ]);
-    const blocked = await runIndiaPostBooking(supabase as never, {
-      organizationId: "org-1",
-      shipmentIds: ["ship-1"],
-    });
-    expect(blocked.failedIds).toEqual(["ship-1"]);
+    await expect(
+      runIndiaPostBooking(supabase as never, { organizationId: "org-1", shipmentIds: ["ship-1"] })
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     expect(bookShipmentMock).not.toHaveBeenCalled();
     store[0] = baseShipment({ status: "FAILED", booked_at: null });
     const outcome = await runIndiaPostBooking(supabase as never, { organizationId: "org-1", shipmentIds: ["ship-1"] });
@@ -664,9 +662,9 @@ describe("runIndiaPostBooking idempotency", () => {
     expect(outcome.bookedIds).toEqual(["ship-2"]);
   });
 
-  it("classifies a valid legacy NULL address on demand then books", async () => {
+  it("books an address the old check flagged, without looking at the stored result", async () => {
     bookShipmentMock.mockReset().mockResolvedValueOnce(ceptSuccess());
-    const { supabase, store } = memoryDb([
+    const { supabase } = memoryDb([
       baseShipment({
         addresses: {
           id: "addr-1",
@@ -676,7 +674,7 @@ describe("runIndiaPostBooking idempotency", () => {
           state: "Delhi",
           pincode: "110001",
           phone: "9876543210",
-          address_validation_status: null,
+          address_validation_status: "VALIDATION_UNAVAILABLE",
         },
       }),
     ]);
@@ -684,7 +682,6 @@ describe("runIndiaPostBooking idempotency", () => {
       organizationId: "org-1",
       shipmentIds: ["ship-1"],
     });
-    expect((store[0]?.addresses as { address_validation_status?: string }).address_validation_status).toBe("READY");
     expect(bookShipmentMock).toHaveBeenCalledTimes(1);
     expect(outcome.bookedIds).toEqual(["ship-1"]);
   });
@@ -705,12 +702,10 @@ describe("runIndiaPostBooking idempotency", () => {
         },
       }),
     ]);
-    const outcome = await runIndiaPostBooking(supabase as never, {
-      organizationId: "org-1",
-      shipmentIds: ["ship-1"],
-    });
+    await expect(
+      runIndiaPostBooking(supabase as never, { organizationId: "org-1", shipmentIds: ["ship-1"] })
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     expect(bookShipmentMock).not.toHaveBeenCalled();
-    expect(outcome.failedIds).toEqual(["ship-1"]);
   });
 
   it("does not POST a historical barcode that has no submit marker and no error", async () => {

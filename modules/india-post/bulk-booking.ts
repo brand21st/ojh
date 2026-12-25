@@ -3,9 +3,6 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { shopifyPendingBookingBlocked, whatsappShipmentBlocked } from "@/lib/dashboard/records";
-import { isAiAddressCheckEnabled } from "@/modules/automation/service";
-import { commerceAddressReviewRequired, refreshAddressPrebooking } from "@/modules/orders/prebooking-validation";
-import { shippingAddressBookingBlock } from "@/modules/shopify/shipping-contact";
 import { allocateNextBarcode } from "@/modules/india-post/allocate-barcode";
 import { mapExcelRowToArticle, mapShipmentToArticle } from "@/modules/india-post/article-mapper";
 import type { DraftArticle, DraftPickup, ValidationIssue } from "@/modules/india-post/article-types";
@@ -144,8 +141,7 @@ export async function summarizeBulkBookings(
 export async function validateOrdersForBooking(
   supabase: SupabaseClient,
   ctx: TenantContext,
-  orderIds: string[],
-  options?: { forceAi?: boolean }
+  orderIds: string[]
 ): Promise<BulkBookingResult> {
   const ids = [...new Set(orderIds)];
   if (!ids.length) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Select at least one order.");
@@ -177,30 +173,6 @@ export async function validateOrdersForBooking(
 
   const sender = organizationLabelSender(store.org, store.pickup, store.shop?.shop_name);
   const provider = indiaPostFromRow(store.connection);
-  const aiAddressCheck = await isAiAddressCheckEnabled(supabase, ctx.organizationId);
-  const refreshedAddresses = new Map<string, Awaited<ReturnType<typeof refreshAddressPrebooking>>>();
-  const refreshQueue = [...(orders ?? [])];
-  let refreshCursor = 0;
-  async function refreshWorker() {
-    while (refreshCursor < refreshQueue.length) {
-      const order = refreshQueue[refreshCursor];
-      refreshCursor += 1;
-      const address = order.shipping_address as { id?: string | null } | null;
-      if (!address?.id) continue;
-      if (!commerceAddressReviewRequired((order as { source?: string | null }).source)) continue;
-      refreshedAddresses.set(
-        order.id as string,
-        await refreshAddressPrebooking(supabase, {
-          organizationId: ctx.organizationId,
-          address: order.shipping_address as never,
-          searchPostOffices: (pin) => provider.searchPostOffices(pin),
-          allowAi: aiAddressCheck,
-          forceAi: Boolean(options?.forceAi) && aiAddressCheck,
-        })
-      );
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(3, refreshQueue.length) }, () => refreshWorker()));
   const destSample =
     (orders?.[0] as { shipping_address?: { pincode?: string } } | undefined)?.shipping_address?.pincode ?? "";
   let origin: { officeId: string; pincode: string; city: string; state: string } | null = null;
@@ -235,7 +207,7 @@ export async function validateOrdersForBooking(
   const shipmentStats = countsFromShipments(orders?.flatMap((order) => (order.shipments as Array<{ status?: string }>) ?? []) ?? []);
 
   for (const order of orders ?? []) {
-    const address = (refreshedAddresses.get(order.id as string) ?? order.shipping_address) as {
+    const address = order.shipping_address as {
       name?: string;
       company_name?: string | null;
       line1?: string;
@@ -245,8 +217,6 @@ export async function validateOrdersForBooking(
       state?: string;
       pincode?: string;
       phone?: string;
-      address_validation_status?: string | null;
-      address_validation_errors?: unknown;
     } | null;
     if (
       whatsappShipmentBlocked({
@@ -325,33 +295,6 @@ export async function validateOrdersForBooking(
       });
       continue;
     }
-    const addressBlock = commerceAddressReviewRequired((order as { source?: string | null }).source)
-      ? shippingAddressBookingBlock(address)
-      : null;
-    if (addressBlock) {
-      const issue: ValidationIssue = {
-        orderId: order.id,
-        orderNumber: order.order_number,
-        barcode: "",
-        field: "shipping_address",
-        value: String(address?.address_validation_status ?? ""),
-        error: addressBlock,
-        status: "Failed",
-        category: "BOOKING",
-      };
-      issues.push(issue);
-      rows.push({
-        orderId: order.id,
-        orderNumber: order.order_number,
-        shipmentId: "",
-        barcode: "",
-        valid: false,
-        issues: [issue],
-        status: String((order as { status?: string }).status ?? ""),
-      });
-      continue;
-    }
-
     const serviceCode = resolveOrderBookingService({
       orderService: order.india_post_service,
       workspaceOverride: store.connection.booking_service_override,

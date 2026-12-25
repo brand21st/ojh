@@ -27,7 +27,14 @@ import { loadBulkArticleResult } from "@/modules/india-post/bulk-membership";
 
 const REQUEUEABLE = ["DRAFT", "VALIDATING", "QUEUED", "FAILED", "RECOVERY_REQUIRED", "BOOKING"] as const;
 
+/** Waiting and used-up retries only delay a booking that was never sent, so the merchant may override them. */
+export function forceOverridesRetryWait(action: BookingRetryAction, force?: boolean) {
+  return force === true && (action === "RETRY_ALREADY_SCHEDULED" || action === "MAX_ATTEMPTS_EXCEEDED");
+}
+
 type RetryExtras = {
+  /** Merchant pressed Force retry: skip the retry timer and the attempt limit, nothing else. */
+  force?: boolean;
   lengthCm?: number;
   widthCm?: number;
   heightCm?: number;
@@ -146,7 +153,8 @@ export async function scheduleForceRetryBooking(
     shipment,
     job: asJob(latest as Record<string, unknown> | null),
   });
-  if (decision.action === "RETRY_ALREADY_SCHEDULED") {
+  const forced = forceOverridesRetryWait(decision.action, extras?.force);
+  if (decision.action === "RETRY_ALREADY_SCHEDULED" && !forced) {
     return {
       shipmentId,
       jobId: decision.existingJobId ?? null,
@@ -155,7 +163,7 @@ export async function scheduleForceRetryBooking(
       message: decision.reason,
     };
   }
-  if (!decision.eligible) throw conflict(decision);
+  if (!decision.eligible && !forced) throw conflict(decision);
   if (readCeptSubmitIntentAt(shipment?.metadata)) {
     throw conflict(evaluateBookingRetryEligibility({ shipment, job: asJob(latest as Record<string, unknown> | null) }));
   }

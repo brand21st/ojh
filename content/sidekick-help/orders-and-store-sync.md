@@ -39,7 +39,7 @@ A Shopify order with **Pending** payment can't be booked. Click **Pending** and 
 
 Owners, admins, managers and operators can book.
 
-- **One order:** select it and click **Ship**, or use **Ship order** on the order page. In the address check, fix anything flagged, then **Book now** or **Book valid orders**.
+- **One order:** select it and click **Ship**, or use **Ship order** on the order page. The booking starts at once.
 - **Several orders:** select two or more, click **Fulfill · Booked / packed**, then **Confirm**. Orders that can't ship are skipped with a reason.
 - **Bulk book** and **Add to Bulk Booking** are covered in the "Setting up India Post and booking" help page.
 
