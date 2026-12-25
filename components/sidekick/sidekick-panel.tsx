@@ -16,11 +16,13 @@ import { SidekickBar, ThinkingWave, type SidekickBarState } from "@/components/s
 import { setSidekickLayout, useSidekickLayout } from "@/components/sidekick/sidekick-layout";
 import {
   SIDEKICK_UNREAD_KEY,
+  closeSidekick,
   consumeSidekickFocusRequest,
   setSidekickOpen,
   useSidekickOpen,
   useSidekickUnread,
 } from "@/components/sidekick/sidekick-launcher";
+import { useDragToMove } from "@/components/sidekick/use-drag-to-move";
 import { suggestionsFor } from "@/components/sidekick/suggestions";
 import { usePageContext } from "@/components/sidekick/use-page-context";
 import { ApiError, api } from "@/lib/hooks/use-api";
@@ -31,6 +33,7 @@ import type { RechargeLimits } from "@/modules/wallet/recharge-quote";
 const TEAM_HINT = "Type your problem here, then tap Talk to PostBus team.";
 const TEAM_SUMMARY_MIN = 10;
 /** The open chat, kept per browser tab so a reload returns to it. */
+const BAR_HIDDEN_KEY = "postbus.sidekick.bar-hidden";
 const THREAD_STORAGE_KEY = "postbus.sidekick.thread";
 const QUESTION_MAX = 1000;
 const NOW_TICK_MS = 30_000;
@@ -86,8 +89,25 @@ function saveThreadId(id: string | null) {
   }
 }
 
+function barWasHidden() {
+  try {
+    return typeof window !== "undefined" && window.sessionStorage.getItem(BAR_HIDDEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function rememberBarHidden(hidden: boolean) {
+  try {
+    if (hidden) window.sessionStorage.setItem(BAR_HIDDEN_KEY, "1");
+    else window.sessionStorage.removeItem(BAR_HIDDEN_KEY);
+  } catch {
+    // the bar simply returns after a reload
+  }
+}
+
 function closePanel() {
-  setSidekickOpen(false);
+  closeSidekick();
   document.querySelector<HTMLElement>("[data-sidekick-launcher]")?.focus();
 }
 
@@ -114,6 +134,9 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
     setThreadIdState(id);
     saveThreadId(id);
   };
+  // Put away with its close button; opening Sidekick again brings the bar back.
+  const [barHidden, setBarHidden] = useState(barWasHidden);
+  const { ref: panel, style: place, handle, moved, reset, onKeyDown: onGripKeyDown } = useDragToMove<HTMLElement>("panel", { ignore: "button:not([data-sidekick-grip]), a", refit: `${visible} ${layout}` });
   const [announcement, setAnnouncement] = useState("");
   const [draft, setDraft] = useState("");
   const [asking, setAsking] = useState<string | null>(null);
@@ -163,6 +186,18 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
     visibleRef.current = visible;
   }, [visible]);
   if (visible && unseen) setUnseen(null);
+  if (visible && barHidden) setBarHidden(false);
+  useEffect(() => {
+    rememberBarHidden(barHidden);
+  }, [barHidden]);
+
+  function hideBar() {
+    setBarHidden(true);
+    toast("Sidekick bar hidden", {
+      description: "Open Sidekick from the top of the page, or press Ctrl + /.",
+      action: { label: "Undo", onClick: () => setBarHidden(false) },
+    });
+  }
 
   useEffect(() => {
     if (!available) return;
@@ -196,8 +231,11 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
     input.current?.focus();
   }
 
+  // Straight to the newest message on opening, then a smooth scroll for each new one.
+  const wasVisible = useRef(false);
   useEffect(() => {
-    if (visible) bottom.current?.scrollIntoView({ block: "end" });
+    if (visible) bottom.current?.scrollIntoView({ block: "end", behavior: wasVisible.current ? "smooth" : "instant" });
+    wasVisible.current = visible && messages.length > 0;
   }, [visible, messages.length, asking]);
 
   function clearNotices() {
@@ -356,15 +394,34 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
               closePanel();
             }
           }}
+          ref={panel}
+          style={place}
           data-layout={layout}
+          data-moved={moved || undefined}
           className={cn(
-            "sidekick-panel-in fixed inset-0 z-40 flex flex-col bg-background md:overflow-hidden md:rounded-[28px] md:bg-card md:shadow-[0_32px_80px_-20px_rgb(9_9_11/0.45)] md:ring-1 md:ring-ink/10 dark:md:ring-white/15",
+            "sidekick-panel sidekick-panel-in sidekick-move fixed inset-0 z-40 flex flex-col max-md:translate-none! md:overflow-hidden md:rounded-[28px]",
             layout === "side"
-              ? "md:inset-y-4 md:left-auto md:right-4 md:w-[460px]"
+              ? cn("md:left-auto md:right-4 md:top-4 md:w-[460px]", moved ? "md:bottom-auto md:h-[min(720px,calc(100dvh-6rem))]" : "md:bottom-4")
               : "md:inset-x-0 md:bottom-5 md:top-auto md:mx-auto md:h-[min(780px,calc(100dvh-6rem))] md:w-[min(780px,calc(100vw-3rem))]"
           )}
         >
-          <header className="flex h-16 shrink-0 items-center gap-1 px-4 md:px-5">
+          <header
+            {...handle}
+            onDoubleClick={(event) => {
+              if (!(event.target as Element).closest("button:not([data-sidekick-grip]), a")) reset();
+            }}
+            className="sidekick-grab relative flex h-16 shrink-0 select-none items-center gap-1 px-4 md:px-5"
+          >
+            <button
+              type="button"
+              data-sidekick-grip
+              aria-label="Move Sidekick"
+              title="Drag to move, or use the arrow keys. Double-click to put it back."
+              onKeyDown={onGripKeyDown}
+              className="group/grip absolute left-1/2 top-0 hidden h-5 w-20 -translate-x-1/2 cursor-[inherit] touch-none items-center justify-center rounded-full outline-none! md:flex"
+            >
+              <span className="h-1 w-9 rounded-full bg-ink/15 transition-[width,background-color] duration-200 group-hover/grip:w-12 group-hover/grip:bg-violet-400 group-focus-visible/grip:w-12 group-focus-visible/grip:bg-violet-500 dark:bg-white/20" />
+            </button>
             <AiMark size="sm" className="mr-1.5 size-6 rounded-full" />
             <p className="mr-auto shrink-0 pr-2 text-[15px] font-semibold text-ink">
               {view === "threads" ? "Past chats" : "Sidekick"}
@@ -402,13 +459,21 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
             >
               {layout === "side" ? <PanelBottom /> : <PanelRight />}
             </Button>
-            <Button type="button" variant="ghost" size="icon-xs" title="Close (Esc)" aria-label="Close Sidekick" onClick={closePanel}>
-              <X />
-            </Button>
+            <button
+              type="button"
+              title="Close (Esc)"
+              aria-label="Close Sidekick"
+              onClick={closePanel}
+              className="group/close -mr-2 flex size-10 shrink-0 items-center justify-center rounded-full outline-none! md:size-9"
+            >
+              <span className="flex size-6 items-center justify-center rounded-full bg-ink/[0.07] text-ink/70 transition-[background-color,color,rotate,scale] duration-200 group-hover/close:rotate-90 group-hover/close:bg-rose-500 group-hover/close:text-white group-active/close:scale-90 group-focus-visible/close:ring-2 group-focus-visible/close:ring-violet-400 dark:bg-white/10">
+                <X className="size-3.5" strokeWidth={2.5} aria-hidden />
+              </span>
+            </button>
           </header>
 
           {view === "threads" ? (
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 md:px-4">
+            <div className="sidekick-view min-h-0 flex-1 overflow-y-auto px-3 pb-3 md:px-4">
               {threads.isLoading ? (
                 <p className="px-3 text-sm text-muted">Loading…</p>
               ) : threads.isError ? (
@@ -427,8 +492,8 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
                           showChat();
                         }}
                         className={cn(
-                          "flex w-full items-start gap-2 rounded-2xl px-3 py-3 text-left hover:bg-surface-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
-                          item.id === threadId && "bg-surface-soft"
+                          "flex w-full items-start gap-2 rounded-2xl px-3 py-3 text-left transition-colors duration-150 hover:bg-violet-500/[0.07] outline-none! focus-visible:ring-2 focus-visible:ring-violet-400",
+                          item.id === threadId && "bg-violet-500/10"
                         )}
                       >
                         <span className="min-w-0 flex-1">
@@ -447,7 +512,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
               )}
             </div>
           ) : (
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6 pt-2 md:px-7">
+            <div className="sidekick-view flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6 pt-2 md:px-7">
               {showWelcome ? (
                 <div className="mt-auto">
                   <p className="text-balance text-[26px] font-semibold leading-tight tracking-tight text-ink">What do you need help with?</p>
@@ -455,12 +520,12 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
                     Ask about orders, bookings, manifests or your wallet. Sidekick asks before changing anything.
                   </p>
                   <ul className={cn("mt-6 grid gap-2", layout === "center" && "md:grid-cols-3")} aria-label="Suggested questions">
-                    {suggestions.map((question) => (
-                      <li key={question}>
+                    {suggestions.map((question, index) => (
+                      <li key={question} className="sidekick-rise" style={{ animationDelay: `${60 + index * 45}ms` }}>
                         <button
                           type="button"
                           onClick={() => void ask(question)}
-                          className="h-full w-full rounded-2xl bg-surface-soft px-4 py-3 text-left text-[15px] leading-snug text-ink transition-colors hover:bg-border/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                          className="h-full w-full rounded-2xl border border-violet-500/15 bg-violet-500/[0.05] px-4 py-3 text-left text-[15px] leading-snug text-ink transition-[background-color,border-color,translate,scale] duration-200 ease-out hover:-translate-y-0.5 hover:border-violet-500/35 hover:bg-violet-500/10 active:translate-y-0 active:scale-[0.98] outline-none! focus-visible:ring-2 focus-visible:ring-violet-400"
                         >
                           {question}
                         </button>
@@ -482,14 +547,14 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
               {asking ? (
                 <div className={cn("space-y-6", messages.length > 0 && "mt-6")}>
                   {askingIsShown ? null : (
-                    <div className="flex justify-end">
-                      <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-3xl rounded-br-lg bg-surface-soft px-4 py-2.5 text-[15px] leading-relaxed text-ink">
+                    <div className="sidekick-rise flex justify-end">
+                      <p className="sidekick-bubble max-w-[85%] whitespace-pre-wrap break-words rounded-3xl rounded-br-lg px-4 py-2.5 text-[15px] leading-relaxed">
                         {asking}
                       </p>
                     </div>
                   )}
-                  <p className="flex items-center gap-3 text-[15px] text-muted" aria-hidden>
-                    <ThinkingWave className="text-brand" /> Thinking…
+                  <p className="sidekick-rise flex items-center gap-3 text-[15px] text-muted" aria-hidden>
+                    <ThinkingWave className="text-violet-500" /> Thinking…
                   </p>
                 </div>
               ) : null}
@@ -517,7 +582,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
               </p>
             ) : null}
             <div
-              className="rounded-[26px] bg-zinc-950 p-2 text-white ring-1 ring-white/10 focus-within:ring-2 focus-within:ring-brand/70 dark:bg-zinc-800"
+              className="sidekick-composer rounded-[26px] p-2 transition-[border-color,box-shadow] duration-200"
               onClick={(event) => {
                 if (event.target === event.currentTarget) input.current?.focus();
               }}
@@ -531,14 +596,14 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
                 rows={1}
                 placeholder="Ask about an order, a booking or your wallet"
                 aria-label="Ask Sidekick"
-                className="field-sizing-content block max-h-40 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-base leading-relaxed text-white placeholder:text-zinc-400 outline-none! md:text-[15px]"
+                className="field-sizing-content block max-h-40 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-base leading-relaxed text-ink placeholder:text-muted outline-none! md:text-[15px]"
               />
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
                   disabled={Boolean(asking) || contactingTeam}
                   onClick={() => void talkToTeam()}
-                  className="inline-flex h-9 items-center gap-2 rounded-full px-3 text-[13px] font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-2 rounded-full px-3 text-[13px] font-medium text-muted transition-colors duration-150 hover:bg-violet-500/10 hover:text-ink outline-none! focus-visible:ring-2 focus-visible:ring-violet-400 disabled:opacity-50"
                 >
                   {contactingTeam ? <Loader2 className="size-4 animate-spin" /> : <Headset className="size-4" />} Talk to PostBus team
                 </button>
@@ -546,7 +611,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
                   type="submit"
                   aria-label="Send"
                   disabled={Boolean(asking) || contactingTeam || draft.trim().length < 2}
-                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-brand text-white transition-colors hover:bg-brand-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:bg-white/10 disabled:text-zinc-400"
+                  className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white shadow-[0_6px_16px_-6px_rgb(124_58_237/0.7)] transition-[background-color,color,box-shadow,scale] duration-200 ease-out hover:scale-105 hover:bg-violet-700 active:scale-95 outline-none! focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:scale-90 disabled:bg-ink/[0.07] disabled:text-muted disabled:shadow-none dark:disabled:bg-white/10"
                 >
                   {asking ? <Loader2 className="size-5 animate-spin" /> : <ArrowUp className="size-5" />}
                 </button>
@@ -554,8 +619,8 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
             </div>
           </form>
         </aside>
-      ) : available ? (
-        <SidekickBar state={barState} unread={unread} onOpen={() => setSidekickOpen(true)} />
+      ) : available && !(barHidden && barState === "idle" && unread === 0) ? (
+        <SidekickBar state={barState} unread={unread} onOpen={() => setSidekickOpen(true)} onHide={hideBar} />
       ) : null}
       {recharge ? (
         <RechargeDialog
