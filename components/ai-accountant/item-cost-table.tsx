@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClipboardPaste, PackageOpen, Search } from "lucide-react";
-import { ChangedCostDialog, count, PasteDialog, ReplaceCostsDialog } from "@/components/ai-accountant/item-cost-dialogs";
+import { ChangedCostDialog, count, DiscardDialog, PasteDialog, ReplaceCostsDialog } from "@/components/ai-accountant/item-cost-dialogs";
 import {
   checkEdit,
   fillFields,
@@ -146,6 +146,7 @@ export function ItemCostTable({ owner, items, readOnly }: { owner: string; items
   const [search, setSearch] = useState("");
   const [pasting, setPasting] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const [sameCost, setSameCost] = useState<{ item: SoldItem; cost: string; empty: SoldItem[]; costed: SoldItem[] } | null>(null);
 
   // A product can drop out of the 90 days while its row has edits.
@@ -214,6 +215,11 @@ export function ItemCostTable({ owner, items, readOnly }: { owner: string; items
   const startSave = (choice: AppliesFrom) => {
     setAsking(false);
     void saveItemCosts(client, owner, ready, choice);
+  };
+
+  const discard = () => {
+    setDiscarding(false);
+    updateEdits(owner, () => ({}));
   };
 
   const moveOnEnter = (event: KeyboardEvent<HTMLElement>) => {
@@ -285,8 +291,8 @@ export function ItemCostTable({ owner, items, readOnly }: { owner: string; items
 
       {hasUnsaved || failure ? (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 px-4 py-3 backdrop-blur lg:bottom-6 lg:left-auto lg:right-6 lg:max-w-xl lg:rounded-2xl lg:border lg:shadow-lg">
-          <div className="flex items-center justify-between gap-4">
-            <div className="min-w-0 space-y-0.5 text-sm [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="min-w-0 flex-1 basis-48 space-y-0.5 text-sm [overflow-wrap:anywhere]">
               {failure ? (
                 <p role="alert" className="text-error">
                   {failure}
@@ -306,13 +312,21 @@ export function ItemCostTable({ owner, items, readOnly }: { owner: string; items
                 </p>
               ) : null}
             </div>
-            <Button size="sm" disabled={readOnly || saving || !ready.length} onClick={() => (changedCosts ? setAsking(true) : startSave("today"))}>
-              {saving ? "Saving…" : "Save changes"}
-            </Button>
+            <div className="ml-auto flex gap-2">
+              {hasUnsaved ? (
+                <Button size="sm" variant="ghost" disabled={saving} onClick={() => (unsaved.length > 1 ? setDiscarding(true) : discard())}>
+                  Discard changes
+                </Button>
+              ) : null}
+              <Button size="sm" disabled={readOnly || saving || !ready.length} onClick={() => (changedCosts ? setAsking(true) : startSave("today"))}>
+                {saving ? "Saving…" : "Save changes"}
+              </Button>
+            </div>
           </div>
         </div>
       ) : null}
 
+      {discarding ? <DiscardDialog products={unsaved.length} onDiscard={discard} onClose={() => setDiscarding(false)} /> : null}
       {asking ? <ChangedCostDialog initial={appliesFrom} changed={changedCosts} first={newCosts.length - changedCosts} onSave={startSave} onClose={() => setAsking(false)} /> : null}
       {sameCost ? (
         <ReplaceCostsDialog

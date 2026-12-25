@@ -76,6 +76,25 @@ export function ReplaceCostsDialog({ name, costed, empty, onFill, onClose }: { n
   );
 }
 
+export function DiscardDialog({ products, onDiscard, onClose }: { products: number; onDiscard: () => void; onClose: () => void }) {
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Discard changes to {count(products, "product")}?</DialogTitle>
+          <DialogDescription>What you typed or pasted since the last save will be lost.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="secondary" onClick={onClose}>
+            Keep changes
+          </Button>
+          <Button onClick={onDiscard}>Discard</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function Lines({ title, children }: { title: string; children: ReactNode[] }) {
   if (!children.length) return null;
   return (

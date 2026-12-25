@@ -77,6 +77,16 @@ it("data kept outside the query cache is cleared before the page is left", async
   expect(calls).toEqual(["signOut", "clear", "load /login", "clear", "replace /dashboard"]);
 });
 
+it("a clear that fails stops neither the others nor leaving", async () => {
+  let active = true;
+  onSessionEnd(() => { if (active) throw new Error("broken"); });
+  onSessionEnd(() => { if (active) calls.push("clear"); });
+  await signOutTo("/login");
+  enterSignedIn("/dashboard");
+  active = false;
+  expect(calls).toEqual(["signOut", "clear", "load /login", "clear", "replace /dashboard"]);
+});
+
 describe("enterSignedIn", () => {
   it("loads the app in full so nothing from an earlier account survives", () => {
     enterSignedIn("/dashboard/orders?page=2");

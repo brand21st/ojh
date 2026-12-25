@@ -19,7 +19,13 @@ export function onSessionEnd(clear: () => void) {
 }
 
 function endSession() {
-  for (const clear of sessionEnds) clear();
+  for (const clear of sessionEnds) {
+    try {
+      clear();
+    } catch {
+      // Leaving matters more, and the full page load drops the data as well.
+    }
+  }
 }
 
 /** The only way to sign out in the browser. Leaves the page even when the request fails. */

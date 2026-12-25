@@ -565,6 +565,7 @@ describe("leaving the page", () => {
     await type(cost("Tee, M"), "75");
     await click("Save changes");
     await goAway();
+    expect(toast.warning).not.toHaveBeenCalled();
     await finish();
     expect(toast.success).toHaveBeenCalledWith("Saved. Your books are updating.");
     expect(wouldWarn()).toBe(false);
@@ -656,6 +657,50 @@ describe("leaving the page", () => {
     assign.mockRestore();
     expect(warned).toBe(false);
     expect(cost("Tee, M")!.value).toBe("");
+  });
+});
+
+describe("discarding", () => {
+  it("drops one product's edits at once", async () => {
+    await open([MUG]);
+    expect(find("Discard changes")).toBeUndefined();
+    await type(cost("Mug"), "x");
+    await type(box("HSN for Mug"), "6911");
+    await click("Discard changes");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect([cost("Mug")!.value, box("HSN for Mug")!.value]).toEqual(["50", "6912"]);
+    expect(find("Discard changes")).toBeUndefined();
+    expect(wouldWarn()).toBe(false);
+  });
+
+  it("asks first for more than one, counting products hidden by a search", async () => {
+    await open([TEE_M, CAP]);
+    await type(cost("Tee, M"), "75");
+    await type(cost("Cap, SKU CAP"), "20");
+    await type(box("Search products"), "cap");
+    await click("Discard changes");
+    expect(document.querySelector("[role=dialog]")!.textContent).toContain("Discard changes to 2 products?");
+    await click("Keep changes");
+    expect(text()).toContain("2 unsaved products");
+    await click("Discard changes");
+    await click("Discard");
+    expect(text()).not.toContain("unsaved");
+    await type(box("Search products"), "");
+    expect([cost("Tee, M")!.value, cost("Cap, SKU CAP")!.value]).toEqual(["", ""]);
+    expect(saves).toEqual([]);
+  });
+
+  it("is not possible while a save runs, and clears a failure", async () => {
+    await open([TEE_M]);
+    const finish = holdSaves();
+    onSave = () => { throw new Error("Network problem."); };
+    await type(cost("Tee, M"), "75");
+    await click("Save changes");
+    expect(find("Discard changes")!.disabled).toBe(true);
+    await finish();
+    expect(document.querySelector("[role=alert]")!.textContent).toBe("Network problem.");
+    await click("Discard changes");
+    expect(document.querySelector("[role=alert]")).toBeNull();
   });
 });
 
