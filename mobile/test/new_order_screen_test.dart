@@ -331,6 +331,21 @@ void main() {
     expect(after.single.$2, {'service': 'BUSINESS_PARCEL'});
   });
 
+  testWidgets('the keyboard stays away after a picker closes', (tester) async {
+    await open(tester);
+    await tester.enterText(input('Name'), 'Anjali');
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await addShirt(tester);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.showKeyboard(input('Name'));
+    await tester.pumpAndSettle();
+    await tapOn(tester, find.text('Choose box'));
+    await tapOn(tester, find.text('Medium Box'));
+    await tapOn(tester, find.text('Use this box'));
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
+
   testWidgets('a part paid order needs the amount', (tester) async {
     await open(tester);
     await fill(tester);

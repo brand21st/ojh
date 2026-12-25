@@ -80,6 +80,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   }
 
   Future<void> _addItem() async {
+    FocusManager.instance.primaryFocus?.unfocus(); // Else the keyboard comes back when the sheet closes.
     final item = await showProductPicker(
       context,
       search: widget.workspace.permissions.contains('products.read') ? widget.api.products : null,
@@ -108,6 +109,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   });
 
   Future<void> _chooseBox() async {
+    FocusManager.instance.primaryFocus?.unfocus();
     final box = await showBoxPicker(
       context,
       api: widget.api,
@@ -131,7 +133,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     if (_busy) return;
     _busy = true;
     try {
-      FocusScope.of(context).unfocus();
+      FocusManager.instance.primaryFocus?.unfocus();
       _readForm();
       final wrong = _form.currentState!.validateGranularly();
       if (wrong.isNotEmpty) {
