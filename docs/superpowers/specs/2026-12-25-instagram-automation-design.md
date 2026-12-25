@@ -1,6 +1,6 @@
 # Instagram Automation: Design
 
-Date: 2026-12-25. Status: draft, waiting for approval.
+Date: 2026-12-25. Status: reviewed, waiting for the user's approval.
 
 ## Intent
 
@@ -190,9 +190,11 @@ Messages are deleted after 180 days without activity. Meta's data deletion and d
 ## Limits and failures
 
 - Per chat: 30 AI replies in 24 hours, then hand over. Per workspace: 1,000 AI replies a day, adjustable by PostBus.
-- **AI cost (proposal, needs the user's yes):** each AI reply uses 1 AI credit, charged only when it is sent. Workspaces billed from the wallet pay a flat ₹0.20 a reply, the wallet's existing rate for one credit, not a price per token. Comment and story rules and "Try it" are free; "Try it" is limited to 20 a day.
+- **AI cost (chosen by the user):** each workspace gets free AI replies every month, then each reply uses 1 AI credit.
+- **Free amount (our proposal): 100 replies a month.** PostBus admin can change the number for everyone or for one workspace without a deploy. It resets on the 1st, India time. Unused replies do not carry over. The Instagram page shows "Free replies left: 64 of 100", and the owner is told once when they run out.
+- **Charging:** a free reply or a credit is used only when a reply is sent, and once per reply. Workspaces billed from the wallet pay a flat ₹0.20 a reply, the wallet's existing rate for one credit, not a price per token. Comment and story rules and "Try it" are free; "Try it" is limited to 20 a day.
 - **Plan (our call):** every plan and the trial. When the plan or trial ends, all automation stops and the page says why. This is checked before each automatic reply.
-- **Credits finished or daily limit reached:** a pause for the whole workspace, separate from each chat's state. Customers get no automated message, unanswered chats show "Waiting for reply", and the owner is told once. It clears by itself after a top-up or the next day. New messages are then answered; old ones are not answered late.
+- **Free replies and credits both finished, or daily limit reached:** a pause for the whole workspace, separate from each chat's state. Customers get no automated message, unanswered chats show "Waiting for reply", and the owner is told once. It clears by itself after a top-up, a new month, or the next day, whichever fits the cause. New messages are then answered; old ones are not answered late.
 - AI unavailable: retry through the backup model, then hand over. No error text ever reaches a customer.
 - Instagram refuses a send: retry temporary errors only while the window is open. Unknown results are not resent, to avoid doubles.
 - Instagram rate limit: slow down for that account only.
@@ -224,6 +226,8 @@ Messages are deleted after 180 days without activity. Meta's data deletion and d
 - Seller reply during AI thinking stops the AI reply.
 - Price guard: invented price, invented discount, out-of-stock product, and customer messages that try to change the rules.
 - Window closed, token expired, credits finished, AI down.
+- Free replies used first, the switch to credits, the monthly reset, and no double charge on a retry.
+- The real AI cost of a reply, measured on the sample questions, compared with ₹0.20 and with 100 free replies per shop, before opening to sellers.
 - A fixed set of about 40 sample questions in English, Hindi and Malayalam, including English-letter spelling, scored before opening to sellers.
 - A real end-to-end run on the test Instagram account for each stage.
 
