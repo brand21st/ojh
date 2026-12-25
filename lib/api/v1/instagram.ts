@@ -5,9 +5,19 @@ import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { ok } from "@/lib/api/response";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { INSTAGRAM_STATE_COOKIE, disconnect, loadConnection, startConnect, stateCookieOptions } from "@/modules/instagram/connection";
+import {
+  INSTAGRAM_STATE_COOKIE,
+  disconnect,
+  loadConnection,
+  startConnect,
+  stateCookieOptions,
+  type Connection,
+} from "@/modules/instagram/connection";
+import { CHAT_FILTERS, changeAiState, currentPause, listChats, readThread, sendSellerReply, tryReply } from "@/modules/instagram/dashboard";
 import { isInstagramOpenForOrg } from "@/modules/instagram/flags";
 import { storeReady } from "@/modules/instagram/products";
+import { instagramStats } from "@/modules/instagram/stats";
+import { freeRepliesLeft } from "@/modules/instagram/usage";
 import { couponWindowState, type CouponStatus } from "@/modules/storefront/coupons/engine";
 
 const settingsSchema = z.strictObject({
@@ -19,17 +29,51 @@ const settingsSchema = z.strictObject({
   couponIds: z.array(z.uuid()).max(5).optional(),
 });
 
+const statsSchema = z.enum(["7", "30", "90"]).default("30").transform((value) => Number(value) as 7 | 30 | 90);
+const filterSchema = z.enum(CHAT_FILTERS).default("all");
+const messageSchema = z.strictObject({ text: z.string().trim().min(1).max(4000), requestId: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/) });
+const chatSchema = z.strictObject({ aiState: z.enum(["on", "paused"]) });
+const trySchema = z.strictObject({ question: z.string().trim().min(1).max(1000) });
+
 const STORE_PROBLEM = {
-  unpublished: "Publish your Mini Store before you turn on AI replies.",
-  no_products: "Add at least one visible product to your Mini Store before you turn on AI replies.",
+  unpublished: "Publish your Mini Store first. The AI sends customers there to buy.",
+  no_products: "Add at least one visible product to your Mini Store first.",
+};
+
+const LIVE: Array<Connection["status"]> = ["CONNECTED", "RECONNECT_NEEDED"];
+
+export type InstagramView = {
+  connection: Pick<
+    Connection,
+    "status" | "username" | "aiOn" | "commentsOn" | "storiesOn" | "tone" | "shopFacts" | "couponIds" | "pauseReason"
+  > | null;
+  /** Null while no account is connected. */
+  freeReplies: { left: number; total: number } | null;
+  /** Why customers cannot buy from the Mini Store, which AI replies need. */
+  storeProblem: keyof typeof STORE_PROBLEM | null;
 };
 
 /** What the dashboard may see. Fields are named one by one, so a new column never leaks by itself. */
-async function publicView(db: SupabaseClient, organizationId: string) {
+async function publicView(db: SupabaseClient, organizationId: string): Promise<InstagramView> {
   const connection = await loadConnection(db, organizationId);
-  if (!connection) return { connection: null };
-  const { status, username, aiOn, commentsOn, storiesOn, tone, shopFacts, couponIds, pauseReason } = connection;
-  return { connection: { status, username, aiOn, commentsOn, storiesOn, tone, shopFacts, couponIds, pauseReason } };
+  if (!connection) return { connection: null, freeReplies: null, storeProblem: null };
+  const { status, username, aiOn, commentsOn, storiesOn, tone, shopFacts, couponIds } = connection;
+  const live = LIVE.includes(status);
+  const [pauseReason, freeReplies, store] = await Promise.all([
+    live ? currentPause(db, connection) : null,
+    live ? freeRepliesLeft(db, organizationId) : null,
+    live ? storeReady(db, organizationId) : null,
+  ]);
+  return {
+    connection: { status, username, aiOn, commentsOn, storiesOn, tone, shopFacts, couponIds, pauseReason },
+    freeReplies,
+    storeProblem: store && !store.ok ? store.reason : null,
+  };
+}
+
+async function assertStoreReady(db: SupabaseClient, organizationId: string) {
+  const store = await storeReady(db, organizationId);
+  if (!store.ok) throw new AppError(ERROR_CODES.VALIDATION_ERROR, STORE_PROBLEM[store.reason], { reason: store.reason });
 }
 
 async function assertActiveCoupons(db: SupabaseClient, organizationId: string, ids: string[]) {
@@ -52,10 +96,7 @@ async function saveSettings(db: SupabaseClient, organizationId: string, body: un
   const input = settingsSchema.parse(body);
   const couponIds = input.couponIds && [...new Set(input.couponIds)];
   if (couponIds) await assertActiveCoupons(db, organizationId, couponIds);
-  if (input.aiOn) {
-    const store = await storeReady(db, organizationId);
-    if (!store.ok) throw new AppError(ERROR_CODES.VALIDATION_ERROR, STORE_PROBLEM[store.reason], { reason: store.reason });
-  }
+  if (input.aiOn) await assertStoreReady(db, organizationId);
   const changes = {
     ai_on: input.aiOn,
     comments_on: input.commentsOn,
@@ -71,12 +112,15 @@ async function saveSettings(db: SupabaseClient, organizationId: string, body: un
       updated_at: new Date().toISOString(),
     })
     .eq("organization_id", organizationId)
-    .in("status", ["CONNECTED", "RECONNECT_NEEDED"])
+    .in("status", LIVE)
     .select("id")
     .maybeSingle();
   if (error) throw new Error(`Instagram settings could not be saved: ${error.message}`);
-  if (!data) throw new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "Connect an Instagram account first.");
+  if (!data) throw notConnected();
 }
+
+const notConnected = () => new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "Connect an Instagram account first.");
+const readBody = (request: NextRequest) => request.json().catch(() => null);
 
 /** The tables are closed to signed-in users, so this uses the service role and every query names the workspace. */
 export async function handleInstagramRoutes(request: NextRequest, ctx: TenantContext, key: string, slugs: string[]) {
@@ -99,8 +143,38 @@ export async function handleInstagramRoutes(request: NextRequest, ctx: TenantCon
   }
 
   if (key === "PATCH instagram/settings") {
-    await saveSettings(db, ctx.organizationId, await request.json().catch(() => null));
+    await saveSettings(db, ctx.organizationId, await readBody(request));
     return publicView(db, ctx.organizationId);
+  }
+
+  if (key === "POST instagram/try") {
+    const { question } = trySchema.parse(await readBody(request));
+    const connection = await loadConnection(db, ctx.organizationId);
+    if (!connection || !LIVE.includes(connection.status)) throw notConnected();
+    await assertStoreReady(db, ctx.organizationId);
+    return tryReply(db, connection, question);
+  }
+
+  const params = request.nextUrl.searchParams;
+  if (key === "GET instagram/stats") {
+    const days = statsSchema.parse(params.get("days") ?? undefined);
+    return { days, ...(await instagramStats(db, ctx.organizationId, days)) };
+  }
+
+  if (key === "GET instagram/chats") {
+    return listChats(db, ctx.organizationId, { filter: filterSchema.parse(params.get("filter") ?? undefined), before: params.get("before") });
+  }
+
+  if (slugs[1] === "chats" && slugs[2]) {
+    const chatId = slugs[2];
+    if (slugs.length === 3 && request.method === "GET") return readThread(db, ctx.organizationId, chatId);
+    if (slugs.length === 3 && request.method === "PATCH") {
+      return changeAiState(db, ctx.organizationId, chatId, chatSchema.parse(await readBody(request)).aiState);
+    }
+    if (slugs.length === 4 && slugs[3] === "messages" && request.method === "POST") {
+      const { text, requestId } = messageSchema.parse(await readBody(request));
+      return sendSellerReply(db, { organizationId: ctx.organizationId, userId: ctx.userId, chatId, text, requestId });
+    }
   }
 
   return null;

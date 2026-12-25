@@ -62,6 +62,8 @@ export type MeResponse = {
   subscription?: MeSubscription | null;
   merchantApi?: { enabled: boolean; sandbox?: boolean; webhooks?: boolean };
   wallet?: { enabled: boolean; lowBalance?: boolean; frozen?: boolean };
+  /** `open`: this workspace may use Instagram. `connected`: it also has an account. */
+  instagram?: { open: boolean; connected: boolean };
   addons?: Array<{ slug: string; accessMode: "FULL" | "READ_ONLY" | "NONE"; status: string }>;
 };
 

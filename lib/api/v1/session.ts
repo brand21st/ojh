@@ -14,6 +14,7 @@ import { getRequestAuthUser } from "@/lib/supabase/request-auth";
 import { isMerchantApiOpenForOrg, isMerchantSandboxOpen, isMerchantWebhooksOpenForOrg } from "@/modules/merchant-api/flags";
 import { setIndiaPostBookingGuideHiddenForUser } from "@/lib/dashboard/india-post-booking-guide";
 import { walletEnabled } from "@/modules/wallet/constants";
+import { instagramMenu } from "@/modules/instagram/menu";
 
 /** Read with the member's own session (RLS), so it costs two indexed lookups and nothing more. */
 async function walletFlags(supabase: SupabaseClient, organizationId: string) {
@@ -129,6 +130,7 @@ export async function handleSessionRoutes(
         webhooks: isMerchantWebhooksOpenForOrg(organization?.id),
       },
       wallet: organization ? await walletFlags(supabase, organization.id) : { enabled: false },
+      instagram: await instagramMenu(organization?.id),
       addons: addons
         .filter((row) => row.access_mode === "FULL" || row.access_mode === "READ_ONLY")
         .map((row) => ({

@@ -1,76 +1,88 @@
 import { readFileSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantContext } from "@/lib/api/context";
 import { permissionForTenantRoute } from "@/lib/api/v1-permissions";
-import { createPgSupabase } from "@/modules/merchant-api/sandbox.testkit";
+import type { ChatFetch } from "@/modules/agent-core/loop";
 import type { Permission } from "@/types/domain";
 
-const holder = vi.hoisted(() => ({ db: null as unknown }));
+/** Real tables, store, counters and Instagram client. The AI is scripted and Meta is a stand-in. */
+vi.hoisted(() => {
+  process.env.INTEGRATION_ENCRYPTION_KEY = "test-key-test-key-test-key-test-key";
+});
+const holder = vi.hoisted(() => ({ db: null as unknown, ai: null as unknown }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => holder.db, hasAdminClient: () => true }));
+vi.mock("@/lib/auth/urls", async (original) => ({ ...(await original<object>()), publicAppOrigin: () => "https://www.postbus.in" }));
+vi.mock("@/modules/openrouter/platform-config", async (original) => ({
+  ...(await original<object>()),
+  getPlatformOpenRouterConfig: async () => ({ enabled: true, apiKey: "test" }),
+}));
+vi.mock("@/modules/agent-core/loop", async (original) => ({
+  ...(await original<object>()),
+  openRouterFetch: (): ChatFetch => (...args) => (holder.ai as ChatFetch)(...args),
+}));
 
 import { dispatchTenantRoutes } from "@/lib/api/v1/dispatch";
+import { InstagramError } from "@/modules/instagram/client";
+import { beginSend, finishSend } from "@/modules/instagram/chats";
+import { instagramMenu, instagramNotificationHref } from "@/modules/instagram/menu";
+import { ORG, OTHER_ORG, addCoupon, addProduct, createShopDb, pretendMeta, resetShops, scriptedChat } from "@/modules/instagram/reply.testkit";
 
-const ORG = "40000000-0000-4000-8000-00000000000a";
-const OTHER_ORG = "40000000-0000-4000-8000-00000000000b";
 const ASHA = "40000000-0000-4000-8000-0000000000a1";
 const COUPON = (n: number) => `50000000-0000-4000-8000-00000000000${n}`;
-const ROUTES = [["GET", "instagram"], ["POST", "instagram/connect"], ["POST", "instagram/disconnect"], ["PATCH", "instagram/settings"]] as const;
+const ROUTES = [
+  ["GET", "instagram"], ["POST", "instagram/connect"], ["POST", "instagram/disconnect"], ["PATCH", "instagram/settings"], ["POST", "instagram/try"],
+  ["GET", "instagram/stats"], ["GET", "instagram/chats"], ["GET", `instagram/chats/${ASHA}`], ["PATCH", `instagram/chats/${ASHA}`], ["POST", `instagram/chats/${ASHA}/messages`],
+] as const;
 let pg: PGlite;
+let admin: SupabaseClient;
+let meta: ReturnType<typeof pretendMeta>;
 
 const member = (permissions: Permission[] = ["integrations.manage", "instagram.chat"], organizationId = ORG): TenantContext => ({
   userId: ASHA, email: null, fullName: null, organizationId, organizationName: "Shop", role: "OPERATOR", permissions,
 });
-function call(method: string, path: string, body?: unknown, ctx = member()) {
-  const request = new NextRequest(`https://www.postbus.in/api/v1/${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) });
-  // The signed-in client must never be used: the table is closed to it.
+const operator = () => member(["instagram.chat"]);
+function call(method: string, address: string, body?: unknown, ctx = member()) {
+  const [path] = address.split("?");
+  const request = new NextRequest(`https://www.postbus.in/api/v1/${address}`, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  // The signed-in client must never be used: the tables are closed to it.
   return dispatchTenantRoutes(request, {} as SupabaseClient, ctx, { key: `${method} ${path}`, path, method, slugs: path.split("/") });
 }
 const save = (body: unknown) => call("PATCH", "instagram/settings", body);
-const row = async (org = ORG) =>
-  (await pg.query<Record<string, unknown>>("select * from instagram_connections where organization_id = $1", [org])).rows[0];
+const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await pg.query<T>(sql, params)).rows;
+const row = async (org = ORG) => (await rows("select * from instagram_connections where organization_id = $1", [org]))[0];
+
+beforeAll(async () => {
+  ({ pg, admin } = await createShopDb());
+  await pg.exec(readFileSync("supabase/migrations/20261023101000_shared_rate_limit.sql", "utf8"));
+  await pg.exec("alter table orders add column if not exists total_amount numeric, add column if not exists payment_mode text, add column if not exists payment_status text, add column if not exists metadata jsonb");
+  await pg.query("insert into profiles(id) values ($1)", [ASHA]);
+  holder.db = admin;
+}, 90_000);
+afterAll(() => pg.close());
+beforeEach(async () => {
+  vi.stubEnv("INSTAGRAM_ENABLED", "true");
+  vi.stubEnv("INSTAGRAM_ORG_ALLOWLIST", `${ORG},${OTHER_ORG}`);
+  vi.stubEnv("INSTAGRAM_APP_ID", "990602627938098");
+  vi.stubEnv("INSTAGRAM_APP_SECRET", "private-app-secret");
+  vi.stubEnv("STOREFRONT_SUBDOMAINS_ENABLED", "false");
+  await resetShops(pg);
+  await pg.exec("delete from rate_limit_buckets; update instagram_connections set ai_on = false");
+  await addProduct(pg, "Cotton Kurta", { price: 650 });
+  await addProduct(pg, "Rival Kurta", { org: OTHER_ORG, price: 640 });
+  meta = pretendMeta();
+  vi.stubGlobal("fetch", meta.fetch);
+  holder.ai = scriptedChat().chat;
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("Instagram API", () => {
-  beforeAll(async () => {
-    pg = new PGlite();
-    await pg.exec(`
-      create role anon; create role authenticated; create role service_role;
-      create table public.organizations(id uuid primary key, name text, slug text);
-      create table public.profiles(id uuid primary key);
-      create table public.orders(id uuid primary key);
-      create table public.products(id uuid primary key default gen_random_uuid(), organization_id uuid, active boolean, store_visible boolean);
-      create table public.storefront_settings(organization_id uuid primary key, store_name text, published boolean not null default true);
-      create table public.customer_order_links(id uuid primary key default gen_random_uuid(), organization_id uuid, status text,
-        public_workspace text, public_code text, expires_at timestamptz, created_at timestamptz default now());
-      create table public.storefront_coupons(id uuid primary key, organization_id uuid, status text, starts_at timestamptz, ends_at timestamptz);
-      insert into organizations values ('${ORG}', 'Demo Shop', 'demo'), ('${OTHER_ORG}', 'Rival', 'rival');
-      insert into customer_order_links(organization_id, status, public_workspace) values ('${ORG}', 'ACTIVE', 'demo'), ('${OTHER_ORG}', 'ACTIVE', 'rival');
-      insert into storefront_coupons values
-        ('${COUPON(1)}', '${ORG}', 'ACTIVE', null, null), ('${COUPON(2)}', '${ORG}', 'PAUSED', null, null),
-        ('${COUPON(3)}', '${ORG}', 'ACTIVE', null, now() - interval '1 day'), ('${COUPON(4)}', '${OTHER_ORG}', 'ACTIVE', null, null);
-    `);
-    await pg.exec(readFileSync("supabase/migrations/20261227090000_instagram_automation.sql", "utf8"));
-    holder.db = createPgSupabase(pg, []);
-  }, 60_000);
-  afterAll(() => pg.close());
-  beforeEach(async () => {
-    vi.stubEnv("INSTAGRAM_ENABLED", "true");
-    vi.stubEnv("INSTAGRAM_ORG_ALLOWLIST", ORG);
-    vi.stubEnv("INSTAGRAM_APP_ID", "990602627938098");
-    vi.stubEnv("INSTAGRAM_APP_SECRET", "private-app-secret");
-    await pg.exec(`
-      delete from instagram_connections; delete from products; delete from storefront_settings;
-      update customer_order_links set status = 'ACTIVE';
-      insert into instagram_connections(organization_id, ig_user_id, username, encrypted_token) values
-        ('${ORG}', '1784', 'demoshop', 'cipher'), ('${OTHER_ORG}', '1785', 'rival', 'cipher');
-      insert into storefront_settings values ('${ORG}', 'Demo', true);
-      insert into products(organization_id, active, store_visible) values ('${ORG}', true, true);
-    `);
-  });
-  afterEach(() => vi.unstubAllEnvs());
-
   it("returns 404 on every route when the workspace is not on the allowlist", async () => {
     vi.stubEnv("INSTAGRAM_ORG_ALLOWLIST", OTHER_ORG);
     for (const [method, path] of ROUTES) {
@@ -86,9 +98,11 @@ describe("Instagram API", () => {
         status: "CONNECTED", username: "demoshop", aiOn: false, commentsOn: false, storiesOn: false,
         tone: "friendly", shopFacts: "", couponIds: [], pauseReason: null,
       },
+      freeReplies: { left: 100, total: 100 },
+      storeProblem: null,
     });
     await pg.exec("delete from instagram_connections");
-    expect(await call("GET", "instagram")).toEqual({ connection: null });
+    expect(await call("GET", "instagram")).toEqual({ connection: null, freeReplies: null, storeProblem: null });
   });
 
   it("starts the login with a 10-minute cookie", async () => {
@@ -119,8 +133,9 @@ describe("Instagram API", () => {
     await expect(save({ aiOn: true })).rejects.toEqual(refusal("unpublished"));
     await pg.exec("update storefront_settings set published = true; update customer_order_links set status = 'DISABLED'");
     await expect(save({ aiOn: true })).rejects.toEqual(refusal("unpublished"));
-    await pg.exec("update customer_order_links set status = 'ACTIVE'; update products set store_visible = false");
-    await pg.query("insert into products(organization_id, active, store_visible) values ($1, false, true), ($2, true, true)", [ORG, OTHER_ORG]);
+    await pg.exec("update customer_order_links set status = 'ACTIVE'");
+    await pg.query("update products set store_visible = false where organization_id = $1", [ORG]);
+    expect(await call("GET", "instagram")).toMatchObject({ storeProblem: "no_products" });
     await expect(save({ aiOn: true })).rejects.toEqual(refusal("no_products"));
     expect(await row()).toMatchObject({ ai_on: false });
     // Turning it off and saving other settings must still work.
@@ -131,6 +146,10 @@ describe("Instagram API", () => {
   });
 
   it("saves only what was sent, with limits", async () => {
+    await addCoupon(pg, "GOOD", { id: COUPON(1) });
+    await addCoupon(pg, "RESTING", { id: COUPON(2), status: "PAUSED" });
+    await addCoupon(pg, "OVER", { id: COUPON(3), ends_at: new Date(Date.now() - 86_400_000).toISOString() });
+    await addCoupon(pg, "RIVAL", { id: COUPON(4), organization_id: OTHER_ORG });
     await save({ shopFacts: "Stitching ₹200", couponIds: [COUPON(1), COUPON(1)], storiesOn: true });
     expect(await row()).toMatchObject({ shop_facts: "Stitching ₹200", coupon_ids: [COUPON(1)], stories_on: true, comments_on: false, tone: "friendly" });
     await save({ shopFacts: "x".repeat(2000) });
@@ -149,7 +168,272 @@ describe("Instagram API", () => {
     expect(await call("POST", "instagram/disconnect")).toMatchObject({ connection: { status: "DISCONNECTED" } });
     vi.unstubAllGlobals();
     expect(await row()).toMatchObject({ status: "DISCONNECTED", encrypted_token: null });
-    expect(await row(OTHER_ORG)).toMatchObject({ status: "CONNECTED", encrypted_token: "cipher" });
+    expect(await row(OTHER_ORG)).toMatchObject({ status: "CONNECTED", encrypted_token: expect.any(String) });
     await expect(save({ tone: "short" })).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+// ---------------------------------------------------------------- chats
+
+let mids = 0;
+const HOUR = 3_600_000;
+async function newChat(org = ORG, username = "asha.k") {
+  const [made] = await rows<{ id: string }>(
+    "insert into instagram_chats (organization_id, connection_id, customer_igsid, username) select $1, id, $2, $3 from instagram_connections where organization_id = $1 returning id",
+    [org, `c-${(mids += 1)}`, username]
+  );
+  return made.id;
+}
+async function says(chatId: string, sender: "customer" | "ai" | "seller", text: string | null, { ago = 0, org = ORG, media = null }: { ago?: number; org?: string; media?: string | null } = {}) {
+  const { error } = await admin.rpc("instagram_save_message", {
+    p_org: org, p_chat: chatId, p_sender: sender, p_status: sender === "customer" ? "received" : "sent",
+    p_at: new Date(Date.now() - ago).toISOString(), p_text: text, p_media: media, p_mid: `m-${(mids += 1)}`,
+  });
+  if (error) throw new Error(error.message);
+}
+const chatRow = async (id: string) => (await rows("select * from instagram_chats where id = $1", [id]))[0];
+const reply = (id: string, text: string, requestId: string, ctx = operator()) => call("POST", `instagram/chats/${id}/messages`, { text, requestId }, ctx);
+const ONE = "request-0000-0001";
+const TWO = "request-0000-0002";
+
+type List = { items: Array<{ id: string; waiting: boolean; aiState: string; preview: { sender: string; text: string | null } | null }>; next: string | null };
+const list = async (query = "", ctx = operator()) => (await call("GET", `instagram/chats${query}`, undefined, ctx)) as List;
+
+describe("answering a chat", () => {
+  it("sends a seller reply once per requestId and pauses the AI", async () => {
+    const id = await newChat();
+    await says(id, "customer", "Is it cotton?");
+    const both = await Promise.all([reply(id, " Yes, pure cotton. ", ONE), reply(id, "Yes, pure cotton.", ONE)]);
+    expect(await reply(id, "Yes, pure cotton.", ONE)).toEqual({ status: "sent" });
+    expect(meta.sent.map(({ text }) => text)).toEqual(["Yes, pure cotton."]);
+    // The second press may arrive while the first is still on its way.
+    expect(both).toContainEqual({ status: "sent" });
+    expect(await rows("select sender, sent_by, send_status from instagram_messages where direction = 'outbound'")).toEqual([{ sender: "seller", sent_by: ASHA, send_status: "sent" }]);
+    expect(await chatRow(id)).toMatchObject({ ai_state: "paused", reply_due_at: null });
+    expect(await reply(id, "Yes, pure cotton.", TWO)).toEqual({ status: "sent" });
+    expect(meta.sent).toHaveLength(2);
+  });
+
+  it("never repeats a send without a clear answer, and says so", async () => {
+    const id = await newChat();
+    await says(id, "customer", "Hi");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    meta.answers.push("lost");
+    expect(await reply(id, "Hello", ONE)).toEqual({ status: "unknown" });
+    expect(await reply(id, "Hello", ONE)).toEqual({ status: "unknown" });
+    expect(meta.sent).toHaveLength(1);
+  });
+
+  it("answers a repeated request also after the window has closed", async () => {
+    const id = await newChat();
+    await says(id, "customer", "Hi");
+    await reply(id, "Hello", ONE);
+    await pg.exec("update instagram_chats set window_ends_at = now() - interval '1 minute'");
+    expect(await reply(id, "Hello", ONE)).toEqual({ status: "sent" });
+  });
+
+  it("refuses a seller reply after the window with a pointer to the Instagram app", async () => {
+    const id = await newChat();
+    await says(id, "customer", "Hi", { ago: 25 * HOUR });
+    await expect(reply(id, "Hello", ONE)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Instagram app") });
+    expect(meta.sent).toEqual([]);
+    expect(await chatRow(id)).toMatchObject({ ai_state: "on" });
+  });
+
+  it("sends nothing while access is gone, Instagram asks to slow down, or the text is too long", async () => {
+    const id = await newChat();
+    await says(id, "customer", "Hi");
+    await expect(reply(id, "ക".repeat(334), ONE)).rejects.toMatchObject({ status: 422 });
+    await expect(reply(id, "   ", ONE)).rejects.toMatchObject({ name: "ZodError" });
+    await expect(reply(id, "Hi", "short")).rejects.toMatchObject({ name: "ZodError" });
+    await pg.exec("update instagram_connections set send_after = now() + interval '4 minutes'");
+    await expect(reply(id, "Hello", ONE)).rejects.toMatchObject({ status: 429 });
+    await pg.exec("update instagram_connections set send_after = null, status = 'RECONNECT_NEEDED'");
+    await expect(reply(id, "Hello", ONE)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Reconnect") });
+    expect(meta.sent).toEqual([]);
+  });
+
+  it("returns 404 for another workspace's chat", async () => {
+    const theirs = await newChat(OTHER_ORG);
+    await says(theirs, "customer", "Private question", { org: OTHER_ORG });
+    for (const id of [theirs, ASHA, "not-an-id"]) {
+      await expect(call("GET", `instagram/chats/${id}`)).rejects.toMatchObject({ status: 404 });
+      await expect(reply(id, "Hello", ONE)).rejects.toMatchObject({ status: 404 });
+      await expect(call("PATCH", `instagram/chats/${id}`, { aiState: "paused" })).rejects.toMatchObject({ status: 404 });
+    }
+    expect(await chatRow(theirs)).toMatchObject({ ai_state: "on" });
+    expect(meta.sent).toEqual([]);
+    expect((await list()).items).toEqual([]);
+  });
+
+  it("pauses AI and turns it back on, and Pause never weakens Needs you", async () => {
+    const id = await newChat();
+    await says(id, "customer", "Hi");
+    const change = (aiState: string) => call("PATCH", `instagram/chats/${id}`, { aiState }, operator());
+    expect(await change("paused")).toEqual({ aiState: "paused" });
+    expect(await change("on")).toEqual({ aiState: "on" });
+    await pg.exec("update instagram_chats set ai_state = 'needs_you'");
+    expect(await change("paused")).toEqual({ aiState: "needs_you" });
+    expect(await change("on")).toEqual({ aiState: "on" });
+    await expect(change("needs_you")).rejects.toMatchObject({ name: "ZodError" });
+  });
+
+  it("lets an operator read chats but not change settings", async () => {
+    const id = await newChat();
+    await says(id, "customer", "Hi");
+    expect((await list()).items).toHaveLength(1);
+    expect(await call("GET", `instagram/chats/${id}`, undefined, operator())).toMatchObject({ id });
+    for (const [method, path, body] of [["PATCH", "instagram/settings", { aiOn: false }], ["POST", "instagram/try", { question: "Hi" }], ["POST", "instagram/disconnect", {}], ["POST", "instagram/connect", {}]] as const) {
+      await expect(call(method, path, body, operator())).rejects.toMatchObject({ status: 403 });
+    }
+    const viewer = member(["orders.read"]);
+    for (const path of ["instagram", "instagram/chats", `instagram/chats/${id}`, "instagram/stats"]) {
+      await expect(call("GET", path, undefined, viewer)).rejects.toMatchObject({ status: 403 });
+    }
+    await expect(reply(id, "Hello", ONE, viewer)).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("the chat list", () => {
+  it("filters by who must act, and shows the last message", async () => {
+    const [answered, waiting, needsYou, refused] = [await newChat(ORG, "a"), await newChat(ORG, "b"), await newChat(ORG, "c"), await newChat(ORG, "d")];
+    await says(answered, "customer", "Hi", { ago: 9000 });
+    await says(answered, "ai", "Hello!", { ago: 8000 });
+    await says(waiting, "customer", "Price?", { ago: 7000 });
+    await says(needsYou, "customer", "Refund", { ago: 6000 });
+    await says(needsYou, "ai", "I'll ask the shop to reply here.", { ago: 5000 });
+    await pg.query("update instagram_chats set ai_state = 'needs_you' where id = $1", [needsYou]);
+    await says(refused, "customer", "Anyone?", { ago: 4000 });
+    // A message Instagram refused did not answer the customer.
+    const failed = await beginSend(admin, { organizationId: ORG, chatId: refused, sender: "seller", text: "Yes", cards: null });
+    await finishSend(admin, ORG, failed, { failed: new InstagramError("no", "rejected") });
+
+    const all = await list();
+    expect(all.items.map(({ id }) => id)).toEqual([refused, needsYou, waiting, answered]);
+    expect(all.items[2]).toMatchObject({ waiting: true, aiState: "on", preview: { sender: "customer", text: "Price?" } });
+    expect(all.items[3]).toMatchObject({ waiting: false, preview: { sender: "ai", text: "Hello!" } });
+    expect((await list("?filter=needs_you")).items.map(({ id }) => id)).toEqual([needsYou]);
+    expect((await list("?filter=waiting")).items.map(({ id }) => id)).toEqual([refused, waiting]);
+    await expect(list("?filter=mine")).rejects.toMatchObject({ name: "ZodError" });
+  });
+
+  it("goes on after the last chat shown, also when many have the same time", async () => {
+    const ids: string[] = [];
+    for (let index = 0; index < 35; index += 1) ids.push(await newChat());
+    await pg.query("update instagram_chats set last_message_at = '2026-12-25T10:00:00.123456Z' where organization_id = $1", [ORG]);
+    const first = await list();
+    expect(first.items).toHaveLength(30);
+    const second = await list(`?before=${encodeURIComponent(first.next!)}`);
+    expect(second.items).toHaveLength(5);
+    expect(second.next).toBeNull();
+    expect(new Set([...first.items, ...second.items].map(({ id }) => id))).toEqual(new Set(ids));
+    await expect(list("?before=yesterday")).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("shows a pause that ended by itself as on, and an unfinished send as unclear", async () => {
+    const id = await newChat();
+    await says(id, "customer", "Hi", { ago: 30 * HOUR });
+    await says(id, "seller", "Hello", { ago: 29 * HOUR });
+    await beginSend(admin, { organizationId: ORG, chatId: id, sender: "ai", text: null, cards: [{ title: "Saree", subtitle: "₹1,499", imageUrl: null, url: "https://www.postbus.in/ig/abc" }] });
+    await pg.exec("update instagram_messages set created_at = now() - interval '3 minutes' where send_status = 'sending'");
+    const chat = (await call("GET", `instagram/chats/${id}`)) as { aiState: string; windowOpen: boolean; messages: Array<Record<string, unknown>> };
+    expect(chat).toMatchObject({ aiState: "on", windowOpen: false });
+    expect(chat.messages.map(({ sender, status }) => [sender, status])).toEqual([["customer", "received"], ["seller", "sent"], ["ai", "unknown"]]);
+    // A tap on the real link would count as a customer's.
+    expect(chat.messages[2].cards).toEqual([{ title: "Saree", subtitle: "₹1,499", imageUrl: null }]);
+  });
+});
+
+describe("numbers, pauses and Try it", () => {
+  it("gives the numbers for the period asked", async () => {
+    await says(await newChat(), "customer", "Hi", { ago: 20 * 24 * HOUR });
+    expect(await call("GET", "instagram/stats?days=30")).toEqual({ days: 30, chats: 1, taps: 0, orders: 0, sales: 0 });
+    expect(await call("GET", "instagram/stats?days=7")).toMatchObject({ days: 7, chats: 0 });
+    expect(await call("GET", "instagram/stats")).toMatchObject({ days: 30 });
+    await expect(call("GET", "instagram/stats?days=365")).rejects.toMatchObject({ name: "ZodError" });
+  });
+
+  it("hides a pause whose cause is gone, and shows an ended plan at once", async () => {
+    const reason = async () => ((await call("GET", "instagram")) as { connection: { pauseReason: string | null } }).connection.pauseReason;
+    const pause = (value: string) => pg.query("update instagram_connections set pause_reason = $2 where organization_id = $1", [ORG, value]);
+    for (const old of ["plan", "daily_cap", "credits"]) {
+      await pause(old);
+      expect(await reason(), old).toBeNull();
+    }
+    await pg.query("insert into instagram_free_replies (organization_id, monthly_replies) values ($1, 0)", [ORG]);
+    expect(await reason()).toBe("credits");
+    await pg.query("update organizations set ai_credits_balance = 5 where id = $1", [ORG]);
+    expect(await reason()).toBeNull();
+    await pause("daily_cap");
+    await pg.query(
+      `insert into instagram_reply_usage (key, organization_id, month, day, kind, state)
+       select 'k' || n, $1, to_char(now() at time zone 'Asia/Kolkata', 'YYYY-MM'), (now() at time zone 'Asia/Kolkata')::date, 'free', 'sent' from generate_series(1, 1000) n`,
+      [ORG]
+    );
+    expect(await reason()).toBe("daily_cap");
+    await pg.query("update instagram_connections set pause_reason = null where organization_id = $1", [ORG]);
+    await pg.query("update subscriptions set current_period_end = now() - interval '9 days' where organization_id = $1", [ORG]);
+    expect(await reason()).toBe("plan");
+  });
+
+  it("limits Try it to 20 a day and creates no message, click or charge", async () => {
+    const saree = await addProduct(pg, "Green Saree", { price: 1499 });
+    const ai = scriptedChat({ tool: "search_products", args: { query: "green saree" } }, { tool: "show_products", args: { productIds: [saree] } }, "The Green Saree is ₹1,499.");
+    holder.ai = ai.chat;
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect(await call("POST", "instagram/try", { question: "Green saree? Call 9876543210" })).toEqual({
+      text: "Hi! I'm Demo Shop's automated assistant.\nThe Green Saree is ₹1,499.",
+      cards: [expect.objectContaining({ title: "Green Saree", subtitle: "₹1,499 · In stock" })],
+      handover: null,
+    });
+    expect(JSON.stringify(ai.bodies)).not.toContain("9876543210");
+
+    let asked = 1;
+    holder.ai = (async () => {
+      asked += 1;
+      return { choices: [{ message: { content: "Yes." } }], usage: {}, model: "test-model" };
+    }) as unknown as ChatFetch;
+    const results = await Promise.allSettled(Array.from({ length: 24 }, () => call("POST", "instagram/try", { question: "Hi" })));
+    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(19);
+    expect(results.find((result) => result.status === "rejected")).toMatchObject({ reason: { status: 429 } });
+    expect(asked).toBe(20);
+    await expect(call("POST", "instagram/try", { question: "Hi" }, member(undefined, OTHER_ORG))).resolves.toMatchObject({ text: expect.stringContaining("Yes.") });
+    for (const table of ["instagram_chats", "instagram_messages", "instagram_clicks", "instagram_reply_usage", "ai_credit_ledger"]) {
+      expect(await rows(`select 1 from ${table}`), table).toEqual([]);
+    }
+    expect(meta.sent).toEqual([]);
+  });
+
+  it("asks the AI nothing when the limit cannot be checked, the store is closed or no account is connected", async () => {
+    const ask = () => call("POST", "instagram/try", { question: "Hi" });
+    await pg.exec("alter table rate_limit_buckets rename to elsewhere");
+    await expect(ask()).rejects.toThrow(/limit/);
+    await pg.exec("alter table elsewhere rename to rate_limit_buckets; update storefront_settings set published = false");
+    await expect(ask()).rejects.toMatchObject({ status: 422, details: { reason: "unpublished" } });
+    await pg.exec("update storefront_settings set published = true; update instagram_connections set status = 'DISCONNECTED'");
+    await expect(ask()).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("the menu and the bell", () => {
+  it("shows the menu item only while open and connected", async () => {
+    expect(await instagramMenu(ORG)).toEqual({ open: true, connected: true });
+    await pg.exec("update instagram_connections set status = 'RECONNECT_NEEDED'");
+    expect(await instagramMenu(ORG)).toEqual({ open: true, connected: true });
+    await pg.exec("update instagram_connections set status = 'DISCONNECTED'");
+    expect(await instagramMenu(ORG)).toEqual({ open: true, connected: false });
+    vi.stubEnv("INSTAGRAM_ORG_ALLOWLIST", OTHER_ORG);
+    expect(await instagramMenu(ORG)).toEqual({ open: false, connected: false });
+    expect(await instagramMenu(undefined)).toEqual({ open: false, connected: false });
+  });
+
+  it("links a notice to the page or the chat, for members who may open it", () => {
+    const page = "/dashboard/integrations/instagram";
+    expect(instagramNotificationHref({ type: "instagram.reconnect_needed", entity_type: "instagram_connection", entity_id: "x" }, member())).toBe(page);
+    expect(instagramNotificationHref({ type: "instagram.needs_you", entity_type: "instagram_chat", entity_id: "c1" }, operator())).toBe(`${page}?tab=chats&chat=c1`);
+    expect(instagramNotificationHref({ type: "instagram.needs_you", entity_type: "instagram_chat", entity_id: "c1" }, member(["orders.read"]))).toBeNull();
+    expect(instagramNotificationHref({ type: "labels.ready", entity_type: null, entity_id: null }, member())).toBeNull();
+    vi.stubEnv("INSTAGRAM_ORG_ALLOWLIST", OTHER_ORG);
+    expect(instagramNotificationHref({ type: "instagram.reconnect_needed", entity_type: "instagram_connection", entity_id: "x" }, member())).toBeNull();
   });
 });

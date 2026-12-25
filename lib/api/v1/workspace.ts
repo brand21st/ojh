@@ -12,6 +12,7 @@ import {
 } from "@/lib/api/v1-schemas";
 import { isBillingConfiguredAsync } from "@/modules/razorpay/config";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { instagramNotificationHref } from "@/modules/instagram/menu";
 import { isMerchantApiOpenForOrg, isMerchantSandboxOpen } from "@/modules/merchant-api/flags";
 import { merchantKeyMode, mintMerchantApiKey } from "@/modules/merchant-api/keys";
 import { listMerchantApiLogs, merchantApiUsage } from "@/modules/merchant-api/logs";
@@ -191,7 +192,7 @@ export async function handleWorkspaceRoutes(
               ? "/dashboard/tracking"
               : item.entity_type === "order" && item.entity_id
                 ? `/dashboard/orders/${item.entity_id}`
-                : null,
+                : instagramNotificationHref(item, ctx),
       })),
     };
   }

@@ -23,6 +23,7 @@ import {
   Wallet,
 } from "lucide-react";
 import type { Permission } from "@/types/domain";
+import { InstagramGlyph } from "@/components/brand/instagram-logo";
 import { YoutubeIcon } from "@/components/icons/youtube-icon";
 
 export type NavChildItem = {
@@ -92,6 +93,14 @@ export const walletNav: NavItem = {
   label: "Wallet",
   href: "/dashboard/wallet",
   icon: Wallet,
+};
+
+/** Shown after Support Center while an Instagram account is connected. Operators do not see Integrations. */
+export const instagramNav: NavItem = {
+  label: "Instagram",
+  href: "/dashboard/integrations/instagram",
+  icon: InstagramGlyph,
+  permission: "instagram.chat",
 };
 
 export const tutorialsNav: NavItem = {

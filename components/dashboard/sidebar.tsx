@@ -8,7 +8,7 @@ import { ChevronsLeft, Lock, PanelLeftOpen } from "lucide-react";
 import { Logo } from "@/components/layout/logo";
 import { WhatsappIcon } from "@/components/layout/whatsapp-support-button";
 import { Badge } from "@/components/ui/badge";
-import { aiAccountantNav, helpNav, isNavItemActive, sidebarNav, tutorialsNav, walletNav } from "@/lib/dashboard/nav";
+import { aiAccountantNav, helpNav, instagramNav, isNavItemActive, sidebarNav, tutorialsNav, walletNav } from "@/lib/dashboard/nav";
 import { useSupportUnread } from "@/lib/hooks/use-support-unread";
 import { initials } from "@/lib/format";
 import { siteConfig } from "@/lib/site-config";
@@ -139,7 +139,9 @@ export function Sidebar({
         ? [aiAccountantNav]
         : item.href === "/dashboard/billing" && me?.wallet?.enabled
           ? [walletNav]
-          : [];
+          : item.href === "/dashboard/support" && me?.instagram?.open && me.instagram.connected
+            ? [instagramNav]
+            : [];
     return [item, ...extra];
   }).filter((item) => !item.permission || !me || meCan(me, item.permission));
 
@@ -213,7 +215,10 @@ export function Sidebar({
       >
         <ul className={cn(collapsed && "flex flex-col items-center")}>
           {items.map((item) => {
-            const active = isNavItemActive(item.href, pathname);
+            // The Instagram page lies under Integrations. While it has its own item, only that one is marked.
+            const active =
+              isNavItemActive(item.href, pathname) &&
+              !(item.href === "/dashboard/integrations" && items.includes(instagramNav) && isNavItemActive(instagramNav.href, pathname));
             const lockedFeature = trial ? null : lockedFeatureForPath(item.href);
             const locked = Boolean(lockedFeature && !features.includes(lockedFeature));
             const children = (item.children ?? []).filter((child) => {

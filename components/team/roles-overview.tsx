@@ -2,10 +2,12 @@
 
 import { Check, Eye, Minus } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { FEATURE_GROUPS, ROLE_DETAILS, permissionsFor } from "@/lib/permissions/rbac";
+import { ROLE_DETAILS, permissionsFor } from "@/lib/permissions/rbac";
+import { useFeatureGroups } from "@/lib/hooks/use-feature-groups";
 
 /** What each role includes, feature by feature. Per-member switches can narrow it further. */
 export function RolesOverview() {
+  const featureGroups = useFeatureGroups();
   return (
     <div className="space-y-4">
       <Card>
@@ -51,7 +53,7 @@ export function RolesOverview() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {FEATURE_GROUPS.map((group) => (
+              {featureGroups.map((group) => (
                 <tr key={group.key}>
                   <td className="px-4 py-2.5 font-medium">{group.label}</td>
                   {ROLE_DETAILS.map((item) => {

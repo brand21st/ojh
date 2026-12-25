@@ -16,6 +16,7 @@ import { VachatSignupLink } from "@/components/integrations/vachat-signup-link";
 import { WooCommerceWatchTutorialLink } from "@/components/integrations/woocommerce-watch-tutorial-link";
 import { AiAccountantCard } from "@/components/addons/ai-accountant-card";
 import { AiConnectCard } from "@/components/integrations/ai-connect-card";
+import { InstagramCard } from "@/components/integrations/instagram-card";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -84,6 +85,8 @@ export default function IntegrationsPage() {
       <AiAccountantCard />
 
       <AiConnectCard />
+
+      <InstagramCard />
 
       <Card>
         <CardHeader>

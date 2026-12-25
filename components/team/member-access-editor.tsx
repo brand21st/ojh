@@ -12,7 +12,6 @@ import {
 } from "@/components/ui/select";
 import { switchState, toggleSwitch, type Overrides } from "@/lib/permissions/feature-toggle";
 import {
-  FEATURE_GROUPS,
   MEMBER_TEAMS,
   ROLE_DETAILS,
   TEAM_DEFAULT_ROLE,
@@ -21,6 +20,7 @@ import {
   normalizeOverrides,
   type MemberTeam,
 } from "@/lib/permissions/rbac";
+import { useFeatureGroups } from "@/lib/hooks/use-feature-groups";
 import { cn } from "@/lib/utils";
 import type { MemberRole } from "@/types/domain";
 
@@ -44,6 +44,7 @@ export function MemberAccessEditor({
   actorRole: MemberRole;
   lockRole?: boolean;
 }) {
+  const featureGroups = useFeatureGroups();
   const roles = ROLE_DETAILS.filter((item) => item.role === value.role || canAssignRole(actorRole, item.role));
   const roleInfo = ROLE_DETAILS.find((item) => item.role === value.role);
 
@@ -122,7 +123,7 @@ export function MemberAccessEditor({
           </div>
         </div>
         <ul className="divide-y divide-border rounded-xl border border-border">
-          {FEATURE_GROUPS.map((group) => {
+          {featureGroups.map((group) => {
             const view = switchState(value.role, value.overrides, group, "view");
             const edit = switchState(value.role, value.overrides, group, "edit");
             const anyOn = Boolean(view?.on || edit?.on);

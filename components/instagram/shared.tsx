@@ -1,0 +1,113 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import { ImageOff, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { api } from "@/lib/hooks/use-api";
+import { cn } from "@/lib/utils";
+import type { InstagramView } from "@/lib/api/v1/instagram";
+import type { ChatMessageView } from "@/modules/instagram/dashboard";
+
+export type InstagramConnection = NonNullable<InstagramView["connection"]>;
+
+export const INSTAGRAM_QUERY = {
+  queryKey: ["instagram"],
+  queryFn: () => api<InstagramView>("/api/v1/instagram"),
+};
+
+export const saveSettings = (body: Partial<Pick<InstagramConnection, "aiOn" | "tone" | "shopFacts" | "couponIds">>) =>
+  api<InstagramView>("/api/v1/instagram/settings", { method: "PATCH", body: JSON.stringify(body) });
+
+export const CHATS_REFRESH_MS = 10_000;
+
+export const customerName = (chat: { name: string | null; username: string | null }) =>
+  chat.name?.trim() || (chat.username ? `@${chat.username}` : "Instagram customer");
+
+const STATUS = {
+  CONNECTED: { label: "Connected", variant: "success" },
+  RECONNECT_NEEDED: { label: "Reconnect needed", variant: "warning" },
+  DISCONNECTED: { label: "Not connected", variant: "default" },
+} as const;
+
+export function InstagramStatus({ status = "DISCONNECTED" }: { status?: InstagramConnection["status"] }) {
+  const { label, variant } = STATUS[status];
+  return <Badge variant={variant}>{label}</Badge>;
+}
+
+const NOTICE = {
+  warning: "border-amber-300/70 bg-amber-50 text-amber-950 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-100",
+  success: "border-emerald-300/70 bg-emerald-50 text-emerald-950 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-100",
+};
+
+export function Notice({
+  tone = "warning",
+  icon: Icon = TriangleAlert,
+  title,
+  children,
+  action,
+}: {
+  tone?: keyof typeof NOTICE;
+  icon?: LucideIcon;
+  title: string;
+  children?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div role="status" className={cn("flex flex-col gap-3 rounded-2xl border p-4 text-sm sm:flex-row sm:items-center", NOTICE[tone])}>
+      <div className="flex min-w-0 flex-1 gap-3">
+        <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
+        <div className="min-w-0 space-y-1">
+          <p className="font-semibold">{title}</p>
+          {children}
+        </div>
+      </div>
+      {action ? <div className="flex shrink-0 flex-wrap gap-2 pl-7 sm:pl-0">{action}</div> : null}
+    </div>
+  );
+}
+
+export function LoadError({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-col items-start gap-3 p-6 text-sm text-muted">
+      <p>{what} could not be loaded. Check your internet connection and try again.</p>
+      <Button variant="secondary" size="sm" className="max-sm:h-11" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
+type ShownCard = NonNullable<ChatMessageView["cards"]>[number];
+
+function CardPhoto({ url }: { url: string | null }) {
+  const [broken, setBroken] = useState(false);
+  if (!url || broken) {
+    return (
+      <span className="flex aspect-square w-full items-center justify-center bg-surface-soft text-muted">
+        <ImageOff aria-hidden className="size-5" />
+        <span className="sr-only">Photo not available</span>
+      </span>
+    );
+  }
+  // No alt text: the title right below says what it is.
+  // eslint-disable-next-line @next/next/no-img-element -- shop photos come from many hosts
+  return <img src={url} alt="" loading="lazy" onError={() => setBroken(true)} className="aspect-square w-full object-cover" />;
+}
+
+/** What the customer sees as swipeable cards. Without links, because a tap on one is counted as a customer's. */
+export function ProductCards({ cards }: { cards: ShownCard[] }) {
+  return (
+    <ul aria-label="Product cards" className="relative flex max-w-full gap-2 overflow-x-auto pb-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand" tabIndex={0}>
+      {cards.map((card, index) => (
+        <li key={index} className="w-36 shrink-0 overflow-hidden rounded-xl border border-border bg-card text-left">
+          <CardPhoto url={card.imageUrl} />
+          <div className="space-y-0.5 p-2.5">
+            <p className="line-clamp-2 break-words text-xs font-medium text-ink">{card.title}</p>
+            <p className="text-xs text-muted">{card.subtitle}</p>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}

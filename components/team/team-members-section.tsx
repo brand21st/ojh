@@ -40,7 +40,8 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MemberAccessEditor, type AccessValue } from "@/components/team/member-access-editor";
 import { featureSummary } from "@/lib/permissions/feature-toggle";
-import { FEATURE_GROUPS, TEAM_LABELS, roleLabel, type MemberTeam } from "@/lib/permissions/rbac";
+import { TEAM_LABELS, roleLabel, type MemberTeam } from "@/lib/permissions/rbac";
+import { useFeatureGroups } from "@/lib/hooks/use-feature-groups";
 import { meCan } from "@/lib/permissions/me";
 import { api } from "@/lib/hooks/use-api";
 import { useMe } from "@/lib/hooks/use-me";
@@ -67,6 +68,7 @@ function blankAccess(): AccessValue {
 }
 
 export function TeamMembersSection() {
+  const featureGroups = useFeatureGroups();
   const queryClient = useQueryClient();
   const me = useMe();
   const actorRole = (me.data?.role ?? "VIEWER") as MemberRole;
@@ -188,7 +190,7 @@ export function TeamMembersSection() {
                     const summary = featureSummary(
                       member.role,
                       { extra: member.extraPermissions, revoked: member.revokedPermissions },
-                      FEATURE_GROUPS
+                      featureGroups
                     );
                     const customised = member.extraPermissions.length + member.revokedPermissions.length > 0;
                     return (
