@@ -21,7 +21,7 @@ import { allocateBundlePrices } from "./bundle-pricing";
 import { storefrontOnlinePaymentProvider } from "@/modules/merchant-payments/checkout";
 import { cardIds, cartProduct, catalogCard, collapseGroups, inStockCard, storeGroup, summaryCard, withGroup } from "./variants";
 import { categoriesWithoutImage, NEWEST_CARDS, withAutoProducts, withCategoryPhotos } from "./layout/premium";
-import { layoutCategoryRowIds, layoutCollectionCategoryIds, layoutProductIds, linkedSectionProducts, type LayoutSection, type StoreLayout } from "./layout/schema";
+import { layoutCategoryRowIds, layoutCollectionCategoryIds, layoutProductIds, linkedSectionProducts, profileCategoryIds, type LayoutSection, type StoreLayout } from "./layout/schema";
 import { loadSectionFacts } from "./pages/load-facts";
 
 export function publicStoreClient() {
@@ -326,28 +326,11 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
 }
 
 const MEMBER_READ = 600;
+/** Read for each category in a profile home's Categories tab, which shows 6. */
+const TAB_CARDS = 8;
 
-/**
- * Products for the sections that show their own, keyed by section id, in one round trip per kind. With `pageFeatured`,
- * featured sections also get the products of their own list. The home page shows the store-wide list instead.
- */
-export async function loadLayoutSectionProducts(
-  supabase: SupabaseClient,
-  organizationId: string,
-  layout: Pick<StoreLayout, "sections">,
-  activeCategoryIds: string[] = [],
-  options: { pageFeatured?: boolean } = {}
-) {
-  const result: Record<string, PublicProduct[]> = {};
-  const collections = layout.sections
-    .filter((section): section is LayoutSection<"collection"> => section.visible && section.type === "collection")
-    .filter((section) => Boolean(section.settings.categoryId));
-  const featured = layout.sections.filter(
-    (section): section is LayoutSection<"featured_products"> => Boolean(options.pageFeatured) && section.visible && section.type === "featured_products"
-  );
-  const linkedIds = layoutProductIds(layout);
-  const rowCategories = layoutCategoryRowIds(layout, activeCategoryIds);
-  const categoryIds = [...new Set([...layoutCollectionCategoryIds(layout), ...Object.values(rowCategories).flat()])];
+/** A product id for every card in these categories, by category. One with fewer than `enough` cards is read again when groups may have filled the read. */
+async function readCategoryCards(supabase: SupabaseClient, organizationId: string, categoryIds: string[], enough: number) {
   const { data: members } = categoryIds.length
     ? await supabase
         .from("product_category_members")
@@ -369,7 +352,7 @@ export async function loadLayoutSectionProducts(
   // Large groups can fill that read before other products are reached, so short categories are read again by card.
   if (members?.length === MEMBER_READ && (members as Row[]).some((row) => ((Array.isArray(row.products) ? row.products[0] : row.products) as Row | null)?.group_id)) {
     await Promise.all(
-      categoryIds.filter((id) => (cardsByCategory.get(id)?.size ?? 0) < 40).map(async (categoryId) => {
+      categoryIds.filter((id) => (cardsByCategory.get(id)?.size ?? 0) < enough).map(async (categoryId) => {
         const { data, error } = await supabase.rpc("public_store_catalog_page", {
           p_organization_id: organizationId,
           p_query: null,
@@ -387,12 +370,47 @@ export async function loadLayoutSectionProducts(
       })
     );
   }
+  return cardsByCategory;
+}
+
+/**
+ * Products for the sections that show their own, keyed by section id, in one round trip per kind. With `pageFeatured`,
+ * featured sections also get the products of their own list. The home page shows the store-wide list instead.
+ */
+export async function loadLayoutSectionProducts(
+  supabase: SupabaseClient,
+  organizationId: string,
+  layout: Pick<StoreLayout, "sections">,
+  activeCategoryIds: string[] = [],
+  options: { pageFeatured?: boolean } = {}
+) {
+  const result: Record<string, PublicProduct[]> = {};
+  const collections = layout.sections
+    .filter((section): section is LayoutSection<"collection"> => section.visible && section.type === "collection")
+    .filter((section) => Boolean(section.settings.categoryId));
+  const featured = layout.sections.filter(
+    (section): section is LayoutSection<"featured_products"> => Boolean(options.pageFeatured) && section.visible && section.type === "featured_products"
+  );
+  const linkedIds = layoutProductIds(layout);
+  const ownRows = layoutCategoryRowIds(layout, activeCategoryIds);
+  const tabRows = options.pageFeatured ? {} : profileCategoryIds(layout, activeCategoryIds);
+  const rowCategories = { ...ownRows, ...tabRows };
+  const ownIds = [...new Set([...layoutCollectionCategoryIds(layout), ...Object.values(ownRows).flat()])];
+  const tabIds = Object.values(tabRows).flat();
+  // Apart, because each read is limited: the tab lists every category, which must not take products from the sections.
+  const [ownCards, tabCards] = await Promise.all([
+    readCategoryCards(supabase, organizationId, ownIds, 40),
+    readCategoryCards(supabase, organizationId, tabIds.filter((id) => !ownIds.includes(id)), TAB_CARDS),
+  ]);
+  const cardsByCategory = new Map([...ownCards, ...tabCards]);
   const inCategory = (categoryId: string) => [...(cardsByCategory.get(categoryId)?.values() ?? [])];
   const wanted = [...new Set([
     ...featured.flatMap((section) => section.settings.productIds),
     ...linkedIds,
     ...collections.flatMap((section) => inCategory(section.settings.categoryId!).slice(0, 40)),
-    ...Object.values(rowCategories).flat().flatMap((id) => inCategory(id).slice(0, 24)),
+    ...Object.values(ownRows).flat().flatMap((id) => inCategory(id).slice(0, 24)),
+    // The tab lists every category, so few of each: the last ones must not be cut off below.
+    ...tabIds.flatMap((id) => inCategory(id).slice(0, TAB_CARDS)),
   ])];
   const { rows, error } = await readPublicRows(supabase, organizationId, wanted.slice(0, 300));
   // The rest of the store still renders without these products.

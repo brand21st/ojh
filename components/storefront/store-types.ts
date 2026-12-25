@@ -111,6 +111,8 @@ export type StorePayload = {
     bestSellers?: StoreProduct[];
     featured?: StoreProduct[];
   };
+  /** Products in the whole store. Only set when `products` lists a single category. */
+  productTotal?: number;
   workspace: string;
   footer?: StoreFooter | null;
   /** Addresses of the store's live pages, so menus can leave out links to any other page. */

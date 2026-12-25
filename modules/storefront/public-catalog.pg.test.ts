@@ -609,6 +609,22 @@ describe("a store with groups", () => {
     expect(reads).toEqual(["product_category_members", "products"]);
   });
 
+  it("reads products for a profile home's Categories tab without taking them from its sections", async () => {
+    const mugs = await category("Mugs", [await product({ name: "Mug" })]);
+    const cups: string[] = [];
+    for (let i = 0; i < 10; i += 1) cups.push(await product({ name: `Cup ${i}` }));
+    const more = await category("Cups", cups);
+    const sections = (style: "profile" | "split") => normalizeStoreLayout({ sections: [makeSection("hero", "hero", { style }), makeSection("collection", "col", { categoryId: more, limit: 12 }), makeSection("profile_tabs", "tabs"), makeSection("catalog", "catalog")] }) as StoreLayout;
+    const profile = await loadLayoutSectionProducts(client, ORG, sections("profile"), [mugs, more]);
+    expect(profile[`tabs:${mugs}`].map((item) => item.name)).toEqual(["Mug"]);
+    expect(profile[`tabs:${more}`]).toHaveLength(8);
+    expect(profile.col).toHaveLength(10);
+    reads = [];
+    const other = await loadLayoutSectionProducts(client, ORG, sections("split"), [mugs, more]);
+    expect(Object.keys(other)).toEqual(["col"]);
+    expect(reads).toEqual(["product_category_members", "products"]);
+  });
+
   it("keeps a sold-out size pinned to a video, and says another size is in stock", async () => {
     const S = await product({ name: "Tee S", stock: 0 });
     const M = await product({ name: "Tee M" });

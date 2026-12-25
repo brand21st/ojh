@@ -53,6 +53,8 @@
   .plays:is(:hover, :focus-visible) [data-move="wipe"] { animation: pickWipe 1.4s ease-in-out 2 alternate; }
   .plays:is(:hover, :focus-visible) [data-move="handle"] { animation: pickHandle 1.4s ease-in-out 2 alternate; }
   .plays:is(:hover, :focus-visible) [data-move="ping"] { animation: pickPing 1.4s ease-out calc(var(--at) * 300ms) 2; }
+  .plays:is(:hover, :focus-visible) [data-move="ring"] { animation: pickRing 400ms ease-out calc(var(--at) * 260ms + 200ms) backwards; }
+  .plays:is(:hover, :focus-visible) [data-move="tab"] { animation: pickTab 3.2s cubic-bezier(.4, 0, .2, 1) 900ms; }
 }
 @keyframes pickRise { from { opacity: 0; transform: translateY(12px); } }
 @keyframes pickDrop { from { opacity: 0; transform: translateY(-34px); } }
@@ -62,4 +64,7 @@
 @keyframes pickSlide { to { transform: translateX(-150px); } }
 @keyframes pickWipe { from { transform: scaleX(1); } to { transform: scaleX(.4); } }
 @keyframes pickHandle { from { transform: none; } to { transform: translateX(-40.8px); } }
+@keyframes pickRing { from { opacity: 0; } }
+/* Along the four tabs and back to the first. */
+@keyframes pickTab { 0%, 10% { transform: none; } 25%, 35% { transform: translateX(40px); } 50%, 60% { transform: translateX(80px); } 75%, 85% { transform: translateX(120px); } 100% { transform: none; } }
 @keyframes pickPing { to { opacity: 0; transform: scale(2.2); } }

@@ -10,6 +10,7 @@ import { usePreviewEditing } from "./preview-mark";
 import { PlainImage } from "./store-image";
 import { PauseButton, useLoop } from "./store-motion";
 import s from "./marketplace.module.css";
+import profile from "./profile.module.css";
 
 /** Store Builder sections that only need their own settings (no cart or catalog state). */
 
@@ -222,12 +223,16 @@ export function HeroSplit({ title, subtitle, ctaLabel, imageUrl, onImageFail, ct
 }
 
 /** Social-profile header: round logo, name, counts, a short bio and two buttons. */
-export function HeroProfile({ name, logoUrl, stats, headline, bio, ctaLabel, onCta, contactHref, onContact }: {
+export function HeroProfile({ name, logoUrl, stats, headline, bio, ctaLabel, onCta, contactHref, onContact, arriving }: {
   name: string; logoUrl: string | null; stats: Array<{ value: number; label: string }>; headline: string; bio: string;
-  ctaLabel: string; onCta: () => void; contactHref: string | null; onContact: () => void;
+  ctaLabel: string; onCta: () => void; contactHref: string | null;
+  /** Left out when the store has no contact details to go to. */
+  onContact?: () => void;
+  /** The first time it is shown, so it may arrive. */
+  arriving?: boolean;
 }) {
   return (
-    <section className={s.profile} aria-labelledby="hero-title">
+    <section className={`${s.profile} ${profile.hero} ${profile.column}`} data-arriving={arriving || undefined} aria-labelledby="hero-title">
       <span className={s.profileAvatar}>
         {logoUrl ? (
           <PlainImage src={logoUrl} />
@@ -244,7 +249,7 @@ export function HeroProfile({ name, logoUrl, stats, headline, bio, ctaLabel, onC
           <button type="button" className={s.primary} onClick={onCta}>{ctaLabel}</button>
           {contactHref ? (
             <a className={s.profileIcon} href={contactHref} target="_blank" rel="noopener noreferrer" aria-label={`Message ${name} on WhatsApp`}><MessageCircle size={17} aria-hidden /></a>
-          ) : (
+          ) : onContact && (
             <button type="button" className={s.profileIcon} onClick={onContact} aria-label={`Contact ${name}`}><Mail size={17} aria-hidden /></button>
           )}
         </div>
@@ -253,17 +258,39 @@ export function HeroProfile({ name, logoUrl, stats, headline, bio, ctaLabel, onC
   );
 }
 
-/** Profile-style tab row. Home is the current tab; the others jump to parts of the page. */
+/** The part of the page the shopper is looking at, for a tab row that only jumps to it. */
+function partInView() {
+  const line = window.innerHeight * 0.4;
+  const reaches = (selector: string) => {
+    const box = document.querySelector(selector)?.getBoundingClientRect();
+    return Boolean(box && box.height > 0 && box.top <= line && box.bottom > line);
+  };
+  if (window.scrollY < 80) return "Home";
+  if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2 || reaches("footer")) return "Contact";
+  return reaches("#all-products") ? "Shop" : reaches("[data-category-grid]") ? "Categories" : "Home";
+}
+
+/** Profile-style tab row. Its tabs jump to parts of the page, and the one in view is marked. */
 export function ProfileTabs({ onHome, onShop, onCategories, onContact }: { onHome: () => void; onShop: () => void; onCategories?: () => void; onContact: () => void }) {
-  const tabs: Array<{ label: string; icon: ReactNode; onClick: () => void; current?: boolean }> = [
-    { label: "Home", icon: <House size={17} aria-hidden />, onClick: onHome, current: true },
+  const [current, setCurrent] = useState("Home");
+  useEffect(() => {
+    const update = () => setCurrent(partInView());
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+  const tabs: Array<{ label: string; icon: ReactNode; onClick: () => void }> = [
+    { label: "Home", icon: <House size={17} aria-hidden />, onClick: onHome },
     { label: "Shop", icon: <Store size={17} aria-hidden />, onClick: onShop },
     ...(onCategories ? [{ label: "Categories", icon: <LayoutGrid size={17} aria-hidden />, onClick: onCategories }] : []),
     { label: "Contact", icon: <Mail size={17} aria-hidden />, onClick: onContact },
   ];
   return (
     <nav className={s.profileTabs} aria-label="Store sections" style={{ "--tab-count": tabs.length } as CSSProperties}>
-      {tabs.map((tab) => <button key={tab.label} type="button" aria-current={tab.current ? "page" : undefined} onClick={tab.onClick}>{tab.icon}<span>{tab.label}</span></button>)}
+      {tabs.map((tab) => <button key={tab.label} type="button" aria-current={tab.label === current ? "page" : undefined} onClick={tab.onClick}>{tab.icon}<span>{tab.label}</span></button>)}
     </nav>
   );
 }

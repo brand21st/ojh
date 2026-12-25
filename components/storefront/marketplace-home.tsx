@@ -16,6 +16,9 @@ import { defaultSections, type LayoutSection, type MenuLink } from "@/modules/st
 import { Action, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
 import { PreviewMark, usePreviewEditing } from "./preview-mark";
 import { homeFeatured, sectionContent } from "./section-content";
+import { profileParts, type ProfilePage, type ProfileTab } from "./profile";
+import { CategoriesTab, ContactTab, PhotoGrid, ProfilePanel, ProfileTabRow, StoryCircles } from "./profile-sections";
+import profileStyles from "./profile.module.css";
 import { ContactDetailsSection, FaqSection, ImageTextSection } from "./page-sections";
 import { pageHeadingFromHero, pageSlugFromHref } from "@/modules/storefront/pages/content";
 import { formatStorePrice } from "@/modules/storefront/pricing";
@@ -44,6 +47,9 @@ const CATEGORY_SIZES = {
 };
 /** The first tile of a mosaic is as wide as a phone. */
 const FIRST_MOSAIC_SIZES = "(max-width: 759px) 94vw, 560px";
+
+/** Rows of a photo grid on the home page. */
+const PHOTO_ROWS = 3;
 
 /** How many photos of the first product list or category grid load at once, when nothing pictured comes before it. */
 const FIRST_PHOTOS = 4;
@@ -87,7 +93,7 @@ function StoreIntro({ store, pictures, ownImage, onImageFail, copy, shop, browse
   );
 }
 
-export function MarketplaceHome({ store, cart, query, categoryId, searching, filters, onFilters, onQueryChange, onCategoryChange, onOpenCart, onOpenProduct, onAdd, onDecrease, onLoadMore, onBundle, detail, onHome, onSearch, onCoverEvent }: {
+export function MarketplaceHome({ store, cart, query, categoryId, searching, filters, onFilters, onQueryChange, onCategoryChange, onOpenCart, onOpenProduct, onAdd, onDecrease, onLoadMore, onBundle, detail, onHome, onSearch, onCoverEvent, profile = null }: {
   store: StorePayload; cart: CartLine[]; query: string; categoryId: string; searching: boolean;
   filters: CatalogFilters; onFilters: (filters: CatalogFilters) => void; onQueryChange: (q: string) => void;
   onCategoryChange: (id: string) => void; onOpenCart: () => void; onOpenProduct: (product: StoreProduct) => void;
@@ -96,6 +102,8 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   /** Runs before a search on a page leaves for the store home. */
   onSearch?: (event: FormEvent) => void;
   onCoverEvent?: (type: "COVER_IMPRESSION" | "COVER_CLICK", slideId: string) => void;
+  /** Set for a home page that looks like a social profile. */
+  profile?: ProfilePage | null;
 }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [failedImage, setFailedImage] = useState("");
@@ -127,7 +135,9 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   /** One or two products would leave a grid half empty. */
   const productGrid = (label: string, items: StoreProduct[], first: boolean) => (items.length < 3 ? row(label, items, first) : <div className={s.grid}>{cards(items, first)}</div>);
   const resetAll = () => { onFilters(EMPTY_FILTERS); onQueryChange(""); onCategoryChange("all"); };
-  const pickCategory = (id: string) => { onCategoryChange(id); requestAnimationFrame(scrollToCatalog); };
+  const tabs = profile?.tabs ?? null;
+  const openShop = () => (tabs ? profile!.onTab("shop", "all-products") : scrollToCatalog());
+  const pickCategory = (id: string) => { if (tabs) { profile!.onCategory(id); return; } onCategoryChange(id); requestAnimationFrame(scrollToCatalog); };
   const filterFields = (
     <div className={s.filterFields}>
       <fieldset className={s.priceRange}>
@@ -154,8 +164,10 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const homeSections = layout?.sections ?? DEFAULT_SECTIONS;
   const sections = page?.sections ?? homeSections;
   const heroIsHeading = !page || pageHeadingFromHero(page);
+  /** With tabs, a search shows its results in the Shop tab instead of leaving nothing else on the page. */
+  const parts = tabs ? profileParts(sections) : null;
   /** Whether a section is on the page now. A search or a category leaves only the products of the home page. */
-  const isShown = (section: LayoutSection) => section.visible && (Boolean(page) || home || section.type === "catalog");
+  const isShown = (section: LayoutSection) => section.visible && (Boolean(page) || Boolean(parts) || home || section.type === "catalog");
   /** A home page without its hero still says whose it is. Stores without a design of their own stay as they were. */
   const needsHeading = !page && layout && !sections.some((section) => section.type === "hero" && isShown(section));
   const sectionProducts = (ids: string[]) => {
@@ -172,7 +184,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   /** Links in a section, which can also point at another section of the same page. */
   const sectionLinkFor = (href: string) => (page?.sections.some((section) => section.visible && href === `#section-${section.id}`) ? href : linkFor(href));
   // Actions that scroll or filter on the home page open the store home, or the category, from a page.
-  const toCatalog: ActionTarget = page ? { href: homeHref("#all-products") } : { onClick: scrollToCatalog };
+  const toCatalog: ActionTarget = page ? { href: homeHref("#all-products") } : { onClick: openShop };
   const toCategory = (category: StoreCategory): ActionTarget => (page ? { href: homeHref(`/category/${category.slug}`) } : { onClick: () => pickCategory(category.id) });
   const { auto: autoProducts, linked: linkedProducts, spotlight, featuredItems, isEmpty } = sectionContent(store, sections, featured);
   const photoLinks: PhotoLinks = {
@@ -214,6 +226,13 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const homeCategories: ActionTarget = { href: homeHref(homeGrid && categoryTiles ? `#section-${homeGrid.id}` : "#all-products") };
   const scrollToCategories: ActionTarget = { onClick: () => document.querySelector("[data-category-grid]")?.scrollIntoView({ behavior: "smooth" }) };
   const promiseList = <ul className={s.promises} aria-label="Why shop here" style={{ "--promise-cols": promises.length } as CSSProperties}>{promises.map((p) => <li key={p.title}><span className={s.promiseIcon}>{p.icon}</span><span><strong>{p.title}</strong><span>{p.body}</span></span></li>)}</ul>;
+  const categoryHref = (category: StoreCategory) => homeHref(`/category/${category.slug}`);
+  /** What is known of a category for its tab: the products loaded for it, or else those on the page. */
+  const tabProducts = (category: StoreCategory) => {
+    const own = parts?.row && store.sectionProducts?.[`${parts.row.id}:${category.id}`];
+    if (own?.length) return [...own];
+    return [...new Map([...store.products.items, ...featured, ...best].filter((product) => product.categoryIds?.includes(category.id)).map((product) => [product.id, product])).values()];
+  };
   const catalogSection = (section: LayoutSection<"catalog">) => (
         <section className={`${s.section} ${s.catalogSection}`} id="all-products" aria-labelledby="catalog-head">
           <div className={s.sectionHead}>
@@ -247,6 +266,12 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
           </div>
         </section>
   );
+  const photoSection = (id: string, headId: string, title: string, label: string, items: StoreProduct[], first: boolean) => (
+    <section id={id} className={`${s.section} ${profileStyles.column}`} aria-labelledby={title ? headId : undefined} aria-label={title ? undefined : label}>
+      <SectionHead id={headId} title={title} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} />
+      <PhotoGrid items={items.slice(0, PHOTO_ROWS * 3)} productHref={productHref} onOpen={profile!.onQuickView} first={first} />
+    </section>
+  );
   function renderSection(section: LayoutSection): ReactNode {
     const first = section === firstPictured;
     switch (section.type) {
@@ -263,8 +288,9 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const ownImage = page && !hero.settings.imageUrl.startsWith("#") && hero.settings.imageUrl !== failedImage ? hero.settings.imageUrl : "";
         const onImageFail = () => setFailedImage(ownImage);
         if (hero.settings.style === "profile" && !page) {
+          const productTotal = profile ? profile.productTotal : store.products.total;
           const stats = [
-            store.products.total ? { value: store.products.total, label: store.products.total === 1 ? "product" : "products" } : null,
+            productTotal ? { value: productTotal, label: productTotal === 1 ? "product" : "products" } : null,
             store.categories.length ? { value: store.categories.length, label: store.categories.length === 1 ? "category" : "categories" } : null,
           ].filter((stat): stat is { value: number; label: string } => Boolean(stat));
           return <HeroProfile
@@ -274,9 +300,10 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
             headline={hero.settings.title && hero.settings.title !== store.storeName ? hero.settings.title : ""}
             bio={hero.settings.subtitle || store.seoDescription || store.footer?.brand?.tagline || ""}
             ctaLabel={hero.settings.ctaLabel || "Shop now"}
-            onCta={scrollToCatalog}
+            onCta={openShop}
             contactHref={store.whatsappPhone ? `https://wa.me/91${store.whatsappPhone}?text=${encodeURIComponent(layout?.whatsappButton.message || `Hi ${store.storeName}`)}` : null}
-            onContact={scrollToFooter}
+            onContact={tabs?.includes("contact") ? () => profile!.onTab("contact") : store.footer ? scrollToFooter : undefined}
+            arriving={profile?.arriving}
           />;
         }
         if (isPhotoHero(hero.settings.style) && !page) {
@@ -335,6 +362,12 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
             })}
           </section>;
         }
+        if (profile && style === "round") {
+          return <section className={`${s.section} ${profileStyles.column}`} id={`section-${section.id}`} data-category-grid="" aria-labelledby={title ? `cat-head-${section.id}` : undefined} aria-label={title ? undefined : "Shop by category"}>
+            {head}
+            <StoryCircles categories={picked} photoOf={categoryPhoto} hrefOf={categoryHref} page={profile} sizes={CATEGORY_SIZES.round} preload={first ? FIRST_PHOTOS : 0} />
+          </section>;
+        }
         return <section className={s.section} id={`section-${section.id}`} data-category-grid="" aria-labelledby={title ? `cat-head-${section.id}` : undefined} aria-label={title ? undefined : "Shop by category"}>
           {head}
           <div className={style === "mosaic" ? s.categoryMosaic : style === "photo" ? s.categoryPhotos : style === "round" ? s.categoryRound : s.categoryGrid}>{picked.map((c, index) => {
@@ -356,6 +389,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const { title, display } = list.settings;
         const items = featuredItems(list);
         if (!items.length) return null;
+        if (profile && display === "grid") return photoSection(`section-${section.id}`, "featured-head", title, "Featured picks", items, first);
         return display === "grid"
           ? <section id={`section-${section.id}`} className={`${s.section} ${s.productGridSection}`} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} />{productGrid(title || "Featured picks", page ? items : items.slice(0, 6), first)}</section>
           : <section id={display === "tall" ? `section-${section.id}` : undefined} className={s.section} aria-labelledby="featured-head"><SectionHead id="featured-head" title={title} />{row(title || "Featured picks", items, first, display === "tall" ? TallCards : ProductRow)}</section>;
@@ -408,6 +442,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
       case "best_sellers": {
         const { title, display } = (section as LayoutSection<"best_sellers">).settings;
         if (!best.length) return null;
+        if (profile && display === "grid") return photoSection("best-sellers", "best-head", title, "Best sellers", best, first);
         return display === "grid"
           ? <section className={`${s.section} ${s.productGridSection}`} id="best-sellers" aria-labelledby="best-head"><SectionHead id="best-head" title={title} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} />{productGrid(title || "Best sellers", best.slice(0, 6), first)}</section>
           : <section className={s.section} id="best-sellers" aria-labelledby="best-head"><SectionHead id="best-head" title={title} />{row(title || "Best sellers", best, first)}</section>;
@@ -417,7 +452,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
       case "rich_text":
         return <RichTextSection section={section as LayoutSection<"rich_text">} />;
       case "profile_tabs":
-        return page ? null : <ProfileTabs
+        return page ? null : tabs ? <ProfileTabRow tabs={tabs} tab={profile!.tab} onTab={(tab) => profile!.onTab(tab)} /> : <ProfileTabs
           onHome={() => window.scrollTo({ top: 0, behavior: "smooth" })}
           onShop={scrollToCatalog}
           onCategories={categoryTiles ? () => document.querySelector("[data-category-grid]")?.scrollIntoView({ behavior: "smooth" }) : undefined}
@@ -476,8 +511,8 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const menu = (header?.menu ?? []).filter(menuHref);
   const menuLinks = menu.map((link, index) => (
     <a key={`${link.kind}-${link.value}-${index}`} href={menuHref(link)} {...(link.kind === "url" && /^https?:\/\//i.test(link.value) ? { target: "_blank", rel: "noopener noreferrer" } : {})} onClick={page ? undefined : (event) => {
-      if (link.kind === "category") { event.preventDefault(); if (detail) onHome?.(); pickCategory(link.value); }
-      else if (link.kind === "section" && detail) { onHome?.(); }
+      if (link.kind === "category") { event.preventDefault(); if (detail && !tabs) onHome?.(); pickCategory(link.value); }
+      else if (link.kind === "section" && detail && !tabs) { onHome?.(); }
     }}>{link.label}</a>
   ));
   const search = <>
@@ -485,7 +520,13 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
     <input aria-label="Search products" type="search" name={page ? "q" : undefined} value={query} onChange={(e) => onQueryChange(e.target.value)} placeholder={`Search ${store.storeName}`} enterKeyHint="search" />
     {query ? <button type="button" aria-label="Clear search" onClick={() => onQueryChange("")}><X size={16} /></button> : null}
   </>;
-  const goHome = () => { if (detail) onHome?.(); onFilters(EMPTY_FILTERS); onQueryChange(""); onCategoryChange("all"); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const goHome = () => { if (tabs) { profile!.onHome(); return; } if (detail) onHome?.(); onFilters(EMPTY_FILTERS); onQueryChange(""); onCategoryChange("all"); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const pickChip = (id: string) => { if (tabs) profile!.onTab("shop", "all-products"); onCategoryChange(id); };
+  const drawSection = (section: LayoutSection) => {
+    const content = !page && section.type === "catalog" ? catalogSection(section as LayoutSection<"catalog">) : renderSection(section);
+    return <PreviewMark key={section.id} section={section}>{content}</PreviewMark>;
+  };
+  const panel = (tab: ProfileTab, content: ReactNode) => (tabs?.includes(tab) ? <ProfilePanel tab={tab} current={profile!.tab}>{content}</ProfilePanel> : null);
   const areaLabel = (label: string) => (page ? undefined : label);
   return <>
     <PreviewMark area="header" label={areaLabel("Header")}>
@@ -506,24 +547,26 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
     <div className={s.inner} data-page={(page && !detail) || undefined}>
       {detail ?? <>
       {header?.showCategoryBar === false ? null : <PreviewMark area="header" label={areaLabel("Header")}><nav className={s.categories} aria-label="Product categories">
-        {page ? <a href={homeHref("#all-products")}><Grid2X2 size={16} />All products</a> : <button type="button" aria-pressed={categoryId === "all"} onClick={() => onCategoryChange("all")}><Grid2X2 size={16} />All products</button>}
+        {page ? <a href={homeHref("#all-products")}><Grid2X2 size={16} />All products</a> : <button type="button" aria-pressed={categoryId === "all"} onClick={() => pickChip("all")}><Grid2X2 size={16} />All products</button>}
         {store.categories.map((c) => {
           const content = <>{c.imageUrl ? <span className={s.categoryImage}><StoreImage src={c.imageUrl} alt="" sizes="26px" /></span> : null}{c.name}</>;
-          return page ? <a key={c.id} href={homeHref(`/category/${c.slug}`)}>{content}</a> : <button type="button" key={c.id} aria-pressed={categoryId === c.id} onClick={() => onCategoryChange(c.id)}>{content}</button>;
+          return page ? <a key={c.id} href={homeHref(`/category/${c.slug}`)}>{content}</a> : <button type="button" key={c.id} aria-pressed={categoryId === c.id} onClick={() => pickChip(c.id)}>{content}</button>;
         })}
       </nav></PreviewMark>}
       {heroIsHeading ? null : <h1 className={s.pageTitle}>{page?.title}</h1>}
       {needsHeading ? <h1 className="sr-only">{store.storeName}</h1> : null}
-      {sections.map((section) => {
-        if (!isShown(section)) return null;
-        const content = !page && section.type === "catalog" ? catalogSection(section as LayoutSection<"catalog">) : renderSection(section);
-        return <PreviewMark key={section.id} section={section}>{content}</PreviewMark>;
-      })}
+      {parts ? <>
+        {[...parts.above, parts.row].map(drawSection)}
+        {panel("home", parts.home.map(drawSection))}
+        {panel("shop", parts.catalog && drawSection(parts.catalog))}
+        {panel("categories", <CategoriesTab categories={store.categories} productsOf={tabProducts} hrefOf={categoryHref} productHref={productHref} page={profile!} />)}
+        {panel("contact", <ContactTab store={store} />)}
+      </> : sections.map((section) => (isShown(section) ? drawSection(section) : null))}
       </>}
     </div>
     <PreviewMark area="footer" label={areaLabel("Footer")}><StorefrontFooter footer={store.footer} /></PreviewMark>
-    {layout?.tokens.mobileNav ? <MobileTabBar cartCount={cartCount} home={page ? { href: homeHref() } : { onClick: goHome }} shop={page ? toCatalog : { onClick: () => { if (detail) onHome?.(); requestAnimationFrame(scrollToCatalog); } }}
-      categories={!store.categories.length ? undefined : page ? homeCategories : { onClick: () => { if (detail) onHome?.(); requestAnimationFrame(() => (document.querySelector("[data-category-grid]") ?? document.getElementById("all-products"))?.scrollIntoView({ behavior: "smooth" })); } }}
+    {layout?.tokens.mobileNav ? <MobileTabBar cartCount={cartCount} home={page ? { href: homeHref() } : { onClick: goHome }} shop={page || tabs ? toCatalog : { onClick: () => { if (detail) onHome?.(); requestAnimationFrame(scrollToCatalog); } }}
+      categories={!store.categories.length ? undefined : page ? homeCategories : tabs?.includes("categories") ? { onClick: () => profile!.onTab("categories") } : { onClick: () => { if (detail) onHome?.(); requestAnimationFrame(() => (document.querySelector("[data-category-grid]") ?? document.getElementById("all-products"))?.scrollIntoView({ behavior: "smooth" })); } }}
       onCart={onOpenCart} /> : null}
     {layout?.whatsappButton.enabled && store.whatsappPhone ? <WhatsAppFloat phone={store.whatsappPhone} message={layout.whatsappButton.message} position={layout.whatsappButton.position} storeName={store.storeName} /> : null}
     <Dialog open={filtersOpen} onOpenChange={setFiltersOpen}><DialogContent className="max-w-sm rounded-lg"><DialogTitle>Filter products</DialogTitle>{filterFields}<button type="button" className="h-11 rounded-md bg-zinc-900 text-sm font-semibold text-white" onClick={() => setFiltersOpen(false)}>Show {store.products.total} products</button></DialogContent></Dialog>

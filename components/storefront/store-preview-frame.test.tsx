@@ -134,6 +134,32 @@ describe("the framed store", () => {
     expect(document.querySelector("[data-editing], [data-selected]")).toBeNull();
   });
 
+  it("a profile store's stories, photos and tabs work in Browse, and nothing leaves the page or records a visit", async () => {
+    const list = [
+      makeSection("hero", "hero", { style: "profile" }), makeSection("category_grid", "circles", { style: "round" }), makeSection("profile_tabs", "tabs"),
+      makeSection("best_sellers", "best", { display: "grid" }), makeSection("catalog", "catalog"),
+    ];
+    const fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
+    const items = store.products.items.map((item) => ({ ...item, imageUrls: ["/p.jpg"] }));
+    const { href } = window.location;
+    const viewer = async () => { await vi.waitFor(async () => { await act(() => new Promise((done) => setTimeout(done, 5))); if (!document.querySelector("[role=dialog]")) throw new Error("No viewer"); }, { timeout: 5000 }); return element("[role=dialog]"); };
+    await mode(false);
+    await send({ ...store, layout: layoutOf(list), products: { ...store.products, items, bestSellers: items.slice(0, 3) } });
+    expect((await click(element("[data-category-grid] a"))).defaultPrevented).toBe(true);
+    await click(named("Close", await viewer())!);
+    const name = element("[data-photo-grid] a img").getAttribute("alt");
+    expect((await click(element("[data-photo-grid] a"))).defaultPrevented).toBe(true);
+    const quick = await viewer();
+    expect(quick.getAttribute("aria-label")).toBe("Quick view");
+    await click(named(/^View details/, quick)!);
+    expect(document.querySelector("h1")!.textContent).toBe(name);
+    await act(async () => window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(opened).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalled();
+    expect(window.location.href).toBe(href);
+  });
+
   it("clicking the header or footer sends that area", async () => {
     await mode(true);
     await send();

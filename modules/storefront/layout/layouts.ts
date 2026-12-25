@@ -215,7 +215,7 @@ export const STORE_LAYOUTS: StoreLayoutPreset[] = [
     id: "profile",
     name: "Profile",
     tagline: "Feels like your Instagram",
-    description: "A social-profile header with your logo, counts and bio, story-style category circles, Home/Shop/Categories/Contact tabs, then new arrivals and trending products in a grid. For brands that sell through Instagram.",
+    description: "Works like your Instagram page. Shoppers tap a category to flick through its products, switch tabs and buy from a photo grid. For brands that sell through Instagram.",
     goal: "social",
     recommendedFor: ["jewellery", "fashion", "beauty", "ethnic", "handicrafts", "gifts"],
     blocks: [

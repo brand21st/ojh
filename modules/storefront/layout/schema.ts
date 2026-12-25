@@ -503,6 +503,17 @@ export function layoutCategoryRowIds(layout: Pick<StoreLayout, "sections"> | nul
   return result;
 }
 
+/** A home page that looks like a social profile: it opens with the profile header. */
+export function isProfileHome(layout: Pick<StoreLayout, "sections"> | null | undefined): boolean {
+  return Boolean(layout?.sections.some((section) => section.visible && section.type === "hero" && (section as LayoutSection<"hero">).settings.style === "profile"));
+}
+
+/** Categories listed in the Categories tab of a profile home, under the id of its tab row. */
+export function profileCategoryIds(layout: Pick<StoreLayout, "sections"> | null | undefined, allCategoryIds: string[]): Record<string, string[]> {
+  const tabs = layout?.sections.find((section) => section.visible && section.type === "profile_tabs");
+  return tabs && isProfileHome(layout) && allCategoryIds.length >= 2 ? { [tabs.id]: allCategoryIds } : {};
+}
+
 /** Category ids used by collection sections. */
 export function layoutCollectionCategoryIds(layout: Pick<StoreLayout, "sections"> | null | undefined): string[] {
   if (!layout) return [];

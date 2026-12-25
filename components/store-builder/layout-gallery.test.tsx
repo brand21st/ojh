@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -7,7 +8,7 @@ import { MotionGlobalConfig } from "motion/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { LayoutGallery, sectionsToFill, showsCovers } from "@/components/store-builder/layout-gallery";
-import { lookOf, WireBlock } from "@/components/store-builder/layout-wireframe";
+import { LayoutWireframe, lookOf, WireBlock } from "@/components/store-builder/layout-wireframe";
 import styles from "@/components/store-builder/store-builder.module.css";
 import { ThemeThumbnail } from "@/components/store-builder/theme-marketplace";
 import { thumbColors } from "@/components/store-builder/theme-tokens";
@@ -133,6 +134,27 @@ describe("the drawings", () => {
   const blocks = SECTION_TYPES.flatMap((type) => {
     const [setting, key] = STYLED[type] ?? [];
     return setting && key ? options(type, setting).map((value) => ({ type, [key]: value }) as LayoutBlock) : [{ type } as LayoutBlock];
+  });
+
+  it("of Profile lights its rings in turn, moves the tab line and brings in photos, and is complete at rest", () => {
+    const { tokens } = findTheme("aurum");
+    const page = document.createElement("div");
+    page.innerHTML = renderToStaticMarkup(<LayoutWireframe layout={findLayout("profile")!} tokens={tokens} storeName="Demo" />);
+    const moves = (how: string) => [...page.querySelectorAll<HTMLElement>(`[data-move="${how}"]`)];
+    expect(moves("ring").map((ring) => ring.style.getPropertyValue("--at"))).toEqual(["0", "1", "2", "3", "4"]);
+    expect(moves("tab")).toHaveLength(1);
+    expect(moves("rise").length).toBeGreaterThanOrEqual(6);
+    const css = readFileSync("components/store-builder/store-builder.module.css", "utf8");
+    // Everything that plays does so when pointed at or focused, where less motion was not asked for, and ends.
+    const block = /@media \(prefers-reduced-motion: no-preference\) \{\n([\s\S]*?)\n\}/.exec(css)![1];
+    for (const how of ["ring", "tab"]) expect(block).toContain(`.plays:is(:hover, :focus-visible) [data-move="${how}"]`);
+    expect(css.replace(block, "")).not.toMatch(/animation:[^;]*pick/);
+    expect(block).not.toContain("infinite");
+  });
+
+  it("of the other layouts are not those of Profile", () => {
+    const { tokens } = findTheme("aurum");
+    for (const layout of STORE_LAYOUTS) if (layout.id !== "profile") expect(renderToStaticMarkup(<LayoutWireframe layout={layout} tokens={tokens} storeName="Demo" />)).not.toMatch(/data-move="(ring|tab)"/);
   });
 
   it("are different for every block type and style", () => {
@@ -416,4 +438,8 @@ it("knows which heroes show the store's live covers", () => {
   expect((["covers", "split", "statement"] as const).map((style) => shows(style))).toEqual([true, true, true]);
   expect((["intro", "profile", "moving", "duo"] as const).map((style) => shows(style))).toEqual([false, false, false, false]);
   expect(shows("covers", false)).toBe(false);
+});
+
+it("Profile says what it does", () => {
+  expect(findLayout("profile")!.description).toBe("Works like your Instagram page. Shoppers tap a category to flick through its products, switch tabs and buy from a photo grid. For brands that sell through Instagram.");
 });

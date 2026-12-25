@@ -1,0 +1,63 @@
+/* The Profile layout: tabs, stories and photo grids (profile-sections.tsx). */
+
+/* A social profile stays in one column on wide screens. */
+.column { width: 100%; max-width: 936px; margin-inline: auto; }
+
+/* Tab row. --header-height and --row-height are measured. */
+.rowTop { height: 0; margin-top: 8px; scroll-margin-top: var(--header-height, 118px); }
+.row { position: sticky; top: var(--header-height, 118px); z-index: 20; border-block: 1px solid var(--line); background: var(--page); }
+.tabs { position: relative; display: grid; grid-template-columns: repeat(var(--tab-count), minmax(0, 1fr)); width: 100%; max-width: 936px; margin-inline: auto; }
+.tabs > button { display: grid; justify-items: center; align-content: center; gap: 3px; min-width: 0; min-height: 50px; padding: 8px 2px; font-size: 11.5px; color: var(--muted); }
+.tabs > button[aria-selected="true"] { color: var(--ink); font-weight: 650; }
+.tabs > button:hover { color: var(--ink); }
+.tabs > button:focus-visible { outline-offset: -3px; }
+.line { position: absolute; left: 0; bottom: -1px; width: calc(100% / var(--tab-count)); height: 2px; background: var(--ink); transform: translateX(calc(var(--tab-at) * 100%)); }
+[data-motion] .line { transition: transform 280ms cubic-bezier(.16, .84, .3, 1); }
+
+/* Before React takes over, and in browsers without the scripting query until then. */
+@media (scripting: enabled) { .panel[data-away] { display: none; } }
+/* A short tab must not pull the page up from under the row. */
+@media (scripting: enabled) { .panel { min-height: 55dvh; } }
+.panel section { scroll-margin-top: calc(var(--header-height, 118px) + var(--row-height, 52px)); }
+@media print { .panel { min-height: 0; } }
+
+/* Photo grid */
+.photos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+.photos > li { min-width: 0; }
+.photo { position: relative; display: block; aspect-ratio: 1; overflow: hidden; background: var(--photo); }
+.photo img { object-fit: cover; }
+[data-surface="dark"] .photo img[data-loaded] { background: #fff; }
+.photo[data-soldout] img { opacity: .55; filter: grayscale(.4); }
+@media (hover: hover) { .photo:hover img { transform: scale(1.03); } [data-motion] .photo img { transition: transform 220ms; } }
+.photo:focus-visible { outline-offset: -4px !important; box-shadow: inset 0 0 0 5px var(--page); z-index: 1; }
+.price, .soldOut { position: absolute; left: 4px; max-width: calc(100% - 8px); padding: 2px 6px; border-radius: 5px; background: rgb(0 0 0 / .74); color: #fff; font-size: 12px; line-height: 1.35; font-weight: 700; overflow-wrap: anywhere; }
+.price { bottom: 4px; font-variant-numeric: tabular-nums; }
+.soldOut { top: 4px; font-size: 11px; }
+/* No photo: the name on the brand colour, between the two badges. */
+.photo:has(> .blank) { background: var(--accent); color: var(--tile-text, var(--accent-text)); }
+.blank { position: absolute; inset-inline: 6px; top: 50%; transform: translateY(-50%); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; text-align: center; font-size: clamp(11px, 3.2cqi, 17px); line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; hyphens: auto; }
+@container storefront (min-width: 600px) { .price { left: 8px; bottom: 8px; padding: 4px 9px; font-size: 14px; } .soldOut { left: 8px; top: 8px; padding: 3px 8px; font-size: 12.5px; } }
+
+/* Stories */
+div.stories { padding: 6px 5px 10px; }
+.stories .story .ring { border: 0; box-shadow: 0 0 0 2px var(--page), 0 0 0 4px var(--accent-ink, var(--accent)); }
+.stories .story[data-viewed] .ring { box-shadow: 0 0 0 2px var(--page), 0 0 0 4px var(--edge, #b4b8c0); }
+.story[data-loading] .ring { opacity: .55; }
+
+/* Contact */
+.policies { display: grid; gap: 8px; }
+.policies a { display: flex; align-items: center; min-height: 48px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font-size: 15px; font-weight: 600; }
+.policies a:hover { border-color: var(--accent); }
+[data-radius="sharp"] .policies a { border-radius: 2px; }
+@container storefront (min-width: 600px) {
+  .tabs > button { grid-auto-flow: column; justify-content: center; gap: 6px; font-size: 13px; }
+  .policies { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Arriving, once. All of it ends within 0.9 s. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  [data-motion] .hero[data-arriving] > *, [data-motion] .stories[data-arriving] .ring { animation-name: arrive; animation-duration: .5s; animation-timing-function: cubic-bezier(.16, .84, .3, 1); animation-delay: calc(var(--at, 0) * 70ms); animation-fill-mode: backwards; }
+  [data-motion] .hero[data-arriving] > :nth-child(2) { --at: 1; }
+  [data-motion] .hero[data-arriving] > :nth-child(3) { --at: 2; }
+}
+@keyframes arrive { from { opacity: 0; transform: scale(.86); } }

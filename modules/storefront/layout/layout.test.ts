@@ -4,11 +4,13 @@ import {
   MAX_SECTIONS,
   layoutCategoryRowIds,
   defaultSections,
+  isProfileHome,
   layoutCollectionCategoryIds,
   layoutProductIds,
   makeSection,
   normalizeSections,
   normalizeStoreLayout,
+  profileCategoryIds,
   storeLayoutSchema,
   type LayoutSection,
   type StoreLayout,
@@ -338,6 +340,15 @@ describe("reference-style themes (Verdant, Aurum, Mono, Atelier)", () => {
   it("category rows pick at most 4 categories, defaulting to the active ones", () => {
     const layout = storeLayoutSchema.parse({ sections: [makeSection("category_grid", "rows", { style: "rows" }), makeSection("catalog", "catalog")] });
     expect(layoutCategoryRowIds(layout, [uuid(1), uuid(2), uuid(3), uuid(4), uuid(5)])).toEqual({ rows: [uuid(1), uuid(2), uuid(3), uuid(4)] });
+  });
+
+  it("only a visible profile header makes a profile home, whose tab row lists every category", () => {
+    const of = (style: "profile" | "split", { hero = true, tabs = true } = {}) => storeLayoutSchema.parse({ sections: [{ ...makeSection("hero", "hero", { style }), visible: hero }, { ...makeSection("profile_tabs", "tabs"), visible: tabs }, makeSection("catalog", "catalog")] });
+    expect([of("profile"), of("split"), of("profile", { hero: false }), null].map(isProfileHome)).toEqual([true, false, false, false]);
+    const all = [1, 2, 3, 4, 5, 6].map(uuid);
+    expect(profileCategoryIds(of("profile"), all)).toEqual({ tabs: all });
+    for (const layout of [of("split"), of("profile", { hero: false }), of("profile", { tabs: false }), null]) expect(profileCategoryIds(layout, all)).toEqual({});
+    expect(profileCategoryIds(of("profile"), all.slice(0, 1))).toEqual({});
   });
 
   it("older layouts without the new fields still parse", () => {

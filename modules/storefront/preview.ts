@@ -8,7 +8,7 @@ import { cardIds, cartProduct, catalogCard, collapseGroups, inStockCard, storeGr
 import { itemTitle } from "@/modules/products/variant-options";
 import type { ProductRecord } from "@/types/api";
 import { withAutoProducts, withCategoryPhotos } from "@/modules/storefront/layout/premium";
-import { layoutCategoryRowIds, linkedSectionProducts, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
+import { layoutCategoryRowIds, linkedSectionProducts, profileCategoryIds, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
 import type { StorePageLink } from "@/modules/storefront/pages/content";
 import { factsForSections, type StoreFacts } from "@/modules/storefront/pages/facts";
 
@@ -154,7 +154,7 @@ function previewSectionProducts(layout: Pick<StoreLayout, "sections">, items: St
   const result: Record<string, StoreProduct[]> = {};
   const inCategory = (id: string, limit: number) =>
     collapseGroups(items.filter((item) => item.categoryIds?.includes(id))).map(catalogCard).slice(0, limit);
-  for (const [sectionId, ids] of Object.entries(layoutCategoryRowIds(layout, categoryIds))) {
+  for (const [sectionId, ids] of Object.entries({ ...layoutCategoryRowIds(layout, categoryIds), ...(pageFeatured ? {} : profileCategoryIds(layout, categoryIds)) })) {
     for (const categoryId of ids) result[`${sectionId}:${categoryId}`] = inCategory(categoryId, 8);
   }
   for (const section of layout.sections) {

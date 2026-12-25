@@ -7,7 +7,7 @@ import styles from "./store-builder.module.css";
  * same parts (layout-wireframe.tsx).
  */
 
-type Move = "drop" | "rise" | "grow" | "swap" | "slide" | "wipe" | "handle" | "ping";
+type Move = "drop" | "rise" | "grow" | "swap" | "slide" | "wipe" | "handle" | "ping" | "ring" | "tab";
 type Box = { x: number; y: number; w: number; h: number };
 
 export const Moving = ({ how, at = 0, children }: { how: Move; at?: number; children: ReactNode }) => <g data-move={how} style={{ "--at": at } as CSSProperties}>{children}</g>;

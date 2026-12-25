@@ -10,6 +10,7 @@ import {
   organizationFromLink,
   publicStoreClient,
 } from "@/modules/storefront/public";
+import { isProfileHome } from "@/modules/storefront/layout/schema";
 
 import { storeCanonicalUrl, storeRequestBasePath } from "@/modules/storefront/host-server";
 
@@ -24,11 +25,16 @@ const loadCategoryPage = cache(async (workspace: string, slug: string) => {
   const store = (await loadPublicStorefront(supabase, ref)) as StorePayload;
   const category = store.categories.find((item) => item.slug === slug);
   if (!category) return null;
-  store.products = await listPublicProducts(supabase, organizationId, {
-    page: 1,
-    pageSize: 24,
-    categoryId: category.id,
-  });
+  store.productTotal = store.products.total;
+  store.products = {
+    // The Home tab of a profile is on this page too.
+    ...(isProfileHome(store.layout) ? { featured: store.products.featured } : {}),
+    ...(await listPublicProducts(supabase, organizationId, {
+      page: 1,
+      pageSize: 24,
+      categoryId: category.id,
+    })),
+  };
   return { store, category };
 });
 

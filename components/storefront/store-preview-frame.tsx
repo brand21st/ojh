@@ -110,6 +110,8 @@ export function StorePreviewFrame() {
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
       if (!anchor) return;
       event.preventDefault();
+      // The store shows what is behind these itself.
+      if (anchor.matches("[data-opens-here]")) return;
       const url = new URL(anchor.getAttribute("href") ?? "", window.location.href);
       if (url.origin === window.location.origin && url.hash) {
         document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView({ behavior: "smooth" });

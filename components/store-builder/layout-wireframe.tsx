@@ -157,6 +157,32 @@ const PLAIN: Record<Exclude<SectionType, "hero" | "category_grid" | "video_shopp
   )),
 };
 
+/** Three across, a hair apart, each with its price. */
+const photoGrid = (tone: number) => picture(107, [0, 1, 2, 3, 4, 5].map((i) => {
+  const [x, y] = [(i % 3) * 53.75, Math.floor(i / 3) * 53.75];
+  return <Moving key={i} how="rise" at={4 + i}><Photo x={x} y={y} w={52.5} h={52.5} tone={i + tone} r={0} /><Pill x={x + 4} y={y + 43} w={18} h={6} light /></Moving>;
+}));
+/** Drawn as one page that is being used: these take the place of the usual drawings. */
+const PROFILE_PAGE: Partial<Record<SectionType, Picture>> = {
+  category_grid: picture(28, [0, 1, 2, 3, 4].map((i) => (
+    <g key={i}>
+      <circle cx={14 + i * 33} cy={14} r={12.5} fill="none" stroke="var(--border)" strokeWidth={1.5} />
+      <Moving how="ring" at={i}><circle cx={14 + i * 33} cy={14} r={12.5} fill="none" stroke="var(--brand)" strokeWidth={2} /></Moving>
+      <circle cx={14 + i * 33} cy={14} r={9.5} fill="var(--brand)" opacity={0.22 + (i % 3) * 0.16} />
+    </g>
+  ))),
+  profile_tabs: picture(16, (
+    <>
+      <rect width={160} height={0.75} fill="var(--border)" />
+      <rect y={15.25} width={160} height={0.75} fill="var(--border)" />
+      {[0, 1, 2, 3].map((i) => <Line key={i} x={9 + i * 40} y={6.5} w={22} strong={i === 0} />)}
+      <Moving how="tab"><rect x={4} y={14} width={32} height={2} rx={1} fill="var(--brand)" /></Moving>
+    </>
+  )),
+  featured_products: photoGrid(0),
+  best_sellers: photoGrid(1),
+};
+
 function drawingOf(block: LayoutBlock): Draw | Picture {
   switch (block.type) {
     case "hero": return HEROES[block.style];
@@ -169,8 +195,7 @@ function drawingOf(block: LayoutBlock): Draw | Picture {
   }
 }
 
-export function WireBlock({ block, look, at = 0 }: { block: LayoutBlock; look: Look; at?: number }) {
-  const drawing = drawingOf(block);
+export function WireBlock({ block, look, at = 0, drawing = drawingOf(block) }: { block: LayoutBlock; look: Look; at?: number; drawing?: Draw | Picture }) {
   if (typeof drawing === "function") return <div className="px-2.5 py-1.5" data-move="rise" style={{ "--at": at } as CSSProperties}>{drawing(look)}</div>;
   return <div className={drawing.wide ? "py-1 first:pt-0" : "px-2.5 py-1.5"}><svg viewBox={`0 0 160 ${drawing.height}`} className={styles.picture}>{drawing.content}</svg></div>;
 }
@@ -178,6 +203,7 @@ export function WireBlock({ block, look, at = 0 }: { block: LayoutBlock; look: L
 export function LayoutWireframe({ layout, tokens, storeName }: { layout: StoreLayoutPreset; tokens: LayoutTokens; storeName: string }) {
   const look = lookOf(tokens);
   const { colors } = look;
+  const profile = layout.blocks.some((block) => block.type === "hero" && block.style === "profile");
   // The drawings from the Add section window use the dashboard's colours, which here are the store's.
   const palette = { "--brand": tokens.accent, "--ink": colors.ink, "--card": colors.card, "--border": colors.edge } as CSSProperties;
   return (
@@ -187,7 +213,7 @@ export function LayoutWireframe({ layout, tokens, storeName }: { layout: StoreLa
         <span className="grid size-3 place-items-center text-[6px] font-bold" style={{ background: tokens.accent, color: colors.onAccent, borderRadius: RADIUS[tokens.radius] }}>{storeName.charAt(0).toUpperCase()}</span>
         <span className="truncate text-[8px] font-bold" style={{ fontFamily: FONT_STACK[tokens.headingFont] }}>{storeName}</span>
       </div>
-      <div>{layout.blocks.map((block, index) => <WireBlock key={`${block.type}-${index}`} block={block} look={look} at={index} />)}</div>
+      <div>{layout.blocks.map((block, index) => <WireBlock key={`${block.type}-${index}`} block={block} look={look} at={index} drawing={profile ? PROFILE_PAGE[block.type] : undefined} />)}</div>
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8" style={{ background: `linear-gradient(transparent, ${tokens.background})` }} />
     </div>
   );

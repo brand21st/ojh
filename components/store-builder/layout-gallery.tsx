@@ -230,7 +230,7 @@ export function LayoutGallery() {
                       <span className="shrink-0 rounded-full bg-surface-soft px-2 py-0.5 text-[11px] font-medium text-muted">{LAYOUT_GOAL_LABELS[layout.goal]}</span>
                     </div>
                     <p className="text-xs font-medium text-ink/80">{layout.tagline}</p>
-                    <p className="line-clamp-3 text-[13px] leading-relaxed text-muted">{layout.description}</p>
+                    <p className="line-clamp-4 text-[13px] leading-relaxed text-muted">{layout.description}</p>
                     <p className="mt-auto pt-1 text-xs text-muted"><Rows3 aria-hidden className="mr-1 inline size-3.5 align-[-2px]" />{layout.blocks.length} sections</p>
                   </div>
                   <div className="flex items-center gap-2 border-t border-border px-4 py-3">

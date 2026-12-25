@@ -249,6 +249,9 @@ function watchTab(onChange: () => void) {
   return () => document.removeEventListener("visibilitychange", onChange);
 }
 
+/** False while the shopper is in another browser tab. */
+export const useTabShown = () => useSyncExternalStore(watchTab, () => document.visibilityState !== "hidden", () => true);
+
 /**
  * For anything that keeps moving. `ref` is the moving element, or a box around it that is always there.
  * Move only while `moving` is true: it is false when paused, off screen, in a background tab, in a store with Motion off
@@ -257,7 +260,7 @@ function watchTab(onChange: () => void) {
 export function useLoop(ref: RefObject<HTMLElement | null>, /** Only for something that moves whatever the store's Motion is. */ level?: StoreMotion) {
   const chosen = useContext(MotionContext);
   const allowed = useMotionLevel(level ?? chosen) !== "off";
-  const tabShown = useSyncExternalStore(watchTab, () => document.visibilityState !== "hidden", () => true);
+  const tabShown = useTabShown();
   const [onScreen, setOnScreen] = useState<boolean | null>(null);
   const [paused, setPaused] = useState(false);
   useEffect(() => {

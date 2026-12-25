@@ -6,18 +6,28 @@ import { findTheme, installTheme } from "@/modules/storefront/layout/themes";
 import { applyLayoutPreset, findLayout } from "@/modules/storefront/layout/layouts";
 import { StorePolicyScreen } from "@/components/storefront/store-policy-screen";
 import { withLook, type LookParams } from "../look";
-import { withPremiumSample } from "../premium-sample";
+import { samplePhotoUrls, withPremiumSample } from "../premium-sample";
 
 export const dynamic = "force-dynamic";
 
-/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top, `&motion=gentle|lively` animates it. `?classic=1` renders the classic store. `&policy=1` shows a policy page. `&premium=cinema|maison|living|spotlight|utsav|runway|room|auto` shows the premium sections with the mockup's photos, `&photos=0` without photos on products, `&count=<n>` with only that many products, `&ends=none|<seconds>` with another end date for the festive countdown. `&layout=<premium id>` with `&premium=<name>|none` applies that layout and its matching look to a store with (or without) those sections filled in, `&match=0` without the look, `&brand=1` with the theme's brand colours. For the look, see ../look.ts. */
+/** Every product gets a photo and every category several products. */
+function withPhotos(store: typeof marketplaceFixture): typeof marketplaceFixture {
+  const items = store.products.items.map((product, index) => ({
+    ...product,
+    imageUrls: [samplePhotoUrls[index % samplePhotoUrls.length]],
+    categoryIds: [store.categories[index % store.categories.length].id],
+  }));
+  return { ...store, products: { ...store.products, items, featured: items.slice(0, 7), bestSellers: items.slice(7, 13) } };
+}
+
+/** Dev-only. `?theme=<id>` renders the Store Builder layout for that theme with sample section content; `&layout=<id>` applies a layout preset on top, `&motion=gentle|lively` animates it. `?classic=1` renders the classic store. `&policy=1` shows a policy page. `&premium=cinema|maison|living|spotlight|utsav|runway|room|auto` shows the premium sections with the mockup's photos, `&photos=0` without photos on products, `&photos=all` (also without `premium`) with a photo on every product and several products in each category, `&count=<n>` with only that many products, `&ends=none|<seconds>` with another end date for the festive countdown. `&layout=<premium id>` with `&premium=<name>|none` applies that layout and its matching look to a store with (or without) those sections filled in, `&match=0` without the look, `&brand=1` with the theme's brand colours. For the look, see ../look.ts. */
 export default async function MarketplaceFixturePage({ searchParams }: { searchParams: Promise<{ empty?: string; theme?: string; cats?: string; videos?: string; layout?: string; classic?: string; motion?: string; policy?: string; premium?: string; photos?: string; count?: string; ends?: string; match?: string; brand?: string } & LookParams> }) {
   if (process.env.NODE_ENV === "production") notFound();
   const params = await searchParams;
   const empty = params.empty === "1";
   const base = empty
     ? { ...marketplaceFixture, bundles: [], products: { ...marketplaceFixture.products, items: [], featured: [], bestSellers: [], total: 0 } }
-    : marketplaceFixture;
+    : params.photos === "all" ? withPhotos(marketplaceFixture) : marketplaceFixture;
   if (!params.theme) return <StoreApp preview={params.classic === "1" ? { ...base, marketplace: false } : base} workspace="samanga" />;
 
   const theme = findTheme(params.theme);
@@ -75,7 +85,7 @@ export default async function MarketplaceFixturePage({ searchParams }: { searchP
       // Category rows ("<sectionId>:<categoryId>") from the fixture catalog.
       ...Object.fromEntries(
         visible.sections
-          .filter((s) => s.type === "category_grid")
+          .filter((s) => s.type === "category_grid" || s.type === "profile_tabs")
           .flatMap((s) => base.categories.map((c) => [`${s.id}:${c.id}`, base.products.items.filter((p) => p.categoryIds?.includes(c.id)).slice(0, 8)]))
       ),
     },
