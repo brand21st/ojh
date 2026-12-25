@@ -189,3 +189,9 @@ it("says so when the card could not be loaded", async () => {
   await show(<InstagramCard />);
   expect(host.textContent).toContain("could not be loaded");
 });
+
+it("hides the card from a member who may not open Instagram chats", async () => {
+  state.error = new ApiError("Forbidden", 403);
+  await show(<InstagramCard />);
+  expect(host.textContent).toBe("");
+});

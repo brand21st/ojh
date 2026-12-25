@@ -6,13 +6,15 @@ import { InstagramLogo } from "@/components/brand/instagram-logo";
 import { INSTAGRAM_QUERY, InstagramStatus, LoadError } from "@/components/instagram/shared";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ApiError } from "@/lib/hooks/use-api";
 import { useMe } from "@/lib/hooks/use-me";
 
 /** Shown only while Instagram is open for this workspace. */
 export function InstagramCard() {
   const open = useMe().data?.instagram?.open === true;
   const query = useQuery({ ...INSTAGRAM_QUERY, enabled: open });
-  if (!open) return null;
+  // Refused: this member manages integrations but may not open Instagram chats.
+  if (!open || (query.error instanceof ApiError && query.error.status === 403)) return null;
   if (!query.data) {
     return query.isError ? (
       <Card>

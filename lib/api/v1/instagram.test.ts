@@ -268,7 +268,7 @@ describe("answering a chat", () => {
     await pg.exec("update instagram_connections set send_after = now() + interval '4 minutes'");
     await expect(reply(id, "Hello", ONE)).rejects.toMatchObject({ status: 429 });
     await pg.exec("update instagram_connections set send_after = null, status = 'RECONNECT_NEEDED'");
-    await expect(reply(id, "Hello", ONE)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Reconnect") });
+    await expect(reply(id, "Hello", ONE)).rejects.toMatchObject({ status: 409, message: "Instagram must be reconnected before anyone can reply here." });
     expect(meta.sent).toEqual([]);
   });
 

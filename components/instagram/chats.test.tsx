@@ -105,3 +105,22 @@ it("says so when the list stops refreshing, until it works again", async () => {
   await pass(21_000);
   expect(host.textContent).not.toContain("not refreshing");
 });
+
+it("goes on refreshing after Show more chats failed, says so and can try again", async () => {
+  server.down = true;
+  await press("Show more chats");
+  await pass(9_000);
+  expect(names()).toEqual(["a", "b", "c"]);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("More chats could not be loaded");
+  await pass(16_000);
+  expect(host.textContent).toContain("not refreshing");
+  server.down = false;
+  server.chats = [chat("new", 59), ...server.chats];
+  await pass(21_000);
+  expect(names()).toEqual(["new", "a", "b"]);
+  expect(host.textContent).not.toContain("not refreshing");
+  await press("Try again");
+  await pass(50);
+  expect(names()).toEqual(["new", "a", "b", "c", "d", "e"]);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});

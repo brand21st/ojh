@@ -101,6 +101,13 @@ export function Chats({
     staleTime: Infinity,
     gcTime: 0,
   });
+  /** Kept here, because the next refresh clears the error of the list. */
+  const [failedFilter, setFailedFilter] = useState<ChatFilter | null>(null);
+  const moreFailed = failedFilter === filter;
+  const showMore = async () => {
+    setFailedFilter(null);
+    if ((await list.fetchNextPage()).isFetchNextPageError) setFailedFilter(filter);
+  };
   const newest = useQuery({
     queryKey: [...CHATS_POLL, filter],
     queryFn: async () => {
@@ -108,7 +115,8 @@ export function Chats({
       queryClient.setQueryData<Pages>(listKey, (old) => old && withNewest(old, fresh));
       return true;
     },
-    enabled: list.isSuccess,
+    // Not isSuccess: a failed "Show more chats" marks the whole list as failed and keeps its rows.
+    enabled: list.data !== undefined,
     retry: 1,
     initialData: true,
     staleTime: Infinity,
@@ -139,7 +147,7 @@ export function Chats({
             </button>
           ))}
         </div>
-        {newest.isError && list.isSuccess ? <NotRefreshing what="This list" /> : null}
+        {newest.isError && list.data ? <NotRefreshing what="This list" /> : null}
         <div className="relative min-h-0 flex-1 overflow-y-auto">
           {list.isPending ? (
             <div aria-busy="true" className="space-y-3 p-4">
@@ -160,9 +168,10 @@ export function Chats({
                 ))}
               </ul>
               {list.hasNextPage ? (
-                <div className="p-3">
-                  <Button variant="secondary" className="w-full" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-                    {list.isFetchingNextPage ? "Loading" : "Show more chats"}
+                <div className="space-y-2 p-3">
+                  {moreFailed ? <p role="alert" className="text-sm text-error dark:text-red-400">More chats could not be loaded.</p> : null}
+                  <Button variant="secondary" className="w-full" disabled={list.isFetchingNextPage} onClick={() => void showMore()}>
+                    {list.isFetchingNextPage ? "Loading" : moreFailed ? "Try again" : "Show more chats"}
                   </Button>
                 </div>
               ) : null}

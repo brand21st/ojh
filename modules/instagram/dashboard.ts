@@ -201,7 +201,7 @@ export async function sendSellerReply(
   if (before) return { status: before };
 
   const conn = await loadConnection(admin, organizationId);
-  if (conn?.status !== "CONNECTED") throw refuse("Reconnect Instagram before you reply here.");
+  if (conn?.status !== "CONNECTED") throw refuse("Instagram must be reconnected before anyone can reply here.");
   if (conn.id !== chat.connection_id) throw refuse("This chat belongs to an Instagram account that is no longer connected.");
   if (time(chat.window_ends_at) <= Date.now()) {
     throw refuse("Instagram lets PostBus reply for 24 hours after the customer's last message. Reply in the Instagram app instead.");

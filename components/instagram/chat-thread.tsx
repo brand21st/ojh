@@ -98,10 +98,12 @@ function AiBar({ chat, view, connection }: { chat: ChatDetail; view: InstagramVi
       ? { label: "AI is off", text: "AI replies are off for your whole shop." }
       : paused
         ? { label: "AI paused for your shop", text: `${paused} Answer your customers yourself until this is fixed.` }
-        : AI_TEXT[chat.aiState];
+        : chat.aiState === "on" && !chat.windowOpen
+          ? { label: "AI is on", text: "It answers when the customer writes again." }
+          : AI_TEXT[chat.aiState];
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5">
-      <Badge variant={needsYou ? "error" : !aiOn ? "default" : paused ? "warning" : chat.aiState === "on" ? "success" : "default"}>{label}</Badge>
+      <Badge variant={needsYou ? "error" : !aiOn ? "default" : paused ? "warning" : chat.aiState === "on" && chat.windowOpen ? "success" : "default"}>{label}</Badge>
       <p className="min-w-40 flex-1 text-xs text-muted">{text}</p>
       {aiOn || needsYou ? (
         <Button
@@ -129,28 +131,33 @@ async function requestIdFor(chat: ChatDetail, text: string) {
 function Composer({ chat, locked }: { chat: ChatDetail; locked: string | null }) {
   const queryClient = useQueryClient();
   const [text, setText] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
-  /** Kept while the same words wait in the box: a second try is then the same request. `after` is the last message before it. */
-  const request = useRef<{ text: string; id: Promise<string>; after: string | undefined } | null>(null);
+  /** `text` null: the answer got lost, so the message may have arrived. */
+  const [problem, setProblem] = useState<{ words: string; text: string | null } | null>(null);
+  /**
+   * By their words, the messages that are not known to be sent. The same words again are then the same request,
+   * also when something else was typed in between. `after` is the last message before it.
+   */
+  const requests = useRef(new Map<string, { id: Promise<string>; after: string | undefined }>());
   /** A second press can come before the button shows as busy. */
   const busy = useRef(false);
   /** The answer got lost but the message is in the chat: done, so there is nothing left to press Send for. */
   const checkArrived = useCallback((messages: ChatMessageView[]) => {
-    const waiting = request.current;
-    if (!waiting) return;
-    const newer = messages.slice(messages.findIndex(({ id }) => id === waiting.after) + 1);
-    if (!newer.some(({ sender, text, status }) => sender === "seller" && text === waiting.text && status !== "failed")) return;
-    request.current = null;
-    setText((now) => (now.trim() === waiting.text ? "" : now));
-    setProblem(null);
+    for (const [words, { after }] of requests.current) {
+      const newer = messages.slice(messages.findIndex(({ id }) => id === after) + 1);
+      if (!newer.some(({ sender, text, status }) => sender === "seller" && text === words && status !== "failed")) continue;
+      requests.current.delete(words);
+      setText((now) => (now.trim() === words ? "" : now));
+      setProblem((now) => (now?.words === words ? null : now));
+    }
   }, []);
   useEffect(() => {
     if (!busy.current) checkArrived(chat.messages);
   }, [chat.messages, checkArrived]);
   const send = useMutation({
     mutationFn: async (words: string) => {
-      if (request.current?.text !== words) request.current = { text: words, id: requestIdFor(chat, words), after: chat.messages.at(-1)?.id };
-      const requestId = await request.current.id;
+      const request = requests.current.get(words) ?? { id: requestIdFor(chat, words), after: chat.messages.at(-1)?.id };
+      requests.current.set(words, request);
+      const requestId = await request.id;
       return api<{ status: SendStatus }>(`/api/v1/instagram/chats/${chat.id}/messages`, {
         method: "POST",
         body: JSON.stringify({ text: words, requestId }),
@@ -158,17 +165,14 @@ function Composer({ chat, locked }: { chat: ChatDetail; locked: string | null })
     },
     onSuccess: ({ status }, words) => {
       if (status === "failed") {
-        setProblem("Instagram did not accept this message, so it was not sent. Try again, or reply in the Instagram app.");
+        setProblem({ words, text: "Instagram did not accept this message, so it was not sent. Try again, or reply in the Instagram app." });
         return;
       }
       // An unclear result is not offered again. The message in the chat says what to do.
-      request.current = null;
+      requests.current.delete(words);
       setText((now) => (now.trim() === words ? "" : now));
     },
-    onError: (error: Error) =>
-      setProblem(
-        error instanceof ApiError && error.status < 500 ? error.message : "We got no answer, so this may have been sent. Pressing Send again will not send it twice."
-      ),
+    onError: (error: Error, words) => setProblem({ words, text: error instanceof ApiError && error.status < 500 ? error.message : null }),
     // Busy until the chat shows the message, so the next one gets its own request, also with the same words.
     onSettled: async () => {
       void queryClient.invalidateQueries({ queryKey: CHATS_POLL });
@@ -187,10 +191,18 @@ function Composer({ chat, locked }: { chat: ChatDetail; locked: string | null })
     setProblem(null);
     send.mutate(words);
   };
+  const same = problem?.words === words;
+  const warning = !problem
+    ? null
+    : problem.text !== null
+      ? same && problem.text
+      : same
+        ? "We got no answer, so this may have been sent. Pressing Send again will not send it twice."
+        : "We got no answer, so your earlier reply may have arrived. Check the chat before you send another.";
   if (locked) return <Locked reason={locked} draft={text} />;
   return (
     <form onSubmit={submit} className="space-y-2 border-t border-border p-3">
-      {problem ? <p role="alert" className="text-sm text-error dark:text-red-400">{problem}</p> : null}
+      {warning ? <p role="alert" className="text-sm text-error dark:text-red-400">{warning}</p> : null}
       <div className="flex items-end gap-2">
         <Textarea
           dir="auto"
@@ -200,11 +212,7 @@ function Composer({ chat, locked }: { chat: ChatDetail; locked: string | null })
           value={text}
           placeholder="Write a reply"
           className="max-h-40 min-h-11 py-2.5"
-          onChange={({ target }) => {
-            setText(target.value);
-            // Other words are another message, also when the first ones come back later.
-            if (target.value.trim() !== request.current?.text) request.current = null;
-          }}
+          onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) submit();
           }}

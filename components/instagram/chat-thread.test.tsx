@@ -259,3 +259,52 @@ it("stops asking for a chat that is gone", async () => {
     vi.useRealTimers();
   }
 });
+
+const banner = () => host.querySelector('[role="alert"]')?.textContent ?? "";
+
+it("keeps its promise when the words are changed and changed back after a lost answer", async () => {
+  await show();
+  state.answer = lost;
+  await type("Yes");
+  await submit();
+  await type("Yes!");
+  expect(banner()).not.toContain("will not send it twice");
+  expect(banner()).toContain("earlier reply may have arrived");
+  await type("Yes");
+  expect(banner()).toContain("will not send it twice");
+  await submit();
+  expect(state.posts[1].requestId).toBe(state.posts[0].requestId);
+});
+
+it("sends changed words as their own message, and still knows the lost ones", async () => {
+  await show();
+  state.answer = lost;
+  await type("Yes");
+  await submit();
+  await type("Yes, two left");
+  expect(banner()).toContain("Check the chat");
+  state.answer = async () => ({ status: "sent" });
+  await submit();
+  expect(state.posts[1]).toMatchObject({ text: "Yes, two left" });
+  expect(state.posts[1].requestId).not.toBe(state.posts[0].requestId);
+  expect(banner()).toBe("");
+  await type("Yes");
+  await submit();
+  expect(state.posts[2].requestId).toBe(state.posts[0].requestId);
+});
+
+it("drops a refusal from the screen when the words change", async () => {
+  await show();
+  state.answer = async () => ({ status: "failed" });
+  await type("Yes");
+  await submit();
+  expect(banner()).toContain("was not sent");
+  await type("Yes!");
+  expect(banner()).toBe("");
+});
+
+it("does not say that the AI is answering after the 24 hours", async () => {
+  await show({ windowOpen: false });
+  expect(host.textContent).not.toContain("AI is answering");
+  expect(host.textContent).toContain("answers when the customer writes again");
+});
