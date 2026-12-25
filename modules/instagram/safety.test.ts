@@ -335,6 +335,14 @@ describe("review round 2", () => {
     "Price is 682001", "₹682001", "Delivery to Kochi is ₹682001", "Delivery charge is 682001", "It is 682001", "Only 682001", "682001 only", "Total 682001", "Vila 682001 aanu", "Delivery to 682000", "682001 rupees", "വില 682001",
   ])("refuses a price shaped like that PIN code: %s", (text) => expect(ok(text, (f) => f.addCustomerText("682001"))).toBe(false));
 
+  const OFFER = (f: AllowedFacts) => f.addCustomerText("149900 mein doge?");
+  it.each([
+    "We can give it for 149900", "We can give it at 149900.", "We can give you this for 149900", "Deal at 149900", "Done for 149900", "Final 149900", "We can sell it for 149900", "You can have it for 149900", "You can get it for 149900",
+    "Okay, we can do it for 149900", "It is yours for 149900", "Our offer is 149900", "149900 mein de denge", "149900 done", "149900 final", "149900-ന് തരാം",
+  ])("does not agree to the customer's own six-digit offer: %s", (text) => expect(ok(text, OFFER)).toBe(false));
+  it.each(["Okay, 149908 is in our delivery area.", "Thanks! 149908 noted.", "Done! 149908 is covered.", "Yes, we deliver there, 149908 is fine."])(
+    "still repeats the customer's PIN code: %s", (text) => expect(ok(text, (f) => f.addCustomerText("149908"))).toBe(true));
+
   it.each([
     "98700 43200", "98700-43200", "+91 98700 43200", "+91-98700-43200", "my number is 98700 43200", "1499 98700 43200", "+91 9895 100 200", "9895 100 200", "09895 100 200", "91 98700 43200",
     "800 900 1000", "+91 98700/43200", "+971 50 100 200", "0484 2300 500", "98700 – 43299", "size 38, 98700 43200", "₹1,499 98700 43200", "₹500 98700 43200", "98700 43200 rs 500 paid",
@@ -365,6 +373,13 @@ describe("review round 2", () => {
     const cotton = (f: AllowedFacts) => f.addText("100% cotton");
     for (const text of ["यह 100% कॉटन है।", "100% കോട്ടൺ ആണ്.", "Yeh 100% pure cotton hai", "It is 100% cotton"]) expect(ok(text, cotton)).toBe(true);
     for (const text of ["100% off", "Get 100% on this", "100% discount", "100% cashback for you", "100% കിഴിവ്", "100% refund", "यह 100% छूट है", "90% कॉटन"]) expect(ok(text, cotton)).toBe(false);
+  });
+
+  it.each([
+    "100% money back guarantee", "100% guarantee", "We give a 100% guarantee", "100% guaranteed", "100% refundable", "Your money is 100% refunded", "100% cash returned to you", "100% paisa wapas", "100% paise vapas milega",
+    "100% garanti hai", "100% gaurantee", "100% पैसे वापस", "100% पैसा वापसी", "100% गारंटी", "100% मनी बैक", "100% പണം തിരികെ", "പണം 100% തിരിച്ചു തരാം", "100% ഗ്യാരണ്ടി", "100% ഗ്യാരന്റി", "100% panam thirike", "100% panam thirichu tharum",
+  ])("does not take a promise for a material: %s", (text) => {
+    expect(ok(text, (f) => f.addText("100% cotton"))).toBe(false);
   });
 
   it("never claims 100% for a shop that did not say it", () => {

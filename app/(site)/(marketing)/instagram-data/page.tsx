@@ -17,10 +17,11 @@ export const metadata: Metadata = {
 
 const STATUS: Record<DeletionState | "unavailable", string> = {
   done: "The Instagram data for this request has been deleted.",
-  running: "The account is disconnected and its data is being deleted. This is usually finished within a few hours.",
+  running: "Automatic replies are off and the data is being deleted. This is usually finished within a few hours.",
   kept:
     "Not everything was deleted for this request. This happens when the account is connected to PostBus again after the request was made. To have the rest deleted, ask again in your Instagram settings or email us this code.",
-  not_found: "We found no connected account for this request, so there was nothing to delete. If you expected something else, email us this code.",
+  not_found:
+    "We found no connected account for this request. It may already have been deleted, or an earlier request is still deleting it. If you are unsure, email us this code.",
   unknown_code: "We do not know this code. Check that you copied all of it.",
   unavailable: "We cannot show the status right now. Please try again later.",
 };

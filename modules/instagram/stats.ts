@@ -35,12 +35,13 @@ function isPerson(userAgent: string | null) {
   return Boolean(userAgent?.startsWith("Mozilla/")) && !BOT.test(userAgent ?? "");
 }
 
-async function saveTap(admin: SupabaseClient, organizationId: string, code: string) {
+/** The numbers count the first tap. The 7 days for an order count from the last one, as they do in the customer's browser. */
+async function saveTap(admin: SupabaseClient, organizationId: string, code: string, first: boolean) {
+  const now = new Date().toISOString();
+  const save = (values: { tapped_at?: string; last_opened_at: string }) =>
+    admin.from("instagram_clicks").update(values).eq("organization_id", organizationId).eq("code", code);
   try {
-    unwrap(
-      "save the tap",
-      await inTime(admin.from("instagram_clicks").update({ tapped_at: new Date().toISOString() }).eq("organization_id", organizationId).eq("code", code).is("tapped_at", null))
-    );
+    unwrap("save the tap", await inTime(first ? save({ tapped_at: now, last_opened_at: now }).is("tapped_at", null) : save({ last_opened_at: now })));
   } catch (error) {
     // The customer can still buy. Only the counting is lost.
     logError("instagram.tap_not_saved", { organizationId, message: message(error) });
@@ -79,7 +80,7 @@ export async function openClick(admin: SupabaseClient, code: string, userAgent: 
     if (!click) return publicAppOrigin();
     const [address] = await Promise.all([
       shopAddress(admin, click.organization_id, click.product_id, code),
-      !click.tapped_at && isPerson(userAgent) ? saveTap(admin, click.organization_id, code) : null,
+      isPerson(userAgent) ? saveTap(admin, click.organization_id, code, !click.tapped_at) : null,
     ]);
     return address ?? publicAppOrigin();
   } catch (error) {

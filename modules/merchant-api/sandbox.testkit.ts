@@ -87,6 +87,10 @@ class Query implements PromiseLike<unknown> {
     this.where.push(`${ident(column)} is ${String(value)}`);
     return this;
   }
+  not(column: string, operator: "like", value: string) {
+    this.where.push(`${ident(column)} not ${operator} ${this.param(value)}`);
+    return this;
+  }
   in(column: string, values: unknown[]) {
     this.where.push(`${ident(column)}::text = any(${this.param(values.map(String))}::text[])`);
     return this;

@@ -89,15 +89,25 @@ export async function walletCreditEquivalent(organizationId: string) {
   return Number(available / rate);
 }
 
-/** Whether the wallet can pay for one more of these at its own price, as a reservation would decide. Without a price it cannot. */
-export async function walletCanPayAi(organizationId: string, feature: AiFeature): Promise<boolean> {
+async function walletQuote(organizationId: string, feature: AiFeature) {
   const db = walletDb();
-  if (!db) return false;
+  if (!db) return null;
   const { data, error } = await db.rpc("wallet_ai_quote", { p_org: organizationId, p_feature: feature });
   if (error) throw new WalletLookupError("Could not read the price or the wallet balance.");
   const quote = data as { status?: string; chargeMicros?: string; affordable?: boolean } | null;
+  return quote?.status === "OK" ? quote : null;
+}
+
+/** Whether the wallet can pay for one more of these at its own price, as a reservation would decide. Without a price it cannot. */
+export async function walletCanPayAi(organizationId: string, feature: AiFeature): Promise<boolean> {
+  const quote = await walletQuote(organizationId, feature);
   // Something free is given without looking at the wallet.
-  return quote?.status === "OK" && (quote.chargeMicros === "0" || quote.affordable === true);
+  return quote !== null && (quote.chargeMicros === "0" || quote.affordable === true);
+}
+
+/** What one of these costs this workspace, in micros. Null without a price. */
+export async function walletAiPrice(organizationId: string, feature: AiFeature): Promise<string | null> {
+  return (await walletQuote(organizationId, feature))?.chargeMicros ?? null;
 }
 
 export type WalletAiChargeResult = {

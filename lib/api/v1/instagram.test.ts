@@ -101,9 +101,10 @@ describe("Instagram API", () => {
       freeReplies: { left: 100, total: 100 },
       storeProblem: null,
       billing: "credits",
+      replyPrice: null,
     });
     await pg.exec("delete from instagram_connections");
-    expect(await call("GET", "instagram")).toEqual({ connection: null, freeReplies: null, storeProblem: null, billing: null });
+    expect(await call("GET", "instagram")).toEqual({ connection: null, freeReplies: null, storeProblem: null, billing: null, replyPrice: null });
   });
 
   it("says what really pays for a reply, and nothing when that cannot be read", async () => {
@@ -117,10 +118,14 @@ describe("Instagram API", () => {
       expect(await billing()).toBe("credits");
       await mode("return 'wallet';");
       expect(await billing()).toBe("wallet");
+      // Without a price function the price is not known. What pays is.
+      expect(await call("GET", "instagram")).toMatchObject({ replyPrice: null });
+      await pg.exec("create function wallet_ai_quote(p_org uuid, p_feature text) returns jsonb language sql as $$ select '{\"status\":\"OK\",\"chargeMicros\":\"300000\",\"affordable\":false}'::jsonb $$");
+      expect(await call("GET", "instagram")).toMatchObject({ billing: "wallet", replyPrice: "300000" });
       await mode("raise exception 'down';");
       expect(await billing()).toBeNull();
     } finally {
-      await pg.exec("drop function if exists wallet_ai_mode(uuid)");
+      await pg.exec("drop function if exists wallet_ai_mode(uuid); drop function if exists wallet_ai_quote(uuid, text)");
     }
   });
 
@@ -189,6 +194,14 @@ describe("Instagram API", () => {
     expect(await row()).toMatchObject({ status: "DISCONNECTED", encrypted_token: null });
     expect(await row(OTHER_ORG)).toMatchObject({ status: "CONNECTED", encrypted_token: expect.any(String) });
     await expect(save({ tone: "short" })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("does not turn anything on again while the account's data is being deleted", async () => {
+    await pg.query("update instagram_connections set deletion_code = 'code' where organization_id = $1", [ORG]);
+    await expect(save({ aiOn: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("is being deleted") });
+    expect(await row()).toMatchObject({ ai_on: false });
+    await pg.exec("update instagram_connections set deletion_code = null");
+    expect(await save({ aiOn: true })).toMatchObject({ connection: { aiOn: true } });
   });
 });
 
@@ -483,6 +496,18 @@ describe("the menu and the bell", () => {
     vi.stubEnv("INSTAGRAM_ORG_ALLOWLIST", OTHER_ORG);
     expect(await instagramMenu(ORG)).toEqual({ open: false, connected: false });
     expect(await instagramMenu(undefined)).toEqual({ open: false, connected: false });
+  });
+
+  it("shows Instagram notices only to members who may read the chats, and still fills their list", async () => {
+    await pg.query("insert into notifications (organization_id, type, title, body, created_at) select $1, 'order.created', 'Order', 'o', now() - interval '1 day' from generate_series(1, 3)", [ORG]);
+    await pg.query("insert into notifications (organization_id, type, title, body) select $1, 'instagram.needs_you', 'Needs you', '@asha.k wants to talk' from generate_series(1, 30)", [ORG]);
+    const types = async (ctx: TenantContext) => {
+      const request = new NextRequest("https://www.postbus.in/api/v1/notifications");
+      const { items } = (await dispatchTenantRoutes(request, admin, ctx, { key: "GET notifications", path: "notifications", method: "GET", slugs: ["notifications"] })) as { items: Array<{ type: string }> };
+      return items.map((item) => item.type);
+    };
+    expect(await types(member(["orders.read"]))).toEqual(["order.created", "order.created", "order.created"]);
+    expect(new Set(await types(operator()))).toEqual(new Set(["instagram.needs_you"]));
   });
 
   it("links a notice to the page or the chat, for members who may open it", () => {

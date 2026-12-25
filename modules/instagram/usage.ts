@@ -4,9 +4,10 @@ import { AI_CREDIT_REASON_INSTAGRAM } from "@/modules/ai-credits/constants";
 import { finalizeAiCreditReservation, releaseAiCreditReservation, reserveAiCredits } from "@/modules/ai-credits/service";
 import { getOrganizationEntitlements } from "@/modules/billing/entitlements";
 import { unwrap } from "@/modules/instagram/db";
-import { WalletLookupError, walletBillsAi, walletCanPayAi } from "@/modules/wallet/ai-billing";
+import { replyCost } from "@/modules/instagram/reply-cost";
+import { WalletLookupError, walletAiPrice, walletBillsAi, walletCanPayAi } from "@/modules/wallet/ai-billing";
 
-export const DAY_CAP = 1000;
+const DAY_CAP = 1000;
 const CHAT_CAP = 30;
 /** India has no daylight saving. */
 const INDIA_MS = 5.5 * 60 * 60 * 1000;
@@ -131,8 +132,21 @@ async function pause(admin: SupabaseClient, organizationId: string, conn: Connec
   await tellOwner(admin, organizationId, conn, "instagram.paused", PAUSED, text);
 }
 
+/** What pays for a reply after the free ones, and its price in the wallet. Null is what could not be read. */
+export async function replyBilling(organizationId: string): Promise<{ billing: "wallet" | "credits" | null; replyPrice: string | null }> {
+  let billing: "wallet" | "credits" | null = null;
+  try {
+    billing = (await walletBillsAi(organizationId, { strict: true })) ? "wallet" : "credits";
+    return { billing, replyPrice: billing === "wallet" ? await walletAiPrice(organizationId, "instagram_reply") : null };
+  } catch (error) {
+    if (error instanceof WalletLookupError) return { billing, replyPrice: null };
+    throw error;
+  }
+}
+
 async function creditsTakeOver(admin: SupabaseClient, organizationId: string, conn: Connection, month: string) {
   if (conn.free_notice_month === month || (await freeTotal(admin, organizationId)) === 0) return;
+  const { billing, replyPrice } = await replyBilling(organizationId);
   if (!(await change(admin, organizationId, conn, "free_notice_month", { free_notice_month: month }))) return;
   await tellOwner(
     admin,
@@ -140,7 +154,7 @@ async function creditsTakeOver(admin: SupabaseClient, organizationId: string, co
     conn,
     "instagram.free_replies_used",
     "Free Instagram replies are used up",
-    "This month's free AI replies on Instagram are used up. Each reply now uses 1 AI credit, or ₹0.20 if you pay from your wallet. Free replies start again on the 1st."
+    `This month's free AI replies on Instagram are used up. From now on, each reply ${replyCost(billing, replyPrice)}. Free replies start again on the 1st.`
   );
 }
 
@@ -293,20 +307,8 @@ export async function freeRepliesLeft(admin: SupabaseClient, organizationId: str
   return { left: Math.max(0, total - (sent.count ?? 0) - (waiting.count ?? 0)), total };
 }
 
-/** For when the cause is known to be gone, such as right after a top-up. A new message also ends the pause. */
-export async function clearPause(admin: SupabaseClient, organizationId: string): Promise<void> {
-  unwrap(
-    "clear the pause",
-    await admin
-      .from("instagram_connections")
-      .update({ pause_reason: null, updated_at: new Date().toISOString() })
-      .eq("organization_id", organizationId)
-      .in("status", LIVE)
-  );
-}
-
 /** Whether a reply would be answered again. Throws when that cannot be read, so the pause stays. */
-async function causeIsGone(admin: SupabaseClient, organizationId: string, reason: PauseReason): Promise<boolean> {
+export async function causeIsGone(admin: SupabaseClient, organizationId: string, reason: PauseReason): Promise<boolean> {
   if ((await getOrganizationEntitlements(admin, organizationId, { strict: true })).coverageEnded) return false;
   if (reason === "plan") return true;
   if (reason === "daily_cap") {

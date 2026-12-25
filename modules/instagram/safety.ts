@@ -235,7 +235,7 @@ function isWholeMaterial({ value, before, after }: Read) {
 function isPinCode({ value, before, after, written }: Read, facts: AllowedFacts) {
   if (!/^[1-9]\d{5}$/.test(written) || written.endsWith("000") || words.PRICE_HINT_AFTER.test(after)) return false;
   if (words.PIN_BEFORE.test(before) || words.PIN_AFTER.test(after)) return true;
-  return facts.allows(`customer ${value}`) && !words.SOLD_AT_BEFORE.test(before);
+  return facts.allows(`customer ${value}`) && !words.SOLD_AT_BEFORE.test(before) && !words.DEAL_BEFORE.test(before) && !words.DEAL_AFTER.test(after);
 }
 
 /** Unmarked numbers with another clear meaning: a size, year, order number, stock count or name. */

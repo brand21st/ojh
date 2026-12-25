@@ -1,7 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
-import { getAiCreditsRemaining } from "@/modules/ai-credits/service";
 import { getOrganizationEntitlements } from "@/modules/billing/entitlements";
 import { effectiveAiState, setAiState } from "@/modules/instagram/chats";
 import type { Card } from "@/modules/instagram/client";
@@ -10,7 +9,7 @@ import { unwrap } from "@/modules/instagram/db";
 import { buildCards } from "@/modules/instagram/products";
 import { CARDS_LINE, HANDOVER_LINE, sendToCustomer, writeReply } from "@/modules/instagram/reply";
 import type { AiState, SendStatus, Sender } from "@/modules/instagram/types";
-import { DAY_CAP, freeRepliesLeft } from "@/modules/instagram/usage";
+import { causeIsGone } from "@/modules/instagram/usage";
 
 /** What the Instagram page reads and does. Every query names the workspace. */
 const LIST_SIZE = 30;
@@ -237,28 +236,13 @@ export async function changeAiState(admin: SupabaseClient, organizationId: strin
 
 // ---------------------------------------------------------------- pause
 
-async function stillTrue(admin: SupabaseClient, organizationId: string, reason: "credits" | "daily_cap"): Promise<boolean> {
-  if (reason === "credits") {
-    if ((await freeRepliesLeft(admin, organizationId)).left > 0) return false;
-    return (await getAiCreditsRemaining(admin, organizationId)) < 1;
-  }
-  const sent = await admin
-    .from("instagram_reply_usage")
-    .select("key", { count: "exact", head: true })
-    .eq("organization_id", organizationId)
-    .eq("day", indiaDay())
-    .eq("state", "sent");
-  unwrap("count today's replies", sent);
-  return (sent.count ?? 0) >= DAY_CAP;
-}
-
 /** Why AI replies stand still now. The saved reason changes only with the next message or the minute job, so it is checked here. */
 export async function currentPause(admin: SupabaseClient, conn: Connection): Promise<Connection["pauseReason"]> {
   const { organizationId, pauseReason } = conn;
   try {
     if ((await getOrganizationEntitlements(admin, organizationId, { strict: true })).coverageEnded) return "plan";
-    if (!pauseReason || pauseReason === "plan") return null;
-    return (await stillTrue(admin, organizationId, pauseReason)) ? pauseReason : null;
+    if (!pauseReason) return null;
+    return (await causeIsGone(admin, organizationId, pauseReason)) ? null : pauseReason;
   } catch (error) {
     logError("instagram.pause_not_checked", { organizationId, message: error instanceof Error ? error.message : "unknown" });
     return pauseReason;

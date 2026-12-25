@@ -139,7 +139,7 @@ export async function deleteAccountData(admin: SupabaseClient, request: SignedRe
 type Marked = Account & { deletion_code: string };
 
 /**
- * Takes away the token and all that names the account, so nothing can be sent or received any more. False when
+ * Takes away the token and the account's names, so nothing can be sent or received any more. False when
  * the owner has connected again since: that clears the mark, and nothing else does.
  */
 async function forget(admin: SupabaseClient, account: Marked): Promise<boolean> {
@@ -152,9 +152,9 @@ async function forget(admin: SupabaseClient, account: Marked): Promise<boolean> 
       .from("instagram_connections")
       .update({
         ...STOPPED,
-        // A new login of the same account gets its own row, which this deletion does not touch.
+        // A new login of the same account gets its own row, which this deletion does not touch. app_scoped_id stays
+        // until the row goes: a repeat of Meta's request finds this deletion by it.
         ig_user_id: `deleted:${id}`,
-        app_scoped_id: null,
         username: null,
         shop_facts: "",
         connected_by: null,

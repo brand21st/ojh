@@ -9,7 +9,9 @@ import { createPgSupabase } from "@/modules/merchant-api/sandbox.testkit";
 const mocks = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => mocks.db, hasAdminClient: () => true }));
 
-import { clearEndedPauses, clearPause, freeRepliesLeft, reserveReply, settleReply } from "@/modules/instagram/usage";
+import { loadConnection } from "@/modules/instagram/connection";
+import { currentPause } from "@/modules/instagram/dashboard";
+import { clearEndedPauses, freeRepliesLeft, reserveReply, settleReply } from "@/modules/instagram/usage";
 
 const NOW = new Date("2027-01-10T06:00:00Z");
 const DAY = 86_400_000;
@@ -426,13 +428,26 @@ describe("pauses and notices", () => {
     expect(notice.body).not.toMatch(/free/i);
   });
 
-  it("clears a pause by hand, in one workspace only", async () => {
-    const other = await addWorkspace();
-    await pg.query("update instagram_connections set pause_reason = 'credits' where organization_id in ($1, $2)", [org, other.id]);
-    await clearPause(db(), org);
-    expect(await pause()).toBeNull();
-    org = other.id;
-    expect(await pause()).toBe("credits");
+  it("tells a workspace what one reply costs it from now on", async () => {
+    const lastNotice = async () => (await rows<{ body: string }>("select body from notifications where organization_id = $1 order by created_at desc limit 1", [org]))[0].body;
+    await alreadySent(100);
+    expect(await reserve("a")).toEqual({ ok: true, kind: "credit" });
+    expect(await lastNotice()).toContain("each reply uses 1 AI credit. Free replies start again on the 1st.");
+
+    ({ id: org, chatId } = await addWorkspace());
+    await alreadySent(100);
+    await useWallet(5);
+    await pg.query("insert into wallet_pricing_rules (service, organization_id, ai_feature, per_unit_micros, effective_from) values ('ai', $1, 'instagram_reply', 350000, '2026-01-01')", [org]);
+    expect(await reserve("b")).toEqual({ ok: true, kind: "credit" });
+    expect(await lastNotice()).toContain("each reply uses ₹0.35 from your wallet.");
+
+    // The reply does not wait for a price that cannot be read.
+    ({ id: org, chatId } = await addWorkspace());
+    await alreadySent(100);
+    await useWallet(5);
+    broken = { wallet_ai_quote: "before" };
+    expect(await reserve("c")).toEqual({ ok: true, kind: "credit" });
+    expect(await lastNotice()).toContain("each reply is paid from your wallet.");
   });
 });
 
@@ -441,6 +456,7 @@ describe("ending a pause without a new message", () => {
   const DAILY = "Instagram replies are paused";
   /** The test database stamps notices with the real time. */
   const stamp = () => pg.query("update notifications set created_at = $1 where created_at < '2027-01-01'", [new Date().toISOString()]);
+  const endPause = () => pg.query("update instagram_connections set pause_reason = null where organization_id = $1", [org]);
   const topUp = async (micros: number) => {
     const admin = randomUUID();
     await pg.query("insert into platform_admins (user_id) values ($1)", [admin]);
@@ -453,14 +469,17 @@ describe("ending a pause without a new message", () => {
     await pg.query("insert into wallet_pricing_rules (service, organization_id, ai_feature, per_unit_micros, effective_from) values ('ai', $1, 'instagram_reply', 300000, '2026-01-01')", [org]);
     // Enough for the general price of a credit, not for a reply.
     expect(await wallet()).toEqual({ balance: 200_000, held: 0 });
+    const shown = async () => currentPause(db(), (await loadConnection(db(), org))!);
     for (const key of ["a", "b", "c"]) {
       expect(await reserve(key)).toEqual({ ok: false, reason: "credits" });
       await sweep();
       expect(await pause()).toBe("credits");
+      expect(await shown()).toBe("credits");
       later(5 * 60_000);
     }
     expect(await notices()).toEqual([DAILY]);
     await topUp(100_000);
+    expect(await shown()).toBeNull();
     await sweep();
     expect(await pause()).toBeNull();
     expect(await reserve("d")).toEqual({ ok: true, kind: "credit" });
@@ -494,7 +513,7 @@ describe("ending a pause without a new message", () => {
       return (await notices()).length;
     };
     expect(await pausedAgain("a")).toBe(1);
-    await clearPause(db(), org);
+    await endPause();
     later(60_000);
     expect(await pausedAgain("b")).toBe(1);
     expect(await pause()).toBe("credits");
@@ -505,7 +524,7 @@ describe("ending a pause without a new message", () => {
     later(60_000);
     expect(await pausedAgain("d")).toBe(2);
 
-    await clearPause(db(), org);
+    await endPause();
     later(DAY + 60_000);
     expect(await pausedAgain("e")).toBe(3);
   });

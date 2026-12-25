@@ -17,8 +17,7 @@ import { CHAT_FILTERS, changeAiState, currentPause, listChats, readThread, sendS
 import { isInstagramOpenForOrg } from "@/modules/instagram/flags";
 import { storeReady } from "@/modules/instagram/products";
 import { instagramStats } from "@/modules/instagram/stats";
-import { freeRepliesLeft } from "@/modules/instagram/usage";
-import { WalletLookupError, walletBillsAi } from "@/modules/wallet/ai-billing";
+import { freeRepliesLeft, replyBilling } from "@/modules/instagram/usage";
 import { couponWindowState, type CouponStatus } from "@/modules/storefront/coupons/engine";
 
 const settingsSchema = z.strictObject({
@@ -54,35 +53,28 @@ export type InstagramView = {
   storeProblem: keyof typeof STORE_PROBLEM | null;
   /** What pays for AI replies in this workspace. Null when that could not be read, or no account is connected. */
   billing: "wallet" | "credits" | null;
+  /** What the wallet pays for one reply, in micros. Null when that could not be read, or credits pay. */
+  replyPrice: string | null;
 };
-
-/** The same question the charge asks. The wallet being switched on for PostBus does not mean this workspace pays with it. */
-async function readBilling(organizationId: string): Promise<InstagramView["billing"]> {
-  try {
-    return (await walletBillsAi(organizationId, { strict: true })) ? "wallet" : "credits";
-  } catch (error) {
-    if (error instanceof WalletLookupError) return null;
-    throw error;
-  }
-}
 
 /** What the dashboard may see. Fields are named one by one, so a new column never leaks by itself. */
 async function publicView(db: SupabaseClient, organizationId: string): Promise<InstagramView> {
   const connection = await loadConnection(db, organizationId);
-  if (!connection) return { connection: null, freeReplies: null, storeProblem: null, billing: null };
+  if (!connection) return { connection: null, freeReplies: null, storeProblem: null, billing: null, replyPrice: null };
   const { status, username, aiOn, commentsOn, storiesOn, tone, shopFacts, couponIds } = connection;
   const live = LIVE.includes(status);
-  const [pauseReason, freeReplies, store, billing] = await Promise.all([
+  const [pauseReason, freeReplies, store, paid] = await Promise.all([
     live ? currentPause(db, connection) : null,
     live ? freeRepliesLeft(db, organizationId) : null,
     live ? storeReady(db, organizationId) : null,
-    live ? readBilling(organizationId) : null,
+    live ? replyBilling(organizationId) : null,
   ]);
   return {
     connection: { status, username, aiOn, commentsOn, storiesOn, tone, shopFacts, couponIds, pauseReason },
     freeReplies,
     storeProblem: store && !store.ok ? store.reason : null,
-    billing,
+    billing: paid?.billing ?? null,
+    replyPrice: paid?.replyPrice ?? null,
   };
 }
 
@@ -128,10 +120,18 @@ async function saveSettings(db: SupabaseClient, organizationId: string, body: un
     })
     .eq("organization_id", organizationId)
     .in("status", LIVE)
+    // A deletion that is still running has switched everything off, and nothing may switch it on again.
+    .is("deletion_code", null)
     .select("id")
     .maybeSingle();
   if (error) throw new Error(`Instagram settings could not be saved: ${error.message}`);
-  if (!data) throw notConnected();
+  if (data) return;
+  const connection = await loadConnection(db, organizationId);
+  if (!connection || !LIVE.includes(connection.status)) throw notConnected();
+  throw new AppError(
+    ERROR_CODES.CONFLICT,
+    "This Instagram account's data is being deleted, so nothing can be changed here. You can connect it again when that is finished."
+  );
 }
 
 const notConnected = () => new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "Connect an Instagram account first.");

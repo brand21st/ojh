@@ -58,9 +58,11 @@ export const DISCOUNT_AFTER = near(
 );
 /** In "10% discount ₹1349" the discount is the 10%, and ₹1349 is the price. */
 const FREE_DISCOUNT = String.raw`(?<!(?:after|no|without|post) (?:the |any |your )?|\d ?(?:%|percent|/-|rs|rupees|രൂപ|रुपये)? ?(?:flat )?)discount`;
-/** "100% cotton" is a fabric. "100% refund" and "get 100%" are promises. */
+const MONEY_BACK = String.raw`${START}(?:refund\p{L}*|returned|money ?back|[vw]aa?pas\p{L}*|thiri(?:ke|ch)\p{L}*)|वापस|वापिस|वापसी|मनी ?बैक|रिफ़?ंड|തിരികെ|തിരിച്ച|മണി ?ബാക്ക|റീഫണ്ട`;
+const GUARANTEE = String.raw`${START}(?:gu?ar+[ae]nt|gaur+[ae]nt|gyarant|gurant|urapp)\p{L}*|गारंटी|गारन्टी|गैरंटी|ഗ്യാര|ഗാരണ്ട|ഗാരന്റ|ഉറപ്പ`;
+/** "100% cotton" is a fabric. "100% refund", "100% guarantee" and "get 100%" are promises. */
 export const NOT_A_MATERIAL = near(
-  String.raw`${DISCOUNT_WORD}|${START}(?:refund|money ?back|free|offers?|get|give|save|extra|advance|cheaper|kizhiv\p{L}*)${END}|फ्री|मुफ्त|ऑफर|ഫ്രീ|റീഫണ്ട|रिफंड`,
+  String.raw`${DISCOUNT_WORD}|${MONEY_BACK}|${GUARANTEE}|${START}(?:free|offers?|get|give|save|extra|advance|cheaper|kizhiv\p{L}*)${END}|फ्री|मुफ्त|ऑफर|ഫ്രീ`,
 );
 export const DISCOUNT_BEFORE = near(
   String.raw`(?:${START}(?:saves?|saving|${FREE_DISCOUNT}|coupon|voucher|less|minus|flat|cash ?back|(?:reduced?|lower|cut|drop|deduct|knock off|take off)(?: (?:the|its|your|price|rate|cost|it|this)){0,3})|छूट|കിഴിവ്|ഡിസ്കൗണ്ട്)(?: (?:of|is|are|will|be|up ?to|by|an?|the|flat|you|for|worth|amount|extra|give))*[ :=-]*${SIGN}\s*$`,
@@ -117,6 +119,12 @@ export const PIN_AFTER = near(String.raw`^[ -]?(?:ലേക്ക|ilekk?u?${END}
 export const SOLD_AT_BEFORE = near(
   String.raw`(?:${START}(?:prices?|costs?|priced|rate|mrp|charges?|fees?|vila|kee?mat|daam|total|advance|balance|deposit|pay|only|just|sirf|bas|it is|it's|this is)${END}|വില|ചാർജ്?|कीमत|दाम|चार्ज|सिर्फ)(?: (?:is|are|of|only|just|will|be|hai|है|now|aanu|sirf))*[ :=-]*$`,
 );
+/** Beside these a six-digit number is what the customer offered, not where the customer lives. */
+const DEAL = "(?:done|deal|final|agreed|accepted)";
+export const DEAL_BEFORE = near(
+  String.raw`${START}(?:${DEAL}|(?:give|giving|sell|selling|get|have|take|do|yours|offer)(?: (?:it|this|that|one|them|to|you))*)(?: (?:for|at|is|on))?[ :=-]*$`,
+);
+export const DEAL_AFTER = near(String.raw`^(?: (?:is|it is|me(?:in)?|pe|par|में|पर))? ?${DEAL}${END}|^-?ന് ?ത[രന]`);
 const SIZE = "(?:sizes?|saiz|സൈസ്|साइज)";
 /** "sizes 38, 40 and 42": earlier sizes may stand in between. */
 export const SIZE_BEFORE = near(String.raw`${START}${SIZE}(?: (?:no|number|is|are|in))?[ :]*(?:\d{1,3} ?(?:,|and|or|to|-|/|&|aur|और|um) ?)*$`);

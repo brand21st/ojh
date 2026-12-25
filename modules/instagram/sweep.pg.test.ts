@@ -645,9 +645,9 @@ describe("requests from Meta", () => {
     await says("Hello");
     const { confirmation_code: code } = (await (await askDeletion()).json()) as { confirmation_code: string };
     const [row] = await rows("select * from instagram_connections where deletion_code = $1", [code]);
-    expect(row).toMatchObject({ status: "DISCONNECTED", encrypted_token: null, username: null, app_scoped_id: null, shop_facts: "", ai_on: false });
+    expect(row).toMatchObject({ status: "DISCONNECTED", encrypted_token: null, username: null, app_scoped_id: OWNER, shop_facts: "", ai_on: false });
     expect(row.ig_user_id).not.toBe("1784");
-    expect(await page(code)).toContain("being deleted");
+    expect(await page(code)).toContain("Automatic replies are off and the data is being deleted. This is usually finished within a few hours.");
 
     // The owner connects the same account again before the rest is gone. That login is new data.
     await rows("insert into instagram_connections (organization_id, ig_user_id, app_scoped_id, encrypted_token) values ($1, '1784', $2, 'new')", [ORG, OWNER]);
@@ -660,12 +660,37 @@ describe("requests from Meta", () => {
     expect(await page(code)).toContain("has been deleted");
   });
 
+  it("gives a repeat of a request the first code while the deletion runs, and leaves a newer login alone", async () => {
+    await pg.exec("update instagram_connections set login_at = now() - interval '1 day'");
+    broken.add("instagram_delete_chats");
+    const ask = async () => ((await (await askDeletion(OWNER, MINUTE)).json()) as { confirmation_code: string }).confirmation_code;
+    const first = await ask();
+    expect(await ask()).toBe(first);
+    expect(await page(first)).toContain("being deleted");
+
+    // The owner logs in again, after Meta made the request.
+    await rows("insert into instagram_connections (organization_id, ig_user_id, app_scoped_id, encrypted_token, login_at) values ($1, '1784', $2, 'new', now())", [ORG, OWNER]);
+    expect(await ask()).toBe(first);
+    broken.clear();
+    await nextHour();
+    await runInstagramSweep(db());
+    expect(await page(first)).toContain("has been deleted");
+
+    // Nothing is left that the request is about.
+    const late = await ask();
+    expect(late).not.toBe(first);
+    expect(await page(late)).toContain("no connected account");
+    expect(await rows("select ig_user_id, status, encrypted_token, deletion_code from instagram_connections where organization_id = $1", [ORG])).toEqual([
+      { ig_user_id: "1784", status: "CONNECTED", encrypted_token: "new", deletion_code: null },
+    ]);
+  });
+
   it("gives a proper answer for an account it does not know", async () => {
     const response = await askDeletion("123");
     const { confirmation_code: code } = (await response.json()) as { confirmation_code: string };
     expect(response.status).toBe(200);
     expect(await connection()).toMatchObject({ status: "CONNECTED" });
-    expect(await page(code)).toContain("no connected account");
+    expect(await page(code)).toContain("We found no connected account for this request. It may already have been deleted, or an earlier request is still deleting it. If you are unsure, email us this code.");
     expect(await page("0".repeat(20))).toContain("do not know this code");
     expect(await page("<b>x</b>")).not.toContain("<b>x</b>");
     expect((await deauthorize(callback("deauthorize", `signed_request=${signed("123")}`))).status).toBe(200);

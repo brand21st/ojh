@@ -128,6 +128,10 @@ describe("answering", () => {
     expect(await usage()).toEqual(["sent"]);
     expect(await chat()).toMatchObject({ ai_state: "on", reply_due_at: null, reply_lock_until: null, disclosed_at: expect.any(Date) });
     expect(ai.bodies[0]).toMatchObject({ temperature: 0.3, model: "openai/gpt-5.4-mini" });
+    // The logger hides every field whose name contains "token".
+    const done = logs.find((line) => line.includes("instagram.reply_done"))!;
+    expect(done).toMatch(/aiIn\W+[1-9]\d*\W+aiOut\W+[1-9]/);
+    expect(done).not.toContain("redacted");
     expect(await rows("select chat_id from instagram_clicks")).toEqual([{ chat_id: chatId }]);
   });
 

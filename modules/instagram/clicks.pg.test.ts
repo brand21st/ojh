@@ -66,7 +66,7 @@ const pay = (orderId: string) => rows("update merchant_storefront_payments set p
 /** An order as it is after a customer tapped Buy now and paid or chose COD. */
 async function fromInstagram(input: NewOrder = {}) {
   const id = await order(input);
-  await rows("insert into instagram_clicks (code, organization_id, tapped_at, order_id) values (substr(md5($1::text), 1, 16), $2, coalesce($3::timestamptz, now()) - interval '1 hour', $1::uuid)", [id, input.org ?? ORG, input.at ?? null]);
+  await rows("insert into instagram_clicks (code, organization_id, order_id, tapped_at, last_opened_at) select substr(md5($1::text), 1, 16), $2, $1::uuid, t, t from (select coalesce($3::timestamptz, now()) - interval '1 hour' as t) at", [id, input.org ?? ORG, input.at ?? null]);
   return id;
 }
 const numbers = async (days: 7 | 30 | 90 = 30) => {
@@ -283,7 +283,7 @@ describe("/ig/{code}", () => {
 describe("placing an order", () => {
   const tapped = async (ago = "1 hour", org = ORG) => {
     const code = await click(undefined, org);
-    await rows(`update instagram_clicks set tapped_at = now() - interval '${ago}' where code = $1`, [code]);
+    await rows(`update instagram_clicks set tapped_at = now() - interval '${ago}', last_opened_at = now() - interval '${ago}' where code = $1`, [code]);
     return code;
   };
 
@@ -304,13 +304,26 @@ describe("placing an order", () => {
     expect(await rows("select code from instagram_clicks where order_id is not null")).toEqual([]);
   });
 
-  it("ignores a code first tapped more than 7 days ago", async () => {
+  it("ignores a code last opened more than 7 days ago", async () => {
     const old = await tapped("7 days 1 minute");
     const recent = await tapped("6 days 23 hours");
-    await openClick(admin, old, SAFARI);
     await placeOrder(old);
     const { orderId } = await placeOrder(recent);
     expect([(await row(old)).order_id, (await row(recent)).order_id]).toEqual([null, orderId]);
+  });
+
+  it("counts an order after an old link was opened again, still as one tap at its first time", async () => {
+    const code = await tapped("60 days");
+    const { tapped_at: first } = await row(code);
+    await openClick(admin, code, "WhatsApp/2.24.20.89 A");
+    await placeOrder(code);
+    expect((await row(code)).order_id).toBeNull();
+    await openClick(admin, code, SAFARI);
+    const { orderId } = await placeOrder(code);
+    expect(await row(code)).toEqual({ tapped_at: first, order_id: orderId });
+    await rows("update orders set payment_status = 'COD' where id = $1", [orderId]);
+    expect(await instagramStats(admin, ORG, 30)).toMatchObject({ taps: 0, orders: 1 });
+    expect(await instagramStats(admin, ORG, 90)).toMatchObject({ taps: 1, orders: 1 });
   });
 
   it("keeps the first order when the customer orders again with the same click", async () => {
@@ -351,7 +364,7 @@ describe("placing an order", () => {
     const cancelled = [await order({ status: "CANCELLED" }), await order({ status: "CANCELLED" })];
     await attach(code, cancelled[0]);
     await attach(old, cancelled[1]);
-    await rows("update instagram_clicks set tapped_at = now() - interval '8 days' where code = $1", [old]);
+    await rows("update instagram_clicks set tapped_at = now() - interval '8 days', last_opened_at = now() - interval '8 days' where code = $1", [old]);
     const next = await order();
     await attach(old, next);
     expect((await row(old)).order_id).toBe(cancelled[1]);
@@ -445,6 +458,15 @@ describe("instagramStats", () => {
     expect((await numbers()).orders).toBe(8);
   });
 
+  it("does not count a COD order without an advance that was refunded or failed", async () => {
+    const counted = await fromInstagram({ total: 500 });
+    await fromInstagram({ total: 300, advance: 0 });
+    for (const status of ["REFUNDED", "FAILED"]) {
+      await rows("update orders set payment_status = $2::payment_status where id = $1", [counted, status]);
+      expect(await numbers()).toEqual({ orders: 1, sales: 300 });
+    }
+  });
+
   it("says no for another workspace's order", async () => {
     const id = await order();
     const counts = async (org: string) => (await rows<{ yes: boolean }>("select instagram_order_counts($1, $2) as yes", [org, id]))[0].yes;
@@ -480,7 +502,7 @@ describe("instagramStats", () => {
     const theirs = await click(undefined, OTHER_ORG);
     await openClick(admin, theirs, SAFARI);
     // A click of ours that points at their order, and a payment row of theirs on our order.
-    await rows("insert into instagram_clicks (code, organization_id, tapped_at, order_id) values ('BBBBBBBBBBBBBBBB', $1, now(), $2)", [ORG, await order({ org: OTHER_ORG })]);
+    await rows("insert into instagram_clicks (code, organization_id, tapped_at, last_opened_at, order_id) values ('BBBBBBBBBBBBBBBB', $1, now(), now(), $2)", [ORG, await order({ org: OTHER_ORG })]);
     expect(await instagramStats(admin, ORG, 90)).toEqual({ chats: 0, taps: 1, orders: 0, sales: 0 });
     expect(await instagramStats(admin, OTHER_ORG, 90)).toMatchObject({ taps: 2, orders: 1, sales: 500 });
   });

@@ -667,7 +667,8 @@ async function answer(admin: SupabaseClient, held: Held, chatFetch?: ChatFetch):
   // Before settling: after a crash in between, the open reservation leads the next run back here. After a hand-over the seller knows already.
   if (status === "unknown" && !handover) await tellUnclear(admin, organizationId, chat.id);
   if (reserved) await settle(admin, { organizationId, key, sent: status === "sent" && chargeable });
-  logInfo("instagram.reply_done", { organizationId, chatId, status, handover, cards: cards.length, model, tokensIn, tokensOut, ms: Date.now() - startedAt });
+  // Not named tokens: the logger hides every field with that word in its name.
+  logInfo("instagram.reply_done", { organizationId, chatId, status, handover, cards: cards.length, model, aiIn: tokensIn, aiOut: tokensOut, ms: Date.now() - startedAt });
   try {
     return await afterSend(admin, { held, conn, status, disclosed: disclose, handover });
   } catch (error) {

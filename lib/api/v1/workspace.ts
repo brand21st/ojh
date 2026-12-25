@@ -172,12 +172,10 @@ export async function handleWorkspaceRoutes(
   }
 
   if (key === "GET notifications") {
-    const { data } = await supabase
-      .from("notifications")
-      .select("*")
-      .eq("organization_id", ctx.organizationId)
-      .order("created_at", { ascending: false })
-      .limit(30);
+    const all = supabase.from("notifications").select("*").eq("organization_id", ctx.organizationId);
+    // These name customers who wrote on Instagram.
+    const visible = ctx.permissions.includes("instagram.chat") ? all : all.not("type", "like", "instagram.%");
+    const { data } = await visible.order("created_at", { ascending: false }).limit(30);
     return {
       items: (data ?? []).map((item) => ({
         ...item,
