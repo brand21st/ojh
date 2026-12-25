@@ -72,9 +72,14 @@ create table if not exists public.instagram_messages (
   ig_message_id text,
   send_status text not null check (send_status in ('received', 'sending', 'sent', 'failed', 'unknown')),
   sent_by uuid references public.profiles(id) on delete set null,
+  -- Names the one answer this message belongs to. See the index below.
+  send_key text,
   created_at timestamptz not null default now(),
   unique (organization_id, ig_message_id)
 );
+-- The same answer can be sent once only, whatever crashes or runs twice. A send that surely failed may be tried again.
+create unique index if not exists instagram_messages_send_key_idx
+  on public.instagram_messages (organization_id, send_key) where send_status <> 'failed';
 create index if not exists instagram_messages_chat_idx on public.instagram_messages (chat_id, created_at desc);
 
 create table if not exists public.instagram_events (
@@ -198,11 +203,11 @@ as $$
 $$;
 
 -- Saves a message and moves its chat along in one step, so a crash cannot leave one without the other.
--- Returns null, and changes nothing, when Instagram's message id was saved before. Times never move backwards.
+-- Returns null, and changes nothing, when Instagram's message id or the send key was saved before. Times never move backwards.
 create or replace function public.instagram_save_message(
   p_org uuid, p_chat uuid, p_sender text, p_status text, p_at timestamptz, p_text text,
   p_media text default null, p_cards jsonb default null, p_mid text default null, p_sent_by uuid default null,
-  p_wait_seconds int default 0
+  p_wait_seconds int default 0, p_send_key text default null
 )
 returns uuid
 language plpgsql
@@ -218,11 +223,11 @@ begin
   end if;
 
   insert into public.instagram_messages
-    (organization_id, chat_id, direction, sender, text, media, cards, ig_message_id, send_status, sent_by, created_at)
+    (organization_id, chat_id, direction, sender, text, media, cards, ig_message_id, send_status, sent_by, send_key, created_at)
   values
     (p_org, p_chat, case when p_sender = 'customer' then 'inbound' else 'outbound' end, p_sender, p_text, p_media,
-     p_cards, p_mid, p_status, p_sent_by, p_at)
-  on conflict (organization_id, ig_message_id) do nothing
+     p_cards, p_mid, p_status, p_sent_by, p_send_key, p_at)
+  on conflict do nothing
   returning id into v_id;
   if v_id is null then
     return null;
@@ -367,11 +372,11 @@ grant all on public.instagram_connections, public.instagram_chats, public.instag
 
 revoke all on function public.instagram_claim_reply(uuid, int) from public, anon, authenticated;
 revoke all on function public.instagram_claim_events(int, uuid) from public, anon, authenticated;
-revoke all on function public.instagram_save_message(uuid, uuid, text, text, timestamptz, text, text, jsonb, text, uuid, int) from public, anon, authenticated;
+revoke all on function public.instagram_save_message(uuid, uuid, text, text, timestamptz, text, text, jsonb, text, uuid, int, text) from public, anon, authenticated;
 revoke all on function public.instagram_claim_rule_send(uuid, text, text, text, int) from public, anon, authenticated;
 revoke all on function public.instagram_reserve_reply(uuid, uuid, text, int, int, timestamptz) from public, anon, authenticated;
 grant execute on function public.instagram_claim_reply(uuid, int) to service_role;
 grant execute on function public.instagram_claim_events(int, uuid) to service_role;
-grant execute on function public.instagram_save_message(uuid, uuid, text, text, timestamptz, text, text, jsonb, text, uuid, int) to service_role;
+grant execute on function public.instagram_save_message(uuid, uuid, text, text, timestamptz, text, text, jsonb, text, uuid, int, text) to service_role;
 grant execute on function public.instagram_claim_rule_send(uuid, text, text, text, int) to service_role;
 grant execute on function public.instagram_reserve_reply(uuid, uuid, text, int, int, timestamptz) to service_role;

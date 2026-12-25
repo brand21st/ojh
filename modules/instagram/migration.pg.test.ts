@@ -19,7 +19,7 @@ const TABLES = [
 const FUNCTIONS = [
   "instagram_claim_reply(uuid,int)",
   "instagram_claim_events(int,uuid)",
-  "instagram_save_message(uuid,uuid,text,text,timestamptz,text,text,jsonb,text,uuid,int)",
+  "instagram_save_message(uuid,uuid,text,text,timestamptz,text,text,jsonb,text,uuid,int,text)",
   "instagram_claim_rule_send(uuid,text,text,text,int)",
   "instagram_reserve_reply(uuid,uuid,text,int,int,timestamptz)",
 ];

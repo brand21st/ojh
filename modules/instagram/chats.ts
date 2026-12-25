@@ -26,9 +26,10 @@ type NewMessage = {
   cards?: Card[] | null;
   mid?: string;
   sentBy?: string | null;
+  sendKey?: string;
 };
 
-/** Null when Instagram's message id was saved before; then nothing changes. */
+/** Null when Instagram's message id or the send key was saved before; then nothing changes. */
 async function saveMessage(admin: SupabaseClient, organizationId: string, message: NewMessage): Promise<string | null> {
   return unwrap(
     "save a message",
@@ -44,6 +45,7 @@ async function saveMessage(admin: SupabaseClient, organizationId: string, messag
       p_mid: message.mid ?? null,
       p_sent_by: message.sentBy ?? null,
       p_wait_seconds: REPLY_WAIT_SECONDS,
+      p_send_key: message.sendKey ?? null,
     })
   );
 }
@@ -231,11 +233,15 @@ export async function removeMessage(admin: SupabaseClient, conn: Connection, mid
   if (row) await cancelEmptyReply(admin, conn.organizationId, row.chat_id);
 }
 
+type NewSend = { organizationId: string; chatId: string; sender: Sender; text: string | null; cards: Card[] | null; sentBy?: string | null };
+
+/** Like `beginSend`, but null when a message with this key was sent, or may have been. Then do not send. */
+export function beginSendOnce(admin: SupabaseClient, input: NewSend & { sendKey: string }): Promise<string | null> {
+  return saveMessage(admin, input.organizationId, { ...input, status: "sending", at: new Date() });
+}
+
 /** Call before every send. A seller's message pauses AI at once, even if the send then fails. Throws if the chat is not this workspace's. */
-export async function beginSend(
-  admin: SupabaseClient,
-  input: { organizationId: string; chatId: string; sender: Sender; text: string | null; cards: Card[] | null; sentBy?: string | null }
-): Promise<string> {
+export async function beginSend(admin: SupabaseClient, input: NewSend): Promise<string> {
   const id = await saveMessage(admin, input.organizationId, { ...input, status: "sending", at: new Date() });
   if (!id) throw new Error("Instagram: the message was not saved.");
   return id;
