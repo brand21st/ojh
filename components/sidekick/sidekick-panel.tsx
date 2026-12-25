@@ -531,7 +531,7 @@ export function SidekickPanel({ enabled }: { enabled: boolean }) {
                 rows={1}
                 placeholder="Ask about an order, a booking or your wallet"
                 aria-label="Ask Sidekick"
-                className="field-sizing-content block max-h-40 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-base leading-relaxed text-white placeholder:text-zinc-400 focus:outline-none md:text-[15px]"
+                className="field-sizing-content block max-h-40 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-base leading-relaxed text-white placeholder:text-zinc-400 outline-none! md:text-[15px]"
               />
               <div className="flex items-center justify-between gap-2">
                 <button
