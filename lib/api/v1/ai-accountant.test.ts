@@ -118,18 +118,28 @@ describe("AI Accountant routes", () => {
   describe("sold items", () => {
     const body = { organizationId: "org-2", items: [], appliesFrom: "today" };
     /** Through the dispatcher, which checks the member's role. */
-    const as = (role: "OWNER" | "VIEWER", method: string) => {
+    const as = (role: "OWNER" | "VIEWER", method: string, sent: unknown = body) => {
       const path = "ai-accountant/items";
       const route = { key: `${method} ${path}`, path, method, slugs: path.split("/") };
-      return dispatchTenantRoutes(requestFor(method, path, method === "POST" ? body : undefined), {} as SupabaseClient, { ...ctx, role, permissions: permissionsFor(role) }, route);
+      return dispatchTenantRoutes(requestFor(method, path, method === "POST" ? sent : undefined), {} as SupabaseClient, { ...ctx, role, permissions: permissionsFor(role) }, route);
     };
 
     it("are read and saved for the signed-in workspace only", async () => {
       entitlement = { status: "ACTIVE", current_period_end: future };
-      await expect(as("OWNER", "GET")).resolves.toEqual({ items: [], missingCost: 0, missingRate: 0 });
+      await expect(as("OWNER", "GET")).resolves.toEqual({ organizationId: "org-1", items: [], missingCost: 0, missingRate: 0 });
       expect(listSoldItems).toHaveBeenCalledWith(expect.anything(), "org-1", expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
       await expect(as("OWNER", "POST")).resolves.toEqual({ saved: 1 });
       expect(saveItems).toHaveBeenCalledWith(expect.anything(), "org-1", body, "user-1");
+    });
+
+    it("are refused when the edits belong to another workspace", async () => {
+      entitlement = { status: "ACTIVE", current_period_end: future };
+      await expect(as("OWNER", "POST", { ...body, expectedOrganizationId: "org-2" })).rejects.toMatchObject({
+        status: 409,
+        message: "You are signed in to a different workspace now. Nothing was saved.",
+      });
+      expect(saveItems).not.toHaveBeenCalled();
+      await expect(as("OWNER", "POST", { ...body, expectedOrganizationId: "org-1" })).resolves.toEqual({ saved: 1 });
     });
 
     it("a viewer can read but not save", async () => {

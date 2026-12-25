@@ -7,6 +7,7 @@ import ProductsPage from "@/app/(site)/dashboard/ai-accountant/products/page";
 import { clearItemCosts } from "@/components/ai-accountant/item-cost-store";
 import { ItemCostTable } from "@/components/ai-accountant/item-cost-table";
 import { signOutTo } from "@/lib/auth/leave-session";
+import { ApiError } from "@/lib/hooks/use-api";
 import type { SoldItem } from "@/modules/ai-accountant/items";
 
 const api = vi.fn();
@@ -24,7 +25,7 @@ const TEE_XL = item("v:3", "TEE", { variant: "XL", unitCostPaise: 9000 });
 const MUG = item("t:mug|", "Mug", { unitCostPaise: 5000, rateBps: 1800, hsnSac: "6912" });
 const CAP = item("s:cap", "Cap", { sku: "CAP" });
 
-type Save = { items: Array<Record<string, unknown> & { itemKey: string }>; appliesFrom: string };
+type Save = { expectedOrganizationId?: string; items: Array<Record<string, unknown> & { itemKey: string }>; appliesFrom: string };
 /** What the server has now, and every save it was sent. */
 let server: SoldItem[];
 let saves: Save[];
@@ -96,8 +97,11 @@ beforeEach(() => {
   api.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path === "/api/v1/me") return me;
     expect(path).toBe("/api/v1/ai-accountant/items");
-    if (!init?.method) return { items: server.map((row) => ({ ...row })), missingCost: 0, missingRate: 0 };
-    const save = JSON.parse(String(init.body)) as Save;
+    if (!init?.method) return { organizationId: me.organization.id, items: server.map((row) => ({ ...row })), missingCost: 0, missingRate: 0 };
+    const { expectedOrganizationId, ...save } = JSON.parse(String(init.body)) as Save;
+    if (expectedOrganizationId !== me.organization.id) {
+      throw new ApiError("You are signed in to a different workspace now. Nothing was saved.", 409, [{ code: "CONFLICT" }]);
+    }
     saves.push(save);
     onSave(save, saves.length);
     server = server.map((row) => ({ ...row, ...save.items.find((sent) => sent.itemKey === row.itemKey) }));
@@ -457,6 +461,8 @@ describe("while a save runs", () => {
     await leave();
     await finish();
     expect(text()).not.toContain("unsaved");
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith("Network problem.");
   });
 
   it("a value put back stays when the failed save was stored after all", async () => {
@@ -518,7 +524,7 @@ describe("leaving the page", () => {
     await type(cost("Tee, M"), "75");
     await type(cost("Cap, SKU CAP"), "x");
     await goAway();
-    expect(toast.warning.mock.calls).toEqual([["2 products are not saved yet. They are kept until you close this tab."]]);
+    expect(toast.warning.mock.calls).toEqual([["2 products are not saved yet. Come back to this page to save them."]]);
     expect(wouldWarn()).toBe(true);
     expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain("75");
     await open([TEE_M, CAP]);
@@ -578,14 +584,67 @@ describe("leaving the page", () => {
     }
   });
 
-  it("saves nothing when another tab changed the account or workspace", async () => {
+  it("a switch between two parts refuses the second and keeps its edits out of the new workspace", async () => {
+    const many = Array.from({ length: 510 }, (_, i) => item(`s:p${i}`, `P${i}`, { sku: `P${i}` }));
+    await open(many);
+    await click("Paste from Excel");
+    await type(document.querySelector("textarea"), many.map((row) => `${row.sku}\t10`).join("\n"));
+    await click("Fill 510 products");
+    const finish = holdSaves();
+    await click("Save changes");
+    expect(saves).toEqual([]);
+    await finish();
+    // The new workspace sells the same SKUs and already has these very costs.
+    me = { ...me, organization: { id: "org-2" } };
+    server = many.map((row) => ({ ...row, unitCostPaise: 1000 }));
+    await finish();
+    expect(saves).toHaveLength(1);
+    expect(saves[0]!.items).toHaveLength(500);
+    const message = "Saved 500 of 510 products. The rest are still here. You are signed in to a different workspace now.";
+    expect(document.querySelector("[role=alert]")!.textContent).toBe(message);
+    expect(text()).toContain("10 unsaved products");
+
+    await goAway();
+    client.clear();
+    await open(server);
+    expect(text()).not.toContain("unsaved");
+    expect(document.querySelector("[role=alert]")).toBeNull();
+  }, 30_000);
+
+  it("saves nothing when another tab changed the workspace", async () => {
     await open([TEE_M]);
     await type(cost("Tee, M"), "75");
     me = { ...me, organization: { id: "org-2" } };
     await click("Save changes");
     expect(saves).toEqual([]);
-    expect(document.querySelector("[role=alert]")!.textContent).toContain("different account or workspace");
+    expect(document.querySelector("[role=alert]")!.textContent).toBe("You are signed in to a different workspace now. Nothing was saved.");
     expect(cost("Tee, M")!.value).toBe("75");
+  });
+
+  it("a refused save is never reported as saved, even when its value was put back", async () => {
+    await open([MUG]);
+    const finish = holdSaves();
+    await type(box("HSN for Mug"), "6911");
+    await click("Save changes");
+    await type(box("HSN for Mug"), "6912");
+    await leave();
+    me = { ...me, organization: { id: "org-2" } };
+    await finish();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith("You are signed in to a different workspace now. Nothing was saved.");
+  });
+
+  it("does not take another workspace's list for its own after a failed save", async () => {
+    await open([TEE_M]);
+    await type(cost("Tee, M"), "75");
+    onSave = () => {
+      me = { ...me, organization: { id: "org-2" } };
+      server = [{ ...TEE_M, unitCostPaise: 7500 }];
+      throw new Error("Network problem.");
+    };
+    await click("Save changes");
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(text()).toContain("1 unsaved product");
   });
 
   it("signing out clears the edits before the next page loads", async () => {

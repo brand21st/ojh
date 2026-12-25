@@ -5,7 +5,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { checkEdit, dropSaved, isUnsaved, rebaseRow, savedItem, toPayload, type Edits, type ItemChanges, type ItemEdit } from "@/components/ai-accountant/item-cost-edits";
 import { onSessionEnd } from "@/lib/auth/leave-session";
-import { api } from "@/lib/hooks/use-api";
+import { api, ApiError } from "@/lib/hooks/use-api";
 import type { SoldItem } from "@/modules/ai-accountant/items";
 import type { MeResponse } from "@/types/api";
 
@@ -20,7 +20,7 @@ export const ITEMS_KEY = ["ai-accountant", "items"];
 const SAVE_AT_ONCE = 500;
 
 export type AppliesFrom = "today" | "start";
-type ItemList = { items: SoldItem[] };
+type ItemList = { organizationId: string; items: SoldItem[] };
 type ItemCosts = { edits: Edits; saving: boolean; failure: string | null; /** The last answer, until a save succeeds. */ appliesFrom: AppliesFrom };
 
 const EMPTY: ItemCosts = { edits: {}, saving: false, failure: null, appliesFrom: "today" };
@@ -34,6 +34,10 @@ export function loadItems() {
 /** Whose edits these are. */
 export function ownerOf(me: MeResponse | undefined) {
   return me?.organization ? `${me.user.id}:${me.organization.id}` : null;
+}
+
+function organizationOf(owner: string) {
+  return owner.slice(owner.indexOf(":") + 1);
 }
 
 export function unsavedRows(edits: Edits) {
@@ -89,8 +93,8 @@ export function useItemCosts(owner: string) {
 /** Said once when the page is left. */
 export function tellUnsaved(owner: string) {
   const count = unsavedRows(read(owner).edits).length;
-  if (count === 1) toast.warning("1 product is not saved yet. It is kept until you close this tab.");
-  else if (count) toast.warning(`${count} products are not saved yet. They are kept until you close this tab.`);
+  if (count === 1) toast.warning("1 product is not saved yet. Come back to this page to save it.");
+  else if (count) toast.warning(`${count} products are not saved yet. Come back to this page to save them.`);
 }
 
 /** Sends the rows in parts. Each part that is saved leaves the edits, so a retry sends only the rest. */
@@ -101,16 +105,14 @@ export async function saveItemCosts(client: QueryClient, owner: string, rows: Ar
   updateEdits(owner, (edits) => ({ ...edits, ...Object.fromEntries(keys.map((key) => [key, { ...edits[key]!, unsure: true as const }])) }));
   update(owner, { saving: true, failure: null, appliesFrom });
   const cleared = () => !held.has(owner);
-  let sent = false;
+  const organizationId = organizationOf(owner);
+  let otherWorkspace = false;
   let saved = 0;
   let failure: string | null = null;
   try {
-    // Another tab may have signed in to a different account; the server would save these there.
-    if (ownerOf(await api<MeResponse>("/api/v1/me")) !== owner) throw new Error("This browser is now signed in to a different account or workspace. Nothing was saved.");
     for (; saved < rows.length && !cleared(); saved += SAVE_AT_ONCE) {
       const part = rows.slice(saved, saved + SAVE_AT_ONCE);
-      sent = true;
-      await api(ITEMS_URL, { method: "POST", body: JSON.stringify({ items: part.map((row) => toPayload(row.edit, row.changes)), appliesFrom }) });
+      await api(ITEMS_URL, { method: "POST", body: JSON.stringify({ items: part.map((row) => toPayload(row.edit, row.changes)), appliesFrom, expectedOrganizationId: organizationId }) });
       if (cleared()) return;
       // A list that is still loading may be older than what was just saved.
       await client.cancelQueries({ queryKey: ITEMS_KEY });
@@ -119,32 +121,41 @@ export async function saveItemCosts(client: QueryClient, owner: string, rows: Ar
       updateEdits(owner, (edits) => part.reduce((next, row) => dropSaved(next, row.edit, savedItem(row.edit.item, row.changes)), edits));
     }
   } catch (error) {
+    // Another tab changed the workspace. The server refused before it wrote anything.
+    otherWorkspace = error instanceof ApiError && error.code === "CONFLICT";
     failure = error instanceof Error ? error.message : "Could not save your products. Please try again.";
   }
   if (cleared()) return;
 
   if (failure !== null) {
     const rest = keys.slice(saved);
-    if (sent) {
+    let done = saved;
+    if (otherWorkspace) {
+      updateEdits(owner, (edits) => rest.reduce((next, key) => (next[key] ? rebaseRow(next, key, next[key].item) : next), edits));
+      if (saved) failure = "You are signed in to a different workspace now.";
+    } else {
       // The failed part may be stored after all, so compare with what is stored now. If that
       // cannot be read either, the rows stay unsaved as they are.
       const list = await loadItems().catch(() => null);
       if (cleared()) return;
-      if (list) {
+      if (list?.organizationId === organizationId) {
         const stored = new Map(list.items.map((item) => [item.itemKey, item]));
         updateEdits(owner, (edits) => rest.reduce((next, key) => (stored.has(key) ? rebaseRow(next, key, stored.get(key)!) : next), edits));
+        done += rows.slice(saved).filter(({ edit }) => {
+          const item = stored.get(edit.item.itemKey);
+          return item && !isUnsaved(checkEdit({ ...edit, item, unsure: undefined }));
+        }).length;
       }
-    } else {
-      updateEdits(owner, (edits) => rest.reduce((next, key) => (next[key] ? rebaseRow(next, key, next[key].item) : next), edits));
     }
-    const unsaved = new Set(unsavedRows(read(owner).edits).map((row) => row.edit.item.itemKey));
-    const left = rest.filter((key) => unsaved.has(key)).length;
-    if (!left) failure = null;
-    else if (left < rows.length) failure = `Saved ${rows.length - left} of ${rows.length} products. The rest are still here. ${failure}`;
+    if (done === rows.length) failure = null;
+    else if (done) failure = `Saved ${done} of ${rows.length} products. The rest are still here. ${failure}`;
   }
 
-  update(owner, { saving: false, failure, appliesFrom: failure === null ? "today" : appliesFrom });
+  // The page shows a failure only next to what is still unsaved.
+  const left = unsavedRows(read(owner).edits).length;
+  update(owner, { saving: false, failure: left ? failure : null, appliesFrom: failure === null ? "today" : appliesFrom });
   if (failure === null) toast.success("Saved. Your books are updating.");
   else toast.error(failure);
-  void client.invalidateQueries({ queryKey: ["ai-accountant"] });
+  // The list would now be that of the other workspace.
+  if (!otherWorkspace) void client.invalidateQueries({ queryKey: ["ai-accountant"] });
 }
