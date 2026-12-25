@@ -19,7 +19,7 @@ const FUNCTIONS = [
   "instagram_close_campaign_sends(int)",
   "instagram_forget_people(int)",
   "instagram_delete_old_rule_sends(int)",
-  "instagram_delete_campaign_sends(uuid,uuid,int)",
+  "instagram_delete_account_batch(uuid,uuid,int)",
 ];
 
 let db: PGlite;
@@ -132,15 +132,16 @@ it("removes exactly one account's rows on a deletion request, also inside one wo
   ]);
 });
 
-it("deletes one account's sends in batches, with their claims, and keeps the links", async () => {
+it("deletes one account's sends in batches, with their claims and events, and keeps the links", async () => {
   const mine = await account(ORG, "mine");
   const old = await account(ORG, "old", "DISCONNECTED");
   for (let n = 0; n < 5; n += 1) await newSend(ORG, old.connection, old.campaign, `more-${n}`);
-  const batch = (org = ORG) => one<number>("select instagram_delete_campaign_sends($1, $2, 4) as value", [org, old.connection]);
+  await rows("insert into instagram_events (dedupe_key, organization_id, connection_id, kind) select 'e' || n, $1, case when n = 7 then $2::uuid else $3::uuid end, 'comment' from generate_series(1, 7) n", [ORG, mine.connection, old.connection]);
+  const batch = (org = ORG) => one<number>("select instagram_delete_account_batch($1, $2, 4) as value", [org, old.connection]);
   expect(await batch(OTHER_ORG)).toBe(0);
-  // 4 sends and the claim, then the other 2.
-  expect([await batch(), await batch(), await batch()]).toEqual([5, 2, 0]);
-  for (const table of ["instagram_campaign_sends", "instagram_rule_sends"]) expect(await rows(`select connection_id from ${table}`)).toEqual([{ connection_id: mine.connection }]);
+  // 4 sends, the claim and 4 events, then the other 2 sends and 2 events.
+  expect([await batch(), await batch(), await batch()]).toEqual([9, 4, 0]);
+  for (const table of ["instagram_campaign_sends", "instagram_rule_sends", "instagram_events"]) expect(await rows(`select connection_id from ${table}`)).toEqual([{ connection_id: mine.connection }]);
   expect(await rows("select code, campaign_send_id from instagram_clicks order by code")).toEqual([{ code: "mine", campaign_send_id: mine.send }, { code: "old", campaign_send_id: null }]);
 });
 

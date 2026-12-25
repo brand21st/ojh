@@ -196,6 +196,10 @@ async function releaseStrayCredits(admin: SupabaseClient, hasTime: HasTime) {
 }
 
 async function deleteOldData(admin: SupabaseClient, result: SweepResult, hasTime: HasTime) {
+  // First: somebody waits for this.
+  await step("deletion requests", async () => {
+    result.deleted += await finishDeletions(admin, hasTime);
+  });
   for (const [name, limit] of [
     ["instagram_delete_old_events", EVENTS_A_TIME],
     ["instagram_delete_chats", CHATS_A_TIME],
@@ -208,9 +212,6 @@ async function deleteOldData(admin: SupabaseClient, result: SweepResult, hasTime
       }
     });
   }
-  await step("deletion requests", async () => {
-    result.deleted += await finishDeletions(admin, hasTime);
-  });
 }
 
 /**

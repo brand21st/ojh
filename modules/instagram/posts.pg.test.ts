@@ -11,7 +11,7 @@ import { encryptSecret } from "@/lib/security/crypto";
 import { loadConnection } from "@/modules/instagram/connection";
 import { productsForPost } from "@/modules/instagram/post-products";
 import { refreshPostNumbers, savePosts } from "@/modules/instagram/posts";
-import { deleteAccountData } from "@/modules/instagram/privacy";
+import { deleteAccountData, deletionState } from "@/modules/instagram/privacy";
 import { ORG, OTHER_ORG, createShopDb, resetShops } from "@/modules/instagram/reply.testkit";
 import { runInstagramSweep } from "@/modules/instagram/sweep";
 
@@ -143,6 +143,18 @@ describe("numbers", () => {
     expect(logs.join()).not.toMatch(/17900001|token-1784|About/);
   });
 
+  it("still says that the numbers are empty when an earlier try of that day failed", async () => {
+    const empty = () => logs.filter((line) => line.includes("instagram.post_numbers_empty")).length;
+    await campaign();
+    numbers = () => ({ code: 2 });
+    await refresh(-6 * HOUR);
+    expect(empty()).toBe(0);
+    numbers = () => ({});
+    await refresh();
+    await refresh(6 * HOUR);
+    expect(empty()).toBe(1);
+  });
+
   it("skips accounts without the insights permission or needing reconnect", async () => {
     await campaign();
     await campaign({ org: OTHER_ORG, post_ids: ["p2"] });
@@ -174,6 +186,22 @@ describe("details", () => {
     details = (id) => ({ id, permalink: "https://www.instagram.com/p/new/", media_url: "https://cdn.test/new.jpg" });
     await refresh(6 * HOUR);
     expect(await saved("thumbnail_url, caption, is_reel")).toEqual([{ thumbnail_url: "https://cdn.test/new.jpg", caption: null, is_reel: false }]);
+  });
+
+  it("keeps a known caption when Instagram refuses to give captions", async () => {
+    await campaign();
+    await refresh();
+    const real = details;
+    details = (id, token) => (asked.length % 2 ? { code: 100 } : { ...real(id, token), caption: undefined, thumbnail_url: "https://cdn.test/new.jpg" });
+    numbers = () => ({ code: 10 });
+    asked = [];
+    await refresh(6 * HOUR);
+    expect(asked).toEqual(["token-1784 p1", "token-1784 p1", "token-1784 p1/insights"]);
+    expect(await saved("caption, thumbnail_url")).toEqual([{ caption: "About p1", thumbnail_url: "https://cdn.test/new.jpg" }]);
+    const conn = (await loadConnection(admin, ORG))!;
+    const post = { id: "p1", permalink: null, thumbnailUrl: null, caption: null, isReel: false, postedAt: null };
+    await savePosts(admin, conn, [{ ...post, captionRefused: true }, { ...post, id: "p2", caption: "Two" }, { ...post, id: "p3", captionRefused: true }]);
+    expect(await saved("caption")).toEqual([{ caption: "About p1" }, { caption: "Two" }, { caption: null }]);
   });
 
   it("marks a deleted post missing, keeps its numbers and carries on with the rest", async () => {
@@ -217,6 +245,11 @@ describe("details", () => {
     asked = [];
     await refresh(6 * HOUR);
     expect([await status(), asked]).toEqual(["RECONNECT_NEEDED", ["token-1784 p1"]]);
+    // The other post did not lose its turn.
+    await rows("update instagram_connections set status = 'CONNECTED' where organization_id = $1", [ORG]);
+    asked = [];
+    await refresh(6 * HOUR + 60_000);
+    expect(askedPosts()).toEqual(["p2"]);
   });
 
   it("saves a list of posts without touching what we worked out about them", async () => {
@@ -445,4 +478,31 @@ it("removes campaigns, sends, posts and numbers on a Meta deletion request", asy
   for (const table of ["instagram_connections", "instagram_campaigns", "instagram_campaign_sends", "instagram_posts", "instagram_post_numbers", "instagram_rule_sends"]) {
     expect(await rows(`select organization_id from ${table}`), table).toEqual([{ organization_id: OTHER_ORG }]);
   }
+}, 20_000);
+
+it("finishes a deletion that broke off in the middle of the sends, before the rest of the clean-up", async () => {
+  await rows("update instagram_connections set app_scoped_id = 'account-' || ig_user_id");
+  await campaign();
+  await campaign({ org: OTHER_ORG });
+  await rows("insert into instagram_campaign_sends (organization_id, connection_id, campaign_id, media_id, comment_id, state) select organization_id, connection_id, id, 'p1', 'many-' || n, 'sent' from instagram_campaigns, generate_series(1, 2100) n");
+  let batches = 0;
+  const calls: string[] = [];
+  const client = {
+    from: admin.from,
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      calls.push(name);
+      if (name === "instagram_delete_account_batch" && (batches += 1) === 2) return { data: null, error: { code: "57014" } };
+      return admin.rpc(name, args);
+    },
+  } as unknown as SupabaseClient;
+  const code = await deleteAccountData(client, { userId: "account-1784", issuedAt: new Date() });
+  const left = (org: string) => count("instagram_campaign_sends", `organization_id = '${org}'`);
+  expect([await left(ORG), await left(OTHER_ORG), await deletionState(admin, code)]).toEqual([1100, 2100, "running"]);
+
+  calls.length = 0;
+  await runInstagramSweep(client);
+  expect([await left(ORG), await left(OTHER_ORG), await deletionState(admin, code)]).toEqual([0, 2100, "done"]);
+  expect(await rows("select organization_id from instagram_campaigns")).toEqual([{ organization_id: OTHER_ORG }]);
+  expect(calls.indexOf("instagram_delete_account")).toBeGreaterThan(-1);
+  expect(calls.indexOf("instagram_delete_account")).toBeLessThan(calls.indexOf("instagram_delete_old_events"));
 }, 20_000);

@@ -43,6 +43,8 @@ export type Post = {
   permalink: string | null;
   thumbnailUrl: string | null;
   caption: string | null;
+  /** Set when Meta refused to give captions, so a null caption says nothing. */
+  captionRefused?: true;
   isReel: boolean;
   postedAt: string | null;
 };
@@ -241,7 +243,7 @@ const isMissing = (error: unknown) => isBadRequest(error) && error.subcode === M
 /** Code 100 is "invalid parameter": here, a field or metric this login or this kind of post does not have. */
 const isRefusedField = (error: unknown) => isBadRequest(error) && !isMissing(error);
 
-function toPost(row: Json): Post | null {
+function toPost(row: Json, captionRefused: boolean): Post | null {
   const id = asText(row.id);
   if (!id) return null;
   const permalink = asText(row.permalink);
@@ -252,33 +254,34 @@ function toPost(row: Json): Post | null {
     // For a video, media_url is the video file, not a picture.
     thumbnailUrl: asText(row.thumbnail_url) ?? (row.media_type === "VIDEO" ? null : asText(row.media_url)),
     caption: asText(row.caption),
+    ...(captionRefused ? { captionRefused } : {}),
     isReel: permalink?.includes("/reel/") ?? false,
     postedAt: Number.isNaN(posted.getTime()) ? null : posted.toISOString(),
   };
 }
 
 /** Meta lists `caption` for another login type, so a refusal of it must not hide the posts. */
-async function readPosts(token: string, path: string, action: string, params: Record<string, string> = {}): Promise<Json> {
+async function readPosts(token: string, path: string, action: string, params: Record<string, string> = {}) {
   const fields = "id,permalink,media_type,media_url,thumbnail_url,timestamp";
   const read = (names: string) => request({ url: `${API}/${path}?${new URLSearchParams({ fields: names, ...params })}`, action, token });
   try {
-    return await read(`${fields},caption`);
+    return { body: await read(`${fields},caption`), captionRefused: false };
   } catch (error) {
     if (!isRefusedField(error)) throw error;
-    return read(fields);
+    return { body: await read(fields), captionRefused: true };
   }
 }
 
 /** Newest first, 24 a page, without stories. Pass `next` as `after` for the following page. */
 export async function listPosts(token: string, igUserId: string, after?: string): Promise<{ posts: Post[]; next: string | null }> {
   const action = "list posts";
-  const body = await readPosts(token, `${encodeURIComponent(igUserId)}/media`, action, {
+  const { body, captionRefused } = await readPosts(token, `${encodeURIComponent(igUserId)}/media`, action, {
     limit: String(POSTS_PER_PAGE),
     ...(after ? { after } : {}),
   });
   if (!Array.isArray(body.data)) throw unreadable(action);
   const posts = body.data
-    .map((row: unknown) => (row && typeof row === "object" ? toPost(row as Json) : null))
+    .map((row: unknown) => (row && typeof row === "object" ? toPost(row as Json, captionRefused) : null))
     .filter((post): post is Post => post !== null && !post.permalink?.includes("/stories/"));
   // Meta gives a cursor on the last page too; only `next` says that more follows.
   const paging = body.paging as { next?: unknown; cursors?: { after?: unknown } } | undefined;
@@ -288,14 +291,14 @@ export async function listPosts(token: string, igUserId: string, after?: string)
 /** Null only when Meta says the post does not exist or cannot be seen. Any other failure throws. */
 export async function getPost(token: string, mediaId: string): Promise<Post | null> {
   const action = "read post";
-  let body: Json;
+  let answer: Awaited<ReturnType<typeof readPosts>>;
   try {
-    body = await readPosts(token, encodeURIComponent(mediaId), action);
+    answer = await readPosts(token, encodeURIComponent(mediaId), action);
   } catch (error) {
     if (isMissing(error)) return null;
     throw error;
   }
-  const post = toPost(firstRow(body));
+  const post = toPost(firstRow(answer.body), answer.captionRefused);
   if (!post) throw unreadable(action);
   return post;
 }

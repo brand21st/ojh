@@ -335,10 +335,10 @@ describe("posts", () => {
     const plain = { ...POST, caption: undefined };
     refuse({ code: 100 });
     reply({ data: [plain] });
-    expect((await listPosts(TOKEN, IG)).posts).toMatchObject([{ id: POST.id, caption: null }]);
+    expect((await listPosts(TOKEN, IG)).posts).toMatchObject([{ id: POST.id, caption: null, captionRefused: true }]);
     refuse({ code: 100 });
     reply(plain);
-    expect(await getPost(TOKEN, POST.id)).toMatchObject({ id: POST.id, caption: null });
+    expect(await getPost(TOKEN, POST.id)).toMatchObject({ id: POST.id, caption: null, captionRefused: true });
     for (const index of [1, 3]) expect(fieldsOf(index)).toBe("id,permalink,media_type,media_url,thumbnail_url,timestamp");
   });
 

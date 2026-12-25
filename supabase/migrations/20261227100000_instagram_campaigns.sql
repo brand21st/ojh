@@ -110,6 +110,8 @@ alter table public.instagram_posts add column if not exists picked_at timestampt
 alter table public.instagram_posts add column if not exists pick_tried_at timestamptz;
 -- When Instagram last gave the details. Null: only the id is known, or that the post is gone.
 alter table public.instagram_posts add column if not exists details_at timestamptz;
+-- The day in India on which Instagram last gave none of its numbers, so that this is logged once a day.
+alter table public.instagram_posts add column if not exists numbers_empty_on date;
 create index if not exists instagram_posts_org_idx on public.instagram_posts (organization_id, media_id);
 
 -- Totals since the post was published, as they stood on that day in India. Null means Instagram did not give the number.
@@ -392,7 +394,7 @@ $$;
 -- 30 days. Each once in 6 hours, a missing one once a day. Only accounts that are connected now. One post of each account
 -- first, then a second of each, so a large account does not hold back the others. The longest unasked come first.
 create or replace function public.instagram_due_posts(p_limit int, p_now timestamptz)
-returns table (organization_id uuid, connection_id uuid, media_id text, checked_at timestamptz)
+returns table (organization_id uuid, connection_id uuid, media_id text, empty_today boolean)
 language sql
 stable
 security invoker
@@ -422,7 +424,9 @@ as $$
        and case when c.ends_at <= p_now then c.ends_at > p_now - interval '7 days'
                 else c.paused_at is null and coalesce(c.starts_at, p_now) <= p_now end
   ), known as (
-    select a.organization_id, w.id, w.media_id, p.checked_at, p.missing_at, max(p.checked_at) over (partition by w.id) as last_asked
+    select a.organization_id, w.id, w.media_id, p.checked_at, p.missing_at,
+           coalesce(p.numbers_empty_on = (p_now at time zone 'Asia/Kolkata')::date, false) as empty_today,
+           max(p.checked_at) over (partition by w.id) as last_asked
       from wanted w
       join accounts a on a.id = w.id
       left join public.instagram_posts p on p.connection_id = w.id and p.media_id = w.media_id
@@ -432,7 +436,7 @@ as $$
      where (k.checked_at is null or k.checked_at <= p_now - interval '6 hours')
        and (k.missing_at is null or coalesce(k.checked_at, k.missing_at) <= p_now - interval '1 day')
   )
-  select d.organization_id, d.id, d.media_id, d.checked_at
+  select d.organization_id, d.id, d.media_id, d.empty_today
     from due d
    order by d.place, d.last_asked nulls first, d.id
    limit p_limit;
@@ -521,8 +525,9 @@ begin
 end;
 $$;
 
--- Before instagram_delete_account: an account can have too many of these for one statement. Returns how many went.
-create or replace function public.instagram_delete_campaign_sends(p_org uuid, p_connection uuid, p_limit int)
+-- Before instagram_delete_account: an account can have too many of these for one statement. Returns how many went. Posts
+-- and their numbers are few enough: 365,000 numbers go in a quarter of a second.
+create or replace function public.instagram_delete_account_batch(p_org uuid, p_connection uuid, p_limit int)
 returns int
 language plpgsql
 security invoker
@@ -531,6 +536,7 @@ as $$
 declare
   v_sends int;
   v_claims int;
+  v_events int;
 begin
   delete from public.instagram_campaign_sends
    where id in (
@@ -544,7 +550,13 @@ begin
       where organization_id = p_org and connection_id = p_connection limit p_limit for update skip locked
    );
   get diagnostics v_claims = row_count;
-  return v_sends + v_claims;
+  delete from public.instagram_events
+   where id in (
+     select id from public.instagram_events
+      where organization_id = p_org and connection_id = p_connection limit p_limit for update skip locked
+   );
+  get diagnostics v_events = row_count;
+  return v_sends + v_claims + v_events;
 end;
 $$;
 
@@ -618,5 +630,5 @@ revoke all on function public.instagram_forget_people(int) from public, anon, au
 grant execute on function public.instagram_forget_people(int) to service_role;
 revoke all on function public.instagram_delete_old_rule_sends(int) from public, anon, authenticated;
 grant execute on function public.instagram_delete_old_rule_sends(int) to service_role;
-revoke all on function public.instagram_delete_campaign_sends(uuid, uuid, int) from public, anon, authenticated;
-grant execute on function public.instagram_delete_campaign_sends(uuid, uuid, int) to service_role;
+revoke all on function public.instagram_delete_account_batch(uuid, uuid, int) from public, anon, authenticated;
+grant execute on function public.instagram_delete_account_batch(uuid, uuid, int) to service_role;

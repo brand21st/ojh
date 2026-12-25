@@ -15,26 +15,26 @@ const indiaDay = (time: Date) => new Date(time.getTime() + INDIA_MS).toISOString
 
 /** Saves what Instagram says now. A post that was missing is back. What we worked out about a post, such as its products, stays. */
 export async function savePosts(admin: SupabaseClient, conn: Connection, posts: Post[]): Promise<void> {
-  if (!posts.length) return;
   const now = new Date().toISOString();
-  unwrap(
-    "save posts",
-    await admin.from("instagram_posts").upsert(
-      posts.map((post) => ({
-        organization_id: conn.organizationId,
-        connection_id: conn.id,
-        media_id: post.id,
-        permalink: post.permalink,
-        thumbnail_url: post.thumbnailUrl,
-        caption: post.caption,
-        is_reel: post.isReel,
-        posted_at: post.postedAt,
-        missing_at: null,
-        details_at: now,
-      })),
-      { onConflict: "connection_id,media_id" }
-    )
-  );
+  const row = (post: Post) => ({
+    organization_id: conn.organizationId,
+    connection_id: conn.id,
+    media_id: post.id,
+    permalink: post.permalink,
+    thumbnail_url: post.thumbnailUrl,
+    is_reel: post.isReel,
+    posted_at: post.postedAt,
+    missing_at: null,
+    details_at: now,
+  });
+  // Apart, because all rows of one request must have the same columns. Without a caption the known one stays.
+  const lists = [
+    posts.filter((post) => !post.captionRefused).map((post) => ({ ...row(post), caption: post.caption })),
+    posts.filter((post) => post.captionRefused).map(row),
+  ];
+  for (const list of lists) {
+    if (list.length) unwrap("save posts", await admin.from("instagram_posts").upsert(list, { onConflict: "connection_id,media_id" }));
+  }
 }
 
 /** The answer of getPost. Null marks the post as missing since now, and keeps all that is known about it. */
@@ -63,7 +63,16 @@ async function saveNumbers(admin: SupabaseClient, conn: Connection, mediaId: str
   return true;
 }
 
-type DuePost = { organization_id: string; connection_id: string; media_id: string; checked_at: string | null };
+/** It is normal for a new post and for one inside an album. */
+async function noteEmpty(admin: SupabaseClient, conn: Connection, mediaId: string, day: string) {
+  logInfo("instagram.post_numbers_empty", { organizationId: conn.organizationId, connectionId: conn.id });
+  unwrap(
+    "note empty numbers",
+    await admin.from("instagram_posts").update({ numbers_empty_on: day }).eq("organization_id", conn.organizationId).eq("connection_id", conn.id).eq("media_id", mediaId)
+  );
+}
+
+type DuePost = { organization_id: string; connection_id: string; media_id: string; empty_today: boolean };
 
 async function readDetails(admin: SupabaseClient, conn: Connection, token: string, mediaId: string): Promise<Post | null> {
   let post: Post | null;
@@ -82,8 +91,9 @@ async function readDetails(admin: SupabaseClient, conn: Connection, token: strin
 async function refreshAccount(admin: SupabaseClient, posts: DuePost[], now: Date, hasTime: () => boolean): Promise<number> {
   const today = indiaDay(now);
   let refreshed = 0;
-  for (const { organization_id: organizationId, connection_id: connectionId, media_id: mediaId, checked_at: checkedAt } of posts) {
+  for (const { organization_id: organizationId, connection_id: connectionId, media_id: mediaId, empty_today: emptyToday } of posts) {
     if (!hasTime()) break;
+    let hasDetails = false;
     try {
       // Before anything can fail: a post that keeps failing must not come first again in the next run.
       const mine = unwrap<boolean>(
@@ -95,11 +105,11 @@ async function refreshAccount(admin: SupabaseClient, posts: DuePost[], now: Date
       const token = conn?.id === connectionId ? await loadToken(admin, connectionId) : null;
       if (!conn || !token) break;
       const post = await readDetails(admin, conn, token, mediaId);
+      hasDetails = true;
       refreshed += 1;
       if (!post || !conn.insightsAllowed) continue;
       const saved = await saveNumbers(admin, conn, mediaId, await getPostNumbers(token, mediaId), today);
-      // Once a day for each post. It is normal for a new post and for one inside an album.
-      if (!saved && (!checkedAt || indiaDay(new Date(checkedAt)) !== today)) logInfo("instagram.post_numbers_empty", { organizationId, connectionId });
+      if (!saved && !emptyToday) await noteEmpty(admin, conn, mediaId, today);
     } catch (error) {
       const known = error instanceof InstagramError ? error : null;
       logError("instagram.post_not_refreshed", {
@@ -111,6 +121,8 @@ async function refreshAccount(admin: SupabaseClient, posts: DuePost[], now: Date
       });
       // Only for this run. It is only reading, so messages and answers to comments do not wait for it.
       if (known?.kind === "rate_limit") break;
+      // The login is lost. While reading numbers it can also be only their permission.
+      if (known?.kind === "auth" && known.code !== 10 && !hasDetails) break;
     }
   }
   return refreshed;
