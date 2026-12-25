@@ -29,7 +29,7 @@ vi.mock("@/lib/hooks/use-api", async (original) => ({
 const at = (minute: number) => `2026-12-25T05:${String(minute).padStart(2, "0")}:00.000001+00:00`;
 const chat = (name: string, minute: number, aiState = "on") => ({ id: name, name, username: null, aiState, windowOpen: true, waiting: false, preview: null, lastMessageAt: at(minute) });
 const connection = { status: "CONNECTED", aiOn: true } as InstagramConnection;
-const view = { connection, freeReplies: null, storeProblem: null, billing: null };
+const view = { connection, freeReplies: null, storeProblem: null, billing: null, replyPrice: null };
 
 let host: HTMLDivElement;
 let root: Root;
@@ -122,5 +122,19 @@ it("goes on refreshing after Show more chats failed, says so and can try again",
   await press("Try again");
   await pass(50);
   expect(names()).toEqual(["new", "a", "b", "c", "d", "e"]);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("does not show an old failure again after another filter was open", async () => {
+  server.down = true;
+  await press("Show more chats");
+  await pass(9_000);
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  server.down = false;
+  await press("Needs you");
+  await pass(50);
+  await press("All");
+  await pass(50);
+  expect(names()).toEqual(["a", "b", "c"]);
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });

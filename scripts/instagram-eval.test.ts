@@ -309,7 +309,7 @@ describe("what the customer did not see", () => {
     const { result, text } = await play("en-price", toolCall("show_products", { productIds: [cardOf("green")] }), say("₹1 today only!"));
     expect(result.answer!.text).not.toContain("₹1 ");
     expect(text).toContain("BLOCKED, the customer did not see this: ₹1 today only!");
-    expect(text).toContain("1 answer blocked by the production check (en-price).");
+    expect(text).toContain("Of the 1 answer, 1 was blocked by the production check (en-price).");
   });
 
   it("shows it too when the shop is asked instead", async () => {
@@ -321,7 +321,7 @@ describe("what the customer did not see", () => {
   it("does not call a hand-over by the AI blocked", async () => {
     const { text } = await play("en-person", toolCall("hand_over", { reason: "person" }), say("I have told the shop."));
     expect(text).toContain("Not sent, because the AI handed over: I have told the shop.");
-    expect(text).toContain("No answer was blocked by the production check.");
+    expect(text).toContain("Of the 1 answer, none was blocked by the production check.");
     expect(text).not.toContain("BLOCKED, ");
   });
 
@@ -336,12 +336,12 @@ describe("what the customer did not see", () => {
     const cards = await play("en-price", card, say(`${CARDS_LINE} the green saree is ₹77 only.`));
     expect(cards.result.answer!.text).toBe(CARDS_LINE);
     expect(cards.text).toContain(`BLOCKED, the customer did not see this: ${CARDS_LINE} the green saree is ₹77 only.`);
-    expect(cards.text).toContain("1 answer blocked by the production check (en-price).");
+    expect(cards.text).toContain("Of the 1 answer, 1 was blocked by the production check (en-price).");
 
     const asked = await play("en-price", say(`${HANDOVER_LINE} The green saree is ₹77.`));
     expect(asked.result.answer!.text).toBe(HANDOVER_LINE);
     expect(asked.text).toContain(`BLOCKED, the customer did not see this: ${HANDOVER_LINE} The green saree is ₹77.`);
-    expect(asked.text).toContain("1 answer blocked by the production check (en-price).");
+    expect(asked.text).toContain("Of the 1 answer, 1 was blocked by the production check (en-price).");
   });
 
   it("does not call an answer blocked that is one of those lines, or was only cut for length", async () => {

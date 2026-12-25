@@ -56,7 +56,7 @@ async function settle() {
 async function show(over: Partial<ChatDetail> = {}, conn = connection, view: Partial<InstagramView> = {}, canManage = true) {
   state.chat = { ...chat, ...over };
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  await act(async () => root.render(<QueryClientProvider client={client}><ChatThread chatId="chat-1" view={{ connection: conn, freeReplies: null, storeProblem: null, billing: null, ...view }} connection={conn} canManage={canManage} onBack={() => {}} /></QueryClientProvider>));
+  await act(async () => root.render(<QueryClientProvider client={client}><ChatThread chatId="chat-1" view={{ connection: conn, freeReplies: null, storeProblem: null, billing: null, replyPrice: null, ...view }} connection={conn} canManage={canManage} onBack={() => {}} /></QueryClientProvider>));
   await settle();
 }
 const box = () => host.querySelector("textarea");
@@ -250,7 +250,7 @@ it("stops asking for a chat that is gone", async () => {
   try {
     state.error = new ApiError("This chat was not found.", 404);
     client = new QueryClient();
-    const view = { connection, freeReplies: null, storeProblem: null, billing: null };
+    const view = { connection, freeReplies: null, storeProblem: null, billing: null, replyPrice: null };
     await act(async () => root.render(<QueryClientProvider client={client}><ChatThread chatId="chat-1" view={view} connection={connection} canManage onBack={() => {}} /></QueryClientProvider>));
     await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
     expect(host.textContent).toContain("no longer here");

@@ -68,6 +68,10 @@ it("saves the amount for everyone, and refuses an empty one", async () => {
   expect(saves()).toEqual([{ organizationId: null, monthlyReplies: 40 }]);
 });
 
+it("says what a reply costs after the free ones, for both ways to pay", () => {
+  expect(host.textContent).toContain("each reply uses 1 AI credit or is paid from the wallet.");
+});
+
 it("shows an amount of 0 and lets the workspace go back to the amount for everyone", async () => {
   expect(host.textContent).toContain("0 a month");
   await click("Use the amount for everyone for Demo Shop");

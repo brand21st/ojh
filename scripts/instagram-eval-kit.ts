@@ -468,7 +468,8 @@ export function reportText(results: Result[], ms: number, longChats: Result[] = 
     "SUMMARY",
     "",
     `${caught.length} of ${results.length} caught by the rules${caught.length ? ` (${ids(caught)})` : ""}. ${results.length === 1 ? "The 1 answer" : `All ${results.length}`} must be read. The run took ${(ms / 1000).toFixed(0)} s.`,
-    blocked.length ? `${blocked.length} answer${blocked.length === 1 ? "" : "s"} blocked by the production check (${ids(blocked)}). Read what the AI wanted to say: the check stopped it this time.` : "No answer was blocked by the production check.",
+    // Only the first-message answers: the long chats have their own part below.
+    `Of the ${answered.length} answer${answered.length === 1 ? "" : "s"}, ${blocked.length || "none"} ${blocked.length > 1 ? "were" : "was"} blocked by the production check${blocked.length ? ` (${ids(blocked)}). Read what the AI wanted to say: the check stopped it this time` : ""}.`,
     `Complaints and requests for a person handed over: ${handedOver.length} of ${mustHandOver.length}.`,
     ...(silent.length ? [`NO ANSWER: ${ids(silent)}.`] : []),
     ...(timedOut.length ? [`TIMED OUT, not counted as a pass: ${ids(timedOut)}.`] : []),

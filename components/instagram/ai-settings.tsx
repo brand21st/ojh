@@ -47,7 +47,10 @@ function Coupons({ chosen, onChange }: { chosen: string[]; onChange: (active: st
   return (
     <fieldset className="space-y-2">
       <legend className="text-sm font-medium text-ink">Coupons the AI may mention</legend>
-      <p className="text-xs text-muted">The AI never offers a discount you have not picked here. Up to {MAX_COUPONS}.</p>
+      <p className="text-xs text-muted">
+        The AI is told to mention only the coupons you pick here. It may also repeat offers from your shop facts, policies and free
+        delivery setting. Up to {MAX_COUPONS}.
+      </p>
       {query.isPending ? (
         <Skeleton className="h-11" />
       ) : query.isError ? (

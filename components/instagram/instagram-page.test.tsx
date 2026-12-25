@@ -33,7 +33,7 @@ vi.mock("@/lib/hooks/use-api", async (original) => ({
 }));
 
 const connection = { status: "CONNECTED", username: "aurimo", aiOn: true, pauseReason: null, tone: "friendly", shopFacts: "", couponIds: [] };
-const view = { connection, freeReplies: { left: 80, total: 100 }, storeProblem: null, billing: "credits" };
+const view = { connection, freeReplies: { left: 80, total: 100 }, storeProblem: null, billing: "credits", replyPrice: null };
 const member = (role: MemberRole, instagram = { open: true, connected: true }) =>
   ({ user: { id: "u", email: "a@b.c", fullName: "Asha" }, role, permissions: permissionsFor(role), organization: { id: "o", name: "Shop", slug: "shop" }, instagram }) as unknown as MeResponse;
 
@@ -84,12 +84,25 @@ it("never shows 0 of 0 free replies", async () => {
 it.each([
   ["plan", "your PostBus plan has ended", "Choose a plan"],
   ["credits", "your AI balance is used up", "Add AI credits"],
-  ["daily_cap", "paused until tomorrow", "Ask for a higher limit"],
 ])("says why AI is paused (%s) and what to do", async (pauseReason, text, link) => {
   state.view = { ...view, connection: { ...connection, pauseReason } };
   await show(<InstagramPage />);
   expect(host.textContent).toContain(text);
   expect([...host.querySelectorAll("a")].map((item) => item.textContent)).toContain(link);
+});
+
+it("shows the daily limit as fixed", async () => {
+  state.view = { ...view, connection: { ...connection, pauseReason: "daily_cap" } };
+  await show(<InstagramPage />);
+  expect(host.textContent).toContain("paused until tomorrow");
+  expect(host.textContent).toContain("1,000 AI replies");
+  expect(host.textContent).not.toMatch(/higher limit/i);
+});
+
+it("says after a disconnect question how the old chats come back", async () => {
+  await show(<InstagramPage />);
+  await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent === "Disconnect")!.click());
+  expect(document.body.textContent).toContain("Your existing chats stay. Connect the same account again to see them.");
 });
 
 it.each([
@@ -143,16 +156,19 @@ it("shows the card, the team row, and one marked menu item once it is open", asy
 });
 
 it.each([
-  ["credits", "uses 1 AI credit", "Add AI credits"],
-  ["wallet", "₹0.20 from your wallet", "Recharge wallet"],
-  [null, "each AI reply is charged", "Open billing"],
-])("names what pays for this workspace (%s), not what PostBus has switched on", async (billing, text, link) => {
+  ["credits", null, "uses 1 AI credit", "Add AI credits"],
+  ["wallet", "200000", "uses ₹0.20 from your wallet", "Recharge wallet"],
+  ["wallet", "115000", "uses ₹0.115 from your wallet", "Recharge wallet"],
+  ["wallet", "0", "each AI reply is free", "Recharge wallet"],
+  ["wallet", null, "each AI reply is paid from your wallet", "Recharge wallet"],
+  [null, null, "each AI reply is charged", "Open billing"],
+])("names what pays for this workspace (%s, price %s), not what PostBus has switched on", async (billing, replyPrice, text, link) => {
   state.me = { ...member("OWNER"), wallet: { enabled: true } };
-  state.view = { ...view, billing, connection: { ...connection, pauseReason: "credits" } };
+  state.view = { ...view, billing, replyPrice, connection: { ...connection, pauseReason: "credits" } };
   await show(<InstagramPage />);
   expect(host.textContent).toContain(text);
   expect(links()).toContain(link);
-  if (billing !== "wallet") expect(host.textContent).not.toMatch(/₹0\.20|Recharge/);
+  if (billing !== "wallet") expect(host.textContent).not.toMatch(/₹0\.|Recharge/);
   if (billing === null) expect(host.textContent).not.toMatch(/AI credit/);
 });
 
@@ -169,6 +185,14 @@ it("notices a pause while the page stays open", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("promises only what is checked about coupons", async () => {
+  state.search = "tab=settings";
+  await show(<InstagramPage />);
+  expect(host.textContent).toContain(
+    "The AI is told to mention only the coupons you pick here. It may also repeat offers from your shop facts, policies and free delivery setting. Up to 5."
+  );
 });
 
 it("does not offer Try it when the plan has ended", async () => {

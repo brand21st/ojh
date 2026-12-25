@@ -137,7 +137,10 @@ export function Chats({
               key={value}
               type="button"
               aria-pressed={filter === value}
-              onClick={() => setFilter(value)}
+              onClick={() => {
+                setFailedFilter(null);
+                setFilter(value);
+              }}
               className={cn(
                 "min-h-11 shrink-0 rounded-lg border border-border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand lg:min-h-8 lg:px-2",
                 filter === value ? "border-transparent bg-ink text-background" : "text-muted hover:bg-surface-soft hover:text-foreground"

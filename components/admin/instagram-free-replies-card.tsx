@@ -81,7 +81,7 @@ export function InstagramFreeRepliesCard() {
       <CardHeader>
         <CardTitle>Instagram AI replies</CardTitle>
         <CardDescription>
-          Free AI replies each workspace gets every month (India time). After that, each reply uses 1 AI credit. Changes apply at once, also to this month.
+          Free AI replies each workspace gets every month (India time). After that, each reply uses 1 AI credit or is paid from the wallet. Changes apply at once, also to this month.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">

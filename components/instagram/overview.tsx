@@ -16,6 +16,7 @@ import { formatCurrency, formatNumber } from "@/lib/format";
 import { api } from "@/lib/hooks/use-api";
 import { useMe } from "@/lib/hooks/use-me";
 import { meCan } from "@/lib/permissions/me";
+import { replyCost } from "@/modules/instagram/reply-cost";
 import type { InstagramStats } from "@/modules/instagram/stats";
 
 type StoreProblem = InstagramView["storeProblem"];
@@ -59,7 +60,7 @@ function PauseNotice({ reason, billing }: { reason: NonNullable<InstagramConnect
     );
   }
   return (
-    <Notice title="AI replies are paused until tomorrow" action={fixLink("/contact", "Ask for a higher limit")}>
+    <Notice title="AI replies are paused until tomorrow">
       <p>Today&apos;s limit of 1,000 AI replies is reached. Answer waiting customers yourself in Chats.</p>
     </Notice>
   );
@@ -138,8 +139,7 @@ function Numbers() {
   );
 }
 
-function freeRepliesText(free: NonNullable<InstagramView["freeReplies"]>, billing: Billing) {
-  const price = billing === "wallet" ? "uses ₹0.20 from your wallet" : billing === "credits" ? "uses 1 AI credit" : "is charged";
+function freeRepliesText(free: NonNullable<InstagramView["freeReplies"]>, price: string) {
   if (free.total === 0) return `Each AI reply ${price}.`;
   if (free.left === 0) return `This month's ${formatNumber(free.total)} free replies are used up. From now on, each AI reply ${price}.`;
   return `Free replies left: ${formatNumber(free.left)} of ${formatNumber(free.total)}. After that, each AI reply ${price}. Free replies start again on the 1st.`;
@@ -158,7 +158,7 @@ export function Overview({
 }) {
   const queryClient = useQueryClient();
   const { aiOn, pauseReason } = connection;
-  const { storeProblem, freeReplies, billing } = view;
+  const { storeProblem, freeReplies, billing, replyPrice } = view;
   const live = connection.status !== "DISCONNECTED";
   const turn = useMutation({
     mutationFn: (on: boolean) => saveSettings({ aiOn: on }),
@@ -206,7 +206,7 @@ export function Overview({
             )}
           </CardHeader>
           <CardContent className="space-y-4 text-sm">
-            {freeReplies ? <p>{freeRepliesText(freeReplies, billing)}</p> : null}
+            {freeReplies ? <p>{freeRepliesText(freeReplies, replyCost(billing, replyPrice))}</p> : null}
             {canManage && !aiOn && !storeProblem ? (
               <div className="flex flex-col gap-3 rounded-xl bg-surface-soft p-4 sm:flex-row sm:items-center sm:justify-between">
                 <p>First see how the AI answers. Then turn it on here.</p>
