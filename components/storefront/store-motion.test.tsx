@@ -292,6 +292,7 @@ describe("the store", () => {
 
   it("after an order the store is simply there again", async () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 5000, 300, 100));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, message: "", data: { state: { status: "PAID", amountPaise: 10000 } } })));
     // Read right after the store opens, as after a payment on another page.
     sessionStorage.setItem("postbus-store-receipt:demo", JSON.stringify({ orderNumber: "7", total: 100, advanceAmount: 0, codAmount: 0, paymentMethod: "Prepaid", returnPolicy: "None", onlinePayment: { orderId: "o", token: "t" } }));
     const waited = vi.fn();
@@ -301,6 +302,7 @@ describe("the store", () => {
     const next = () => [...document.querySelectorAll("button")].find((one) => one.textContent === "Continue shopping");
     await vi.waitFor(async () => { await act(async () => {}); expect(next()).toBeDefined(); });
     expect(waited).toHaveBeenCalled();
+    expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).toEqual(["/api/v1/public/store/payment"]);
     await act(async () => next()!.click());
     expect(document.querySelector("#all-products")).not.toBeNull();
     expect(document.querySelectorAll("[data-wait], [data-arrive]")).toHaveLength(0);

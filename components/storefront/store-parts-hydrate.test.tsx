@@ -35,8 +35,13 @@ let root: Root;
 /** Every time the loading screen came up or the products went away. */
 let lost: string[];
 let answer: Partial<Record<File, { come: () => void; fail: () => void }>>;
-beforeEach(() => {
+function stubBrowser() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // The visit counter calls fetch itself.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
+}
+beforeEach(() => {
+  stubBrowser();
   vi.spyOn(console, "error").mockImplementation(() => {});
   window.localStorage.clear();
   host = document.body.appendChild(document.createElement("div"));
@@ -66,7 +71,7 @@ async function open(payload: StorePayload, slow: File[], broken: Partial<Record<
   const { prelude } = await prerender(onServer, { progressiveChunkSize: 1e9 });
   host.innerHTML = await new Response(prelude).text();
   vi.unstubAllGlobals();
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubBrowser();
   beforeBrowser();
   for (const file of slow) {
     const real = await vi.importActual<object>(FILES[file]);

@@ -40,6 +40,8 @@ function jsonRequest(url: string, method: string, body?: unknown) {
 
 describe("GET/PATCH /api/admin/settings/openrouter", () => {
   beforeEach(() => {
+    // The image and site model lists are fetched without that mock.
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [] })));
     fetchOpenRouterChatGptModels.mockResolvedValue([]);
     getPlatformOpenRouterConfig.mockResolvedValue({
       enabled: false,

@@ -22,6 +22,8 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // The visit counter calls fetch itself.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
   vi.spyOn(console, "error").mockImplementation(() => {});
   window.localStorage.clear();
   host = document.body.appendChild(document.createElement("div"));

@@ -186,6 +186,8 @@ beforeEach(() => {
   labels = null;
   station = { connected: false, paperSize: "A4" };
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+  // The sender's logo is not there.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
   template = indiaPostLabelTemplate();
   shipment = {
     id: "ship-1",
