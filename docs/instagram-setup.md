@@ -136,7 +136,7 @@ Do not change this order.
 node scripts/instagram-cron.mjs
 ```
 
-It should print `200` and four numbers. It picks up missed events, comments and replies, reads the numbers of posts, renews tokens and deletes old data (events after 7 days, or 8 for a comment that still waits, and chats after 180 quiet days). It also removes the person from campaign DMs after 180 days. A saved token lasts about 60 days, so without this job connections end.
+It should print `200` and four numbers. It picks up missed events, comments and replies, reads the numbers of posts, renews tokens and deletes old data (events after 7 days, or 8 for a comment that still waits, and chats after 180 quiet days). After 180 days it also removes the person and the comment's number from the records of campaign DMs. A saved token lasts about 60 days, so without this job connections end.
 
 **If PostBus moves to Vercel:** the servers stay in India, as decided for all of PostBus. There the address of this job may run for 60 seconds at most, and a slow comment can need longer. It is then cut in the middle and shown as "not confirmed". Nobody gets two DMs, but that person may get none.
 
@@ -250,7 +250,7 @@ A person gets one DM per post in 24 hours, across all campaigns. So use another 
 54. **[Owner]** **Do captions arrive?** Look at the posts in New campaign. Under a post with a caption, its text must show. **[Assumed]** If every post says "No caption", campaigns work, but "Let AI choose" cannot be chosen.
 55. **[Developer]** **Do all six numbers arrive?** For a reel and a photo post in a running campaign, look the next day and again after two days: views, reach, likes, comments, saves and shares. Compare them with the Instagram app. They can be up to 48 hours late **[Meta]**. The log line `instagram.post_numbers_empty` means that Instagram gave none, which is normal for a new post.
 56. **[Owner]** Connect once with the fourth permission switched off. Expected: connecting works, campaigns work, and the numbers say "Not shared". Then log in again with it on.
-57. **[Developer]** **Does the echo keep the `/ig/` link?** After a campaign DM, open the chat in PostBus. Expected: the DM is there once, marked "Rule", and the AI is not paused. **[Assumed]** If the DM is there twice, or once as "Seller", Instagram changed the link, and the AI pauses itself after every campaign DM.
+57. **[Developer]** **Does the echo keep the `/ig/` link?** After a campaign DM, open the chat in PostBus. Expected: the DM is there once, marked "Campaign", and the AI is not paused. **[Assumed]** If the DM is there twice, or once as "Seller", Instagram changed the link, and the AI pauses itself after every campaign DM.
 58. **[Owner]** **Deleted post.** Delete a test post that is in a running campaign with another post. Expected: within about 6 hours it says "Deleted on Instagram", the campaign goes on for the other post, and the numbers stay.
 59. **[Owner]** Sold out: set the stock of the campaign's only product to zero and comment. Expected: no DM, and the campaign says "No product available". With stock again, new comments get a DM.
 60. **[Developer]** Instagram's limit for DMs in an hour: do not cause it on purpose. If it happens, the Campaigns tab says until when DMs wait, and they go out later, up to 7 days after the comment. Note the code in the log.
@@ -457,18 +457,26 @@ Database backups keep the old data until they are replaced. Say so if the person
               select e.payload ->> 'commentId' from instagram_events e
                where e.connection_id = c.connection_id and e.kind = 'comment'
                  and lower(e.payload #>> '{from,username}') = lower(c.username))
-   ), cleared as (
-     update instagram_campaign_sends set person_id = null, person_key = gen_random_uuid()
+   ), theirs as (
+     select id, comment_id from instagram_campaign_sends
       where connection_id = (select connection_id from chat)
         and (id in (select id from sends) or person_id in (select person_id from sends)
           or person_key in (select person_key from sends))
+   ), emptied as (
+     -- Without its number a send no longer shows that its comment was answered, so the comment must not be worked on again.
+     update instagram_events set payload = '{}', status = 'done'
+      where connection_id = (select connection_id from chat) and kind = 'comment'
+        and payload ->> 'commentId' in (select comment_id from theirs)
+   ), cleared as (
+     update instagram_campaign_sends set person_id = null, comment_id = 'gone:' || id, person_key = gen_random_uuid()
+      where id in (select id from theirs)
    )
    delete from instagram_rule_sends s
     using chat c
     where s.organization_id = c.organization_id
       and (s.person_id = c.customer_igsid or s.person_id in (select person_id from sends));
    -- Emptied, not deleted: Instagram repeats an event for up to 36 hours, and a repeat of a deleted one would be saved
-   -- again. The empty rows go after 7 days.
+   -- again. Only the number of the message or comment stays in the row, and the row goes after 7 days.
    update instagram_events e
       set payload = '{}', status = 'done'
      from instagram_chats c

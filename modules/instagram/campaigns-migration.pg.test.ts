@@ -237,7 +237,7 @@ describe("one campaign send", () => {
 
     await rows("update instagram_campaign_sends set created_at = created_at - interval '181 days'");
     await rows("select instagram_forget_people(100)");
-    expect(await rows("select distinct person_id, person_key from instagram_campaign_sends where comment_id in ('c1', 'c2') and organization_id = $1", [ORG])).toEqual([{ person_id: null, person_key: first }]);
+    expect(await rows("select distinct person_id, person_key from instagram_campaign_sends where media_id in ('c1', 'c2') and organization_id = $1", [ORG])).toEqual([{ person_id: null, person_key: first }]);
     // Nothing connects the person to their old sends any more.
     expect(await claimFor(ORG, connection, campaign, "c5")).not.toBe(first);
   });

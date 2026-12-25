@@ -137,9 +137,9 @@ export default function PrivacyPage() {
               </li>
               <li>
                 <strong>Campaign records.</strong> After 180 days we remove the person&apos;s Instagram
-                account number from the record. The rest stays, so that the shop&apos;s results stay
-                right: the post, the comment&apos;s number at Instagram, the time, the result, and a
-                random number with which we count each person once. While the chat with that person
+                account number and the comment&apos;s number from the record. The rest stays, so that the
+                shop&apos;s results stay right: the post, the time, the result, and a random number with
+                which we count each person once. While the chat with that person
                 still exists, the record also shows which chat it is. A separate note, which stops a
                 second message for the same post within 24 hours, is deleted after 2 days.
               </li>

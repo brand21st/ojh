@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -418,6 +419,45 @@ describe("who gets one", () => {
     expect(logs.join()).toContain("instagram.campaign_dm_failed");
     expect(logs.join()).toContain("instagram.public_reply_failed");
     expect(logs.join()).not.toMatch(/secret|555000111|token-1784|Thank you|Green Saree/);
+  });
+});
+
+describe("after a customer had their data deleted by the guide", () => {
+  const guide = readFileSync("docs/instagram-setup.md", "utf8").replace(/\r\n/g, "\n");
+  const DELETE_CHAT = [...guide.slice(guide.indexOf("## 10.")).matchAll(/```sql\n([\s\S]*?)```/g)][1][1];
+  const deleteChat = async () => {
+    const [chat, ...others] = await chats();
+    expect(others).toEqual([]);
+    await pg.exec(DELETE_CHAT.replaceAll("CHAT-ID", chat.id));
+    // Nothing else than the event stops a second DM now.
+    expect([await chats(), await claims(), (await sends()).map(({ person_id }) => person_id)]).toEqual([[], [], [null]]);
+  };
+
+  it("sends no second DM when Meta repeats the comment event", async () => {
+    await newCampaign();
+    const body = payload({ id: "c-repeat" });
+    await receive(body);
+    await deleteChat();
+    expect(await save(body)).toEqual([]);
+    await runDue();
+    expect(dms).toHaveLength(1);
+    expect(await states()).toEqual(["sent"]);
+    expect(await rows("select comment_id = 'gone:' || id as gone from instagram_campaign_sends")).toEqual([{ gone: true }]);
+  });
+
+  it("sends no second DM for an event left open by a crash, whose name and id are not those of the chat", async () => {
+    await newCampaign();
+    dmAnswers.push(async () => void (dead = true));
+    await comment({ username: "" });
+    dead = false;
+    await echo(dms[0], { igsid: "777" });
+    expect(await states()).toEqual(["sent"]);
+    expect(await events()).toMatchObject([{ kind: "comment", status: "working" }, { kind: "echo" }]);
+    await deleteChat();
+    expect(await rows("select status, payload from instagram_events where kind = 'comment'")).toEqual([{ status: "done", payload: {} }]);
+    await pg.exec("update instagram_events set run_after = now() - interval '1 second'");
+    await runDue();
+    expect(dms).toHaveLength(1);
   });
 });
 

@@ -443,14 +443,14 @@ describe("in the minute job", () => {
     expect(logs.filter((line) => line.includes("instagram.campaign_sends_unclear") && line.includes("2"))).toHaveLength(1);
   });
 
-  it.each(["true", "false"])("removes person_id from sends after 180 days and keeps the counts (enabled: %s)", async (enabled) => {
+  it.each(["true", "false"])("removes person_id and the comment's number from sends after 180 days and keeps the counts (enabled: %s)", async (enabled) => {
     vi.stubEnv("INSTAGRAM_ENABLED", enabled);
     const id = await campaign({ launched_at: ago(200 * DAY), archived_at: ago(DAY) });
     await send(id, { comment_id: "old", created_at: ago(180 * DAY + HOUR) });
     await send(id, { comment_id: "new", created_at: ago(180 * DAY - HOUR) });
     await rows("insert into instagram_rule_sends (organization_id, connection_id, kind, person_id, target_id, sent_at) select $1, id, 'comment', p, 't', now() - make_interval(hours => h) from instagram_connections, (values ('gone', 49), ('kept', 47)) x(p, h) where organization_id = $1", [ORG]);
     await runInstagramSweep(admin);
-    expect(await rows("select comment_id, person_id, state from instagram_campaign_sends order by comment_id")).toEqual([{ comment_id: "new", person_id: "555", state: "sent" }, { comment_id: "old", person_id: null, state: "sent" }]);
+    expect(await rows("select case comment_id when 'gone:' || id then 'gone' else comment_id end as comment_id, person_id, state from instagram_campaign_sends order by created_at")).toEqual([{ comment_id: "gone", person_id: null, state: "sent" }, { comment_id: "new", person_id: "555", state: "sent" }]);
     expect(await rows("select person_id from instagram_rule_sends")).toEqual([{ person_id: "kept" }]);
   });
 

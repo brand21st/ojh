@@ -52,8 +52,9 @@ create table if not exists public.instagram_campaign_sends (
   connection_id uuid not null,
   campaign_id uuid not null,
   media_id text not null,
+  -- Both name the person: the comment shows who wrote it. After 180 days comment_id becomes 'gone:' + id and person_id
+  -- null. The row stays for the numbers.
   comment_id text not null,
-  -- Taken away after 180 days. The row stays for the numbers.
   person_id text,
   chat_id uuid,
   state text not null default 'sending' check (state in ('sending', 'sent', 'unknown', 'failed', 'no_products')),
@@ -483,7 +484,8 @@ begin
 end;
 $$;
 
--- Who got a campaign's DM, after 180 days. The send stays for the numbers.
+-- Who got a campaign's DM, and for which comment, after 180 days. The send stays for the numbers. No event can bring the
+-- comment back by then: events are deleted after 8 days.
 create or replace function public.instagram_forget_people(p_limit int)
 returns int
 language plpgsql
@@ -493,7 +495,7 @@ as $$
 declare
   v_count int;
 begin
-  update public.instagram_campaign_sends set person_id = null
+  update public.instagram_campaign_sends set person_id = null, comment_id = 'gone:' || id
    where id in (
      select id from public.instagram_campaign_sends
       where person_id is not null and created_at < now() - interval '180 days'

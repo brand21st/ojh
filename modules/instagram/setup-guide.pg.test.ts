@@ -41,17 +41,17 @@ async function customer(org: string, igsid: string, username: string, text: stri
   return id;
 }
 
-/** A DM for each way in which a person gets into the sends: the chat, their id, and a comment that names them by another id. */
+/** The post's name says which send it is, as the comment's number goes. A DM for each way in which a person gets into the sends: the chat, their id, and a comment that names them by another id. */
 async function campaignSends(org: string, igsid: string, username: string, chatId: string) {
   const tag = `${org === ORG ? "ours" : "theirs"}:${username}`;
   const [{ id: connection }] = await rows<{ id: string }>("select id from instagram_connections where organization_id = $1", [org]);
   const [{ id: campaign }] = await rows<{ id: string }>("insert into instagram_campaigns (organization_id, connection_id, name, message) values ($1, $2, 'c', 'm') returning id", [org, connection]);
   for (const [comment, person, chat] of [["by-chat", `third-${igsid}`, chatId], ["by-id", igsid, null], ["by-name", `other-${igsid}`, null], ["by-same-id", `other-${igsid}`, null]] as const) {
-    await rows("insert into instagram_campaign_sends (organization_id, connection_id, campaign_id, media_id, comment_id, person_id, chat_id, state) values ($1, $2, $3, 'post', $4, $5, $6, 'sent')", [org, connection, campaign, `${tag}:${comment}`, person, chat]);
+    await rows("insert into instagram_campaign_sends (organization_id, connection_id, campaign_id, media_id, comment_id, person_id, chat_id, state) values ($1, $2, $3, $4, $4, $5, $6, 'sent')", [org, connection, campaign, `${tag}:${comment}`, person, chat]);
     await rows("insert into instagram_rule_sends (organization_id, connection_id, kind, person_id, target_id) values ($1, $2, 'comment', $3, 'post') on conflict do nothing", [org, connection, person]);
   }
   // One from more than 180 days ago: only the key still shows whose it is.
-  await rows("insert into instagram_campaign_sends (organization_id, connection_id, campaign_id, media_id, comment_id, state) values ($1, $2, $3, 'post', $4, 'sent')", [org, connection, campaign, `${tag}:old`]);
+  await rows("insert into instagram_campaign_sends (organization_id, connection_id, campaign_id, media_id, comment_id, state) values ($1, $2, $3, $4, $4, 'sent')", [org, connection, campaign, `${tag}:old`]);
   await rows("update instagram_campaign_sends set person_key = (select person_key from instagram_campaign_sends where comment_id = $2) where comment_id like $1", [`${tag}:%`, `${tag}:by-chat`]);
   await rows("update instagram_events set payload = payload || jsonb_build_object('commentId', $2::text) where dedupe_key = $1", [`${tag}:comment-2`, `${tag}:by-name`]);
 }
@@ -82,7 +82,7 @@ const left = async () => ({
   messages: await list("select ig_message_id as v from instagram_messages"),
   events: await list("select dedupe_key as v from instagram_events where payload <> '{}'"),
   sends: await list("select organization_id || ':' || person_id as v from instagram_rule_sends"),
-  campaignSends: await list("select comment_id || ' ' || coalesce(person_id, 'nobody') as v from instagram_campaign_sends"),
+  campaignSends: await list("select media_id || ' ' || coalesce(person_id, 'nobody') || case when comment_id = media_id then '' when comment_id = 'gone:' || id then ' gone' else ' ?' end as v from instagram_campaign_sends"),
   notices: await list("select body as v from notifications"),
   clicks: await list("select code as v from instagram_clicks"),
 });
@@ -101,12 +101,12 @@ it("deletes one customer of one shop and nobody else", async () => {
     messages: ["ours:ravi", "theirs:asha.k"],
     events: [...events("ours:ravi"), ...events("theirs:asha.k")],
     sends: [...people(ORG, "502"), ...people(OTHER_ORG, "501")],
-    campaignSends: [...["by-chat", "by-id", "by-name", "by-same-id", "old"].map((name) => `ours:asha.k:${name} nobody`), ...sent("ours:ravi", "502"), ...sent("theirs:asha.k", "501")],
+    campaignSends: [...["by-chat", "by-id", "by-name", "by-same-id", "old"].map((name) => `ours:asha.k:${name} nobody gone`), ...sent("ours:ravi", "502"), ...sent("theirs:asha.k", "501")],
     notices: ["ours:ravi", "theirs:asha.k"],
     clicks: ["ours:asha.k", "ours:ravi", "theirs:asha.k"],
   });
   // Their sends are not linked to each other any more. Everybody else's are.
-  const keys = (tag: string) => rows("select count(*)::int as sends, count(distinct person_key)::int as keys from instagram_campaign_sends where comment_id like $1", [`${tag}:%`]);
+  const keys = (tag: string) => rows("select count(*)::int as sends, count(distinct person_key)::int as keys from instagram_campaign_sends where media_id like $1", [`${tag}:%`]);
   expect([await keys("ours:asha.k"), await keys("ours:ravi"), await keys("theirs:asha.k")]).toEqual([[{ sends: 5, keys: 5 }], [{ sends: 5, keys: 1 }], [{ sends: 5, keys: 1 }]]);
   expect(await rows(find)).toEqual([]);
   // Instagram repeats the event: its key is still known, so it is not saved again, and nothing works on the empty one.
