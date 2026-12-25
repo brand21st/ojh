@@ -1,13 +1,14 @@
 /**
  * @vitest-environment happy-dom
  */
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls: string[] = [];
 const signOut = vi.fn();
 const createClient = vi.fn(() => ({ auth: { signOut } }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => createClient() }));
-vi.mock("@/lib/analytics/posthog", () => ({ resetAnalyticsUser: () => calls.push("reset") }));
 
 import { enterSignedIn, signOutTo } from "./leave-session";
 
@@ -25,9 +26,9 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("signOutTo", () => {
-  it("resets analytics, signs out, then loads the next page in full", async () => {
+  it("signs out, then loads the next page in full", async () => {
     await signOutTo("/login");
-    expect(calls).toEqual(["reset", "signOut", "load /login"]);
+    expect(calls).toEqual(["signOut", "load /login"]);
   });
 
   it.each([
@@ -49,6 +50,22 @@ describe("signOutTo", () => {
     revive(true);
     expect(calls).toContain("reload");
   });
+});
+
+it("every sign-out in the app goes through signOutTo, which clears cached data", () => {
+  const root = path.resolve(__dirname, "../..");
+  const callers: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      const rel = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(rel);
+      else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+        if (readFileSync(path.join(root, rel), "utf8").includes("auth.signOut(")) callers.push(rel.split(path.sep).join("/"));
+      }
+    }
+  };
+  ["app", "components", "lib"].forEach(walk);
+  expect(callers).toEqual(["lib/auth/leave-session.ts"]);
 });
 
 describe("enterSignedIn", () => {

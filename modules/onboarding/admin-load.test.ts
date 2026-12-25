@@ -10,7 +10,6 @@ vi.mock("@/modules/onboarding/service", async (importOriginal) => {
     syncOnboardingProgress: (...args: unknown[]) => sync(...args),
   };
 });
-vi.mock("@/modules/onboarding/analytics", () => ({ captureOnboardingAnalytics: async () => undefined }));
 
 import { loadAdminOnboarding } from "@/modules/onboarding/admin";
 

@@ -1,9 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-const capture = vi.fn();
-vi.mock("@/modules/onboarding/analytics", () => ({
-  captureOnboardingAnalytics: (...args: unknown[]) => capture(...args),
-}));
+import { describe, expect, it, vi } from "vitest";
 
 import { isOnboardingEvent, recordOnboardingEvent, sanitizeEventProps } from "@/modules/onboarding/events";
 
@@ -23,8 +18,6 @@ function fakeAdmin(insertedSequence: boolean[]) {
   };
   return { admin, calls };
 }
-
-beforeEach(() => capture.mockReset());
 
 describe("sanitizeEventProps", () => {
   it("keeps only allowlisted keys with short scalar values", () => {
@@ -48,19 +41,13 @@ describe("sanitizeEventProps", () => {
 });
 
 describe("recordOnboardingEvent", () => {
-  it("captures to PostHog only when the row is new", async () => {
+  it("reports a repeated event as not recorded", async () => {
     const { admin, calls } = fakeAdmin([true, false]);
     const first = await recordOnboardingEvent(admin as never, ORG, "onboarding_step_completed", "k1", { step_key: "awb_series" });
     const second = await recordOnboardingEvent(admin as never, ORG, "onboarding_step_completed", "k1", { step_key: "awb_series" });
     expect(first).toEqual({ recorded: true });
     expect(second).toEqual({ recorded: false });
     expect(calls).toHaveLength(2);
-    expect(capture).toHaveBeenCalledTimes(1);
-    expect(capture.mock.calls[0][0]).toMatchObject({
-      distinctId: `org:${ORG}`,
-      event: "onboarding_step_completed",
-      properties: { step_key: "awb_series", organization_id: ORG },
-    });
   });
 
   it("rejects unknown events without touching the database", async () => {

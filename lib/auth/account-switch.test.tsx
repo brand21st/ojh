@@ -20,7 +20,6 @@ const auth = {
   updateUser: vi.fn(async () => ({ error: null })),
 };
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth }) }));
-vi.mock("@/lib/analytics/posthog", () => ({ resetAnalyticsUser: vi.fn() }));
 vi.mock("@/lib/admin/access", () => ({ hasPlatformAdminRow: async () => false }));
 vi.mock("@/lib/hooks/use-api", async (original) => ({
   ...(await original<typeof import("@/lib/hooks/use-api")>()),

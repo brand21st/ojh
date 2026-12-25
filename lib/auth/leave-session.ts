@@ -1,6 +1,5 @@
 "use client";
 
-import { resetAnalyticsUser } from "@/lib/analytics/posthog";
 import { createClient } from "@/lib/supabase/client";
 
 /*
@@ -11,7 +10,6 @@ import { createClient } from "@/lib/supabase/client";
 
 /** The only way to sign out in the browser. Leaves the page even when the request fails. */
 export async function signOutTo(href: string) {
-  resetAnalyticsUser();
   try {
     await createClient().auth.signOut();
   } catch {
