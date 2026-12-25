@@ -64,27 +64,13 @@ export async function readSignedRequest(request: Request, secret: string): Promi
   return value ? parseSignedRequest(value, secret) : null;
 }
 
-type Account = { id: string; organization_id: string };
-type Login = Account & { ig_user_id: string; status: string; encrypted_token: string | null; token_issued_at: string | null };
+type Account = { id: string; organization_id: string; ig_user_id: string; encrypted_token: string | null };
 
-/**
- * The connections a request is about. A login after the request was made is not: Meta repeats requests, and the
- * owner may have connected again. Meta gives the time in whole seconds.
- */
-async function accountsBefore(admin: SupabaseClient, { userId, issuedAt }: SignedRequest): Promise<Login[]> {
-  // Across workspaces, because Meta names only the account.
-  const rows = unwrap<Login[]>(
-    "find an account",
-    await admin
-      .from("instagram_connections")
-      .select("id, organization_id, ig_user_id, status, encrypted_token, token_issued_at")
-      .eq("app_scoped_id", userId)
-  );
-  return rows.filter((row) => !row.token_issued_at || new Date(row.token_issued_at).getTime() < issuedAt.getTime() + 1000);
-}
+/** A later login is not what the request is about: Meta repeats requests, and the owner may have connected again. Meta gives whole seconds. */
+const loginBefore = ({ issuedAt }: SignedRequest) => new Date(issuedAt.getTime() + 1000).toISOString();
 
 /** Meta usually stops the events by itself. This never throws and never holds anything up. */
-async function stopEvents({ id, ig_user_id, encrypted_token }: Login) {
+async function stopEvents({ id, ig_user_id, encrypted_token }: Account) {
   if (!encrypted_token) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeUp = new Promise<never>((_, reject) => {
@@ -99,63 +85,89 @@ async function stopEvents({ id, ig_user_id, encrypted_token }: Login) {
   }
 }
 
-/** Only while the login is still the one that was read. False when the owner has connected again since. */
-async function changeLogin(admin: SupabaseClient, { id, organization_id, token_issued_at: issued }: Login, values: Record<string, unknown>) {
-  const update = admin
-    .from("instagram_connections")
-    .update({ ...STOPPED, ...values, updated_at: new Date().toISOString() })
-    .eq("organization_id", organization_id)
-    .eq("id", id);
-  const rows = unwrap<unknown[]>(
-    "stop an account",
-    await (issued ? update.eq("token_issued_at", issued) : update.is("token_issued_at", null)).select("id")
-  );
-  return rows.length > 0;
-}
-
 /** The owner removed PostBus in Instagram. Automation stops; chats stay until they are 180 days old. */
 export async function deauthorizeAccount(admin: SupabaseClient, request: SignedRequest): Promise<void> {
-  const live = (await accountsBefore(admin, request)).filter(({ status }) => LIVE.includes(status));
+  // Across workspaces, because Meta names only the account.
+  const rows = unwrap<Array<Account & { login_at: string | null }>>(
+    "find an account",
+    await admin
+      .from("instagram_connections")
+      .select("id, organization_id, ig_user_id, encrypted_token, login_at")
+      .eq("app_scoped_id", request.userId)
+      .in("status", LIVE)
+  );
+  const live = rows.filter((row) => !row.login_at || new Date(row.login_at) < new Date(loginBefore(request)));
   if (!live.length) logInfo("instagram.deauthorize_unmatched", {});
   await Promise.all(live.map(stopEvents));
-  for (const login of live) {
-    if (await changeLogin(admin, login, {})) logInfo("instagram.deauthorized", { organizationId: login.organization_id, connectionId: login.id });
+  for (const { id, organization_id, login_at } of live) {
+    const update = admin
+      .from("instagram_connections")
+      .update({ ...STOPPED, updated_at: new Date().toISOString() })
+      .eq("organization_id", organization_id)
+      .eq("id", id);
+    // Only a new login changes login_at, and that one stays.
+    unwrap("stop an account", await (login_at ? update.eq("login_at", login_at) : update.is("login_at", null)));
+    logInfo("instagram.deauthorized", { organizationId: organization_id, connectionId: id });
   }
 }
 
 /**
- * Deletes everything about an account and returns the confirmation code. First each connection loses the
- * token and all that names the account, so nothing can be sent or received any more. The rest is deleted
- * now or, when that breaks off or takes too long, by the minute job. Orders, counted replies and sent links stay.
+ * Deletes everything about an account and returns the confirmation code. The connections are marked first, so
+ * whatever breaks off or takes too long is finished by the hourly part of the minute job. Orders, counted replies
+ * and sent links stay.
  */
 export async function deleteAccountData(admin: SupabaseClient, request: SignedRequest): Promise<string> {
-  const code = randomBytes(10).toString("hex");
-  // Old connections count too.
-  const accounts = await accountsBefore(admin, request);
-  unwrap("save a deletion request", await admin.from("instagram_deletions").insert({ code, found: accounts.length > 0 }));
-  if (!accounts.length) logInfo("instagram.deletion_unmatched", { code });
   const stopAt = Date.now() + ANSWER_MS;
-  await Promise.all(accounts.map(stopEvents));
-  for (const login of accounts) {
-    const forgotten = await changeLogin(admin, login, {
-      // A new login of the same account gets its own row, which this deletion does not touch.
-      ig_user_id: `deleted:${login.id}`,
-      app_scoped_id: null,
-      username: null,
-      shop_facts: "",
-      connected_by: null,
-      deletion_code: code,
-    });
-    if (forgotten) logInfo("instagram.deletion_started", { organizationId: login.organization_id, connectionId: login.id, code });
-  }
-  if (accounts.length) {
-    try {
-      await finishDeletions(admin, () => Date.now() < stopAt, code);
-    } catch (error) {
-      logError("instagram.deletion_unfinished", { code, message: error instanceof Error ? error.message : "unknown" });
-    }
+  const [started] = unwrap<Array<{ request_code: string; found_accounts: number }>>(
+    "start a deletion",
+    await admin.rpc("instagram_start_deletion", {
+      p_app_scoped_id: request.userId,
+      p_before: loginBefore(request),
+      p_code: randomBytes(10).toString("hex"),
+    })
+  );
+  const code = started.request_code;
+  logInfo(started.found_accounts ? "instagram.deletion_started" : "instagram.deletion_unmatched", { code, accounts: started.found_accounts });
+  try {
+    await finishDeletions(admin, () => Date.now() < stopAt, code);
+  } catch (error) {
+    logError("instagram.deletion_unfinished", { code, message: error instanceof Error ? error.message : "unknown" });
   }
   return code;
+}
+
+type Marked = Account & { deletion_code: string };
+
+/**
+ * Takes away the token and all that names the account, so nothing can be sent or received any more. False when
+ * the owner has connected again since: that clears the mark, and nothing else does.
+ */
+async function forget(admin: SupabaseClient, account: Marked): Promise<boolean> {
+  const { id, organization_id: organizationId, deletion_code: code } = account;
+  if (account.ig_user_id.startsWith("deleted:")) return true;
+  await stopEvents(account);
+  const rows = unwrap<unknown[]>(
+    "forget an account",
+    await admin
+      .from("instagram_connections")
+      .update({
+        ...STOPPED,
+        // A new login of the same account gets its own row, which this deletion does not touch.
+        ig_user_id: `deleted:${id}`,
+        app_scoped_id: null,
+        username: null,
+        shop_facts: "",
+        connected_by: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("organization_id", organizationId)
+      .eq("id", id)
+      .eq("deletion_code", code)
+      .select("id")
+  );
+  // Also when another run has finished this deletion meanwhile. The status page tells the two apart.
+  if (!rows.length) logInfo("instagram.deletion_kept", { organizationId, connectionId: id, code });
+  return rows.length > 0;
 }
 
 /** Deletes in batches while `hasTime`. The connection goes last, so work that broke off is found again. */
@@ -163,8 +175,8 @@ export async function finishDeletions(admin: SupabaseClient, hasTime: () => bool
   let deleted = 0;
   let after = "00000000-0000-0000-0000-000000000000";
   for (let full = true; full && hasTime(); ) {
-    const waiting = admin.from("instagram_connections").select("id, organization_id");
-    const accounts = unwrap<Account[]>(
+    const waiting = admin.from("instagram_connections").select("id, organization_id, ig_user_id, encrypted_token, deletion_code");
+    const accounts = unwrap<Marked[]>(
       "find deletions",
       // Pages on, so accounts that keep failing do not hide the ones behind them.
       await (code ? waiting.eq("deletion_code", code) : waiting.gt("deletion_code", "")).gt("id", after).order("id").limit(ACCOUNTS_A_TIME)
@@ -183,7 +195,9 @@ export async function finishDeletions(admin: SupabaseClient, hasTime: () => bool
   return deleted;
 }
 
-async function finishDeletion(admin: SupabaseClient, { id, organization_id: organizationId }: Account, hasTime: () => boolean): Promise<number> {
+async function finishDeletion(admin: SupabaseClient, account: Marked, hasTime: () => boolean): Promise<number> {
+  if (!(await forget(admin, account))) return 0;
+  const { id, organization_id: organizationId } = account;
   let deleted = 0;
   for (let batch = CHATS_A_TIME; batch === CHATS_A_TIME; deleted += batch) {
     if (!hasTime()) return deleted;
@@ -193,17 +207,18 @@ async function finishDeletion(admin: SupabaseClient, { id, organization_id: orga
   return deleted;
 }
 
-export type DeletionState = "done" | "running" | "not_found" | "unknown_code";
+export type DeletionState = "done" | "running" | "kept" | "not_found" | "unknown_code";
 
 /** For the public status page. Says nothing about whose data it was. */
 export async function deletionState(admin: SupabaseClient, code: string): Promise<DeletionState> {
   if (!/^[0-9a-f]{20}$/.test(code)) return "unknown_code";
-  const request = unwrap<{ found: boolean } | null>(
+  const request = unwrap<{ accounts: number; deleted: number } | null>(
     "read a deletion request",
-    await admin.from("instagram_deletions").select("found").eq("code", code).maybeSingle()
+    await admin.from("instagram_deletions").select("accounts, deleted").eq("code", code).maybeSingle()
   );
   if (!request) return "unknown_code";
-  if (!request.found) return "not_found";
+  if (!request.accounts) return "not_found";
   const left = unwrap<unknown[]>("read a deletion", await admin.from("instagram_connections").select("id").eq("deletion_code", code).limit(1));
-  return left.length ? "running" : "done";
+  if (left.length) return "running";
+  return request.deleted < request.accounts ? "kept" : "done";
 }

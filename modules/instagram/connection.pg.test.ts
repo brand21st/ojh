@@ -29,6 +29,7 @@ import {
   renewDueTokens,
   startConnect,
 } from "@/modules/instagram/connection";
+import { deleteAccountData, deletionState } from "@/modules/instagram/privacy";
 
 const ORG = "40000000-0000-4000-8000-00000000000a";
 const OTHER_ORG = "40000000-0000-4000-8000-00000000000b";
@@ -102,7 +103,7 @@ beforeAll(async () => {
     insert into profiles values ('${ASHA}', 'asha@shop.test'), ('${RAVI}', 'ravi@shop.test');
     insert into organization_members(organization_id, user_id, role) values ('${ORG}', '${ASHA}', 'OWNER'), ('${ORG}', '${RAVI}', 'ADMIN'), ('${OTHER_ORG}', '${RAVI}', 'OWNER');
   `);
-  await pg.exec(readFileSync("supabase/migrations/20261227090000_instagram_automation.sql", "utf8"));
+  for (const file of ["090000_instagram_automation", "094000_instagram_sweep"]) await pg.exec(readFileSync(`supabase/migrations/20261227${file}.sql`, "utf8"));
   mocks.db = createPgSupabase(pg, []);
 }, 60_000);
 afterAll(() => pg.close());
@@ -137,6 +138,61 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+describe("a login during a deletion request", () => {
+  const request = async () => deleteAccountData(db(), { userId: String((await rows())[0].app_scoped_id), issuedAt: new Date(Date.now() - 60_000) });
+  const oldLogin = async () => {
+    await connect();
+    await pg.exec("update instagram_connections set username = 'before', login_at = now() - interval '55 days', token_issued_at = now() - interval '1 day'");
+  };
+
+  it("is protected, and the request does not say that all was deleted", async () => {
+    await oldLogin();
+    before.unsubscribe = connect;
+    const code = await request();
+    expect(await rows()).toEqual([expect.objectContaining({ ig_user_id: IG, username: "demoshop", status: "CONNECTED", deletion_code: null, encrypted_token: expect.any(String) })]);
+    expect(await deletionState(db(), code)).toBe("kept");
+    expect(JSON.stringify(vi.mocked(console.info).mock.calls) + JSON.stringify(vi.mocked(console.log).mock.calls)).toContain("instagram.deletion_kept");
+  });
+
+  it("gets its own row when the old one was emptied just before the save", async () => {
+    await oldLogin();
+    // Between the last look for a row and the save.
+    const real = mocks.db as { from: (table: string) => { update: (values: Record<string, unknown>) => unknown } };
+    const from = real.from.bind(real);
+    let emptied = false;
+    vi.spyOn(real, "from").mockImplementation((table) => {
+      const query = from(table);
+      const update = query.update.bind(query);
+      query.update = (values) => {
+        const saved = update(values) as { eq: (column: string, value: unknown) => unknown; maybeSingle: () => Promise<unknown>; single: () => Promise<unknown> };
+        for (const end of ["maybeSingle", "single"] as const) {
+          const run = saved[end].bind(saved);
+          saved[end] = async () => {
+            if (!emptied && values.login_at) {
+              emptied = true;
+              await pg.exec("update instagram_connections set ig_user_id = 'deleted:' || id, status = 'DISCONNECTED', deletion_code = 'code'");
+            }
+            return run();
+          };
+        }
+        return saved as never;
+      };
+      return query;
+    });
+    await connect();
+    expect(emptied).toBe(true);
+    expect((await rows()).map(({ ig_user_id, status }) => [String(ig_user_id).slice(0, 8), status])).toEqual([["deleted:", "DISCONNECTED"], [IG.slice(0, 8), "CONNECTED"]]);
+  });
+
+  it("keeps the time of the login when the token is renewed", async () => {
+    await oldLogin();
+    const [{ login_at: loginAt }] = await rows();
+    await pg.exec("update instagram_connections set token_expires_at = now() + interval '5 days', token_issued_at = now() - interval '50 days'");
+    expect(await renewDueTokens(db())).toBe(1);
+    expect((await rows())[0].login_at).toEqual(loginAt);
+  });
 });
 
 describe("connecting", () => {

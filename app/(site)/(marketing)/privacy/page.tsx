@@ -91,9 +91,10 @@ export default function PrivacyPage() {
                 For photos and voice notes we keep only the fact that one was sent.
               </li>
               <li>
-                <strong>Taps on product links.</strong> When someone taps a product link that we sent in
-                a chat, we record the tap and which chat it came from. If they then order, we also
-                record which order followed, so that the shop can see what its chats sold.
+                <strong>Product links.</strong> We keep a record of each product link that we send, with
+                the product, the time and the chat. When someone taps it, we record the tap. If they
+                then order, we also record which order followed, so that the shop can see what its chats
+                sold.
               </li>
               <li>
                 <strong>What we use it for.</strong> To answer customers, show them the shop&apos;s
@@ -111,13 +112,14 @@ export default function PrivacyPage() {
                 message. Comments and the other notices we receive from Instagram are deleted after
                 7 days. When a shop disconnects, we delete its access to Instagram at once, and its
                 chats after the same 180 days. The shop&apos;s Instagram username, its account numbers
-                and the shop details it wrote for the answers stay until it asks us to delete them or
-                its PostBus workspace is deleted, so that it can connect again.
+                and its settings for the answers (shop details, tone, chosen coupons and reply rules)
+                stay until it asks us to delete them or its PostBus workspace is deleted, so that it
+                can connect again.
               </li>
               <li>
                 <strong>What stays after a deletion.</strong> Orders, the number of automatic replies,
-                and recorded taps with the order that followed. A tap loses its link to the chat when
-                the chat is deleted.
+                and the product links we sent, with any taps on them and the order that followed. A
+                product link no longer shows its chat once that chat is deleted.
               </li>
               <li>
                 <strong>How to have it deleted.</strong> A shop can remove PostBus in its Instagram

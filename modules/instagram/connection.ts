@@ -210,14 +210,19 @@ async function saveLogin(admin: SupabaseClient, ctx: TenantContext, login: Login
     username: login.username,
     status: "CONNECTED",
     connected_by: ctx.userId,
+    login_at: now(),
+    // An earlier request to delete the data does not end this login.
+    deletion_code: null,
   };
   // Another request can connect between the check and the save. Checking again then gives the right answer.
   for (let attempt = 0; attempt < 3; attempt++) {
     const id = await reusableRowId(admin, ctx.organizationId, login.igUserId);
     const table = admin.from("instagram_connections");
     const saved: Result = id
-      ? await table.update(values).eq("organization_id", ctx.organizationId).eq("id", id).select(COLUMNS).single()
+      ? await table.update(values).eq("organization_id", ctx.organizationId).eq("id", id).eq("ig_user_id", login.igUserId).select(COLUMNS).maybeSingle()
       : await table.insert({ ...values, organization_id: ctx.organizationId, ig_user_id: login.igUserId }).select(COLUMNS).single();
+    // No row: a deletion emptied it since.
+    if (!saved.error && !saved.data) continue;
     if (saved.error?.code !== "23505") return toConnection(unwrap<Row>(saved));
   }
   throw refuse("login_failed", "Instagram could not be connected. Start the login again.", ERROR_CODES.CONFLICT);

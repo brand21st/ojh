@@ -3,8 +3,11 @@
 
 -- For a chat whose first message was never saved: it has no other time to count 180 days from.
 alter table public.instagram_chats add column if not exists created_at timestamptz not null default now();
--- Set when the owner asked Meta to delete the data. The row then holds nothing about the account and waits to be removed.
+-- Set when the owner asked Meta to delete the data. The minute job then finishes the deletion, unless a new login clears it first.
 alter table public.instagram_connections add column if not exists deletion_code text;
+-- When the owner last logged in. Unlike token_issued_at it does not move when the token is renewed, and stays after a
+-- disconnect. A request from Meta that is older does not touch this login.
+alter table public.instagram_connections add column if not exists login_at timestamptz;
 
 create index if not exists instagram_chats_quiet_idx on public.instagram_chats ((coalesce(last_message_at, created_at)));
 create index if not exists instagram_events_created_idx on public.instagram_events (created_at);
@@ -14,8 +17,9 @@ create index if not exists instagram_connections_deletion_idx on public.instagra
 -- What the public status page may say about a request. Holds nothing about the person.
 create table if not exists public.instagram_deletions (
   code text primary key,
-  -- False when no connected account had the id that Meta sent.
-  found boolean not null,
+  -- Connections the request was about, and how many of them are gone. A new login in between keeps its connection.
+  accounts int not null,
+  deleted int not null default 0,
   created_at timestamptz not null default now()
 );
 
@@ -157,6 +161,35 @@ begin
 end;
 $$;
 
+-- Takes on a deletion request in one step, before anything slow: marks every connection of the account whose last login
+-- was before p_before, and saves the request. A repeat that comes while the first one still runs joins it.
+create or replace function public.instagram_start_deletion(p_app_scoped_id text, p_before timestamptz, p_code text)
+returns table (request_code text, found_accounts int)
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_ids uuid[];
+  v_code text;
+  v_new int;
+begin
+  select array_agg(q.id), max(q.deletion_code) into v_ids, v_code from (
+    select id, deletion_code from public.instagram_connections
+     where app_scoped_id = p_app_scoped_id and (login_at is null or login_at < p_before)
+     order by id for update
+  ) q;
+  v_code := coalesce(v_code, p_code);
+  update public.instagram_connections
+     set deletion_code = v_code, ai_on = false, comments_on = false, stories_on = false, updated_at = now()
+   where id = any(v_ids) and deletion_code is null;
+  get diagnostics v_new = row_count;
+  insert into public.instagram_deletions as d (code, accounts) values (v_code, v_new)
+  on conflict (code) do update set accounts = d.accounts + v_new;
+  return query select v_code, coalesce(cardinality(v_ids), 0);
+end;
+$$;
+
 -- The end of a deletion request, after the batches above: all at once, so nothing can be added in between. A chat that
 -- the batches passed over goes with the connection, and its notices with it.
 create or replace function public.instagram_delete_account(p_org uuid, p_connection uuid)
@@ -167,8 +200,9 @@ set search_path = public
 as $$
 declare
   v_live_since timestamptz;
+  v_code text;
 begin
-  perform 1 from public.instagram_connections
+  select deletion_code into v_code from public.instagram_connections
     where organization_id = p_org and id = p_connection and deletion_code is not null for update;
   if not found then
     return;
@@ -188,6 +222,7 @@ begin
     delete from public.instagram_rules where organization_id = p_org;
   end if;
   delete from public.instagram_connections where organization_id = p_org and id = p_connection;
+  update public.instagram_deletions set deleted = deleted + 1 where code = v_code;
 end;
 $$;
 
@@ -201,10 +236,12 @@ revoke all on function public.instagram_waiting_chats(int) from public, anon, au
 revoke all on function public.instagram_stray_credits(int, uuid) from public, anon, authenticated;
 revoke all on function public.instagram_delete_old_events(int) from public, anon, authenticated;
 revoke all on function public.instagram_delete_chats(int, uuid) from public, anon, authenticated;
+revoke all on function public.instagram_start_deletion(text, timestamptz, text) from public, anon, authenticated;
 revoke all on function public.instagram_delete_account(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.instagram_claim_job(text, int) to service_role;
 grant execute on function public.instagram_waiting_chats(int) to service_role;
 grant execute on function public.instagram_stray_credits(int, uuid) to service_role;
 grant execute on function public.instagram_delete_old_events(int) to service_role;
 grant execute on function public.instagram_delete_chats(int, uuid) to service_role;
+grant execute on function public.instagram_start_deletion(text, timestamptz, text) to service_role;
 grant execute on function public.instagram_delete_account(uuid, uuid) to service_role;

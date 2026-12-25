@@ -18,6 +18,8 @@ export const metadata: Metadata = {
 const STATUS: Record<DeletionState | "unavailable", string> = {
   done: "The Instagram data for this request has been deleted.",
   running: "The account is disconnected and its data is being deleted. This is usually finished within a few hours.",
+  kept:
+    "Not everything was deleted for this request. This happens when the account is connected to PostBus again after the request was made. To have the rest deleted, ask again in your Instagram settings or email us this code.",
   not_found: "We found no connected account for this request, so there was nothing to delete. If you expected something else, email us this code.",
   unknown_code: "We do not know this code. Check that you copied all of it.",
   unavailable: "We cannot show the status right now. Please try again later.",
@@ -63,15 +65,16 @@ export default async function InstagramDataPage({ searchParams }: { searchParams
           <section>
             <h2>What is deleted when a shop asks</h2>
             <p>
-              The access to Instagram, the account&apos;s details, all its chats and messages, received comments and its automatic
+              The access to Instagram, the account&apos;s details and settings, all its chats and messages, received comments and its automatic
               reply rules. If the workspace has connected another Instagram account since, the rules stay for that account.
             </p>
           </section>
           <section>
             <h2>What is kept</h2>
             <p>
-              Orders placed in the shop, the number of automatic replies for billing, and taps on product links with the order
-              that followed. None of these hold messages or Instagram names, and a tap no longer shows which chat it came from.
+              Orders placed in the shop, the number of automatic replies for billing, and the product links we
+              sent, with any taps on them and the order that followed. None of these hold messages or Instagram names, and a link no
+              longer shows which chat it was sent in.
             </p>
           </section>
         </div>

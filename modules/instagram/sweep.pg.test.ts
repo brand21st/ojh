@@ -23,6 +23,7 @@ import { POST as cron } from "@/app/api/cron/instagram/route";
 import { POST as dataDeletion } from "@/app/api/instagram/data-deletion/route";
 import { POST as deauthorize } from "@/app/api/instagram/deauthorize/route";
 import { encryptSecret } from "@/lib/security/crypto";
+import { disconnect, renewDueTokens } from "@/modules/instagram/connection";
 import { HANDOVER_LINE, runDueReply } from "@/modules/instagram/reply";
 import { ORG, OTHER_ORG, addProduct, createShopDb, pretendMeta, resetShops } from "@/modules/instagram/reply.testkit";
 import { runInstagramSweep } from "@/modules/instagram/sweep";
@@ -49,6 +50,8 @@ let whileWriting: (() => Promise<unknown>) | undefined;
 /** Tokens for which events were turned off, and what Meta does with the request. */
 let unsubscribed: string[];
 let unsubscribe: () => Promise<Response>;
+/** As if the server stopped: nothing reaches the database any more. */
+let dead: boolean;
 
 const db = () => mocks.db as SupabaseClient;
 const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await pg.query<T>(sql, params)).rows;
@@ -125,8 +128,12 @@ beforeAll(async () => {
   pg = shop.pg;
   const failure = { data: null, error: { code: "XX000", message: "broken" } };
   mocks.db = {
-    from: (table: string) => shop.admin.from(table),
+    from: (table: string) => {
+      if (dead) throw new Error("the server stopped");
+      return shop.admin.from(table);
+    },
     rpc: async (name: string, args: Record<string, unknown>) => {
+      if (dead) throw new Error("the server stopped");
       const first = before[name];
       before[name] = undefined;
       await first?.();
@@ -140,6 +147,7 @@ beforeEach(async () => {
   before = {};
   whileWriting = undefined;
   unsubscribed = [];
+  dead = false;
   unsubscribe = async () => new Response(JSON.stringify({ success: true }));
   await resetShops(pg);
   await pg.exec("delete from instagram_jobs; delete from instagram_deletions; delete from ai_credit_ledger;");
@@ -664,9 +672,10 @@ describe("requests from Meta", () => {
   });
 
   it("ignores a request that is older than the current login", async () => {
-    await pg.exec("update instagram_connections set token_issued_at = now() - interval '1 hour'");
+    // The token was renewed since, which is not a new login.
+    await pg.exec("update instagram_connections set login_at = now() - interval '1 hour', token_issued_at = now()");
     // An old connection of the same account in another workspace, which the owner did leave.
-    await rows("update instagram_connections set app_scoped_id = $2, status = 'DISCONNECTED', encrypted_token = null, token_issued_at = null where organization_id = $1", [OTHER_ORG, OWNER]);
+    await rows("update instagram_connections set app_scoped_id = $2, status = 'DISCONNECTED', encrypted_token = null, token_issued_at = null, login_at = null where organization_id = $1", [OTHER_ORG, OWNER]);
     const stop = (ago: number) => deauthorize(callback("deauthorize", `signed_request=${signed(OWNER, SECRET, ago)}`));
     expect((await stop(2 * 60 * MINUTE)).status).toBe(200);
     expect((await askDeletion(OWNER, 2 * 60 * MINUTE)).status).toBe(200);
@@ -691,6 +700,69 @@ describe("requests from Meta", () => {
     expect((await askDeletion("27000000000000002")).status).toBe(200);
     expect(unsubscribed).toHaveLength(2);
     expect(await count("instagram_connections")).toBe(0);
+  });
+
+  describe("while Instagram is being asked to stop the events", () => {
+    /** Runs once in the middle of the request. */
+    const during = (work: () => Promise<unknown>) => {
+      const answer = unsubscribe;
+      unsubscribe = async () => {
+        unsubscribe = answer;
+        await work();
+        return answer();
+      };
+    };
+    const code = async (response: Promise<Response>) => ((await (await response).json()) as { confirmation_code: string }).confirmation_code;
+    const stop = () => deauthorize(callback("deauthorize", `signed_request=${signed(OWNER)}`));
+    const renew = async () => {
+      await pg.exec("update instagram_connections set token_expires_at = now() + interval '5 days', token_issued_at = now() - interval '55 days'");
+      expect(await renewDueTokens(db())).toBe(2);
+    };
+    beforeEach(() => pg.exec("update instagram_connections set login_at = now() - interval '55 days', token_issued_at = now() - interval '1 day'"));
+
+    it.each([
+      ["a deauthorize call", stop],
+      ["a disconnect in the dashboard", () => disconnect(db(), ORG)],
+      ["a renewal", renew],
+    ])("%s does not stop the deletion", async (_name, work) => {
+      during(work);
+      const answer = await code(askDeletion(OWNER, MINUTE));
+      expect(await connection()).toBeUndefined();
+      expect(await count("instagram_chats")).toBe(0);
+      expect(await page(answer)).toContain("has been deleted");
+    });
+
+    it("a renewal does not stop a deauthorize call", async () => {
+      during(renew);
+      await stop();
+      expect(await connection()).toMatchObject({ status: "DISCONNECTED", encrypted_token: null });
+    });
+
+    it("a repeat of the request joins the first one", async () => {
+      let second = "";
+      during(async () => {
+        second = await code(askDeletion());
+      });
+      expect(await code(askDeletion())).toBe(second);
+      expect(await connection()).toBeUndefined();
+      expect(await page(second)).toContain("has been deleted");
+    });
+
+    it("a crash leaves the rest to the hourly job", async () => {
+      let saved = "";
+      during(async () => {
+        saved = String((await connection()).deletion_code);
+        dead = true;
+      });
+      await askDeletion();
+      dead = false;
+      expect(await connection()).toMatchObject({ ig_user_id: "1784", ai_on: false });
+      expect(await page(saved)).toContain("being deleted");
+      await runInstagramSweep(db());
+      expect(await connection()).toBeUndefined();
+      expect(await count("instagram_chats")).toBe(0);
+      expect(await page(saved)).toContain("has been deleted");
+    });
   });
 
   it("does not wait for a Meta that never answers", async () => {
