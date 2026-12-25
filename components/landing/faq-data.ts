@@ -49,6 +49,6 @@ export const faqs = [
   },
   {
     q: "How does billing work?",
-    a: "Plans are billed in INR for monthly or yearly periods (20% off yearly). Order limits reset each billing period. India Post itself still bills you separately for postage.",
+    a: "Plans are billed in INR for monthly or yearly periods (20% off yearly). Order limits reset every month on both. India Post itself still bills you separately for postage.",
   },
 ] as const;

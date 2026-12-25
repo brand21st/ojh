@@ -760,33 +760,9 @@ export async function adminAssignPlan(
       subscriptionId = data.id;
     }
   }
-  const periodStart = (live?.current_period_start ?? now.toISOString()).slice(0, 10);
-  const periodEnd = (live?.current_period_end ?? period.end.toISOString()).slice(0, 10);
-  const { data: usage } = await supabase
-    .from("billing_usage")
-    .select("id")
-    .eq("organization_id", input.organizationId)
-    .eq("period_start", periodStart)
-    .maybeSingle();
-  if (usage?.id) {
-    await supabase
-      .from("billing_usage")
-      .update({
-        subscription_id: subscriptionId,
-        period_end: periodEnd,
-        order_limit: plan.monthly_order_limit,
-      })
-      .eq("id", usage.id);
-  } else {
-    await supabase.from("billing_usage").insert({
-      organization_id: input.organizationId,
-      subscription_id: subscriptionId,
-      period_start: periodStart,
-      period_end: periodEnd,
-      orders_used: 0,
-      order_limit: plan.monthly_order_limit,
-    });
-  }
+  // The database picks the row being counted now (this month on a yearly plan) and gives it the new limit.
+  const { error: usageError } = await supabase.rpc("ensure_billing_period", { p_org: input.organizationId });
+  if (usageError) throw new AppError(ERROR_CODES.VALIDATION_ERROR, usageError.message);
   await writeSubscriptionHistory(supabase, {
     organizationId: input.organizationId,
     subscriptionId: subscriptionId!,
