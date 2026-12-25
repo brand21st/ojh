@@ -1,6 +1,6 @@
 # Instagram automation: setup, release and test guide
 
-This guide covers stage 1: direct messages, AI replies, product cards and Buy now links.
+This guide covers stage 1 (direct messages, AI replies, product cards and Buy now links) and stage 2 (campaigns: a DM with products for people who comment on chosen posts, and the numbers of posts and campaigns). They are released together.
 
 Each fact about Meta is marked:
 
@@ -47,9 +47,18 @@ After a deletion request the owner sees a status page at `/instagram-data`.
 
 ### Permissions
 
-`instagram_business_basic`, `instagram_business_manage_messages`, `instagram_business_manage_comments`.
+PostBus asks for these four at every login. **[Owner]** adds all four to the app in Meta.
 
-The comments permission is asked for in stage 1 too, because Meta ties the event that shows a seller's own replies to it **[Assumed]** (test 3), and because sellers then connect only once.
+| Permission | What PostBus does with it | If the seller leaves it off |
+|---|---|---|
+| `instagram_business_basic` | Reads the account's name and type, and shows its posts and reels to choose from | Connecting is refused |
+| `instagram_business_manage_messages` | Receives and answers messages, and sends the DMs | Connecting is refused |
+| `instagram_business_manage_comments` | Receives comments on the posts, and writes the public reply under a comment | Connecting is refused |
+| `instagram_business_manage_insights` | Reads views, reach, likes, comments, saves and shares of the posts | Everything works, but these numbers show "Not shared" |
+
+Meta also ties the event that shows a seller's own replies to the comments permission **[Assumed]** (test 3).
+
+A seller who left the last one off can add it later by logging in again: with Reconnect in the Analytics tab, or with Disconnect and then Connect. Disconnecting also turns AI replies and campaign replies off, so turn both on again after it.
 
 ## 2. Server settings
 
@@ -76,12 +85,14 @@ The OpenRouter key is set in the PostBus admin settings, not here. The number of
 
 Do not change this order.
 
-1. **[Owner]** **Read and approve the privacy text** (`/privacy`, section 5, and `/instagram-data`) before anything is released. It promises that phone numbers, emails, long numbers and postal addresses are removed before text goes to the AI, so the code that does this must be in the same release.
+1. **[Owner]** **Read and approve the privacy text** (`/privacy`, section 5, and `/instagram-data`) before anything is released. It promises that phone numbers, emails, long numbers and postal addresses are removed before text goes to the AI, so the code that does this must be in the same release. It also says what is kept about people who comment, and for how long.
 2. **[Developer]** **Back up the database.** Check that the backup finished.
 3. **[Developer]** **Check the size of the `notifications` table on production** before 094000 is applied. Deleting an account's data searches it by `entity_id`, and that column has no index. If the table is large (hundreds of thousands of rows or more), ask a developer to add the index first.
-4. **[Developer]** **Apply the migrations**, one at a time, in number order.
+4. **[Developer]** **Apply the migrations**, one at a time, in number order, and all of them **before the code**. The new code reads a column from `20261227100000`: without it even ordinary Instagram chats fail, and nobody can connect.
 
-   Apply `20261227090000` at a quiet hour. It links new tables to `organizations`, `products` and `orders`, and for a moment nothing can be saved in those. Put this line above the text of the file and run both together, in one go:
+   The database must be Postgres 15 or newer. Check with `show server_version;`.
+
+   Apply `20261227090000` and `20261227100000` at a quiet hour. They link new tables to `organizations` and to others such as `orders`, `products` and `profiles`, and for a moment nothing can be saved in those. Put this line above the text of the file and run both together, in one go:
 
    ```
    set lock_timeout = '3s';
@@ -98,6 +109,16 @@ Do not change this order.
    | `20261227094000_instagram_sweep.sql` | Minute job and deletion | Connecting Instagram fails, missed replies are not answered, old data is not deleted, and deletion requests fail |
    | `20261227095000_instagram_dashboard.sql` | Chat list | The Chats page fails |
    | `20261227096000_instagram_admin.sql` | Saving free replies | The admin card shows the numbers but cannot save |
+   | `20261227100000_instagram_campaigns.sql` | Campaigns, their DMs, posts and post numbers | Connecting fails, chats are not answered, and the minute job does not work |
+   | `20261227110000_instagram_analytics.sql` | The numbers of campaigns and of the whole account | The Campaigns and Analytics tabs fail |
+
+   **If an earlier Instagram migration is ever run again, run `20261227100000` again after it.** It replaces some functions of the earlier files, and the old ones would come back. Running it twice does no harm.
+
+   **After a large number of rows was loaded at once** (a restored copy or test data), run this, or the reports can be slow until the database does it by itself:
+
+   ```
+   analyze public.instagram_campaign_sends, public.instagram_clicks, public.instagram_messages;
+   ```
 
    **A scratch database that has an older copy of 094000** keeps the old `instagram_deletions` table, because the file creates it only when it is missing. In that scratch database only, run `drop table public.instagram_deletions;` and then 094000 again. Production never had it.
 
@@ -115,7 +136,9 @@ Do not change this order.
 node scripts/instagram-cron.mjs
 ```
 
-It should print `200` and four numbers. It picks up missed events and replies, renews tokens and deletes old data (events after 7 days, chats after 180 quiet days). A saved token lasts about 60 days, so without this job connections end.
+It should print `200` and four numbers. It picks up missed events, comments and replies, reads the numbers of posts, renews tokens and deletes old data (events after 7 days, or 8 for a comment that still waits, and chats after 180 quiet days). It also removes the person from campaign DMs after 180 days. A saved token lasts about 60 days, so without this job connections end.
+
+**If PostBus moves to Vercel:** the servers stay in India, as decided for all of PostBus. There the address of this job may run for 60 seconds at most, and a slow comment can need longer. It is then cut in the middle and shown as "not confirmed". Nobody gets two DMs, but that person may get none.
 
 **[Developer]** **Wallet, every 5 minutes** (`*/5 * * * *`). `POST /api/cron/wallet` must be scheduled **before any workspace pays for replies from its wallet**. It releases customers' money that was held for work that never finished. There is no script for it in the repository. This command should do it:
 
@@ -131,7 +154,8 @@ node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/cron/wallet',{
 
 An **[Owner]** can do all of this in Coolify and PostBus.
 
-- **One workspace:** take its id out of `INSTAGRAM_ORG_ALLOWLIST` and restart. The seller can also switch the AI off or disconnect.
+- **Only campaigns, one workspace:** the seller opens Instagram, Campaigns, and turns **Campaign replies** off. All campaigns of that shop stop at once, and chats go on. Comments made while it is off are never answered. There is no such switch for all workspaces together.
+- **One workspace:** take its id out of `INSTAGRAM_ORG_ALLOWLIST` and restart. Messages and comments that come in after that are not saved. The seller can also switch the AI off or disconnect.
 - **Everyone:** set `INSTAGRAM_ENABLED=false` and restart. The webhook then answers 404. Meta repeats events for up to 36 hours **[Meta]**, so a short stop loses little. If the address fails for long, Meta may switch the webhook off: check it in the dashboard before you switch on again.
 - **Leave the minute job running.** While switched off it only deletes old data, which was promised to sellers and customers.
 - **Keep the app secret set.** Deletion requests from Meta still work while switched off, and need it.
@@ -206,6 +230,33 @@ Use an account that you own, a second account as the customer, and a test worksp
 39. **[Owner]** With wallet billing, one reply takes Rs 0.20. A reply that was not sent takes nothing.
 40. **[Owner]** An operator can read and answer chats but not change settings. A viewer cannot open chats.
 
+### Campaigns
+
+A person gets one DM per post in 24 hours, across all campaigns. So use another post, or another customer account, for each test. New posts are fine. Unless a test says otherwise, the campaign is running and is set to "Any comment".
+
+41. **[Owner]** **The whole way.** Turn AI replies on. In Campaigns, press New campaign, choose a reel, one product with cash on delivery, and a message, and launch. Comment on the reel from the customer account. Expected: a DM arrives with the message, the product, its price and a link. Usually this takes seconds, and at most a few minutes. Answer the DM: the AI replies. Tap Buy now, or the link in the DM, and place a cash on delivery order in the same browser. Expected: the campaign shows 1 DM, 1 tap, 1 order and its sales, and its page counts the order under that reel. Then cancel the order: it leaves the numbers.
+42. **[Owner]** Comment twice on the same post from the same account. Expected: one DM.
+43. **[Owner]** Comment from an account that does not follow the shop. Expected: the DM is in its message requests. **[Meta]** An account that follows the shop finds it among its normal messages. **[Assumed]**
+44. **[Owner]** Make the shop's account private for a moment and comment from an account that follows it. Expected: no DM. **[Assumed]** Make it public again. Then comment from a customer account that is private: the DM arrives. **[Assumed]**
+45. **[Developer]** **The comment is deleted before the DM goes out.** This is hard to time: comment and delete at once, several times. Expected: no DM, and no second try. Note the code in the log line `instagram.campaign_dm_failed`. If Meta gives a code that we do not know, the DM is counted as "not confirmed".
+46. **[Owner]** **Pause.** Pause the campaign, comment, wait a minute, and press Resume. Expected: no DM, also not after Resume. A new comment after Resume gets one.
+47. **[Owner]** **End.** End the campaign and comment. Expected: no DM. The campaign cannot be started again, and its numbers stay.
+48. **[Owner]** Turn **Campaign replies** off and comment. Expected: no DM, and the page says that comments are not answered. Turn it on again: the old comment still gets none.
+49. **[Owner]** Comment on a post, then launch a campaign for it. Expected: that comment gets no DM.
+50. **[Owner]** **Words.** Set the words "price", "വില" and "कीमत". Comments with "PRICE?", "price😍", "വില എത്ര" and "कीमत" get a DM. "priceless" and "@price.shop" get none. A word inside a longer word does not count, so try the forms that your customers really write.
+51. **[Owner]** **Let AI choose.** Choose a post whose caption names a product. Expected: the DM names that product. This question to the AI has never met a real model, so try at least five posts, also with Hindi and Malayalam captions. With a caption that fits nothing, no DM goes out and the campaign says "No product available". One choice is kept for 24 hours and used for all comments on that post, so a changed caption counts only after that.
+52. **[Owner]** **Public reply.** Add two public replies and comment from two accounts. Expected: a reply shows under each comment, first one text and then the other. It is written only after the DM was sent.
+53. **[Owner]** Answer somebody else's comment from the customer account. Expected: no DM. **[Assumed]** Meta describes the mark for such answers only for its other login. If a DM comes, that is not dangerous, but report it.
+54. **[Owner]** **Do captions arrive?** Look at the posts in New campaign. Under a post with a caption, its text must show. **[Assumed]** If every post says "No caption", campaigns work, but "Let AI choose" cannot be chosen.
+55. **[Developer]** **Do all six numbers arrive?** For a reel and a photo post in a running campaign, look the next day and again after two days: views, reach, likes, comments, saves and shares. Compare them with the Instagram app. They can be up to 48 hours late **[Meta]**. The log line `instagram.post_numbers_empty` means that Instagram gave none, which is normal for a new post.
+56. **[Owner]** Connect once with the fourth permission switched off. Expected: connecting works, campaigns work, and the numbers say "Not shared". Then log in again with it on.
+57. **[Developer]** **Does the echo keep the `/ig/` link?** After a campaign DM, open the chat in PostBus. Expected: the DM is there once, marked "Rule", and the AI is not paused. **[Assumed]** If the DM is there twice, or once as "Seller", Instagram changed the link, and the AI pauses itself after every campaign DM.
+58. **[Owner]** **Deleted post.** Delete a test post that is in a running campaign with another post. Expected: within about 6 hours it says "Deleted on Instagram", the campaign goes on for the other post, and the numbers stay.
+59. **[Owner]** Sold out: set the stock of the campaign's only product to zero and comment. Expected: no DM, and the campaign says "No product available". With stock again, new comments get a DM.
+60. **[Developer]** Instagram's limit for DMs in an hour: do not cause it on purpose. If it happens, the Campaigns tab says until when DMs wait, and they go out later, up to 7 days after the comment. Note the code in the log.
+61. **[Owner]** An operator sees the campaigns and their numbers but cannot create, change or stop one. A viewer sees none of it.
+62. **[Owner]** Compare the numbers in the Campaigns and Analytics tabs with what you did in these tests. A person counts once in DMs and taps of a campaign, however often they commented.
+
 ## 7. Scoring the answers
 
 A **[Developer]** runs the script. The **[Owner]** reads and scores the answers.
@@ -274,22 +325,100 @@ The product search in the script is a copy in JavaScript. A good result proves n
 
 ## 8. Meta's review
 
-The **[Owner]** sends the review, **after stage 2**, because each permission must be shown in use and the comments part is built then. Check the form for its current wording: these steps are our plan, not Meta's text **[Assumed]**.
+The **[Owner]** sends the review. PostBus and its developers do not contact Meta for you. Send it only after the tests in part 6 have passed, because each of the four permissions must be shown in use **[Assumed]**.
 
-Have ready: Business Verification, the privacy page, the deletion address, a PostBus test login for the reviewer, and an English screen. Record on a real account, without cutting, and show the whole login. Hide other customers' chats.
+Two things are yours to apply for in Meta's dashboard: **Business Verification** and **Advanced Access** for each permission (part 1).
 
-1. **`instagram_business_basic`**: open Integrations, Instagram. Press Connect, show the Instagram page with the permissions, and approve. Show the account name on the PostBus page.
-2. **`instagram_business_manage_messages`**: from a second phone, ask the shop about a product. Show the message in PostBus, the AI reply in Instagram and the card. Tap Buy now. Then answer once by hand from PostBus. Show that the first AI reply says it is an automatic assistant, and how a customer reaches a person.
-3. **`instagram_business_manage_comments`** (after stage 2): comment on a post from the second phone. Show the comment in PostBus and the reply in Instagram. Also show how the seller switches this off.
-4. End by disconnecting.
+The texts below say what PostBus does. They were checked against the code, not against Meta's form. Places in [SQUARE BRACKETS] are for you to fill in. If a test in part 6 had another result than expected, correct the text first.
 
-For each permission, write one or two sentences on why the seller needs it and what the video shows.
+**Check on Meta's page before you send:**
+
+- the questions in the form, and how long each answer may be
+- how the reviewer logs in to Instagram for the test: with an account of their own, or with one that you give them. Part 1 says that other accounts can connect only after approval
+- how long the video may be, whether it needs sound or captions, and whether one video may serve for all four
+- which of the permissions it wants to see for a DM that answers a comment. PostBus asks for the messages and the comments permission together, and our video shows both
+- whether an automatic DM must say that it is automatic. The first AI reply does. **The campaign's DM does not say it by itself:** it holds only the seller's message and the products. If Meta wants it, write it in the message, as in the example below, and ask a **[Developer]** to add it for every shop
+
+### Prepare
+
+1. A PostBus workspace for the review, in `INSTAGRAM_ORG_ALLOWLIST`, with a running plan. Its Mini Store is published and has at least two products in stock with photos, and cash on delivery is on.
+2. A real Instagram business or creator account for the shop, public, with a few posts and reels. At least one caption names a product.
+3. **Two days before you record:** connect the account, launch a campaign on one reel, and comment on it from another account. Instagram's numbers need up to 48 hours. After that, end the campaign.
+4. A second phone with a customer account. It must never have written to the shop before, because the AI says that it is an automated assistant at the start of a chat and not in every reply, and must not have had a DM for the post that you record with. An account that does not follow the shop shows the message requests too.
+5. Set Instagram and the browser to English. PostBus is in English.
+6. No chats of real customers on the screen. Use an account that has none.
+7. In PostBus, press **Disconnect**, so that the video can begin with the login.
+8. For the reviewer: a PostBus login that may connect Instagram, so an admin. Make it for the review only and remove it afterwards. Type the password only in Meta's form.
+
+### The text for each permission
+
+Copy these into the form.
+
+**`instagram_business_basic`**
+
+> PostBus is a shipping and online store service for small shops in India. A shop owner connects their own Instagram professional account to PostBus.
+>
+> How we use it: we read the account's id, username and account type, to show which account is connected and to accept professional accounts only. We also read the account's own posts and reels (link, picture, caption and date), so that the owner can choose the posts for which commenters get a message with products.
+>
+> Why we need it: without it the owner cannot see which account is connected and cannot choose posts.
+>
+> What the person sees: the Instagram login, then the account's username at the top of the Instagram page in PostBus. Under Campaigns, New campaign, they see their posts and reels as pictures and tick the ones they want.
+
+**`instagram_business_manage_messages`**
+
+> How we use it: when a customer writes to the shop on Instagram, PostBus shows the message to the shop's team and can answer it. If the owner turns on AI replies, an AI answers from the shop's own products, prices and policies, and can send product cards with a Buy now button that opens the shop's online store. The team can also answer by hand. When a person comments on a post that the owner has chosen, PostBus sends that person one message with the chosen products.
+>
+> Why we need it: small shops get many questions about price and stock in messages, and lose orders when they answer late.
+>
+> What the person sees: the customer gets the answer in Instagram. The first AI reply begins with "Hi! I'm [SHOP NAME]'s automated assistant." If the customer asks for a person, the reply is "I'll ask the shop to reply here.", the AI stops in that chat, and the team sees it marked "Needs you". The team can turn the AI off for one chat or for the whole shop. PostBus sends messages only to people who wrote to the shop or commented on its post.
+
+**`instagram_business_manage_comments`**
+
+> How we use it: the owner creates a campaign, chooses posts, and decides whether any comment or only comments with certain words get a message. PostBus receives the comments on the account's posts, checks whether a campaign fits, and sends one private message with the chosen products. If the owner wrote a public reply, PostBus also posts it under the comment. PostBus does not delete or hide comments.
+>
+> Why we need it: people often ask for the price or the link in a comment. Without this permission PostBus does not know that they asked.
+>
+> What the person sees: the commenter gets one message, at most one per post in 24 hours, and may see a short public reply such as "Sent! Check your message requests." The owner sees how many people were messaged, tapped and ordered. The owner can pause or end a campaign, or turn all campaign replies off with one switch.
+
+**`instagram_business_manage_insights`**
+
+> How we use it: for the posts in the shop's campaigns we read views, reach, likes, comments, saves and shares, and show them to the shop beside the messages, taps, orders and sales that came from the same post. We only read totals. They name no person.
+>
+> Why we need it: the owner sees which posts bring orders and which only bring views, and can decide what to post next.
+>
+> What the person sees: the numbers per post in the Analytics tab and on the page of a campaign. This permission is optional. Without it everything else works, and these numbers show "Not shared".
+
+### Record the video
+
+Record in this order. Do not cut between the steps, so that the reviewer can see that nothing is left out. Say or write on the screen which permission each part shows.
+
+1. **Login (all four permissions).** In PostBus open **Integrations**, then **Instagram**, and press **Connect Instagram**. Show Instagram's page with the permissions, leave every one on, and approve. Back in PostBus, show "Connected to @[USERNAME]".
+2. **`instagram_business_basic`.** Show the username at the top of the page. Open **Campaigns**, press **New campaign**, and show the posts and reels of the account. Tick one reel.
+3. **`instagram_business_manage_comments`, the seller's side.** Go on in the same form. Give the campaign a name. Under Words, choose "Comments with a word I choose" and add "price". Choose a product. Write a message, for example "Thank you for your comment! This is an automatic message. Here is what you asked for." Add the public reply "Sent! Check your message requests." Press **Launch and turn on campaign replies**.
+4. **`instagram_business_manage_comments`, the customer's side.** On the second phone, comment "price" on that reel. Show the public reply under the comment. Then open the messages or the message requests and show the DM with the product and the link.
+5. Back in PostBus, open **Chats** and show the same DM. PostBus has no list of comments: this chat and the campaign's numbers are where the seller sees the result.
+6. **`instagram_business_manage_messages`.** In PostBus open **Overview** and turn on **AI replies**. On the second phone, answer the DM with a question, such as "Do you have it in blue?". Show the AI reply with its first line about the automated assistant, and the product card if one comes. If none comes, ask "Show me your products". Tap **Buy now** and show the product in the store.
+7. On the second phone, write "I want to talk to a person". Show the reply, and in PostBus the chat marked "Needs you". Answer it by hand from PostBus and show the answer on the phone.
+8. **`instagram_business_manage_insights`.** Open **Analytics** and show the posts with views, reach, likes, comments, saves and shares. Then open the campaign from two days before and show the same numbers beside its DMs, taps and orders.
+9. **How the seller stops it.** In **Campaigns**, turn off **Campaign replies**. In **Overview**, turn off **AI replies**. Then press **Disconnect** and confirm.
+
+### Notes for the reviewer
+
+> Test login: [ADDRESS OF THE LOGIN PAGE], [EMAIL], password: [TYPE IT ONLY IN META'S FORM].
+> After the login, open Integrations, then Instagram. To connect, use your own Instagram professional account that is public.
+> The shop for the test is [SHOP NAME], and its store is [ADDRESS OF THE STORE].
+> To test a campaign: press New campaign, choose a post, choose "Any comment", choose a product, write a message and launch. Then comment on that post from another account. Comments made before the launch are not answered, and one person gets one message per post in 24 hours.
+> Data deletion: [https://www.postbus.in/instagram-data]. Privacy policy: [https://www.postbus.in/privacy].
+
+If the reviewer connects an account of their own to this workspace, yours must be disconnected first: a workspace holds one Instagram account at a time.
 
 ## 9. Not confirmed when this was written
 
 - Everything marked **[Assumed]** above.
 - The wallet command in part 4.
 - The labels in Meta's dashboard and review form may have changed.
+- Everything marked "check on Meta's page" in part 8.
+- Campaigns were never tried with a real Instagram account. Tests 41 to 62 do that.
 
 ## 10. When someone asks by email for their data to be deleted
 
@@ -297,7 +426,7 @@ For each permission, write one or two sentences on why the seller needs it and w
 
 Database backups keep the old data until they are replaced. Say so if the person asks.
 
-### A customer who wrote to a shop
+### A customer who wrote to a shop or commented on its post
 
 1. **[Owner]** Make sure that the account is theirs. Anyone can write an email with somebody else's username. Make up a word, such as `delete-4821`, and ask the person to send it to the shop on Instagram from that account. This also works for someone who only commented until now.
 2. **[Developer]** Find the chat with that word:

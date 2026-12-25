@@ -60,14 +60,23 @@ export default async function InstagramDataPage({ searchParams }: { searchParams
             </p>
           </section>
           <section>
-            <h2>If you wrote to a shop</h2>
+            <h2>If you wrote to a shop or commented on its post</h2>
             <p>Email {email} with your Instagram username and the shop&apos;s name.</p>
           </section>
           <section>
             <h2>What is deleted when a shop asks</h2>
             <p>
-              The access to Instagram, the account&apos;s details and settings, all its chats and messages, received comments and its automatic
-              reply rules. If the workspace has connected another Instagram account since, the rules stay for that account.
+              The access to Instagram, the account&apos;s details and settings, all its chats and messages, received comments, its campaigns
+              with the record of who got a message, the details and numbers of its posts, and its automatic reply rules. If the workspace has
+              connected another Instagram account since, the rules stay for that account.
+            </p>
+          </section>
+          <section>
+            <h2>What is deleted when a customer asks</h2>
+            <p>
+              Your chat with that shop, your messages, the comments we received from you, and your Instagram account number in the
+              records of its campaigns. A campaign still counts that a message was sent, with the comment&apos;s number at Instagram but
+              without your account number. Your comment on Instagram itself stays until you or the shop delete it there.
             </p>
           </section>
           <section>

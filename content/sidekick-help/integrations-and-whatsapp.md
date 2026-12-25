@@ -1,7 +1,7 @@
 # Integrations and WhatsApp
 
 > DRAFT — needs PostBus team review
-> Covers: connect Shopify, connect WooCommerce, Google Sheets import, Razorpay, Cashfree, online payments, API key, developer API, ChatGPT, Claude, AI apps, webhooks, WhatsApp notifications, VaChat, WATI, Support Center, customer WhatsApp chats, integration locked
+> Covers: connect Shopify, connect WooCommerce, Google Sheets import, Razorpay, Cashfree, online payments, API key, developer API, ChatGPT, Claude, AI apps, webhooks, Instagram, Instagram campaigns, comments to DM, WhatsApp notifications, VaChat, WATI, Support Center, customer WhatsApp chats, integration locked
 
 Only **owners and admins** see [Integrations](/dashboard/integrations). Shopify, WooCommerce, India Post and Wati can be locked by plan; which plan includes what: Ask the PostBus team. India Post setup is in the "Setting up India Post and booking" help page.
 
@@ -43,6 +43,30 @@ Open [ChatGPT and Claude](/dashboard/integrations/ai) to ask about your orders, 
 3. Sign in to PostBus and choose **Allow**.
 
 The app can see customer names, cities, states and PIN codes, never phone numbers, email addresses or street addresses. To stop it, click **Disconnect** on the same page. Gemini is not available in India yet.
+
+## Instagram campaigns (a DM for people who comment)
+
+In [Instagram](/dashboard/integrations/instagram), a campaign sends a DM with up to 3 products to people who comment on posts you choose. If the page says "Not open for this workspace yet": Ask the PostBus team. Campaign DMs are free.
+
+Owners and admins can connect Instagram and make campaigns:
+
+1. Click **Connect Instagram** and leave every permission on. The account must be professional (Business or Creator) and public.
+2. Open **Campaigns** and click **New campaign**.
+3. Choose posts, any comment or your own words, products, and the message. A public reply is optional.
+4. Click **Launch**. This also turns on **Campaign replies**.
+
+**Why did no DM go out?** Check these:
+
+- **Campaign replies** is off, or the campaign is paused, ended or not started yet. Comments made in that time are never answered later.
+- The comment was made before you launched.
+- The comment has none of your words. Only whole words count.
+- This person already got a DM for this post in the last 24 hours.
+- The products are sold out or hidden, or your Mini Store is not published. The campaign then says "No product available".
+- Your Instagram account is private, needs **Reconnect**, or your PostBus plan has ended.
+- Instagram's limit is reached. The page says until when DMs wait. They go out by themselves, up to 7 days after the comment.
+- It did go out: people who do not follow you find it in their message requests.
+
+**Where are the results?** **Campaigns** shows DMs, taps, orders and sales of each campaign. Click one for its posts and days. **Analytics** shows all of Instagram for 7, 30 or 90 days. Orders and sales are an estimate. If views and reach say "Not shared", reconnect and leave every permission on.
 
 ## Razorpay and Cashfree (payments on your Mini Store)
 

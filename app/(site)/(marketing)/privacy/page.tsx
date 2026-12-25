@@ -19,7 +19,7 @@ export default function PrivacyPage() {
         <h1 className="mt-3 text-4xl font-semibold tracking-tight text-ink sm:text-5xl">
           Privacy Policy
         </h1>
-        <p className="mt-4 text-sm text-muted">Last updated: 25 December 2026</p>
+        <p className="mt-4 text-sm text-muted">Last updated: 26 December 2026</p>
 
         <div className="prose-legal mt-10 space-y-8 text-[15px] leading-relaxed text-foreground">
           <section>
@@ -80,41 +80,68 @@ export default function PrivacyPage() {
             <h2>5. Instagram</h2>
             <p>
               A shop can connect its Instagram professional account to PostBus so that messages from
-              its customers are answered automatically. This part is for shops and for people who
-              write to them.
+              its customers, and comments on its posts, are answered automatically. This part is for
+              shops and for people who write to them or comment on their posts.
             </p>
             <ul>
               <li>
                 <strong>What we read.</strong> The shop&apos;s Instagram username and account number,
                 messages sent to and from the shop, comments on its posts, and replies and mentions in
-                stories. We also read the Instagram username and name of people who message the shop.
-                For photos and voice notes we keep only the fact that one was sent.
+                stories. We also read the Instagram username and name of people who message the shop,
+                and the username of people who comment. For photos and voice notes we keep only the
+                fact that one was sent.
+              </li>
+              <li>
+                <strong>The shop&apos;s posts.</strong> We save the link, the picture&apos;s address,
+                the caption and the date of the shop&apos;s posts and reels. If the shop allows it, we
+                also save Instagram&apos;s own numbers for them, one set for each day: views, reach, likes,
+                comments, saves and shares. These are totals and name nobody.
+              </li>
+              <li>
+                <strong>Comments and campaigns.</strong> A shop can choose to send a message with its
+                products to people who comment on its posts, and to reply under the comment. We read
+                each comment to see whether it asks for this. For a comment that such a campaign takes
+                up, we keep a record of the post, the comment&apos;s number at Instagram, the
+                person&apos;s Instagram account number, the time, and whether a message was sent and
+                answered. The message itself is saved as a chat, with the person&apos;s username.
               </li>
               <li>
                 <strong>Product links.</strong> We keep a record of each product link that we send, with
-                the product, the time and the chat. When someone taps it, we record the tap. If they
-                then order, we also record which order followed, so that the shop can see what its chats
-                sold.
+                the product, the time, and the chat or the campaign&apos;s message. When someone taps
+                it, we record the tap. If they then order, we also record which order followed, so that
+                the shop can see what its chats and campaigns sold.
               </li>
               <li>
                 <strong>What we use it for.</strong> To answer customers, show them the shop&apos;s
-                products, and let the shop see its chats.
+                products, and let the shop see its chats and the results of its posts and campaigns.
               </li>
               <li>
                 <strong>AI.</strong> To write an answer, we send the latest messages of that chat to an
                 outside AI provider, together with details of the shop and its products. Before that, we
                 remove phone numbers, email addresses, long numbers and postal addresses that we
                 recognise. This can miss some, and other things a person writes, such as a name, are
-                not removed.
+                not removed. If the chat began with a campaign, we also send the caption of that post.
+                When a shop lets the AI choose the products for a post, we send the caption and a list
+                of the shop&apos;s products. The same is removed from captions. Comments are not sent
+                to the AI.
               </li>
               <li>
                 <strong>How long we keep it.</strong> A chat is deleted after 180 days without a new
                 message. Comments and the other notices we receive from Instagram are deleted after
-                7 days. When a shop disconnects, we delete its access to Instagram at once, and its
-                chats after the same 180 days. The shop&apos;s Instagram username, its account numbers
-                and its settings for the answers (shop details, tone, chosen coupons and reply rules)
-                stay until it asks us to delete them or its PostBus workspace is deleted, so that it
-                can connect again.
+                7 days, or up to 8 days for a comment that still waits for an answer. When a shop
+                disconnects, we delete its access to Instagram at once, and its chats after the same
+                180 days. The shop&apos;s Instagram username, its account numbers, its settings for the
+                answers (shop details, tone, chosen coupons and reply rules), its campaigns, and the
+                details and numbers of its posts stay until it asks us to delete them or its PostBus
+                workspace is deleted, so that it can connect again.
+              </li>
+              <li>
+                <strong>Campaign records.</strong> After 180 days we remove the person&apos;s Instagram
+                account number from the record. The rest stays, so that the shop&apos;s results stay
+                right: the post, the comment&apos;s number at Instagram, the time, the result, and a
+                random number with which we count each person once. While the chat with that person
+                still exists, the record also shows which chat it is. A separate note, which stops a
+                second message for the same post within 24 hours, is deleted after 2 days.
               </li>
               <li>
                 <strong>What stays after a deletion.</strong> Orders, the number of automatic replies,
