@@ -148,6 +148,26 @@ describe("AI website builder: turning the model reply into a safe layout", () =>
     expect(motionOf(null)).toBe("off");
   });
 
+  it.each([
+    ["writes a hero", [{ type: "hero", settings: { style: "intro", title: "New", photos: [{ url: "https://evil.example/x.jpg" }] } }]],
+    ["leaves the hero out", []],
+  ])("keeps the seller's hero photos when the AI %s", (_name, sections) => {
+    const photos = [{ url: "https://cdn.example/mine.jpg", alt: "Loom" }];
+    const current = storeLayoutSchema.parse({ sections: [makeSection("hero", "hero", { title: "Old", style: "moving", photos })] });
+    const { layout } = buildLayoutFromAi({ sections }, store, "x".repeat(20), "auto", current);
+    const heroes = layout.sections.filter((s) => s.type === "hero");
+    expect(heroes).toHaveLength(1);
+    expect(heroes[0]).toMatchObject({ visible: true, settings: { style: "intro", title: sections.length ? "New" : "", photos } });
+  });
+
+  it("does not pile up its own countdowns, but keeps one with an end date", () => {
+    const build = (current: StoreLayout | null) => buildLayoutFromAi({ sections: [{ type: "countdown", settings: { title: "Onam drop" } }] }, store, "x".repeat(20), "auto", current).layout;
+    const countdowns = (layout: StoreLayout) => layout.sections.filter((s) => s.type === "countdown");
+    expect(countdowns(build(build(null)))).toHaveLength(1);
+    const dated = storeLayoutSchema.parse({ sections: [makeSection("countdown", "mine", { title: "Onam sale", endsAt: "2027-08-20T00:00:00Z" })] });
+    expect(countdowns(build(dated)).find((s) => s.id === "mine")).toMatchObject({ visible: false });
+  });
+
   it("returns a valid layout even from an empty reply", () => {
     const { layout } = buildLayoutFromAi({}, store, "x".repeat(20), "auto", null);
     expect(layout.themeId).toBe("classic");

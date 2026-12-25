@@ -4,7 +4,7 @@ import type { TenantContext } from "@/lib/api/context";
 import { DEFAULT_FOOTER_CONFIG } from "./footer";
 import { defaultSections, makeSection, storeLayoutSchema, type LayoutSection, type StoreLayout } from "./layout/schema";
 import { buildStorefrontPreview, type StorefrontPreviewSettings } from "./preview";
-import { getStoreBuilderState, layoutFromLegacy, legacyColumnsFromDraft, parseDraft, publishStoreDraft, saveStoreDraft, type StoreDraft } from "./builder";
+import { getStoreBuilderState, layoutFromLegacy, legacyColumnsFromDraft, parseDraft, publishStoreDraft, restoreStoreLayoutVersion, saveStoreDraft, type StoreDraft } from "./builder";
 import { storeBuilderLegacyRedirects } from "@/lib/dashboard/legacy-redirects";
 
 const org = "10000000-0000-4000-8000-000000000001";
@@ -12,7 +12,7 @@ const ctx: TenantContext = { userId: "u1", email: null, fullName: null, organiza
 
 /** Minimal chainable Supabase stub: every query resolves to the queued result for its table. */
 type Owned = { id: string; organization_id: string };
-function fakeSupabase(rows: Record<string, unknown>, owned: { products?: Owned[]; product_categories?: Owned[]; failing?: string } = {}) {
+function fakeSupabase(rows: Record<string, unknown>, owned: { products?: Owned[]; product_categories?: Owned[]; failing?: string; snapshot?: unknown } = {}) {
   const calls: Array<{ table: string; op: string; payload?: unknown; filters: Array<[string, unknown]> }> = [];
   const rpc = vi.fn().mockResolvedValue({ data: new Date().toISOString(), error: null });
   const from = (table: string) => {
@@ -35,7 +35,7 @@ function fakeSupabase(rows: Record<string, unknown>, owned: { products?: Owned[]
       upsert: (payload: unknown) => { call.op = "upsert"; call.payload = payload; return builder; },
       update: (payload: unknown) => { call.op = "update"; call.payload = payload; return builder; },
       insert: (payload: unknown) => { call.op = "insert"; call.payload = payload; return Promise.resolve({ error: null }); },
-      maybeSingle: () => Promise.resolve({ data: table === "storefront_settings" ? rows : null, error: null }),
+      maybeSingle: () => Promise.resolve({ data: table === "storefront_settings" ? rows : table === "storefront_layout_versions" ? { snapshot: owned.snapshot } : null, error: null }),
       then: (resolve: (value: unknown) => void) => resolve(owned.failing === table ? { data: null, error: { message: "boom" } } : { data: found(), error: null, count: 0 }),
     });
     return builder;
@@ -160,6 +160,20 @@ describe("store builder draft helpers", () => {
       await expect(publishStoreDraft(client, ctx, {})).rejects.toThrow("boom");
       expect(calls.some((call) => call.op === "upsert")).toBe(false);
       expect(rpc).not.toHaveBeenCalled();
+    });
+
+    it("restoring a version takes out everything that is gone", async () => {
+      const { client, calls } = fakeSupabase({}, { ...owned, snapshot: design(gone, theirCategory) });
+      await restoreStoreLayoutVersion(client, ctx, id(9));
+      const restored = (calls.find((call) => call.op === "upsert")?.payload as { draft_layout: StoreDraft }).draft_layout;
+      expectClean(restored.layout);
+      expect(restored.featuredProductIds).toEqual([mine]);
+    });
+
+    it.each(["products", "product_categories"])("a failed %s lookup refuses the restore and keeps the draft", async (failing) => {
+      const { client, calls } = fakeSupabase({}, { ...owned, failing, snapshot: design(mine, myCategory) });
+      await expect(restoreStoreLayoutVersion(client, ctx, id(9))).rejects.toThrow("boom");
+      expect(calls.some((call) => call.op === "upsert")).toBe(false);
     });
 
     it("refuses another site's photo in a new section, but not one stored in an older section", async () => {

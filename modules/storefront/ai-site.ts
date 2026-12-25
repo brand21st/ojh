@@ -217,9 +217,15 @@ export function buildLayoutFromAi(raw: unknown, store: StoreContext, brief: stri
     sections.push(makeSection(type, undefined, settings as never));
   }
   if (!sections.some((s) => s.type === "hero")) sections.unshift(makeSection("hero", undefined, { style: store.hasCovers ? "covers" : "intro" }));
-  const withoutCatalog = sections.filter((s) => s.type !== "catalog");
-  // Keep anything the merchant filled in by hand (reviews, videos, story), hidden, so nothing is lost.
-  const kept = (current?.sections ?? []).filter(hasMerchantContent).map((s) => ({ ...s, visible: false }));
+  const currentSections = current?.sections ?? [];
+  const currentHero = currentSections.find((s): s is LayoutSection<"hero"> => s.type === "hero");
+  const withoutCatalog = sections
+    .filter((s) => s.type !== "catalog")
+    .map((s) => (s.type === "hero" && currentHero ? ({ ...s, settings: { ...s.settings, photos: currentHero.settings.photos } } as LayoutSection) : s));
+  // What the merchant filled in by hand (reviews, videos, story) is kept, hidden. Not kept: hero text, trust badges when
+  // the AI wrote its own, because a store has only one of each, and countdowns with no end date, which earlier AI designs leave.
+  const isUndatedCountdown = (s: LayoutSection) => s.type === "countdown" && !(s as LayoutSection<"countdown">).settings.endsAt;
+  const kept = currentSections.filter((s) => hasMerchantContent(s) && !isUndatedCountdown(s)).map((s) => ({ ...s, visible: false }));
   const ordered = normalizeSections([...withoutCatalog, ...kept, makeSection("catalog", "catalog")]);
 
   const announcement = (data.announcement ?? {}) as Record<string, unknown>;

@@ -279,16 +279,12 @@ export async function restoreStoreLayoutVersion(supabase: SupabaseClient, ctx: T
   const legacyRow = { accent_color: snapshot.accentColor, theme: snapshot.theme };
   const layout = normalizeStoreLayout(snapshot.layout) ?? layoutFromLegacy(legacyRow);
   const featured = z.array(z.string().uuid()).catch([]).parse(snapshot.featuredProductIds);
-  // Products deleted since that version can't be featured any more.
-  const { data: existing } = featured.length
-    ? await supabase.from("products").select("id").eq("organization_id", ctx.organizationId).in("id", featured)
-    : { data: [] as Array<{ id: string }> };
-  const alive = new Set((existing ?? []).map((row) => String(row.id)));
-  const draft: StoreDraft = {
+  // Products and categories may have been deleted since that version.
+  const draft = await withoutMissingReferences(supabase, ctx.organizationId, {
     layout,
     footer: normalizeStorefrontFooterConfig(snapshot.footer),
-    featuredProductIds: featured.filter((id) => alive.has(id)),
-  };
+    featuredProductIds: featured,
+  });
   const { error: saveError } = await supabase
     .from("storefront_settings")
     .upsert({ organization_id: ctx.organizationId, draft_layout: draft, draft_updated_at: new Date().toISOString() }, { onConflict: "organization_id" });
