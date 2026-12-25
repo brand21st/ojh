@@ -181,6 +181,8 @@ const Arrivals = dynamic(() => arrive("motion", import("./store-arrivals")).then
 export function StoreArrivals(props: Omit<ComponentProps<typeof Arrivals>, "beforeRef">) {
   const { contentKey } = props;
   const serverHtml = useServerHtml();
+  // Chosen once: another component in its place would forget what the shopper has seen.
+  const [Part] = useState(() => loaded.motion?.StoreArrivals ?? Arrivals);
   const before = useRef<BeforeArrivals>({ at: contentKey, content: [], reached: 0 });
   // Before the arrivals' own effects, which may start in the same moment.
   useLayoutEffect(() => {
@@ -195,6 +197,5 @@ export function StoreArrivals(props: Omit<ComponentProps<typeof Arrivals>, "befo
     return () => window.removeEventListener("scroll", look);
   }, [contentKey]);
   if (typeof window === "undefined") return <Arrivals {...props} beforeRef={before} />;
-  const Part = loaded.motion?.StoreArrivals ?? Arrivals;
   return serverHtml ? null : <PartBoundary file="motion" instead={null}><Suspense fallback={null}><Part {...props} beforeRef={before} /></Suspense></PartBoundary>;
 }

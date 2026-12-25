@@ -148,7 +148,7 @@ it("a report has the error and the part, and nothing about the shopper", async (
   expect(JSON.stringify(event)).not.toMatch(/secret|someone|recording/);
 });
 
-it("nothing waits for the motion, and when it comes late it leaves alone what was on the screen already", async () => {
+it.each(["the cart changes", "a product is opened and closed"])("nothing waits for the motion, and when it comes late it leaves alone what was on the screen already, also after %s", async (next) => {
   const top: Record<string, number> = { "section-near": 1000, "section-spot": 3000 };
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     return new DOMRect(0, (top[this.closest("section")?.id ?? ""] ?? 0) - window.scrollY, 300, 100);
@@ -165,4 +165,13 @@ it("nothing waits for the motion, and when it comes late it leaves alone what wa
   await settled(() => expect(waits()).toContain("section-spot"));
   expect(waits()).not.toContain("section-near");
   expect(lost).toEqual([]);
+  // The first time the store is drawn again with the code there.
+  if (next === "the cart changes") await act(async () => add().click());
+  else {
+    await act(async () => host.querySelector<HTMLElement>("#all-products article a")!.click());
+    await settled(() => expect(section("near")).toBeNull());
+    await act(async () => [...host.querySelectorAll<HTMLElement>("ol a, ul a")].find((one) => one.textContent === "Shop")!.click());
+    await settled(() => expect(section("near")).not.toBeNull());
+  }
+  expect(waits()).not.toContain("section-near");
 });
