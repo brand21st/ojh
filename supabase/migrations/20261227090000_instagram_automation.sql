@@ -63,6 +63,8 @@ create table if not exists public.instagram_messages (
   direction text not null check (direction in ('inbound', 'outbound')),
   sender text not null check (sender in ('customer', 'ai', 'rule', 'seller')),
   text text,
+  -- What a message without text was. A message with no text, media or cards was unsent.
+  media text check (media in ('photo', 'voice', 'other', 'story_mention')),
   cards jsonb,
   ig_message_id text,
   send_status text not null check (send_status in ('received', 'sending', 'sent', 'failed', 'unknown')),
@@ -165,7 +167,8 @@ end;
 $$;
 
 -- Takes due events, including ones stuck in 'working' for 2 minutes. After 5 attempts an event is marked failed.
-create or replace function public.instagram_claim_events(p_limit int)
+-- p_id limits it to one event. The new run_after tells one claim from the next.
+create or replace function public.instagram_claim_events(p_limit int, p_id uuid default null)
 returns setof public.instagram_events
 language sql
 security invoker
@@ -175,6 +178,7 @@ as $$
     select id
       from public.instagram_events
      where status in ('new', 'working') and run_after <= now()
+       and (p_id is null or id = p_id)
      order by run_after
      limit p_limit
      for update skip locked
@@ -188,6 +192,65 @@ as $$
     returning e.*
   )
   select * from taken where status = 'working' order by created_at;
+$$;
+
+-- Saves a message and moves its chat along in one step, so a crash cannot leave one without the other.
+-- Returns null, and changes nothing, when Instagram's message id was saved before. Times never move backwards.
+create or replace function public.instagram_save_message(
+  p_org uuid, p_chat uuid, p_sender text, p_status text, p_at timestamptz, p_text text,
+  p_media text default null, p_cards jsonb default null, p_mid text default null, p_sent_by uuid default null,
+  p_wait_seconds int default 0
+)
+returns uuid
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_id uuid;
+begin
+  perform 1 from public.instagram_chats where id = p_chat and organization_id = p_org for update;
+  if not found then
+    raise exception 'instagram_save_message: chat not found';
+  end if;
+
+  insert into public.instagram_messages
+    (organization_id, chat_id, direction, sender, text, media, cards, ig_message_id, send_status, sent_by, created_at)
+  values
+    (p_org, p_chat, case when p_sender = 'customer' then 'inbound' else 'outbound' end, p_sender, p_text, p_media,
+     p_cards, p_mid, p_status, p_sent_by, p_at)
+  on conflict (organization_id, ig_message_id) do nothing
+  returning id into v_id;
+  if v_id is null then
+    return null;
+  end if;
+
+  update public.instagram_chats set last_message_at = greatest(last_message_at, p_at)
+   where id = p_chat and organization_id = p_org;
+
+  if p_sender = 'customer' then
+    update public.instagram_chats
+       set window_ends_at = greatest(window_ends_at, p_at + interval '24 hours'),
+           last_customer_at = greatest(last_customer_at, p_at),
+           reply_due_at = now() + make_interval(secs => p_wait_seconds)
+     where id = p_chat and organization_id = p_org;
+  elsif p_sender = 'seller' then
+    update public.instagram_chats
+       set last_seller_at = greatest(last_seller_at, p_at),
+           reply_due_at = null,
+           ai_state = 'paused',
+           ai_state_at = case when ai_state = 'paused' then greatest(ai_state_at, p_at) else p_at end
+     where id = p_chat and organization_id = p_org
+       and ai_state <> 'needs_you'
+       -- 'on' after an earlier seller message means someone turned AI back on. Only a newer message undoes that.
+       and not (ai_state = 'on' and last_seller_at is not null and ai_state_at > p_at);
+    if not found then
+      update public.instagram_chats set last_seller_at = greatest(last_seller_at, p_at), reply_due_at = null
+       where id = p_chat and organization_id = p_org;
+    end if;
+  end if;
+  return v_id;
+end;
 $$;
 
 -- True when this person may be sent this rule now. p_hours null means once ever.
@@ -296,10 +359,12 @@ grant all on public.instagram_connections, public.instagram_chats, public.instag
   public.instagram_clicks to service_role;
 
 revoke all on function public.instagram_claim_reply(uuid, int) from public, anon, authenticated;
-revoke all on function public.instagram_claim_events(int) from public, anon, authenticated;
+revoke all on function public.instagram_claim_events(int, uuid) from public, anon, authenticated;
+revoke all on function public.instagram_save_message(uuid, uuid, text, text, timestamptz, text, text, jsonb, text, uuid, int) from public, anon, authenticated;
 revoke all on function public.instagram_claim_rule_send(uuid, text, text, text, int) from public, anon, authenticated;
 revoke all on function public.instagram_reserve_reply(uuid, uuid, text, int, int, timestamptz) from public, anon, authenticated;
 grant execute on function public.instagram_claim_reply(uuid, int) to service_role;
-grant execute on function public.instagram_claim_events(int) to service_role;
+grant execute on function public.instagram_claim_events(int, uuid) to service_role;
+grant execute on function public.instagram_save_message(uuid, uuid, text, text, timestamptz, text, text, jsonb, text, uuid, int) to service_role;
 grant execute on function public.instagram_claim_rule_send(uuid, text, text, text, int) to service_role;
 grant execute on function public.instagram_reserve_reply(uuid, uuid, text, int, int, timestamptz) to service_role;

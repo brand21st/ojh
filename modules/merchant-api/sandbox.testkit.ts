@@ -12,10 +12,17 @@ function ident(name: string) {
 
 const OPERATORS: Record<string, string> = { eq: "=", gt: ">", gte: ">=", lt: "<", lte: "<=" };
 
+/** Keep timestamptz as text: a JS Date would drop the microseconds that cursors rely on. */
+const TIME_AS_TEXT = {
+  parsers: { 1184: (value: string) => value.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00") },
+};
+
 class Query implements PromiseLike<unknown> {
   private op: "select" | "insert" | "update" | "delete" = "select";
   private columns = "*";
   private payload: Record<string, unknown> = {};
+  /** Set by upsert: rows to insert, skipping any that clash on these columns. */
+  private upserts: { rows: Record<string, unknown>[]; onConflict: string } | null = null;
   private values: unknown[] = [];
   private where: string[] = [];
   private orders: string[] = [];
@@ -43,6 +50,13 @@ class Query implements PromiseLike<unknown> {
   insert(row: Record<string, unknown>) {
     this.op = "insert";
     this.payload = row;
+    return this;
+  }
+  /** Only the skip-duplicates form. All rows must have the same keys. */
+  upsert(rows: Record<string, unknown> | Record<string, unknown>[], options: { onConflict: string; ignoreDuplicates: true }) {
+    if (!options.ignoreDuplicates) throw new Error("only upsert with ignoreDuplicates is supported");
+    this.op = "insert";
+    this.upserts = { rows: Array.isArray(rows) ? rows : [rows], onConflict: options.onConflict };
     return this;
   }
   update(row: Record<string, unknown>) {
@@ -110,9 +124,13 @@ class Query implements PromiseLike<unknown> {
       const where = this.where.length ? ` where ${this.where.join(" and ")}` : "";
       let sql: string;
       if (this.op === "insert") {
-        const keys = Object.keys(this.payload);
-        const params = keys.map((key) => this.param(this.payload[key]));
-        sql = `insert into ${table} (${keys.map(ident).join(", ")}) values (${params.join(", ")}) returning ${columns}`;
+        const rows = this.upserts?.rows ?? [this.payload];
+        const keys = Object.keys(rows[0]);
+        const tuples = rows.map((row) => `(${keys.map((key) => this.param(row[key])).join(", ")})`);
+        const skip = this.upserts
+          ? ` on conflict (${this.upserts.onConflict.split(",").map((column) => ident(column.trim())).join(", ")}) do nothing`
+          : "";
+        sql = `insert into ${table} (${keys.map(ident).join(", ")}) values ${tuples.join(", ")}${skip} returning ${columns}`;
       } else if (this.op === "update") {
         const set = Object.keys(this.payload).map((key) => `${ident(key)} = ${this.param(this.payload[key])}`);
         sql = `update ${table} set ${set.join(", ")}${where} returning ${columns}`;
@@ -123,10 +141,7 @@ class Query implements PromiseLike<unknown> {
         if (this.orders.length) sql += ` order by ${this.orders.join(", ")}`;
         if (this.max != null) sql += ` limit ${this.max}`;
       }
-      // Keep timestamptz as text: a JS Date would drop the microseconds that cursors rely on.
-      const { rows } = await this.db.query<Record<string, unknown>>(sql, this.values, {
-        parsers: { 1184: (value: string) => value.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00") },
-      });
+      const { rows } = await this.db.query<Record<string, unknown>>(sql, this.values, TIME_AS_TEXT);
       if (this.head) return { data: null, count: rows.length, error: null };
       if (this.one === "no") return { data: rows, error: null };
       if (!rows.length && this.one === "single") {
@@ -152,6 +167,22 @@ export function createPgSupabase(db: PGlite, touched: string[]) {
     from(table: string) {
       touched.push(table);
       return new Query(db, table);
+    },
+    /** Like PostgREST: a plain value for a plain result, an array of rows for a set of rows. */
+    async rpc(name: string, args: Record<string, unknown>) {
+      try {
+        const keys = Object.keys(args);
+        const { rows, fields } = await db.query<Record<string, unknown>>(
+          `select * from public.${ident(name)}(${keys.map((key, index) => `${ident(key)} => $${index + 1}`).join(", ")})`,
+          keys.map((key) => args[key]),
+          TIME_AS_TEXT
+        );
+        const plain = fields.length === 1 && fields[0].name === name;
+        return { data: plain ? (rows[0]?.[name] ?? null) : rows, error: null };
+      } catch (error) {
+        const failure = error as { code?: string; message?: string };
+        return { data: null, error: { code: failure.code, message: failure.message ?? "rpc failed" } };
+      }
     },
   };
 }
