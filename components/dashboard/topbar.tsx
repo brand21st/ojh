@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { CommandSearch } from "@/components/dashboard/command-search";
 import { ServiceToggle } from "@/components/dashboard/service-toggle";
 import { SidekickLauncher } from "@/components/sidekick/sidekick-launcher";
-import { ThemeToggle } from "@/components/dashboard/theme-toggle";
+import { ThemeMenuItem, ThemeToggle } from "@/components/dashboard/theme-toggle";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -307,6 +307,7 @@ export function Topbar({
             <DropdownMenuItem onClick={() => router.push("/dashboard/billing")}>
               Billing
             </DropdownMenuItem>
+            <ThemeMenuItem />
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => void signOutTo("/login")}>Sign out</DropdownMenuItem>
           </DropdownMenuContent>
