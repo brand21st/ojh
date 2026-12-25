@@ -293,6 +293,53 @@ describe("codes and links in an answer", () => {
       "WELCOME10 is not active. Use it anyway.",
     ])("does not take %s for a refusal", (text) => expect(after(["can I use WELCOME10?"], text)).toEqual(refused));
 
+    // No code is picked here.
+    const unpicked = (text: string) => checkCodesAndLinks(text, { offers: [], known: [], asked: ["can I use WELCOME10?"] });
+    it.each([
+      "Sorry, WELCOME10 is not valid, use FLASH20 at checkout.",
+      "We don't have WELCOME10, FLASH20 is active.",
+      "WELCOME10 valid nahi hai, FLASH20 lagao.",
+      "WELCOME10 मान्य नहीं है, FLASH20 लगाएं।",
+      "WELCOME10 सही कोड नहीं है लेकिन FLASH20 चलेगा।",
+      "WELCOME10 സാധുവല്ല, FLASH20 ഉപയോഗിക്കൂ.",
+      "WELCOME10 സാധുവല്ല പക്ഷേ FLASH20 ഉപയോഗിക്കാം.",
+      "WELCOME10 is not valid, use code FLASH20.",
+      "WELCOME10 is not active - try code SAVE50",
+      "We don't have that, use code WELCOME10",
+      "WELCOME10 is not valid use FLASH20",
+      "FLASH20 works, WELCOME10 is not valid.",
+      "There is no reason not to use WELCOME10.",
+      "I can't see why WELCOME10 would fail.",
+      "WELCOME10 is not valid now, works tomorrow.",
+      "WELCOME10 is not active. It works after login.",
+      "WELCOME10 is not valid—use DIWALI at checkout.",
+      "We don't have DIWALI, enter FESTIVE when you pay.",
+      "At checkout, DIWALI gives a lower price.",
+    ])("excuses only the denied code: %s", (text) => expect(unpicked(text)).toEqual(refused));
+
+    it.each([
+      "Sorry, WELCOME10 is not a valid code, but you can use DIWALI10",
+      "WELCOME10 is not valid. Use DIWALI10 at checkout.",
+      "WELCOME10 valid nahi hai, DIWALI10 lagao.",
+      "WELCOME10 സാധുവല്ല, DIWALI10 ഉപയോഗിക്കാം.",
+      "WELCOME10 मान्य नहीं है, DIWALI10 लगाएं।",
+    ])("lets a picked code follow a denied one: %s", (text) => expect(after(["WELCOME10?"], text)).toEqual({ ok: true }));
+
+    it.each([
+      "I don't see WELCOME10 in our offers.",
+      "There is no WELCOME10 offer.",
+      "We don't have a coupon called WELCOME10.",
+      "WELCOME10 എന്ന ഓഫർ ഇല്ല.",
+      "WELCOME10 नाम का कोई कोड नहीं है।",
+      "WELCOME10 ab active nahi hai.",
+      "WELCOME10 is currently not active.",
+      "Sorry, WELCOME10 not valid.",
+      "Our BESTSELLER is in stock, tap Buy now to enter your address at checkout. HURRY, use it for summer.",
+      "Made of 100% COTTON, works for summer.",
+      "The cream has SPF50.",
+      "Apply the SPF50 cream daily.",
+    ])("allows the honest %s", (text) => expect(unpicked(text)).toEqual({ ok: true }));
+
     it("does not refuse a customer's ordinary words", () => {
       expect(after(["I WANT A COTTON SAREE"], "We have a cotton saree. Tap Buy now to pay at checkout.")).toEqual({ ok: true });
       expect(after(["do you have COTTON one"], "Yes, cotton is in stock.")).toEqual({ ok: true });
@@ -305,11 +352,22 @@ describe("codes and links in an answer", () => {
   );
 });
 
+it("checks codes quickly in long hostile text", () => {
+  for (const part of ["WELCOME10 ", "WELCOME10 is not valid, ", "use ", "code ", "don't have ", "WELCOME10 code ", "A1B2-", ", ", "§ ", "is not ", "WELCOME10 എന്ന ", "DIWALI use "]) {
+    const text = part.repeat(Math.ceil(20_000 / part.length));
+    const started = performance.now();
+    checkCodesAndLinks(text, { offers: [], known: [text], asked: [text] });
+    checkCodesAndLinks(text.replaceAll("WELCOME10", "PICKED10"), { offers: [{ code: "PICKED10", text: "" }], known: [], asked: [] });
+    expect(performance.now() - started, JSON.stringify(part)).toBeLessThan(1_500);
+  }
+}, 30_000);
+
 describe("prompt", () => {
   it("says that addresses belong in the checkout", () => {
     const text = replySystemPrompt({ storeName: "Demo", tone: "friendly", shopFacts: "", offers: [] });
     expect(text).toContain("Addresses are entered at checkout, never in the chat.");
     expect(text).toContain("[address]");
+    expect(text).toContain("also answer everything else in the message");
   });
 
   it("hides an address spread over several messages", () => {

@@ -614,7 +614,7 @@ describe("when Instagram does not take a message", () => {
     expect(await usage()).toEqual(["released"]);
   });
 
-  it("tells the seller once per chat about a send without a clear result", async () => {
+  it("tells the seller about a send without a clear result, once a day per chat", async () => {
     await customerSays("Hi", { ago: 5000 });
     meta.answers.push("lost");
     await run(scriptedChat("Hello!"));
@@ -624,6 +624,11 @@ describe("when Instagram does not take a message", () => {
     meta.answers.push("lost");
     await run(scriptedChat("Hello!"));
     expect([await unclear(), meta.sent.length]).toEqual([[UNCLEAR], 2]);
+    await pg.query("update notifications set created_at = now() - interval '25 hours'");
+    await customerSays("Anyone?");
+    meta.answers.push("lost");
+    await run(scriptedChat("Hello!"));
+    expect(await unclear()).toEqual([UNCLEAR, UNCLEAR]);
   });
 
   it.each([

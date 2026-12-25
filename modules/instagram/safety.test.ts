@@ -411,20 +411,32 @@ describe("postal addresses", () => {
     ["My address is House No 12, Gandhi Nagar, Pune 411001. When will it come?", "My address is [address]. When will it come?"],
     ["H.No. 23/4, Shastri Colony, Delhi", "[address]"],
     ["Flat no. 7", "[address]"],
-    ["12 MG Road, Kochi", "[address]"],
-    ["MG Road, Kakkanad, Kochi", "[address]"],
     ["Rose Villa, Kakkanad P.O, Kochi 682030, Kerala", "[address]"],
     ["TC 12/345, Rose Villa, Near SBI Bank, Trivandrum", "[address]"],
     ["Asha\nDoor No 5\nTemple Road\nThrissur\n680001", "Asha\n[address]"],
-    ["Gandhi Nagar Pune 411001", "[address]"],
     ["Is COD ok? Flat 4B, Rose Villa, Kochi", "Is COD ok? [address]"],
     ["makan no 14, gali no 3, Lajpat Nagar, Delhi 110024", "[address]"],
     ["मकान नंबर 12, गांधी नगर, दिल्ली 110001", "[address]"],
     ["फ्लैट 4B, एमजी रोड, पुणे", "[address]"],
     ["വീട്ടുനമ്പർ 12, എംജി റോഡ്, കൊച്ചി 682001", "[address]"],
+    ["I want the blue saree 1499. Send to Flat 4B, Rose Villa, Kochi", "I want the blue saree 1499. Send to [address]"],
+    ["I want 2 sarees 1499 to Flat 4B, Rose Villa, Kochi 682001, blue saree please", "I want 2 sarees 1499 to [address], blue saree please"],
+    ["2 sarees, 1 kurta, Flat 4B, Kochi", "2 sarees, 1 kurta, [address]"],
+    ["send to Rose Villa, MG Road, Kochi", "send to [address]"],
+    ["Rose Villa MG Road Kochi 682001", "[address]"],
+    ["D.No 7/112, Anna Nagar, Chennai", "[address]"],
+    ["House 12, Gandhi Nagar, Pune", "[address]"],
+    ["Rose Villa, Kakkanad, Kochi", "[address]"],
+    ["My address is Village Rampur, Dist Patna, Bihar 800001", "My address is [address]"],
+    ["mera address 21 Park Street, Kolkata 700016", "mera address [address]"],
+    ["मेरा पता है: 21 पार्क स्ट्रीट, कोलकाता 700016", "मेरा पता है: [address]"],
+    ["എന്റെ വിലാസം: കാക്കനാട്, കൊച്ചി 682030", "എന്റെ വിലാസം: [address]"],
+    ["नीली साड़ी चाहिए। मकान नंबर 12, गांधी नगर, पुणे 411001 पर भेजो", "नीली साड़ी चाहिए। [address] पर भेजो"],
+    ["Flat 4B, MG Road ethra divasam?", "[address] ethra divasam?"],
+    ["Flat 4B, Kochi, 2 green sarees venam", "[address], 2 green sarees venam"],
+    ["House No 12 Gandhi Nagar Pune can you deliver tomorrow?", "[address] can you deliver tomorrow?"],
     ["Flat 4B Rose Villa MG Road Kochi 682001 how many days?", "[address] how many days?"],
     ["Asha, Kunnath House, Ayyanthole, Thrissur 680003", "Asha, [address]"],
-    ["Village Rampur, Post Bahadurpur, Dist Patna, Bihar 800001", "[address]"],
     ["Plot 45, Sector 12, Noida", "[address]"],
     ["റോസ് വില്ല, കാക്കനാട് പി.ഒ, കൊച്ചി 682030", "[address]"],
   ])("hides %j", (text, expected) => expect(maskPersonal(text)).toBe(expected));
@@ -434,11 +446,19 @@ describe("postal addresses", () => {
     "house number plate", "house number plate, 2 pieces, black", "flat 50% off", "flat 499?", "flat sandals, size 7, black", "street style kurta, size M, blue",
     "doll house, 2 pieces", "doll house, village theme, 2 pieces", "Village Rampur", "home decor", "I live near Kochi", "building blocks 100 pieces", "is the one in your last post, blue, 2 pieces, for 682001?",
     "saree, blouse, 2 pieces", "S, M, L", "village theme frame 12x18", "do you deliver to MG Road?", "room freshener 2, soap 3", "घर के लिए 2 चादर", "വീട്ടിലേക്ക് 2 ഷീറ്റ്",
+    "price of the 2nd post", "price of post 3?", "I want the red one from your 3rd post", "Do you have the kurta from your 1st post", "blue saree 1499 in first post",
+    "saw 2 sarees in Onam post", "COD for 2 sarees to Anna Nagar", "2 sarees, 1 kurta, Anna Nagar", "kurta street 499", "2 shirts for street", "delivery to Anna Nagar 600040?",
+    "How many days to Gandhi Nagar Pune 411001?", "Gandhi Nagar Pune 411001", "MG Road, Kakkanad, Kochi", "near SBI Bank, MG Road, Kochi 682001",
+    "2nd post ka price?", "3rd post wala red kurta chahiye", "Anna Nagar 600040 delivery kitne din?", "Gandhi Nagar mein 2 saree COD milega?", "दूसरे पोस्ट का दाम?", "पोस्ट 3 की कीमत?",
+    "अन्ना नगर 600040 में डिलीवरी?", "गांधी नगर, पुणे 411001 कितने दिन?", "2 साड़ी, 1 कुर्ता, गांधी नगर", "2nd post vila?", "Anna Nagar 600040 delivery undo?", "2 saree, 1 kurta, MG Road, Kochi",
+    "രണ്ടാമത്തെ പോസ്റ്റ് വില?", "പോസ്റ്റ് 3 വില എത്ര?", "എംജി റോഡ്, കൊച്ചി 682001 ഡെലിവറി ഉണ്ടോ?", "2 സാരി, 1 കുർത്ത, എംജി റോഡ്", "ഗാന്ധി നഗർ 600040 എത്ര ദിവസം?",
+    "2 doll house", "2 doll house, Kochi 682001", "house slippers size 7", "villa print saree 899", "door mat 2 pieces", "flat sandals size 6", "flat 499, Kochi 682001?", "I like your house, nice, wow",
+    "what is your address?", "is your shop address MG Road, Kochi, Kerala?", "my address is wrong, please change it", "wooden house, 2 pieces, Kochi 682001", "tree house, MG Road, Kochi", "full house, wow, nice",
     "villa painting 2 pcs, 1499", "door mat 2 pcs", "house number 12 plate",
   ])("keeps %j", (text) => expect(maskPersonal(text)).toBe(text));
 
   it("stays quick on long hostile text", () => {
-    for (const part of ["road ", "road, ", "flat ", "flat 1 ", "no ", "near a, ", "682001 ", "nagar 682001 ", ", ", "house no 1 ", "a, 12, ", "H.No. ", "to ", "റോഡ് "]) {
+    for (const part of ["road ", "road, ", "flat ", "flat 1 ", "no ", "near a, ", "682001 ", "nagar 682001 ", ", ", "house no 1 ", "a, 12, ", "H.No. ", "to ", "റോഡ് ", "rose villa, ", "rose villa ", "address is a, ", "villa ", "a b c d "]) {
       const started = performance.now();
       maskPersonal(part.repeat(Math.ceil(100_000 / part.length)));
       expect(performance.now() - started, JSON.stringify(part)).toBeLessThan(1_500);

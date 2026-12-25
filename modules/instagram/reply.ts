@@ -420,13 +420,20 @@ function replyKey(chatId: string, waiting: Message[]) {
 
 const UNCLEAR = "Check this chat: we could not confirm the AI's reply.";
 
-/** Once per chat: a send whose result nobody knows is never repeated, so only the seller can look. Never throws. */
-async function tellUnclear(admin: SupabaseClient, { id: chatId, organization_id: organizationId }: Chat) {
+/** A send whose result nobody knows is never repeated, so only the seller can look. At most one notice a day per chat. Never throws. */
+export async function tellUnclear(admin: SupabaseClient, organizationId: string, chatId: string): Promise<void> {
   const type = "instagram.check_chat";
   try {
     const told = unwrap<unknown[]>(
       "find the notice",
-      await admin.from("notifications").select("id").eq("organization_id", organizationId).eq("type", type).eq("entity_id", chatId).limit(1)
+      await admin
+        .from("notifications")
+        .select("id")
+        .eq("organization_id", organizationId)
+        .eq("type", type)
+        .eq("entity_id", chatId)
+        .gt("created_at", new Date(Date.now() - DAY_MS).toISOString())
+        .limit(1)
     );
     if (told.length) return;
     unwrap(
@@ -463,7 +470,7 @@ async function finishEarlierRun(admin: SupabaseClient, { chat }: Held): Promise<
       .eq("send_status", "sending")
   );
   // First, so that a crash in here cannot lose it.
-  if (broken.length) await tellUnclear(admin, chat);
+  if (broken.length) await tellUnclear(admin, organizationId, chat.id);
   for (const { id } of broken) await finishSend(admin, organizationId, id, { failed: new InstagramError("The send broke off.", "unknown") });
   const open = unwrap<Array<{ key: string }>>(
     "find open replies",
@@ -472,7 +479,7 @@ async function finishEarlierRun(admin: SupabaseClient, { chat }: Held): Promise<
   const stuck = new Set<string>();
   for (const { key } of open) {
     const message = await findSend(admin, organizationId, key);
-    if (message?.send_status === "unknown") await tellUnclear(admin, chat);
+    if (message?.send_status === "unknown") await tellUnclear(admin, organizationId, chat.id);
     if (!(await settle(admin, { organizationId, key, sent: message?.send_status === "sent" && message.chargeable }))) stuck.add(key);
   }
   return stuck;
@@ -658,7 +665,7 @@ async function answer(admin: SupabaseClient, held: Held, chatFetch?: ChatFetch):
   }
   const { tokensIn, tokensOut, model, handover } = written;
   // Before settling: after a crash in between, the open reservation leads the next run back here. After a hand-over the seller knows already.
-  if (status === "unknown" && !handover) await tellUnclear(admin, chat);
+  if (status === "unknown" && !handover) await tellUnclear(admin, organizationId, chat.id);
   if (reserved) await settle(admin, { organizationId, key, sent: status === "sent" && chargeable });
   logInfo("instagram.reply_done", { organizationId, chatId, status, handover, cards: cards.length, model, tokensIn, tokensOut, ms: Date.now() - startedAt });
   try {

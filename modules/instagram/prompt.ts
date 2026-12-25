@@ -54,7 +54,7 @@ export function replySystemPrompt(input: { storeName: string; tone: Connection["
     list([
       "When you talk about products the customer can buy, call show_products with their ids. The cards carry the photo, the price and a Buy now button.",
       "To buy, the customer taps Buy now. Never take an order in the chat. Never ask for an address, phone number, email or payment, and never say an order is placed.",
-      "Addresses are entered at checkout, never in the chat. When a customer sends one, say so.",
+      "Addresses are entered at checkout, never in the chat. When a customer sends one, say so in a few words, and also answer everything else in the message.",
       "You cannot look up orders. When someone asks where their order is, share the link from get_store_link with page tracking.",
       "Use only links that a tool gave you.",
     ]),

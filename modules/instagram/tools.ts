@@ -375,26 +375,45 @@ const NOT_A_CODE = new RegExp(
     "buy get use apply enter add try pay tap free off sale offer stock size order orders price total store shop cart checkout coupon coupons code codes promo voucher discount active valid",
     "pin cod upi gst hsn mrp inr usd sms otp emi pan cvv kyc faq dm pm am ist gpay paytm phonepe bhim visa rupay mastercard amex neft imps rtgs netbanking razorpay cashfree whatsapp instagram awb url app",
     "xs xl xxl xxxl xxs small medium large india",
+    "cotton silk linen wool rayon nylon polyester georgette chiffon crepe velvet satin denim khadi leather premium original handmade pure best quality good free-size bestseller bestsellers trending combo gift gifts hurry sorry hello limited",
   ].join(" ").replaceAll(" ", "|")})$`,
   "i"
 );
 /** 3XL, 500ML, 10am, 2nd, 24x7, Rs1499 and size42. */
 const NOT_A_MIXED_CODE =
-  /^(?:\d+(?:x{0,4}[sl]|m|g|gm|gms|kg|mg|ml|l|ltr|cm|mm|in|inch|ft|mtr|pc|pcs|w|v|gb|tb|mah|gsm|am|pm|d|k|h|hr|hrs|min|mins|yr|yrs|st|nd|rd|th|x\d+)|(?:rs|inr|no|size|pin|cod|upi)[_-]?\d+)$/i;
+  /^(?:\d+(?:x{0,4}[sl]|m|g|gm|gms|kg|mg|ml|l|ltr|cm|mm|in|inch|ft|mtr|pc|pcs|w|v|gb|tb|mah|gsm|am|pm|d|k|h|hr|hrs|min|mins|yr|yrs|st|nd|rd|th|x\d+)|(?:rs|inr|no|size|pin|cod|upi|spf|uv|covid|iso|mp|usb)[_-]?\d+)$/i;
 const isMixed = (word: string) => word.length >= 4 && /[A-Z]/i.test(word) && /\d/.test(word) && !NOT_A_MIXED_CODE.test(word);
 const isCapitals = (word: string) => /^[A-Z][A-Z_-]{2,}$/.test(word);
 /** Coupons are saved in these letters. Scripts without spaces before an ending still split here. */
 const WORD = /[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*/g;
-/** The sentence is about using something at the checkout. */
-const CODE_CUE =
-  /(?<![\p{L}\p{M}])(?:use|using|apply|applied|enter|type|try|redeem|checkout|check out|active|valid|works?|working|lag(?:a|ao|aye|ega|ana)|daal\w*|dal(?:o|ein|na)|istemal|chal(?:ega|ta|egi)|upayog\w*|nalk\w*|when you pay|while paying)(?!\p{L})|कूपन|कोड|लगा|डाल|इस्तेमाल|उपयोग|चलेगा|चेकआउट|एक्टिव|ഉപയോഗ|നൽക|നല്‍ക|ചേർക്ക|ടൈപ്പ്|അടിക്ക|ചെക്കൗട്ട|ചെക്ക്ഔട്ട|ആക്ടീവ്|കൂപ്പ|കോഡ|പ്രവർത്തിക്ക/iu;
-/** Said of one thing in one breath. "Not a problem" and "don't worry" are not here on purpose. */
-const DENIED =
-  /(?<!\p{L})(?:(?:is|are|was)(?: not|n't)(?: (?:a|an|our|one of our|currently|now))* (?:valid|active|working|available|applicable|accepted|coupons?|codes?)|(?:does not|doesn't|will not|won't|did not|didn't) work|(?:cannot|can't|can not) (?:use|apply|accept)|(?:do not|don't) have|no longer (?:valid|active|works|available)|(?:is|has) (?:invalid|expired)|(?:valid|active|available|sahi|kaam|chal\w*)(?: (?:code|coupon|hi|kar\w*))? (?:nahi|nahin|nhi)|nahi chal\w*)(?!\p{L})|(?:मान्य|वैध|एक्टिव|सही|उपलब्ध|काम|लागू)(?: (?:कोड|कूपन|कर\S*))? नहीं|नहीं चल|സാധുവല്ല|സാധുതയില്ല|സാധുവായ (?:കോഡ|കൂപ്പൺ)\S*ല്ല|നിലവിലില്ല|ലഭ്യമല്ല|പ്രവർത്തിക്കില്ല|പ്രവർത്തിക്കുന്നില്ല|(?:valid|active|ആക്ടീവ്) (?:alla|illa|അല്ല)/iu;
-/** A refusal with a way round it is an offer. */
-const BUT = /(?<!\p{L})(?:but|until|till|before|after|unless|except|only|without|if|however|still|yet|from|instead|once|lekin|magar|par|pakshe|and)(?!\p{L})|लेकिन|मगर|पर(?!\p{L})|പക്ഷേ|പക്ഷെ|എന്നാൽ/iu;
-const USE_IT = /(?<!\p{L})(?:use|apply|enter|try|type) (?:it|this|that)(?!\p{L})/iu;
+/** Telling someone to enter something. Counts for the whole sentence. */
+const USE_CUE =
+  /(?<![\p{L}\p{M}])(?:use|using|apply|applied|enter|type|try|redeem|checkout|check out|lag(?:a|ao|aye|ega|ana)|daal\w*|dal(?:o|ein|na)|istemal|upayog\w*|nalk\w*|when you pay|while paying)(?!\p{L})|कूपन|कोड|लगा|डाल|इस्तेमाल|उपयोग|चेकआउट|ഉപയോഗ|നൽക|നല്‍ക|ചേർക്ക|ടൈപ്പ്|അടിക്ക|ചെക്കൗട്ട|ചെക്ക്ഔട്ട|കൂപ്പ|കോഡ/iu;
+/** Said of many things, so it counts only for a word in the same clause. */
+const WORKS_CUE = /(?<![\p{L}\p{M}])(?:active|valid|works?|working|chal(?:ega|ta|egi))(?!\p{L})|चलेगा|एक्टिव|मान्य|ആക്ടീവ്|പ്രവർത്തിക്ക|സാധു/iu;
+
+/** Where one statement ends and another starts. */
+const CLAUSE_END =
+  /[,;()–—]|\s-+\s|(?<![\p{L}\p{M}])(?:but|however|instead|and|or|so|lekin|magar|par|aur|pakshe|और|लेकिन|मगर|पर|പക്ഷേ|പക്ഷെ|എന്നാൽ|പകരം)(?![\p{L}\p{M}])/giu;
+/** In a clause, § stands for the one code that is looked at, so a denial must be about that code. */
+const DENIALS = [
+  String.raw`§(?: (?:code|coupon|offer))? (?:(?:is|was)(?: (?:currently|now|sadly|unfortunately))?(?: not|n't)|not)(?: (?:a|an|our|one of our|currently|now))* (?:valid|active|working|available|applicable|accepted|(?:in )?(?:our |the )?(?:coupons?|codes?|offers?)|ours)(?: (?:code|coupon|offer))?`,
+  String.raw`§(?: (?:code|coupon|offer))? (?:does not|doesn't|will not|won't|did not|didn't|no longer) works?`,
+  String.raw`§(?: (?:code|coupon|offer))? (?:is|has) (?:invalid|expired|ended|no longer (?:valid|active|available))`,
+  String.raw`(?:cannot|can't|can not|could not|couldn't|do not|don't|did not|didn't) (?:have|see|find|offer|accept|apply|use|know)(?: (?:the|a|an|any|our))?(?: (?:valid|active))?(?: (?:code|coupon|offer))?(?: (?:called|named))? §`,
+  String.raw`(?:there is|there's|we have|have) no(?: (?:code|coupon|offer))?(?: (?:called|named))? §`,
+  String.raw`§(?: (?:naam|ka|koi|code|coupon|offer|ab|abhi|valid|active|available|sahi|kaam|chal\w*|kar\w*))* (?:nahi|nahin|nhi)(?: (?:hai|hain|chal\w*|karta|karega|milega))*`,
+  String.raw`§(?: (?:नाम|का|कोई|एक|हमारा|अब|अभी|मान्य|वैध|वैलिड|एक्टिव|सही|उपलब्ध|काम|लागू|कोड|कूपन|ऑफर|कर|करता|चल))* नहीं(?: (?:है|हैं|चलेगा|चलता|करता|करेगा|मिलेगा))*`,
+  String.raw`§ ?(?:(?:എന്ന|പേരിൽ|ഒരു|കോഡ്|കൂപ്പൺ|ഓഫർ|ഇപ്പോൾ|സാധുവായ|വാലിഡ്|ആക്ടീവ്|valid|active|ഉപയോഗിക്കാൻ) )*(?:സാധുവല്ല|സാധുതയില്ല|(?:കോഡ|കൂപ്പണ)ല്ല|നിലവിലില്ല|ലഭ്യമല്ല|പ്രവർത്തിക്കില്ല|പ്രവർത്തിക്കുന്നില്ല|ഇല്ല|അല്ല|illa|alla|കഴിയില്ല|പറ്റില്ല|ആവില്ല)`,
+].map((pattern) => new RegExp(String.raw`(?<![\p{L}\p{M}])(?:${pattern})(?![\p{L}\p{M}])`, "iu"));
+/** "Not valid until Monday" and "not valid without a login" say how it does work. */
+const WAY_ROUND = /(?<![\p{L}\p{M}])(?:until|till|before|after|unless|except|only|without|if|still|yet|from|once|works?|valid|active)(?!\p{L})/iu;
+/** The denied code taken up again, without its name. */
+const WORKS_AFTER_ALL = /(?<![\p{L}\p{M}])(?:works?|valid|active|applies|chalega|lagao|laga|daalo)(?!\p{L})|चलेगा|लगा|डाल|പ്രവർത്തിക്കും|ഉപയോഗിക്ക/iu;
+const USE_IT = /(?<!\p{L})(?:(?:use|apply|enter|try|type) (?:it|this|that)|it (?:works|will work|is (?:valid|active)))(?!\p{L})/iu;
 const SENTENCE_END = /[!?।\n]|\.(?=\s|$)/;
+/** Codes in one answer. More is not an answer, and each is looked at on its own. */
+const MAX_CODES = 20;
 
 /** The ending is in small letters, so "It is blue.In stock" is not read as a link. */
 const LINK = /(?:[Hh][Tt][Tt][Pp][Ss]?:\/\/|[Ww]{3}\.)[^\s<>"')\]]+|(?<![@\p{L}\p{N}.-])(?:[A-Za-z0-9-]+\.)+(?:com|in|net|org|shop|store|co|me|link|app|io|ly|xyz|site|online)(?![\p{L}\p{N}])[^\s<>"')\]]*/gu;
@@ -406,37 +425,67 @@ function customerCodes(asked: string[]) {
   );
 }
 
+type Found = { word: string; start: number; end: number };
+
+/** Whether this clause says that this code does not work, and nothing else about it. */
+function isDenied(clause: string, { start, end }: Found): boolean {
+  const about = `${clause.slice(0, start)}§${clause.slice(end)}`.replace(/["“”]/g, "");
+  const match = DENIALS.map((pattern) => pattern.exec(about)).find(Boolean);
+  return Boolean(match) && !WAY_ROUND.test(about.replace(match![0], " "));
+}
+
 function hasUnknownCode(text: string, { offers, known, asked = [] }: CodeFacts): boolean {
   const picked = new Set(offers.map(({ code }) => code.toUpperCase()));
   const names = new Set(known.flatMap((name) => name.match(WORD) ?? []));
   const mixedNames = new Set([...names].filter((name) => /\d/.test(name)).map((name) => name.toUpperCase()));
   const theirs = customerCodes(asked);
+  const isPicked = (word: string) => picked.has(word.toUpperCase());
   // Bold marks and curly quotes may stand between a verb and its code.
   const plain = text.normalize("NFKC").replace(/[*`’‘]/g, (mark) => (mark === "*" || mark === "`" ? "" : "'")).replace(LINK, " ");
-  const denyingText = !USE_IT.test(plain);
+  const mayDeny = !USE_IT.test(plain);
+  let seen = 0;
   for (const sentence of plain.split(SENTENCE_END)) {
-    const denied = denyingText && DENIED.test(sentence) && !BUT.test(sentence);
-    const isPicked = (word: string) => picked.has(word.toUpperCase());
     // Wordings with "code" or "coupon" in them count for any word, also one in small letters.
-    const named = [
-      ...[...sentence.matchAll(APPLY_CODE)].map(([, word]) => word),
-      ...[CODE_AFTER, CODE_BEFORE].flatMap((pattern) => [...sentence.matchAll(pattern)].map(([, word]) => word).filter(looksLikeCode)),
-    ];
-    if (!denied && named.some((word) => !NOT_A_CODE.test(word) && !isPicked(word))) return true;
-    const cue = CODE_CUE.test(sentence);
-    for (const match of sentence.matchAll(WORD)) {
-      const [word] = match;
-      if (isPicked(word) || NOT_A_CODE.test(word) || names.has(word) || mixedNames.has(word.toUpperCase())) continue;
-      const mixed = isMixed(word);
-      const suspect = mixed
-        ? cue || word === word.toUpperCase() || theirs.has(word.toUpperCase())
-        : cue && ((isCapitals(word) && word.length >= 4) || (theirs.has(word.toUpperCase()) && word.length >= 4));
-      if (!suspect || denied) continue;
-      if (mixed && !cue && /(?:order|parcel|tracking|awb)(?: (?:number|no\.?|id))?[ :#-]*$/i.test(sentence.slice(Math.max(0, match.index - 30), match.index))) continue;
-      return true;
+    const named = new Set(
+      [
+        ...[...sentence.matchAll(APPLY_CODE)].map(([, word]) => word),
+        ...[CODE_AFTER, CODE_BEFORE].flatMap((pattern) => [...sentence.matchAll(pattern)].map(([, word]) => word).filter(looksLikeCode)),
+      ].filter((word) => !NOT_A_CODE.test(word) && !NOT_A_MIXED_CODE.test(word) && !isPicked(word))
+    );
+    const useCue = USE_CUE.test(sentence);
+    let deniedBefore = false;
+    let from = 0;
+    for (const stop of [...sentence.matchAll(CLAUSE_END), null]) {
+      const clause = sentence.slice(from, stop?.index);
+      from = stop ? stop.index + stop[0].length : from;
+      const cue = useCue || WORKS_CUE.test(clause);
+      const suspects: Found[] = [];
+      let hasPicked = false;
+      for (const match of clause.matchAll(/[\p{L}\p{M}\p{N}_-]+/gu)) {
+        if (named.has(match[0])) suspects.push({ word: match[0], start: match.index, end: match.index + match[0].length });
+      }
+      for (const { 0: word, index: start } of clause.matchAll(WORD)) {
+        const found = { word, start, end: start + word.length };
+        if (isPicked(word)) hasPicked = true;
+        else if (!suspects.some((other) => other.start <= start && other.end >= found.end) && isSuspect(word, clause.slice(Math.max(0, start - 30), start), cue)) suspects.push(found);
+        if (suspects.length > MAX_CODES) return true;
+      }
+      seen += suspects.length;
+      if (seen > MAX_CODES) return true;
+      if (suspects.length > 1 || suspects.some((found) => !mayDeny || !isDenied(clause, found))) return true;
+      if (deniedBefore && !suspects.length && !hasPicked && WORKS_AFTER_ALL.test(clause)) return true;
+      deniedBefore ||= suspects.length > 0;
     }
   }
   return false;
+
+  function isSuspect(word: string, before: string, cue: boolean) {
+    const upper = word.toUpperCase();
+    if (NOT_A_CODE.test(word) || names.has(word) || mixedNames.has(upper)) return false;
+    if (!isMixed(word)) return cue && ((isCapitals(word) && word.length >= 4) || (theirs.has(upper) && word.length >= 4));
+    if (cue) return true;
+    return (word === upper || theirs.has(upper)) && !/(?:order|parcel|tracking|awb)(?: (?:number|no\.?|id))?[ :#-]*$/i.test(before);
+  }
 }
 
 type CodeFacts = Pick<ReplyCtx, "offers" | "known" | "asked">;
