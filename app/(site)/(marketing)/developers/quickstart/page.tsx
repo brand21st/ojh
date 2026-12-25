@@ -126,7 +126,7 @@ export default function QuickStartPage() {
           <p className="font-semibold text-ink">5. Book when you are ready</p>
           <p className="mt-1">
             <InlineCode>{"POST /orders/{id}/book"}</InlineCode> requires <InlineCode>shipments:book</InlineCode>. Poll
-            shipments until status is <InlineCode>BOOKED</InlineCode> and an AWB exists.
+            shipments until <InlineCode>booked_at</InlineCode> is set.
           </p>
         </li>
         <li className="rounded-xl border border-border bg-white p-4">
@@ -147,8 +147,7 @@ export default function QuickStartPage() {
 
       <DocsSection title="If identity fails">
         <Note tone="warn" title="MERCHANT_API_DISABLED">
-          Live access is not on for this workspace yet. Keep building with a test key and ask PostBus support to turn on
-          live access.
+          Live access is switched off for this workspace. Test keys still work. Contact PostBus support.
         </Note>
       </DocsSection>
     </>

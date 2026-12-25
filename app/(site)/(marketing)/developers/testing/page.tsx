@@ -100,7 +100,7 @@ export default function TestingDocsPage() {
       <DocsSection title="Go live">
         <ol className="list-decimal space-y-2 pl-5">
           <li>Connect your India Post account and check your pickup address in PostBus.</li>
-          <li>Create a live key. If the dashboard says live access is off, ask PostBus support to turn it on.</li>
+          <li>Create a live key in PostBus.</li>
           <li>Replace the test key on your server. Add your webhook address again in live mode.</li>
           <li>Create and book one real order, then check it in your PostBus dashboard.</li>
         </ol>

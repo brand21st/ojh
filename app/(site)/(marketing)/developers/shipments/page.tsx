@@ -46,7 +46,7 @@ export default function ShipmentsDocsPage() {
       </DocsSection>
 
       <Note tone="warn" title="HTTP 202 is not physically booked">
-        A response with state queued means a background job was accepted. Poll GET shipment until status is BOOKED.
+        A response with state queued means a background job was accepted. Poll GET shipment until booked_at is set. Do not wait for the BOOKED status, because it moves on to later statuses.
       </Note>
     </>
   );

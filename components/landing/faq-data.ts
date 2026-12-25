@@ -21,7 +21,7 @@ export const faqs = [
   },
   {
     q: "Does PostBus work with WooCommerce?",
-    a: "Yes. Connect your WooCommerce store with REST API keys and orders import into PostBus automatically. Book them with your India Post Customer ID, and the AWB and tracking link are saved back to the WooCommerce order.",
+    a: "Yes. Connect your WooCommerce store with REST API keys and orders import into PostBus automatically. Book them with your India Post Customer ID, and PostBus can save the AWB and tracking link to the WooCommerce order when you turn that on.",
   },
   {
     q: "Can I use PostBus for manual orders?",

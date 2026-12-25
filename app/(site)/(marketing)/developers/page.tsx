@@ -53,6 +53,11 @@ export default function DevelopersPage() {
           title="Integration guides"
           body="Sheets, CRM, ERP, websites, and HTTP automation on the same REST contract."
         />
+        <CardLink
+          href="/developers/build-with-ai"
+          title="Build with AI"
+          body="Add the PostBus skill file to your AI tool and describe what you want to build."
+        />
       </div>
 
       <DocsSection title="Base URL">
@@ -68,7 +73,7 @@ export default function DevelopersPage() {
             Creating an order does not book India Post. Booking is <InlineCode>{"POST /orders/{id}/book"}</InlineCode>.
           </li>
           <li>
-            Test keys work right away. Live API access and live webhooks are turned on for each workspace separately.
+            Test and live keys work in every workspace. Live bookings need your India Post account connected in PostBus.
           </li>
           <li>
             Webhook delivery is at-least-once. Deduplicate on the envelope <InlineCode>id</InlineCode>.
@@ -77,8 +82,8 @@ export default function DevelopersPage() {
       </DocsSection>
 
       <Note tone="info" title="Live access">
-        If you receive <InlineCode>MERCHANT_API_DISABLED</InlineCode>, live access is not on for your workspace yet.
-        Use a test key and ask PostBus support to turn on live access.
+        If you receive <InlineCode>MERCHANT_API_DISABLED</InlineCode>, live access is switched off for your
+        workspace. Test keys still work. Contact PostBus support.
       </Note>
     </>
   );

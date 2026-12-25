@@ -55,7 +55,7 @@ Label download returns `application/pdf` instead of JSON.
 
 Codes: `INVALID_API_KEY`, `API_KEY_REVOKED`, `API_KEY_EXPIRED`, `INSUFFICIENT_SCOPE`, `MERCHANT_API_DISABLED`, `RESOURCE_NOT_FOUND`, `VALIDATION_ERROR`, `DUPLICATE_ORDER`, `IDEMPOTENCY_CONFLICT`, `BOOKING_NOT_ALLOWED`, `RATE_LIMIT_EXCEEDED`, `UPSTREAM_SERVICE_UNAVAILABLE`, `INTERNAL_ERROR`.
 
-`MERCHANT_API_DISABLED` (403) means live access is not on for this workspace yet, or the API is switched off. Test keys work without live access.
+`MERCHANT_API_DISABLED` (403) means live access is switched off for this workspace, or the API is switched off. Test keys work without live access.
 
 ## Idempotency
 
@@ -147,7 +147,7 @@ Test keys use the same routes and fields. Test orders are kept apart from real o
 
 1. Create order → store `id` and `order_number`.
 2. Optionally PATCH address/weight while unbooked.
-3. POST book → poll GET order/shipment until barcode/`BOOKED`.
+3. POST book → poll GET order/shipment until the shipment has `booked_at`.
 4. GET tracking; GET label when available.
 5. Incremental sync with `updated_since` + `cursor`.
 
@@ -172,7 +172,7 @@ Shipment booking requested: typically `QUEUED` or `BOOKING`. Physical booking: `
 
 ## Webhooks
 
-An endpoint gets test events or live events, based on the key that created it. Test events have `livemode: false`; live events do not include that field. Live webhooks are turned on for each workspace. Delivery is at-least-once. Deduplicate on `id`.
+An endpoint gets test events or live events, based on the key that created it. Test events have `livemode: false`; live events do not include that field. Both work in every workspace. Delivery is at-least-once. Deduplicate on `id`.
 
 Envelope `api_version` is `2026-10-18`. REST responses still use `api_version: v1`.
 

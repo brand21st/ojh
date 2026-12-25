@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TrackingNotifyNotice } from "@/modules/india-post/apply-tracking";
 import type { TrackingWhatsAppEvent } from "@/modules/india-post/event-mapper";
 import type { WatiNotifyEvent } from "@/modules/wati/notify";
+import { noticeToSend } from "@/modules/whatsapp/scan-freshness";
 
 /** Side effects run only for newly inserted carrier events, not HTTP success or duplicates. */
 export function shouldEnqueueTrackingStageSideEffects(input: {
@@ -37,7 +38,7 @@ export async function enqueueTrackingStageSideEffects(
   };
 
   const notices: Array<{ event: WatiNotifyEvent; eventCode: string; occurredAt: string }> = input.notices?.length
-    ? input.notices
+    ? noticeToSend(input.notices)
     : events.map((event) => ({ event, eventCode: "", occurredAt: "" }));
 
   for (const notice of notices) {
