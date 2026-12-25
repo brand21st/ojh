@@ -13,7 +13,7 @@ const MAX_CARDS = 5;
 
 /**
  * auth: the seller must connect again. rate_limit: wait. window: the 24-hour window is closed.
- * temporary: not done, safe to try later. rejected: will never work as sent.
+ * temporary: safe to try later; never used for a message. rejected: will never work as sent.
  * unknown: a message that may or may not have reached the customer. Never send it again.
  */
 export type InstagramErrorKind = "auth" | "rate_limit" | "window" | "temporary" | "rejected" | "unknown";
@@ -42,8 +42,10 @@ const WINDOW_SUBCODES = new Set([2534022, 2018278, 2018065]);
 /** Under code 200: the owner turned off access to Instagram messages. */
 const ACCESS_WITHDRAWN_SUBCODE = 2534041;
 
+/** Missing capability, bad input, no permission, person unavailable, sending switched off. */
+const isRefusal = (code: number) => code === 3 || code === 100 || (code >= 200 && code <= 299) || code === 551 || code === 2022;
+
 function errorKind({ status, code, subcode, transient }: Failure, sending: boolean): InstagramErrorKind {
-  const unclear = sending ? "unknown" : "temporary";
   if (code === 190 || code === 102) return "auth";
   if (code === 200 && subcode === ACCESS_WITHDRAWN_SUBCODE) return "auth";
   if (code !== null && RATE_LIMIT_CODES.has(code)) return "rate_limit";
@@ -51,12 +53,13 @@ function errorKind({ status, code, subcode, transient }: Failure, sending: boole
     if (subcode !== null) return sending && WINDOW_SUBCODES.has(subcode) ? "window" : "rejected";
     return sending ? "window" : "auth";
   }
-  if (code === 2) return "temporary";
-  // "Unknown error" codes. Meta documents code 1 for messages that were delivered anyway.
-  if (code === 1 || code === -1 || code === -2) return unclear;
+  // Any other failed send counts as refused only when Meta's code says so. The rest, including
+  // code 1 (documented for messages that were delivered) and code 2, may have gone out.
+  if (sending) return code !== null && isRefusal(code) ? "rejected" : "unknown";
+  if (code === 1 || code === 2 || code === -1 || code === -2) return "temporary";
   if (code === null && status === 401) return "auth";
   if (code === null && status === 429) return "rate_limit";
-  if (status >= 500 || status === 408 || (code === null && status < 300)) return unclear;
+  if (status >= 500 || status === 408 || (code === null && status < 300)) return "temporary";
   return transient ? "temporary" : "rejected";
 }
 

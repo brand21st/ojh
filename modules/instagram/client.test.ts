@@ -237,7 +237,8 @@ describe("errors", () => {
     "maps Meta code %i to %s",
     async (code, kind) => {
       refuse({ code });
-      expect(await failure(send())).toMatchObject({ kind, code });
+      // Code 2 is temporary only where repeating is safe; the next table has it for a send.
+      expect(await failure(code === 2 ? getAccount(TOKEN) : send())).toMatchObject({ kind, code });
     }
   );
 
@@ -253,6 +254,8 @@ describe("errors", () => {
     [551, 1545041, "rejected"], // this person blocked the shop
     [1, 1357046, "unknown"], // Meta says the message may have been sent anyway
     [1, undefined, "unknown"],
+    [2, undefined, "unknown"], // Meta does not say the message was not sent
+    [9999, undefined, "unknown"], // a code we do not know
     [80002, undefined, "rate_limit"],
     [80006, undefined, "rate_limit"],
   ])("maps a refused send %i/%s to %s", async (code, error_subcode, kind) => {
@@ -272,9 +275,9 @@ describe("errors", () => {
   });
 
   it.each([
-    [429, "rate_limit", "rate_limit"],
-    [401, "auth", "auth"],
-    [403, "rejected", "rejected"],
+    [429, "unknown", "rate_limit"],
+    [401, "unknown", "auth"],
+    [403, "unknown", "rejected"],
     [408, "unknown", "temporary"],
     [502, "unknown", "temporary"],
     [200, "unknown", "temporary"],
@@ -288,8 +291,26 @@ describe("errors", () => {
   it("follows Meta's own temporary flag for other codes", async () => {
     refuse({ code: 9999, is_transient: true });
     expect(await failure(getAccount(TOKEN))).toMatchObject({ kind: "temporary", code: 9999 });
-    refuse({ code: 9999 }, 500);
+    refuse({ code: 9999, is_transient: true });
     expect(await failure(send())).toMatchObject({ kind: "unknown", code: 9999 });
+  });
+
+  it("treats a send that fails with HTTP 500 as unknown unless Meta names a refusal", async () => {
+    refuse({ code: 9999 }, 500);
+    expect(await failure(send())).toMatchObject({ kind: "unknown" });
+    refuse({}, 400);
+    expect(await failure(send())).toMatchObject({ kind: "unknown", code: null });
+    refuse({ code: 100 }, 500);
+    expect(await failure(send())).toMatchObject({ kind: "rejected" });
+  });
+
+  it("reports code 2 on cards as unknown and on subscribe and token calls as temporary", async () => {
+    refuse({ code: 2 }, 500);
+    expect(await failure(sendCards(TOKEN, IG, PERSON.igsid, [CARD]))).toMatchObject({ kind: "unknown", code: 2 });
+    for (const run of [() => subscribe(TOKEN, IG), () => refreshToken(TOKEN), () => exchangeCode("abc")]) {
+      refuse({ code: 2 }, 500);
+      expect(await failure(run())).toMatchObject({ kind: "temporary", code: 2 });
+    }
   });
 
   it("reports a send with no message id as unknown", async () => {
