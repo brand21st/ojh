@@ -179,11 +179,41 @@ describe("approval", () => {
     expect(tables.payments).toHaveLength(0);
   });
 
-  it("rejects a forged signature and another workspace's request", async () => {
+  it("rejects a bad signature Razorpay does not back up, and another workspace's request", async () => {
+    vi.useFakeTimers();
     tables.subscriptions = [approved({ autopay_status: "created" })];
-    await expect(confirmAutopay(fakeDb(tables), confirm({ signature: "bad" }))).rejects.toThrow(/signature/i);
+    razorpay.fetchRazorpaySubscription.mockResolvedValue({ status: "created" });
+    const forged = expect(confirmAutopay(fakeDb(tables), confirm({ signature: "bad" }))).rejects.toThrow(/not confirmed/i);
+    await vi.runAllTimersAsync();
+    await forged;
+    vi.useRealTimers();
     await expect(confirmAutopay(fakeDb(tables), confirm({ organizationId: "org-2" }))).rejects.toThrow(/not found/i);
     expect(sub().autopay_status).toBe("created");
+  });
+
+  it("accepts an approval Razorpay confirms even when the signature does not match", async () => {
+    tables.subscriptions = [approved({ autopay_status: "created" })];
+    razorpay.fetchRazorpaySubscription.mockResolvedValue({ status: "authenticated" });
+    const result = await confirmAutopay(fakeDb(tables), confirm({ signature: "bad" }));
+    expect(result).toMatchObject({ approved: true, charged: false });
+    expect(sub()).toMatchObject({ status: "TRIAL", autopay_status: "authenticated" });
+  });
+
+  it("without a matching signature, only activates for a payment listed under this autopay", async () => {
+    const due = () => [approved({ status: "EXPIRED", autopay_status: "created", autopay_start_at: new Date(Date.now() - 1000).toISOString() })];
+    razorpay.fetchRazorpaySubscription.mockResolvedValue({ status: "active", current_start: unix(trialEnd), current_end: unix(nextEnd) });
+    razorpay.fetchRazorpayPayment.mockResolvedValue({ status: "captured", amount: 149900 });
+
+    tables.subscriptions = due();
+    razorpay.listRazorpaySubscriptionInvoices.mockResolvedValue([{ status: "paid", payment_id: "pay_other" }]);
+    expect(await confirmAutopay(fakeDb(tables), confirm({ signature: "bad" }))).toMatchObject({ charged: false });
+    expect(sub().status).toBe("EXPIRED");
+    expect(tables.payments).toHaveLength(0);
+
+    tables.subscriptions = due();
+    razorpay.listRazorpaySubscriptionInvoices.mockResolvedValue([{ status: "paid", payment_id: "pay_1" }]);
+    expect(await confirmAutopay(fakeDb(tables), confirm({ signature: "bad" }))).toMatchObject({ charged: true });
+    expect(sub()).toMatchObject({ status: "ACTIVE", plan_id: "pro" });
   });
 
   it("activates the plan when the first month was charged at checkout, once", async () => {

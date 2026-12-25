@@ -40,7 +40,7 @@ export function AutopayButton({
   ) {
     setConfirming(true);
     try {
-      await api("/api/v1/billing/autopay/verify", {
+      const result = await api<{ charged: boolean }>("/api/v1/billing/autopay/verify", {
         method: "POST",
         body: JSON.stringify({
           razorpayPaymentId: response.razorpay_payment_id,
@@ -51,7 +51,9 @@ export function AutopayButton({
       toast.success(
         checkout.startAt
           ? `Autopay is on. First payment of ${formatPaise(checkout.amountPaise)} on ${formatDate(checkout.startAt)}.`
-          : "Autopay is on and your plan is active."
+          : result.charged
+            ? "Autopay is on and your plan is active."
+            : "Autopay is on. Your plan starts as soon as Razorpay confirms the payment."
       );
       await Promise.all([
         client.invalidateQueries({ queryKey: ["billing"] }),

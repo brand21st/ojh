@@ -172,6 +172,7 @@ export default function BillingPage() {
           autopay_start_at: data.autopay?.startAt,
         }))
   );
+  const payByHand = Boolean(data?.autopay?.available && !data.autopay.on);
 
   return (
     <div className="space-y-6">
@@ -225,11 +226,11 @@ export default function BillingPage() {
             </Card>
             <Card>
               <CardHeader>
-                <CardDescription>{onTrial ? "Trial ends" : coverageEnded ? "Period ended" : "Next payment"}</CardDescription>
+                <CardDescription>{onTrial ? "Trial ends" : coverageEnded ? "Period ended" : payByHand ? "Paid until" : "Next payment"}</CardDescription>
                 <CardTitle className="text-base">{formatDate(onTrial ? data?.subscription?.trialEnd ?? data?.subscription?.currentPeriodEnd : coverageEnded ? data?.subscription?.currentPeriodEnd : data?.subscription?.renewsAt ?? data?.subscription?.currentPeriodEnd)}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                {onTrial ? <p>{data?.autopay?.on ? `Autopay starts then: ${formatPaise(data.autopay.amountPaise)} a month.` : "No payment is taken during the trial."}</p> : coverageEnded ? <p>Pay again to continue this plan.</p> : <p>Renewal {formatPaise(data?.subscription?.amountPaise)}</p>}
+                {onTrial ? <p>{data?.autopay?.on ? `Autopay starts then: ${formatPaise(data.autopay.amountPaise)} a month.` : "No payment is taken during the trial."}</p> : coverageEnded ? <p>Pay again to continue this plan.</p> : payByHand ? <p>Nothing is taken automatically. Pay again to continue after this date.</p> : <p>Renewal {formatPaise(data?.subscription?.amountPaise)}</p>}
                 <p className="text-muted">
                   Period {formatDate(data?.subscription?.currentPeriodStart)} – {formatDate(data?.subscription?.currentPeriodEnd)}
                 </p>

@@ -33,6 +33,10 @@ const MIN_LEAD_MS = 30 * 60_000;
 /** Above this, banks ask the customer to approve every charge, which is not autopay. */
 const AUTOPAY_MAX_PAISE = 1_500_000;
 
+/** Razorpay can report "created" for a moment after checkout closes. */
+const CONFIRM_RETRIES = 3;
+const CONFIRM_RETRY_MS = 1_000;
+
 const FINISHED = ["cancelled", "completed", "expired"];
 
 export { autopayEnabled };
@@ -290,31 +294,43 @@ export async function confirmAutopay(
 ) {
   const razorpay = await getRazorpayConfig();
   if (!razorpay.keySecret) throw new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "Billing is not configured yet.");
-  if (
-    !verifyCheckoutSignature({
-      paymentId: input.paymentId,
-      subscriptionId: input.razorpaySubscriptionId,
-      signature: input.signature,
-      secret: razorpay.keySecret,
-    })
-  ) {
-    throw new AppError(ERROR_CODES.FORBIDDEN, "Invalid payment signature.");
-  }
   const row = await loadByAutopayId(supabase, input.razorpaySubscriptionId);
   if (!row || row.organization_id !== input.organizationId) {
     throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Autopay request not found.");
   }
-  const remote = await fetchRazorpaySubscription(input.razorpaySubscriptionId);
+  // Razorpay signs some subscription approvals in a way its documented formula does not match, even with
+  // the right key (seen 2026-12-25 for UPI and card). Then only what Razorpay itself reports counts.
+  const signed = verifyCheckoutSignature({
+    paymentId: input.paymentId,
+    subscriptionId: input.razorpaySubscriptionId,
+    signature: input.signature,
+    secret: razorpay.keySecret,
+  });
+  let remote = await fetchRazorpaySubscription(input.razorpaySubscriptionId);
+  for (let tries = 0; !signed && remote.status === "created" && tries < CONFIRM_RETRIES; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, CONFIRM_RETRY_MS));
+    remote = await fetchRazorpaySubscription(input.razorpaySubscriptionId);
+  }
   const status = String(remote.status ?? "");
   if (FINISHED.includes(status) || status === "halted") {
     throw new AppError(ERROR_CODES.PROVIDER_ERROR, "Autopay was not approved. Please try again.");
+  }
+  if (!signed && status !== "authenticated" && status !== "active") {
+    throw new AppError(ERROR_CODES.FORBIDDEN, "Razorpay has not confirmed autopay yet. Reload the page in a minute to check.");
   }
   await markAutopayApproved(supabase, row, status === "active" ? "active" : "authenticated");
 
   // A later start only runs a small refundable check. With no lead time, checkout takes the first month.
   const dueNow = new Date(row.autopay_start_at ?? 0).getTime() <= Date.now();
   let charged = false;
-  if (dueNow) {
+  // Unsigned, the payment must be one Razorpay lists under this subscription, not just any payment id.
+  const ours =
+    dueNow &&
+    (signed ||
+      (await listRazorpaySubscriptionInvoices(input.razorpaySubscriptionId)).some(
+        (invoice) => invoice.status === "paid" && invoice.payment_id === input.paymentId
+      ));
+  if (ours) {
     const payment = await fetchRazorpayPayment(input.paymentId);
     if (payment.status === "captured" && Number(payment.amount) === Number(row.autopay_amount_paise)) {
       await applyAutopayCharge(supabase, row, {
