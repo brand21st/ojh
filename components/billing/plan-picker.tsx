@@ -46,6 +46,8 @@ export function PlanPicker({
   autopay?: "off" | "offer" | "on";
 }) {
   const hasCurrent = Boolean(currentPlanId || currentPlanSlug) && !coverageEnded;
+  const currentPaise =
+    plans.find((plan) => (currentPlanId ? plan.id === currentPlanId : plan.slug === currentPlanSlug))?.monthlyPricePaise ?? 0;
   const trial = (subscriptionStatus ?? "").toUpperCase() === "TRIAL" && !coverageEnded;
 
   return (
@@ -154,6 +156,12 @@ export function PlanPicker({
                   Start Free Trial
                 </Link>
               )}
+              {cta === "checkout" && autopay === "offer" && hasCurrent && !trial && !paidCurrent ? (
+                <p className="mt-2 text-center text-xs text-muted">
+                  {cycle === "yearly" ? "Paying now" : "Paying for one month now"} keeps your unused days
+                  {plan.monthlyPricePaise > currentPaise ? ", adjusted to this plan's price." : "."}
+                </p>
+              ) : null}
             </div>
           </article>
         );

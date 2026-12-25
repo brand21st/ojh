@@ -524,7 +524,8 @@ export async function processRazorpayEvent(
         supabase,
         paid,
         orderId,
-        paymentEntity.amount != null ? Number(paymentEntity.amount) : null
+        paymentEntity.amount != null ? Number(paymentEntity.amount) : null,
+        unixToDateOrNull(paymentEntity.created_at)
       );
     }
     if (domain === "ADDON") {
@@ -571,6 +572,7 @@ export async function processRazorpayEvent(
           actor: "WEBHOOK",
           reason: "payment.captured",
           oneTime: !razorpaySubscriptionId,
+          paidAt: unixToDateOrNull(paymentEntity.created_at),
         });
       } else if (paid) {
         await upsertPayment(supabase, {

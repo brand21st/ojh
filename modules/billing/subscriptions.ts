@@ -3,6 +3,7 @@ import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
 import { getRazorpayConfig } from "@/modules/razorpay/config";
 import { BILLING_NOTICE, insertBillingNotification } from "@/lib/notifications/billing";
+import { addCycle, paidPeriodBegins } from "@/modules/billing/kept-days";
 import { writeBillingAudit, writeSubscriptionHistory } from "@/modules/billing/audit";
 import { mergeFullPlanFeatures } from "@/modules/billing/plan-features";
 import { amountForCycle } from "@/modules/billing/prices";
@@ -165,11 +166,7 @@ async function ensureRazorpayCustomer(
 }
 
 function periodForCycle(cycle: "monthly" | "yearly", from = new Date()) {
-  const start = from;
-  const end = new Date(from);
-  if (cycle === "yearly") end.setFullYear(end.getFullYear() + 1);
-  else end.setMonth(end.getMonth() + 1);
-  return { start, end };
+  return { start: from, end: addCycle(cycle, from) };
 }
 
 export async function startCheckout(
@@ -412,7 +409,8 @@ export async function verifyCheckout(
         .eq("razorpay_order_id", orderId)
         .maybeSingle();
   if (!found) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Checkout order not found.");
-  const subscription = await applyCheckoutIntent(supabase, found as SubscriptionRow, orderId, Number(payment.amount));
+  const paidAt = unixToDateOrNull(payment.created_at);
+  const subscription = await applyCheckoutIntent(supabase, found as SubscriptionRow, orderId, Number(payment.amount), paidAt);
   const expectedAmount = Number(subscription.amount_paise);
   if (Number(payment.amount) !== expectedAmount) {
     throw new AppError(ERROR_CODES.FORBIDDEN, "Paid amount does not match the selected plan.");
@@ -426,6 +424,7 @@ export async function verifyCheckout(
     actor: input.userId,
     reason: "checkout_verified",
     oneTime: true,
+    paidAt,
   });
   await writeBillingAudit(supabase, {
     actorId: input.userId,
@@ -444,13 +443,15 @@ export async function verifyCheckout(
  * Copy the plan chosen at checkout (kept on the PENDING payment row) onto the
  * subscription. Call only after the payment for `razorpayOrderId` is proven.
  * Returns the subscription unchanged when there is no pending intent or the
- * paid amount does not match it.
+ * paid amount does not match it. The new dates are saved in the same step as
+ * the new plan, while the price of the old plan is still known.
  */
 export async function applyCheckoutIntent(
   supabase: SupabaseClient,
   subscription: SubscriptionRow,
   razorpayOrderId: string | null | undefined,
-  paidAmountPaise?: number | null
+  paidAmountPaise?: number | null,
+  paidAt?: Date | null
 ): Promise<SubscriptionRow> {
   if (!razorpayOrderId) return subscription;
   const { data: intent } = await supabase
@@ -470,7 +471,10 @@ export async function applyCheckoutIntent(
     cycle === subscription.billing_cycle &&
     Number(intent.amount_paise) === Number(subscription.amount_paise);
   if (unchanged) return subscription;
-  const { data: plan } = await supabase.from("plans").select("monthly_order_limit").eq("id", intent.plan_id).maybeSingle();
+  const { data: plan } = await supabase.from("plans").select("monthly_order_limit, monthly_price_paise").eq("id", intent.plan_id).maybeSingle();
+  const period = paidAt
+    ? oneTimePeriod(subscription, { id: intent.plan_id, monthlyPaise: plan?.monthly_price_paise }, cycle, paidAt)
+    : null;
   await supabase
     .from("subscriptions")
     .update({
@@ -480,6 +484,9 @@ export async function applyCheckoutIntent(
       order_limit: plan?.monthly_order_limit ?? subscription.order_limit,
       pending_plan_id: null,
       pending_billing_cycle: null,
+      ...(period
+        ? { current_period_start: period.start.toISOString(), current_period_end: period.end.toISOString() }
+        : {}),
     })
     .eq("id", subscription.id);
   const { data: refreshed } = await supabase
@@ -488,6 +495,29 @@ export async function applyCheckoutIntent(
     .eq("id", subscription.id)
     .maybeSingle();
   return (refreshed as SubscriptionRow | null) ?? subscription;
+}
+
+/**
+ * Dates for a one-time payment. The browser and Razorpay both report the same payment, sometimes together,
+ * so the period starts at the payment's own time: seeing that start again means these dates are already set.
+ */
+function oneTimePeriod(
+  running: SubscriptionRow,
+  next: { id: string; monthlyPaise?: number | null },
+  cycle: "monthly" | "yearly",
+  paidAt: Date
+) {
+  if (running.current_period_end && new Date(running.current_period_start ?? 0).getTime() === paidAt.getTime()) {
+    return { start: paidAt, end: new Date(running.current_period_end) };
+  }
+  const begins = paidPeriodBegins({
+    running,
+    runningMonthlyPaise: asPlan(running.plans)?.monthly_price_paise,
+    nextPlanId: next.id,
+    nextMonthlyPaise: next.monthlyPaise,
+    now: new Date(),
+  });
+  return { start: paidAt, end: addCycle(cycle, begins) };
 }
 
 export async function activateSubscription(
@@ -505,6 +535,8 @@ export async function activateSubscription(
     reason?: string;
     /** Paid through one-time checkout, so an autopay request must not charge for the same time. */
     oneTime?: boolean;
+    /** When Razorpay created a one-time payment. Unused days are kept only when this is known. */
+    paidAt?: Date | null;
   }
 ) {
   if (
@@ -524,7 +556,15 @@ export async function activateSubscription(
   }
   const plan = asPlan(input.subscription.plans);
   const cycle = input.subscription.billing_cycle;
-  const period = periodForCycle(cycle, input.periodStart ?? new Date());
+  const period =
+    input.oneTime && input.paidAt
+      ? oneTimePeriod(
+          input.subscription,
+          { id: input.subscription.plan_id, monthlyPaise: plan?.monthly_price_paise },
+          cycle,
+          input.paidAt
+        )
+      : periodForCycle(cycle, input.periodStart ?? new Date());
   const periodStart = input.periodStart ?? period.start;
   const periodEnd = input.periodEnd ?? period.end;
   const previous = input.subscription.status;
@@ -596,6 +636,11 @@ export async function activateSubscription(
         await supabase.from("payments").insert(payload);
       }
     }
+    // With kept days the period is longer than what was bought: the invoice names only the month or year paid now.
+    const boughtFrom = new Date(periodEnd);
+    if (cycle === "yearly") boughtFrom.setFullYear(boughtFrom.getFullYear() - 1);
+    else boughtFrom.setMonth(boughtFrom.getMonth() - 1);
+    const invoiceStart = input.oneTime && boughtFrom > periodStart ? boughtFrom : periodStart;
     const invoiceNumber = `PB-${periodStart.toISOString().slice(0, 10)}-${input.subscription.id.slice(0, 6)}`;
     const { data: existingInvoice } = await supabase
       .from("invoices")
@@ -614,7 +659,7 @@ export async function activateSubscription(
         issued_at: new Date().toISOString(),
         paid_at: new Date().toISOString(),
         razorpay_invoice_id: input.razorpayInvoiceId ?? input.paymentId,
-        period_start: periodStart.toISOString().slice(0, 10),
+        period_start: invoiceStart.toISOString().slice(0, 10),
         period_end: periodEnd.toISOString().slice(0, 10),
       });
     }
