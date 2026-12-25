@@ -3,9 +3,11 @@ import { z } from "zod";
 import { AppError } from "@/lib/api/errors";
 import { publicAppOrigin } from "@/lib/auth/urls";
 import { defineTool, type AgentTools } from "@/modules/agent-core/tools";
+import type { CampaignSend } from "@/modules/instagram/chats";
 import { unwrap } from "@/modules/instagram/db";
-import { searchProducts, type ProductFact } from "@/modules/instagram/products";
-import type { AllowedFacts } from "@/modules/instagram/safety";
+import type { ReplyContext } from "@/modules/instagram/prompt";
+import { productFacts, searchProducts, type ProductFact } from "@/modules/instagram/products";
+import { maskPersonal, type AllowedFacts } from "@/modules/instagram/safety";
 import { mapCoupon } from "@/modules/storefront/coupons/service";
 import { normalizeDelivery, type DeliverySettings } from "@/modules/storefront/delivery";
 import { storePublicUrl } from "@/modules/storefront/host";
@@ -154,6 +156,34 @@ function productResult(ctx: ReplyCtx, card: Detail) {
 }
 
 const productsById = (ctx: ReplyCtx, ids: string[]) => loadPublicProductDetails(ctx.admin, ctx.organizationId, ids);
+
+// ---------------------------------------------------------------- the campaign a chat came from
+
+const CAPTION_CHARS = 1000;
+
+/**
+ * What the AI should know about a campaign's DM: its products as they are now, and what the post says. The answer may repeat
+ * the products' prices, as after a search. The caption is not learned, so a price, offer or code in it stays refused.
+ */
+export async function campaignContext(ctx: ReplyCtx, connectionId: string, { mediaId, productIds }: CampaignSend): Promise<ReplyContext> {
+  const [products, post] = await Promise.all([
+    productFacts(ctx.admin, ctx.organizationId, productIds),
+    ctx.admin
+      .from("instagram_posts")
+      .select("caption")
+      .eq("organization_id", ctx.organizationId)
+      .eq("connection_id", connectionId)
+      .eq("media_id", mediaId)
+      .maybeSingle(),
+  ]);
+  const caption = unwrap<{ caption: string | null } | null>("read a caption", post)?.caption?.trim();
+  return {
+    // First, because a long context is cut at its end.
+    ...(products.length ? { products: products.map((product) => searchResult(ctx, product)) } : {}),
+    // Masked before it is cut, or half a phone number could stay.
+    ...(caption ? { postCaption: maskPersonal(caption).slice(0, CAPTION_CHARS) } : {}),
+  };
+}
 
 // ---------------------------------------------------------------- totals
 

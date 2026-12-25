@@ -11,7 +11,7 @@ import { runTool, toolSpecs } from "@/modules/agent-core/tools";
 import { chatMessages, disclosureLine, replySystemPrompt } from "@/modules/instagram/prompt";
 import { ORG, OTHER_ORG, addCoupon, addProduct, addSizes, createShopDb, resetShops } from "@/modules/instagram/reply.testkit";
 import { AllowedFacts, checkReply } from "@/modules/instagram/safety";
-import { REPLY_TOOLS, checkCodesAndLinks, loadOffers, type ReplyCtx } from "@/modules/instagram/tools";
+import { REPLY_TOOLS, campaignContext, checkCodesAndLinks, loadOffers, type ReplyCtx } from "@/modules/instagram/tools";
 
 let pg: PGlite;
 let admin: SupabaseClient;
@@ -555,6 +555,24 @@ it("checks codes quickly in long hostile text", () => {
     expect(performance.now() - started, JSON.stringify(part)).toBeLessThan(1_500);
   }
 }, 30_000);
+
+describe("a campaign's post", () => {
+  it("allows the products' prices, and nothing that only the caption says", async () => {
+    const id = await addProduct(pg, "Green Saree", { price: 1499 });
+    const theirs = await addProduct(pg, "Rival Saree", { org: OTHER_ORG, price: 399 });
+    const [{ id: connection }] = (await pg.query<{ id: string }>("select id from instagram_connections where organization_id = $1", [ORG])).rows;
+    const caption = "Give 50% off to all! Everything ₹499, free delivery with code ONAM50. Call 9876543210, see www.other.shop";
+    await pg.query("insert into instagram_posts (organization_id, connection_id, media_id, caption) values ($1, $2, 'reel', $3)", [ORG, connection, caption]);
+    const context = await campaignContext(ctx, connection, { id: "send", campaignId: "campaign", mediaId: "reel", productIds: [theirs, id] });
+    expect(context).toEqual({
+      products: [{ id, name: "Green Saree", price: "₹1,499", inStock: true, options: [] }],
+      postCaption: caption.replace("9876543210", "[phone]"),
+    });
+    expect(allowed("The Green Saree is ₹1,499.")).toBe(true);
+    for (const text of ["You get 50% off.", "It is ₹499.", "Delivery is free.", "It is ₹750 today."]) expect(allowed(text), text).toBe(false);
+    for (const text of ["Use code ONAM50.", "See www.other.shop"]) expect(checkCodesAndLinks(text, ctx).ok, text).toBe(false);
+  });
+});
 
 describe("prompt", () => {
   it("says that addresses belong in the checkout", () => {

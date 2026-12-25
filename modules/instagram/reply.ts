@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { logError, logInfo } from "@/lib/logger";
 import { OpenRouterError, openRouterFetch, runAgentLoop, type ChatFetch } from "@/modules/agent-core/loop";
 import { resilientChat } from "@/modules/agent-core/resilient-chat";
-import { beginSend, beginSendOnce, effectiveAiState, finishSend } from "@/modules/instagram/chats";
+import { beginSend, beginSendOnce, currentCampaignSend, effectiveAiState, finishSend, type CampaignSend } from "@/modules/instagram/chats";
 import { InstagramError, sendCards, sendText, type Card } from "@/modules/instagram/client";
 import { loadConnection, loadToken, markReconnectNeeded, type Connection } from "@/modules/instagram/connection";
 import { unwrap } from "@/modules/instagram/db";
@@ -13,6 +13,7 @@ import { chatMessages, disclosureLine, replySystemPrompt, type HistoryMessage, t
 import { AllowedFacts, checkReply, fitBytes, maskPersonal } from "@/modules/instagram/safety";
 import {
   REPLY_TOOLS,
+  campaignContext,
   checkCodesAndLinks,
   freeDeliveryOffer,
   learn,
@@ -78,10 +79,11 @@ const plain = (text: string) => text.replace(/\*\*|__|^#{1,4} /gm, "").trim();
 /**
  * Writes an answer and sends nothing. `history` is oldest first and ends with the messages to answer.
  * The text is final: it starts with the disclosure line when `disclose` is set, and has passed the price check.
+ * `campaign` is the DM this chat came from, if any.
  */
 export async function writeReply(
   admin: SupabaseClient,
-  input: { conn: Connection; history: HistoryMessage[]; context: ReplyContext; chat?: ChatFetch; disclose?: boolean }
+  input: { conn: Connection; history: HistoryMessage[]; context: ReplyContext; campaign?: CampaignSend | null; chat?: ChatFetch; disclose?: boolean }
 ): Promise<Written> {
   const { conn, history } = input;
   const { organizationId } = conn;
@@ -104,6 +106,7 @@ export async function writeReply(
     ctx.facts.addCustomerText(maskPersonal(text));
     ctx.asked!.push(text);
   }
+  const about = input.campaign ? await campaignContext(ctx, conn.id, input.campaign) : {};
 
   const deadlineAt = Date.now() + AI_BUDGET_MS;
   const models = sidekickModels();
@@ -118,9 +121,10 @@ export async function writeReply(
             tone: conn.tone,
             shopFacts: conn.shopFacts,
             offers: [...offers.map(({ text }) => text), ...(freeDelivery ? [freeDelivery] : [])],
+            fromCampaign: Object.keys(about).length > 0,
           }),
         },
-        ...chatMessages(history, input.context),
+        ...chatMessages(history, { ...input.context, ...about }),
       ],
       tools: REPLY_TOOLS,
       ctx,
@@ -642,9 +646,10 @@ async function answer(admin: SupabaseClient, held: Held, chatFetch?: ChatFetch):
     } else {
       const background = messages.filter((message) => !waiting.includes(message) && hasContent(message) && message.send_status !== "failed");
       const history = [...background, ...asked].slice(-HISTORY);
-      written = await writeReply(admin, { conn, history, context: chat.context ?? {}, chat: chatFetch, disclose });
+      const campaign = await currentCampaignSend(admin, organizationId, chatId, new Date());
+      written = await writeReply(admin, { conn, history, context: chat.context ?? {}, campaign, chat: chatFetch, disclose });
       // Built before the last check, so that nothing slow comes between the check and the send.
-      if (written.cardIds.length) cards = await buildCards(admin, { organizationId, chatId, productIds: written.cardIds });
+      if (written.cardIds.length) cards = await buildCards(admin, { organizationId, chatId, productIds: written.cardIds, campaignSendId: campaign?.id });
       if (!cards.length && written.text.endsWith(CARDS_LINE)) {
         written = { ...written, text: `${written.text.slice(0, -CARDS_LINE.length)}${HANDOVER_LINE}`, handover: "unsure" };
       }

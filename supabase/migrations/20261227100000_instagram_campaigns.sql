@@ -268,6 +268,49 @@ begin
 end;
 $$;
 
+-- When each person in this chat first wrote back after a campaign's DM, within 7 days, in the message's own time. A message
+-- answers only the newest DM before it. Worked out from what is saved, so the order of events and repeats do not matter,
+-- and what one call missed the next one finds.
+create or replace function public.instagram_mark_answers(p_org uuid, p_chat uuid)
+returns void
+language sql
+security invoker
+set search_path = public
+as $$
+  with dms as (
+    select id, created_at, lead(created_at) over (order by created_at, id) as next_at
+      from public.instagram_campaign_sends
+     where organization_id = p_org and chat_id = p_chat and state in ('sent', 'unknown')
+  ), answers as (
+    select dms.id,
+           (select min(m.created_at) from public.instagram_messages m
+             where m.organization_id = p_org and m.chat_id = p_chat and m.direction = 'inbound'
+               and m.created_at > dms.created_at and m.created_at < dms.created_at + interval '7 days'
+               and (dms.next_at is null or m.created_at <= dms.next_at)) as answered_at
+      from dms
+  )
+  update public.instagram_campaign_sends s set answered_at = a.answered_at
+    from answers a
+   where s.id = a.id and s.organization_id = p_org and s.answered_at is distinct from a.answered_at;
+$$;
+
+-- The person can answer before the DM's result is saved, whoever saves it.
+create or replace function public.instagram_mark_answers_of_send()
+returns trigger
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  perform public.instagram_mark_answers(new.organization_id, new.chat_id);
+  return null;
+end;
+$$;
+drop trigger if exists instagram_campaign_sends_answers on public.instagram_campaign_sends;
+create trigger instagram_campaign_sends_answers after update of state, chat_id on public.instagram_campaign_sends
+  for each row when (new.chat_id is not null and (new.state, new.chat_id) is distinct from (old.state, old.chat_id))
+  execute function public.instagram_mark_answers_of_send();
+
 -- As before, but a comment that still waits is kept a day longer. It can come in up to 7 days after it was written and
 -- must not go before it is handled, which saves how it ended.
 create or replace function public.instagram_delete_old_events(p_limit int)
@@ -346,3 +389,6 @@ revoke all on function public.instagram_release_campaign_send(uuid, uuid, boolea
 grant execute on function public.instagram_release_campaign_send(uuid, uuid, boolean) to service_role;
 revoke all on function public.instagram_finish_campaign_send(uuid, uuid, text, text, text, timestamptz, text, text) from public, anon, authenticated;
 grant execute on function public.instagram_finish_campaign_send(uuid, uuid, text, text, text, timestamptz, text, text) to service_role;
+revoke all on function public.instagram_mark_answers(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.instagram_mark_answers(uuid, uuid) to service_role;
+revoke all on function public.instagram_mark_answers_of_send() from public, anon, authenticated;

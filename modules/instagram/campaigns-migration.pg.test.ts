@@ -12,6 +12,7 @@ const FUNCTIONS = [
   "instagram_claim_campaign_send(uuid,uuid,uuid,uuid,text,text,text,int)",
   "instagram_release_campaign_send(uuid,uuid,boolean)",
   "instagram_finish_campaign_send(uuid,uuid,text,text,text,timestamptz,text,text)",
+  "instagram_mark_answers(uuid,uuid)",
 ];
 
 let db: PGlite;

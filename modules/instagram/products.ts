@@ -83,6 +83,11 @@ function toFact(card: Detail): ProductFact {
   };
 }
 
+/** These products as they are now, in the order given. Sold-out ones are marked, and those the store does not show are left out. */
+export async function productFacts(admin: SupabaseClient, organizationId: string, productIds: string[]): Promise<ProductFact[]> {
+  return productIds.length ? (await loadPublicProductDetails(admin, organizationId, productIds)).map(toFact) : [];
+}
+
 // ---------------------------------------------------------------- search
 
 const MAX_FACTS = 8;
@@ -200,9 +205,9 @@ export async function buyableProducts(
 /** Cards for products customers can buy now, in the order given. Any other id is left out. */
 export async function buildCards(
   admin: SupabaseClient,
-  input: { organizationId: string; chatId: string | null; productIds: string[]; max?: number }
+  input: { organizationId: string; chatId: string | null; productIds: string[]; campaignSendId?: string | null; max?: number }
 ): Promise<Card[]> {
-  const { organizationId, chatId } = input;
+  const { organizationId, chatId, campaignSendId } = input;
   const ids = input.productIds.map((id) => id.toLowerCase()).filter((id) => UUID.test(id));
   if (!ids.length) return [];
   const store = await storeReady(admin, organizationId);
@@ -215,7 +220,7 @@ export async function buildCards(
   let codes: string[] = [];
   if (chatId) {
     try {
-      codes = await saveClicks(admin, { organizationId, chatId, productIds: products.map(({ id }) => id) });
+      codes = await saveClicks(admin, { organizationId, chatId, campaignSendId, productIds: products.map(({ id }) => id) });
     } catch (error) {
       // The customer can still buy. Only the counting is lost.
       logError("instagram.clicks_not_saved", { organizationId, message: error instanceof Error ? error.message : "unknown" });

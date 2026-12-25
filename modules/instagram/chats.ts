@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { logInfo } from "@/lib/logger";
+import { logError, logInfo } from "@/lib/logger";
 import { insertOnce } from "@/lib/supabase/insert-once";
 import { InstagramError, getCustomer, type Card } from "@/modules/instagram/client";
 import { loadToken, type Connection } from "@/modules/instagram/connection";
@@ -121,9 +121,21 @@ async function record(admin: SupabaseClient, conn: Connection, igsid: string, me
   }
   if (!chatId) throw new Error("Instagram: the chat is missing.");
   await saveMessage(admin, conn.organizationId, { ...message, chatId });
+  if (message.sender === "customer") await markAnswers(admin, conn.organizationId, chatId);
   // Last, because Instagram can take 10 seconds and the message must not wait for it.
   if (nameless) await saveName(admin, conn, chatId, igsid);
   return { chatId };
+}
+
+/** Never throws: the message is saved, and the next one in this chat marks what this one could not. */
+async function markAnswers(admin: SupabaseClient, organizationId: string, chatId: string) {
+  const mark = async () => unwrap("mark a campaign's answer", await admin.rpc("instagram_mark_answers", { p_org: organizationId, p_chat: chatId }));
+  try {
+    // Twice, because many people write only once.
+    await mark().catch(mark);
+  } catch (error) {
+    logError("instagram.answer_not_marked", { organizationId, chatId, message: error instanceof Error ? error.message : "unknown" });
+  }
 }
 
 /** Opens the 24-hour window and asks for a reply. The reply run decides whether AI may answer. */
@@ -276,6 +288,40 @@ export async function isCampaignSending(admin: SupabaseClient, conn: Connection)
       .limit(1)
   );
   return rows.length > 0;
+}
+
+/** A link sent within this time of a campaign's DM belongs to that campaign. */
+const CAMPAIGN_MS = 7 * DAY_MS;
+
+export type CampaignSend = { id: string; campaignId: string; mediaId: string; productIds: string[] };
+
+/** The chat's newest campaign DM of the last 7 days that arrived, or may have, with the products it named. */
+export async function currentCampaignSend(admin: SupabaseClient, organizationId: string, chatId: string, now: Date): Promise<CampaignSend | null> {
+  const [send] = unwrap<Array<{ id: string; campaign_id: string; media_id: string }>>(
+    "find the current campaign send",
+    await admin
+      .from("instagram_campaign_sends")
+      .select("id, campaign_id, media_id")
+      .eq("organization_id", organizationId)
+      .eq("chat_id", chatId)
+      .in("state", ["sent", "unknown"])
+      .gt("created_at", new Date(now.getTime() - CAMPAIGN_MS).toISOString())
+      .order("created_at", { ascending: false })
+      .limit(1)
+  );
+  if (!send) return null;
+  const clicks = unwrap<Array<{ product_id: string | null }>>(
+    "read the products of a campaign send",
+    await admin
+      .from("instagram_clicks")
+      .select("product_id")
+      .eq("organization_id", organizationId)
+      .eq("campaign_send_id", send.id)
+      // The links the AI sent later have a chat. Those of the DM were made before there was one.
+      .is("chat_id", null)
+      .order("created_at", { ascending: true })
+  );
+  return { id: send.id, campaignId: send.campaign_id, mediaId: send.media_id, productIds: [...new Set(clicks.flatMap(({ product_id: id }) => id ?? []))] };
 }
 
 // ---------------------------------------------------------------- unsent messages
