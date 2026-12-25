@@ -326,11 +326,46 @@ export async function loadPublicStorefront(supabase: SupabaseClient, ref: Public
 }
 
 const MEMBER_READ = 600;
-/** Read for each category in a profile home's Categories tab, which shows 6. */
-const TAB_CARDS = 8;
+const ROW_CARDS = 8;
+/** Read for each category of a profile home, so that the newest products can be sold out or sizes of one product. */
+const TAB_READ = 48;
 
-/** A product id for every card in these categories, by category. One with fewer than `enough` cards is read again when groups may have filled the read. */
-async function readCategoryCards(supabase: SupabaseClient, organizationId: string, categoryIds: string[], enough: number) {
+/** The products a profile home's Categories tab shows, by category: up to 8 cards, in stock first, then newest. */
+async function readTabCards(supabase: SupabaseClient, organizationId: string, categoryIds: string[]) {
+  const cards = new Map<string, string[]>();
+  if (!categoryIds.length) return cards;
+  const members = { referencedTable: "product_category_members" };
+  const { data, error } = await supabase
+    .from("product_categories")
+    // As for the photos above: created_at is there for the order.
+    .select("id, product_category_members(product_id, products!inner(group_id, created_at, inventory_balances(on_hand)))")
+    .eq("organization_id", organizationId)
+    .in("id", categoryIds)
+    .eq("product_category_members.organization_id", organizationId)
+    .eq("product_category_members.products.organization_id", organizationId)
+    .eq("product_category_members.products.active", true)
+    .eq("product_category_members.products.store_visible", true)
+    .order("products(created_at)", { ...members, ascending: false })
+    .order("product_id", members)
+    .limit(TAB_READ, members);
+  // The tab still lists the categories without these products.
+  if (error) logError("storefront.categories.products_failed", { organizationId, message: error.message });
+  for (const row of (data ?? []) as Row[]) {
+    const found = new Map<string, { id: string; inStock: boolean }>();
+    for (const member of (row.product_category_members ?? []) as Array<{ product_id: string; products: Row }>) {
+      const card = String(member.products.group_id ?? member.product_id);
+      const inStock = firstBalance(member.products.inventory_balances) > 0;
+      const same = found.get(card);
+      if (!same) found.set(card, { id: String(member.product_id), inStock });
+      else same.inStock ||= inStock;
+    }
+    cards.set(String(row.id), [...found.values()].sort((a, b) => Number(b.inStock) - Number(a.inStock)).slice(0, ROW_CARDS).map(({ id }) => id));
+  }
+  return cards;
+}
+
+/** A product id for every card in these categories, by category. */
+async function readCategoryCards(supabase: SupabaseClient, organizationId: string, categoryIds: string[]) {
   const { data: members } = categoryIds.length
     ? await supabase
         .from("product_category_members")
@@ -352,7 +387,7 @@ async function readCategoryCards(supabase: SupabaseClient, organizationId: strin
   // Large groups can fill that read before other products are reached, so short categories are read again by card.
   if (members?.length === MEMBER_READ && (members as Row[]).some((row) => ((Array.isArray(row.products) ? row.products[0] : row.products) as Row | null)?.group_id)) {
     await Promise.all(
-      categoryIds.filter((id) => (cardsByCategory.get(id)?.size ?? 0) < enough).map(async (categoryId) => {
+      categoryIds.filter((id) => (cardsByCategory.get(id)?.size ?? 0) < 40).map(async (categoryId) => {
         const { data, error } = await supabase.rpc("public_store_catalog_page", {
           p_organization_id: organizationId,
           p_query: null,
@@ -394,31 +429,27 @@ export async function loadLayoutSectionProducts(
   const linkedIds = layoutProductIds(layout);
   const ownRows = layoutCategoryRowIds(layout, activeCategoryIds);
   const tabRows = options.pageFeatured ? {} : profileCategoryIds(layout, activeCategoryIds);
-  const rowCategories = { ...ownRows, ...tabRows };
   const ownIds = [...new Set([...layoutCollectionCategoryIds(layout), ...Object.values(ownRows).flat()])];
   const tabIds = Object.values(tabRows).flat();
-  // Apart, because each read is limited: the tab lists every category, which must not take products from the sections.
-  const [ownCards, tabCards] = await Promise.all([
-    readCategoryCards(supabase, organizationId, ownIds, 40),
-    readCategoryCards(supabase, organizationId, tabIds.filter((id) => !ownIds.includes(id)), TAB_CARDS),
+  const [cardsByCategory, tabCards] = await Promise.all([
+    readCategoryCards(supabase, organizationId, ownIds),
+    readTabCards(supabase, organizationId, tabIds),
   ]);
-  const cardsByCategory = new Map([...ownCards, ...tabCards]);
   const inCategory = (categoryId: string) => [...(cardsByCategory.get(categoryId)?.values() ?? [])];
   const wanted = [...new Set([
     ...featured.flatMap((section) => section.settings.productIds),
     ...linkedIds,
     ...collections.flatMap((section) => inCategory(section.settings.categoryId!).slice(0, 40)),
     ...Object.values(ownRows).flat().flatMap((id) => inCategory(id).slice(0, 24)),
-    // The tab lists every category, so few of each: the last ones must not be cut off below.
-    ...tabIds.flatMap((id) => inCategory(id).slice(0, TAB_CARDS)),
+    ...tabIds.flatMap((id) => tabCards.get(id) ?? []),
   ])];
   const { rows, error } = await readPublicRows(supabase, organizationId, wanted.slice(0, 300));
   // The rest of the store still renders without these products.
   if (error) logError("storefront.sections.read_failed", { organizationId, message: error.message });
   const groups = await readStoreGroups(supabase, organizationId, rows);
   const byId = new Map(rows.map((row) => [String(row.id), toDetail(row, groups)]));
-  const categoryCards = (categoryId: string) =>
-    collapseGroups(inCategory(categoryId).flatMap((id) => byId.get(id) ?? [])).map((card): PublicProduct => summaryCard(catalogCard(card)));
+  const cardsOf = (ids: string[]) => collapseGroups(ids.flatMap((id) => byId.get(id) ?? [])).map((card): PublicProduct => summaryCard(catalogCard(card)));
+  const categoryCards = (categoryId: string) => cardsOf(inCategory(categoryId));
   for (const section of collections) {
     result[section.id] = categoryCards(section.settings.categoryId!).slice(0, section.settings.limit);
   }
@@ -427,10 +458,13 @@ export async function loadLayoutSectionProducts(
     result[section.id] = collapseGroups(picked).map((card): PublicProduct => summaryCard(inStockCard(card)));
   }
   // Category rows: keyed "<sectionId>:<categoryId>", up to 8 in-stock-first products each.
-  for (const [sectionId, ids] of Object.entries(rowCategories)) {
+  for (const [sectionId, ids] of Object.entries(ownRows)) {
     for (const categoryId of ids) {
-      result[`${sectionId}:${categoryId}`] = categoryCards(categoryId).sort((a, b) => Number(b.inStock) - Number(a.inStock)).slice(0, 8);
+      result[`${sectionId}:${categoryId}`] = categoryCards(categoryId).sort((a, b) => Number(b.inStock) - Number(a.inStock)).slice(0, ROW_CARDS);
     }
+  }
+  for (const [sectionId, ids] of Object.entries(tabRows)) {
+    for (const categoryId of ids) result[`${sectionId}:${categoryId}`] = cardsOf(tabCards.get(categoryId) ?? []);
   }
   const linked = linkedSectionProducts(layout, (id): PublicProduct | undefined => {
     const product = byId.get(id);

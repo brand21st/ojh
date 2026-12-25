@@ -9,6 +9,7 @@ import { applyLayoutPreset, findLayout } from "@/modules/storefront/layout/layou
 import { makeSection, normalizeStoreLayout, type LayoutSection, type StoreMotion } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { PreviewModeProvider } from "./preview-mark";
+import { askedTab } from "./profile";
 import { StoreApp } from "./store-app";
 import type { StorePayload, StoreProduct } from "./store-types";
 
@@ -24,6 +25,7 @@ const KITCHEN = [item("k1", { imageUrls: [], categoryIds: ["kitchen"] })];
 const FEATURED = [item("f1"), item("f2", { onHand: 0, inStock: false }), item("f3", { imageUrls: [] }), { ...tee, slug: "tee", imageUrls: ["/tee.jpg"] }];
 const BEST = [item("b1"), item("b2")];
 
+let late: StorePayload | null;
 let answers: Record<string, StoreProduct[] | Error>;
 let hold: Promise<void> | null;
 let asked: URLSearchParams[];
@@ -123,9 +125,11 @@ beforeEach(() => {
   window.history.pushState(null, "", "/store/demo");
   answers = { home: HOME, kitchen: KITCHEN, apparel: new Error("offline") };
   hold = null;
+  late = null;
   asked = [];
   vi.mocked(api).mockReset().mockImplementation(async (path: string) => {
     const params = new URLSearchParams(path.split("?")[1]);
+    if (late && path.startsWith("/api/v1/public/store?")) return late;
     if (!path.startsWith("/api/v1/public/store/products?")) return {};
     asked.push(params);
     const answer = answers[params.get("categoryId") ?? ""] ?? [...HOME, ...KITCHEN];
@@ -440,6 +444,35 @@ describe("tabs", () => {
     expect(tab()).toBe(name);
   });
 
+  it.each([["?tab=contact", "Contact"], ["?category=home", "Shop"], ["?q=lamp", "Shop"], ["?category=home&tab=home", "Home"], ["", "Home"]])("a store that the browser loads itself opens the tab of %s and keeps the address", async (rest, name) => {
+    window.history.replaceState(null, "", `/store/demo${rest}`);
+    late = storeWith();
+    await open(storeWith(), { initialStore: null });
+    await wait(40);
+    expect([tab(), window.location.search]).toEqual([name, rest]);
+  });
+
+  it("a menu link to a section above the tabs leaves the open product for it", async () => {
+    const store = storeWith();
+    store.layout = { ...store.layout!, header: { ...store.layout!.header, menu: [{ label: "Our categories", kind: "section", value: "circles" }] } };
+    await open(store);
+    await click(tabNamed("Shop"));
+    await click(find("View Item h1"));
+    expect(window.location.pathname).toBe("/store/demo/products/slug-h1");
+    scrolled = [];
+    await click(find("Our categories"));
+    await wait(40);
+    expect([window.location.pathname, window.location.search, tab()]).toEqual(["/store/demo", "?tab=shop", "Shop"]);
+    expect(scrolled.at(-1)!.id).toBe("section-circles");
+    // As after any link to a part of the page: first back to the list the product was opened from, then to Home.
+    await back();
+    expect([window.location.pathname, tab(), document.querySelector("#catalog-head") !== null]).toEqual(["/store/demo", "Shop", true]);
+    await back();
+    expect([window.location.pathname, tab()]).toEqual(["/store/demo", "Home"]);
+    // With no product open the browser goes there itself.
+    expect((await click(find("Our categories"))).defaultPrevented).toBe(false);
+  });
+
   it("a search opens Shop once, and Back leaves it", async () => {
     await open();
     const input = document.querySelector<HTMLInputElement>("input[type=search]")!;
@@ -565,6 +598,57 @@ describe("the server's HTML", () => {
     expect(errors).not.toHaveBeenCalled();
     expect(shownPanels()).toEqual(["home"]);
   });
+});
+
+describe("a page loaded on another tab", () => {
+  it("has that tab in the server's HTML, and hydrates without passing through Home", async () => {
+    window.history.replaceState(null, "", "/store/demo?tab=contact");
+    const page = app(storeWith(), { initialTab: "contact" });
+    const html = renderToString(page);
+    host = document.body.appendChild(document.createElement("div"));
+    host.innerHTML = html;
+    expect(tab()).toBe("Contact");
+    expect([...host.querySelectorAll("[role=tabpanel]:not([data-away])")].map((panel) => panel.id)).toEqual(["store-panel-contact"]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const seen = new Set([tab()]);
+    const watch = new MutationObserver(() => seen.add(tab()));
+    watch.observe(host, { subtree: true, attributes: true, childList: true });
+    await act(async () => { root = hydrateRoot(host, page); });
+    await wait(40);
+    watch.disconnect();
+    expect(errors).not.toHaveBeenCalled();
+    expect([...seen]).toEqual(["Contact"]);
+    expect(window.location.search).toBe("?tab=contact");
+  });
+
+  it.each([
+    [{ tab: "contact" }, "contact"], [{ q: "lamp" }, "shop"], [{ category: "home" }, "shop"], [{ category: "home", tab: "home" }, "home"],
+    [{}, "home"], [{ tab: "nonsense" }, "home"], [{ tab: "__proto__" }, "home"], [{ tab: ["contact", "shop"] }, "contact"], [{ tab: [] }, "home"], [{ q: undefined }, "home"],
+  ])("asked for as %j is %s", (params, expected) => {
+    expect(askedTab(storeWith(), params)).toBe(expected);
+  });
+
+  it("is only for a profile with tabs, and a category's own page starts in Shop", () => {
+    expect(askedTab(storeWith(), {}, false)).toBe("shop");
+    expect(askedTab(storeWith(), { tab: "home" }, false)).toBe("home");
+    const without = [storeWith({}, sections().filter((section) => section.type !== "profile_tabs")), storeWith({}, sections().filter((section) => section.type !== "hero")), storeWith({ marketplace: false }), null];
+    expect(without.map((store) => askedTab(store, { tab: "contact" }))).toEqual([undefined, undefined, undefined, undefined]);
+    // The tab was turned off for want of anything to show.
+    expect(askedTab(storeWith({ categories: [] }), { tab: "categories" })).toBe("home");
+  });
+});
+
+it("the viewer puts white behind the photo itself, once its shape is known, and not around it", async () => {
+  vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(300);
+  vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(400);
+  await open();
+  await openStory();
+  const shape = () => (photo() as HTMLElement).style.getPropertyValue("--photo-ratio");
+  expect(shape()).toBe("");
+  await loadPhoto();
+  expect(shape()).toBe("0.75");
+  await click(find("Next", dialog()!));
+  expect(shape()).toBe("");
 });
 
 describe("the photo grid", () => {

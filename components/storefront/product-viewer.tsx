@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useContext, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { cardInStock, cardName } from "@/modules/storefront/variants";
 import { openHere, ProductBuy, ProductPrice } from "./marketplace-tile";
@@ -39,7 +39,7 @@ export default function ProductViewer({ view, quantity, onAdd, onDecrease, produ
   const [paused, setPaused] = useState(false);
   const [held, setHeld] = useState(false);
   const [choosing, setChoosing] = useState(false);
-  const [ready, setReady] = useState<string | null>(null);
+  const [ready, setReady] = useState<{ id: string; ratio?: number } | null>(null);
   const [said, setSaid] = useState("");
   const details = useRef<HTMLDivElement>(null);
   const dialog = useDialogFocus<HTMLDivElement>(onClose);
@@ -47,7 +47,7 @@ export default function ProductViewer({ view, quantity, onAdd, onDecrease, produ
   const moves = useContext(MotionContext) !== "off" && story !== null;
   const last = story ? items.length : items.length - 1;
   const product = items.at(index);
-  const running = moves && !paused && !held && !choosing && tabShown && Boolean(product) && ready === product?.id;
+  const running = moves && !paused && !held && !choosing && tabShown && Boolean(product) && ready?.id === product?.id;
 
   /** What is left of the slide's time when it is paused. */
   const left = useRef({ index: -1, ms: SLIDE_MS });
@@ -72,6 +72,13 @@ export default function ProductViewer({ view, quantity, onAdd, onDecrease, produ
     const buttons = sameSlide ? details.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") : null;
     (buttons?.[buttons.length - 1] ?? dialog.current).focus({ preventScroll: true });
   }, [dialog, index, inCart]);
+
+  const photo = useRef<HTMLDivElement>(null);
+  function onPhotoLoad(id: string) {
+    const { naturalWidth = 0, naturalHeight = 0 } = photo.current?.querySelector("img") ?? {};
+    setReady({ id, ratio: naturalWidth / naturalHeight || undefined });
+  }
+  const ratio = product && ready?.id === product.id ? ready.ratio : undefined;
 
   function go(step: 1 | -1) {
     const next = index + step;
@@ -145,10 +152,10 @@ export default function ProductViewer({ view, quantity, onAdd, onDecrease, produ
           <button type="button" data-autofocus="" aria-label="Close" onClick={onClose}><X size={22} aria-hidden /></button>
         </div>
         <div className={s.photoArea}>
-          <div className={s.photo} data-photo="" data-end={product ? undefined : ""} onPointerDown={onPhotoDown} onPointerUp={onPhotoUp} onPointerCancel={() => { start.current = null; }}>
+          <div ref={photo} className={s.photo} data-photo="" style={ratio ? { "--photo-ratio": ratio } as CSSProperties : undefined} data-shaped={ratio ? "" : undefined} data-end={product ? undefined : ""} onPointerDown={onPhotoDown} onPointerUp={onPhotoUp} onPointerCancel={() => { start.current = null; }}>
             {product ? (
               product.imageUrls[0]
-                ? <StoreImage key={product.id} src={product.imageUrls[0]} alt={cardName(product)} sizes={PHOTO_SIZES} eager onLoad={() => setReady(product.id)} onFail={() => setReady(product.id)} />
+                ? <StoreImage key={product.id} src={product.imageUrls[0]} alt={cardName(product)} sizes={PHOTO_SIZES} eager onLoad={() => onPhotoLoad(product.id)} onFail={() => setReady({ id: product.id })} />
                 : <span className={s.name}>{cardName(product)}</span>
             ) : <span className={s.name}>That is all for now</span>}
           </div>

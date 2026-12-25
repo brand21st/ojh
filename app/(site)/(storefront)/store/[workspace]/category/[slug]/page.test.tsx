@@ -31,7 +31,7 @@ vi.mock("@/modules/storefront/host-server", () => ({
 vi.mock("@/components/storefront/store-app", () => ({ StoreApp: () => null }));
 
 it("loads the store and products once for the metadata and the page, and names one address however it is typed", async () => {
-  const params = { params: Promise.resolve({ workspace: "Demo", slug: "Kitchen" }) };
+  const params = { params: Promise.resolve({ workspace: "Demo", slug: "Kitchen" }), searchParams: Promise.resolve({}) };
   expect(await generateMetadata(params)).toMatchObject({ title: "Kitchen · Samanga", alternates: { canonical: expect.stringMatching(/\/category\/kitchen$/) } });
   const page = JSON.stringify(await StoreCategoryPage(params));
   expect(page).toContain("/category/kitchen");

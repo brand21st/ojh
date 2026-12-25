@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { cache } from "react";
+import { askedTab } from "@/components/storefront/profile";
 import { StoreApp } from "@/components/storefront/store-app";
 import type { StorePayload } from "@/components/storefront/store-types";
 import { loadPublicStorefront, publicStoreClient } from "@/modules/storefront/public";
@@ -50,8 +51,10 @@ export async function generateMetadata({
 
 export default async function PublicStorePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ workspace: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const workspace = (await params).workspace.toLowerCase();
   let initialStore: StorePayload | null = null;
@@ -70,6 +73,7 @@ export default async function PublicStorePage({
         description: initialStore.seoDescription || undefined,
       }
     : null;
+  const initialTab = askedTab(initialStore, await searchParams);
   return (
     <>
       {structuredData ? (
@@ -78,7 +82,7 @@ export default async function PublicStorePage({
           dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, "\\u003c") }}
         />
       ) : null}
-      <StoreApp workspace={workspace} basePath={await storeRequestBasePath(workspace)} initialStore={initialStore} />
+      <StoreApp workspace={workspace} basePath={await storeRequestBasePath(workspace)} initialStore={initialStore} {...(initialTab ? { initialTab } : {})} />
     </>
   );
 }

@@ -16,7 +16,7 @@ import { clearPendingOrder, provesNoOrder, readPendingOrder, savePendingOrder } 
 import { commerceEvent, emitStoreEvent } from "@/modules/storefront/tracking-events";
 import { StoreTracking } from "./store-tracking";
 import { usePreviewEditing, usePreviewSelected } from "./preview-mark";
-import { loadViewed, profileOf, saveViewed, storyItems, tabOfHash, tabOfSection, tabOfUrl, writeTab, type ProfileTab, type ProfileView } from "./profile";
+import { loadViewed, profileOf, saveViewed, storyItems, isAboveTabs, tabOfHash, tabOfSection, tabOfUrl, writeTab, type ProfileTab, type ProfileView } from "./profile";
 import { TAB_ROW_TOP } from "./profile-sections";
 import type { ProductViewerProps } from "./product-viewer";
 import { StoreBaseProvider, useStoreHref } from "./store-base";
@@ -137,6 +137,8 @@ type StoreAppProps = StoreRef & {
   initialStore?: StorePayload | null;
   initialProduct?: StoreProductDetail | null;
   initialCategoryId?: string;
+  /** The tab a profile's address asks for (askedTab), so the server's HTML already shows it. */
+  initialTab?: ProfileTab;
   preview?: StorePayload | null;
   /** `""` on the merchant's own subdomain, `/store/{slug}` on the PostBus host. Unset in previews. */
   basePath?: string;
@@ -193,6 +195,7 @@ function StoreAppInner({
   initialStore,
   initialProduct,
   initialCategoryId = "all",
+  initialTab,
   preview,
   motionRef,
 }: Omit<StoreAppProps, "basePath">) {
@@ -232,7 +235,7 @@ function StoreAppInner({
   const tabs = profile?.tabs ?? null;
   const layout = (preview ?? loadedStore)?.layout ?? null;
   const wholeStore = initialCategoryId === "all";
-  const [tab, setTab] = useState<ProfileTab>(wholeStore ? "home" : "shop");
+  const [tab, setTab] = useState<ProfileTab>(initialTab ?? (wholeStore ? "home" : "shop"));
   const [view, setView] = useState<ProfileView | null>(null);
   const [Viewer, setViewer] = useState<ComponentType<ProductViewerProps> | null>(null);
   const [viewed, setViewed] = useState<ReadonlySet<string>>(() => new Set());
@@ -353,14 +356,7 @@ function StoreAppInner({
     window.addEventListener("popstate", read);
     return () => window.removeEventListener("popstate", read);
   }, [initialCategoryId, isPreview, showTabNow, showView]);
-  // A store that loads after the page: its tabs are known only now.
   const tabbed = Boolean(tabs);
-  useEffect(() => {
-    const now = shownNow.current;
-    if (!tabbed || isPreview || !now.tabs || window.location.pathname.includes("/products/")) return;
-    const task = window.setTimeout(() => showTabNow(tabOfUrl(new URL(window.location.href), shownNow.current.layout, now.tabs!, wholeStore)), 0);
-    return () => window.clearTimeout(task);
-  }, [isPreview, showTabNow, tabbed, wholeStore]);
   useEffect(() => {
     if (!urlReady || isPreview || onPage || product) return;
     const url = new URL(window.location.href);
@@ -379,11 +375,15 @@ function StoreAppInner({
     if (publicId) params.set("code", publicId);
     if (token) params.set("token", token);
     try {
-      setLoadedStore(await api<StorePayload>(`/api/v1/public/store?${params}`));
+      const loaded = await api<StorePayload>(`/api/v1/public/store?${params}`);
+      // Its tabs are known only now. Read the one in the address before the address is written again.
+      const loadedTabs = profileOf(loaded)?.tabs;
+      if (loadedTabs && !window.location.pathname.includes("/products/")) showTabNow(tabOfUrl(new URL(window.location.href), loaded.layout, loadedTabs, wholeStore));
+      setLoadedStore(loaded);
     } catch {
       setLoadError(true);
     }
-  }, [isPreview, publicId, token, workspace]);
+  }, [isPreview, publicId, showTabNow, token, wholeStore, workspace]);
 
   useEffect(() => {
     if (preview || initialStore) return;
@@ -760,10 +760,12 @@ function StoreAppInner({
     const url = new URL(anchor.href, window.location.href);
     const home = new URL(storeHref(`/store/${workspaceKey}`), window.location.href);
     const here = anchor.getAttribute("href")!.startsWith("#") || url.pathname === window.location.pathname || ((isPreview || product) && url.pathname === home.pathname);
-    const holder = here && url.origin === window.location.origin ? tabOfHash(layout, url.hash) : null;
+    const inStore = here && url.origin === window.location.origin;
+    // What is on every tab is still not there while a product is open.
+    const holder = !inStore ? null : tabOfHash(layout, url.hash) ?? (product && isAboveTabs(layout, url.hash) ? tab : null);
     if (!holder) return;
     event.preventDefault();
-    if (holder === "shop") setCategoryId("all");
+    if (tabOfHash(layout, url.hash) === "shop") setCategoryId("all");
     showTab(holder, { at: decodeURIComponent(url.hash.slice(1)), fresh: true });
   }
 

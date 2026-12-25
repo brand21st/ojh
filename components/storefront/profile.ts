@@ -73,6 +73,13 @@ export function tabOfSection(layout: StoreLayout | null | undefined, id: string)
   return home.some((section) => section.id === id) ? "home" : null;
 }
 
+/** Whether a `#link` points at the tab row or a section above it, which show on every tab. */
+export function isAboveTabs(layout: StoreLayout | null | undefined, hash: string) {
+  if (!layout) return false;
+  const { above, row } = profileParts(layout.sections);
+  return [...above, row].some((section) => hash === `#section-${section?.id}` || (section?.type === "best_sellers" && hash === "#best-sellers"));
+}
+
 /** The tab that holds what a `#link` points at, or null when that is on every tab or nowhere. */
 export function tabOfHash(layout: StoreLayout | null | undefined, hash: string): ProfileTab | null {
   const name = hash.replace(/^#/, "");
@@ -90,6 +97,18 @@ const usualTab = (url: URL, wholeStore: boolean): ProfileTab => (!wholeStore || 
 export function tabOfUrl(url: URL, layout: StoreLayout | null | undefined, tabs: ProfileTab[], wholeStore: boolean): ProfileTab {
   const asked = tabOfHash(layout, url.hash) ?? tabs.find((tab) => tab === url.searchParams.get("tab"));
   return asked ?? usualTab(url, wholeStore);
+}
+
+/** The tab a request asks for, or undefined for a store without tabs. The server never gets the `#` part of an address. */
+export function askedTab(store: StorePayload | null, params: Record<string, string | string[] | undefined>, wholeStore = true): ProfileTab | undefined {
+  const tabs = profileOf(store)?.tabs;
+  if (!tabs) return undefined;
+  const url = new URL("https://store.invalid");
+  for (const [name, value] of Object.entries(params)) {
+    const first = Array.isArray(value) ? value[0] : value;
+    if (first !== undefined) url.searchParams.set(name, first);
+  }
+  return tabOfUrl(url, store?.layout, tabs, wholeStore);
 }
 
 /** Keeps the tab in the address, but only when the address would open another one. */

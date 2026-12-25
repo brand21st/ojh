@@ -133,16 +133,17 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   private embed() {
     if (this.table === "products") return `|| ${BALANCE.replace("p.id", "t.id")} || jsonb_build_object('product_groups', (select to_jsonb(g) from public.product_groups g where g.id = t.group_id))`;
     if (this.table === "product_category_members") return "|| jsonb_build_object('products', (select to_jsonb(p) from public.products p where p.id = t.product_id))";
-    if (this.readsPhotos()) return `|| jsonb_build_object('product_category_members', (select coalesce(jsonb_agg(r.row), '[]') from (
-      select to_jsonb(m) || jsonb_build_object('products', to_jsonb(p)) as row from public.product_category_members m join public.products p on p.id = m.product_id
+    if (this.readsMembers()) return `|| jsonb_build_object('product_category_members', (select coalesce(jsonb_agg(r.row), '[]') from (
+      select to_jsonb(m) || jsonb_build_object('products', to_jsonb(p) || ${BALANCE}) as row from public.product_category_members m join public.products p on p.id = m.product_id
       where ${this.members.where.join(" and ")} order by ${this.members.sort.join(", ")} limit ${this.members.max}) r))`;
     if (this.table !== "product_groups") return "";
     return `|| jsonb_build_object('products', (select coalesce(jsonb_agg(to_jsonb(p) || ${BALANCE} order by ${this.innerSort.join(", ")}), '[]') from public.products p
       where ${["p.group_id = t.id", ...this.inner].join(" and ")}))`;
   }
-  private readsPhotos() { return this.table === "product_categories" && this.fields.embeds.length > 0; }
+  private readsMembers() { return this.table === "product_categories" && this.fields.embeds.length > 0; }
+  private memberRead() { return this.fields.embeds[0].fields.embeds[0].fields.names.includes("image_urls") ? "category_photos" : "category_products"; }
   private async run() {
-    const name = this.readsPhotos() ? "category_photos" : this.table;
+    const name = this.readsMembers() ? this.memberRead() : this.table;
     reads.push(name);
     if (failing === name) return { data: null, error: { message: "boom" } };
     const sql = `select to_jsonb(t) ${this.embed()} as row from public.${this.table} t where ${this.where.join(" and ") || "true"}
@@ -623,6 +624,63 @@ describe("a store with groups", () => {
     const other = await loadLayoutSectionProducts(client, ORG, sections("split"), [mugs, more]);
     expect(Object.keys(other)).toEqual(["col"]);
     expect(reads).toEqual(["product_category_members", "products"]);
+  });
+
+  describe("the Categories tab of a profile home", () => {
+    const profile = normalizeStoreLayout({ sections: [makeSection("hero", "hero", { style: "profile" }), makeSection("profile_tabs", "tabs"), makeSection("catalog", "catalog")] }) as StoreLayout;
+    const make = async (count: number, name: string, stock = 5) => {
+      const made: string[] = [];
+      for (let i = 0; i < count; i += 1) made.push(await product({ name: `${name} ${i}`, stock }));
+      return made;
+    };
+
+    it("shows what is live, however many removed and hidden products the category has", async () => {
+      const live = await make(6, "Live");
+      const gone = await make(60, "Gone");
+      await query("update public.products set active = false where id = any ($1)", [gone.slice(0, 30)]);
+      await query("update public.products set store_visible = false where id = any ($1)", [gone.slice(30)]);
+      const sale = await category("Sale", [...gone, ...live]);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(ids(sections[`tabs:${sale}`])).toEqual(live.toReversed());
+    });
+
+    it("shows products in stock before newer ones that are sold out", async () => {
+      const inStock = await make(6, "In stock");
+      const soldOut = await make(8, "Sold out", 0);
+      const sale = await category("Sale", [...soldOut, ...inStock]);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(ids(sections[`tabs:${sale}`])).toEqual([...inStock.toReversed(), ...soldOut.toReversed().slice(0, 2)]);
+    });
+
+    it("shows a product with sizes once, in stock when one size is", async () => {
+      const mug = await product({ name: "Mug", stock: 0 });
+      const { S, M, L } = await tee({ S: 0, M: 5, L: 0 });
+      const sale = await category("Sale", [mug, S, M, L]);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(ids(sections[`tabs:${sale}`])).toEqual([M, mug]);
+    });
+
+    it("fills every category of a large store with one read", async () => {
+      const big = await category("Big");
+      await query(`with made as (
+          insert into public.products (organization_id, name, sku, price, weight_grams)
+          select $1, 'Ring ' || n, 'R-' || n, 100, 100 from generate_series(1, 640) n returning id
+        ) insert into public.product_category_members (product_id, category_id, organization_id) select id, $2, $1 from made`, [ORG, big]);
+      await tee();
+      const small = await category("Small", await make(3, "Mug"));
+      reads = [];
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [big, small]);
+      expect(sections[`tabs:${big}`]).toHaveLength(8);
+      expect(sections[`tabs:${small}`]).toHaveLength(3);
+      expect(reads).toEqual(["category_products", "products"]);
+    });
+
+    it("leaves the rest of the store standing when that read fails", async () => {
+      const mugs = await category("Mugs", await make(1, "Mug"));
+      failing = "category_products";
+      const cups = await category("Cups");
+      expect(await loadLayoutSectionProducts(client, ORG, profile, [mugs, cups])).toEqual({ [`tabs:${mugs}`]: [], [`tabs:${cups}`]: [] });
+    });
   });
 
   it("keeps a sold-out size pinned to a video, and says another size is in stock", async () => {

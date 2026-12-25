@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cache } from "react";
+import { askedTab } from "@/components/storefront/profile";
 import { StoreApp } from "@/components/storefront/store-app";
 import type { StorePayload } from "@/components/storefront/store-types";
 import {
@@ -62,8 +63,10 @@ export async function generateMetadata({
 
 export default async function StoreCategoryPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ workspace: string; slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { workspace, slug: typed } = await params;
   const slug = typed.toLowerCase();
@@ -77,6 +80,7 @@ export default async function StoreCategoryPage({
       { "@type": "ListItem", position: 2, name: data.category.name, item: storeCanonicalUrl(workspace, `/category/${slug}`) },
     ],
   };
+  const initialTab = askedTab(data.store, await searchParams, false);
   return (
     <>
       <script
@@ -88,6 +92,7 @@ export default async function StoreCategoryPage({
         basePath={await storeRequestBasePath(workspace)}
         initialStore={data.store}
         initialCategoryId={data.category.id}
+        {...(initialTab ? { initialTab } : {})}
       />
     </>
   );

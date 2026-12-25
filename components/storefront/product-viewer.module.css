@@ -19,11 +19,12 @@
 .top > button:hover { background: rgb(255 255 255 / .14); }
 
 .photoArea { position: relative; flex: 1; min-height: 120px; }
-/* White, so that a photo without a background can be seen. */
-.photo { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; background: #fff; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.photo { position: absolute; inset: 0; container-type: size; display: grid; place-items: center; overflow: hidden; background: #1c1c1f; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .photo:has(> .name) { background: var(--accent); color: var(--tile-text, var(--accent-text)); }
 .photo[data-end] { background: #27272a; color: #fff; }
 .photo img { object-fit: contain; pointer-events: none; }
+/* As large as the photo itself, in the same place, so that only a photo without a background shows the white behind it. */
+.photo[data-shaped] img { inset: 0 !important; width: min(100cqw, 100cqh * var(--photo-ratio)) !important; height: min(100cqh, 100cqw / var(--photo-ratio)) !important; margin: auto; object-fit: cover; background: #fff; }
 .name { padding: 24px 64px; text-align: center; font-size: 22px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
 .upcoming { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 .step { position: absolute; top: calc(50% - 22px); display: grid; place-items: center; width: 44px; height: 44px; border-radius: 999px; background: rgb(17 17 17 / .78); color: #fff; }
