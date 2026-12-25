@@ -120,17 +120,19 @@ nav + .moving { margin-top: 8px; }
   .dots i { width: 20px; }
 }
 
-.duo { --measure: 100%; --size: clamp(46px, 8.4cqi, 132px); --room: calc(100cqi - 24px); display: grid; gap: 28px; padding-block: clamp(24px, 4cqi, 56px); }
+/* --column is the width of the page (.inner in marketplace.module.css) between its margins: 12px each on phones, else at most 28px. */
+.duo { --measure: 100%; --size: clamp(46px, 8.4cqi, 132px); --column: calc(100cqi - 24px); --room: var(--column); display: grid; gap: 28px; padding-block: clamp(24px, 4cqi, 56px); }
 .duo:has([data-long]) { --size: clamp(34px, 5.4cqi, 84px); }
 .duo .heroCopy { gap: 20px; align-content: center; }
 .duo:not([data-blank]) .heroCopy > p { max-width: 38ch; color: var(--muted); }
 .duoLarge, .duoSmall { position: relative; overflow: hidden; border-radius: var(--corner); background: var(--photo); }
 .duoLarge { aspect-ratio: 4 / 5; }
 .duoSmall { display: none; aspect-ratio: 3 / 4; }
-.duo[data-blank] { margin-top: 10px; padding: clamp(40px, 9cqi, 120px) var(--gut); border-radius: var(--corner); }
+.duo[data-blank] { --room: calc(var(--column) - 2 * var(--gut)); margin-top: 10px; padding: clamp(40px, 9cqi, 120px) var(--gut); border-radius: var(--corner); }
+@container storefront (min-width: 600px) { .duo { --column: calc(min(100cqi, 1440px) - 56px); } }
 @container storefront (min-width: 760px) {
-  .duo:not([data-blank]) { --room: 36cqi; grid-template-columns: 1.1fr 1fr .62fr; align-items: end; min-height: min(86svh, 70cqi); }
-  .duo[data-count="1"] { --room: 48cqi; grid-template-columns: 1.1fr 1fr; }
+  .duo:not([data-blank]) { --room: calc((var(--column) - 56px) * .404); grid-template-columns: 1.1fr 1fr .62fr; align-items: end; min-height: min(86svh, 70cqi); }
+  .duo[data-count="1"] { --room: calc((var(--column) - 28px) * .523); grid-template-columns: 1.1fr 1fr; }
   .duo:not([data-blank]) .heroCopy { align-self: center; }
   .duoSmall { display: block; }
 }

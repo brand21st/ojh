@@ -39,9 +39,12 @@ describe("widestWord", () => {
     expect(widestWord("Made slowly.\nKept  forever.")).toBe(Math.max(...["Made", "slowly.", "Kept", "forever."].map(widestWord)));
   });
 
-  it("does not count accents, joiners or how a letter is stored", () => {
-    expect(widestWord("Café")).toBe(widestWord("Cafe"));
-    expect(widestWord("Cafe\u0301")).toBe(widestWord("Cafe"));
+  it.each([['"', 0.563], ["[", 0.502], ["]", 0.501], ["\\", 0.82], ["|", 0.368], ["Æ", 1.023], ["Œ", 1.101], ["ß", 0.768], ["ï", 0.403], ["ď", 0.838], ["ľ", 0.475], ["Ơ", 0.942], ["Ế", 0.728], ["ǆ", 1.178]])("the unusual letter %s has room", (letter, em) => {
+    expect(widestWord(letter.repeat(10)) / 10).toBeGreaterThanOrEqual(em);
+  });
+
+  it("does not depend on joiners or on how a letter is stored", () => {
+    expect(widestWord("Cafe\u0301")).toBe(widestWord("Café"));
     expect(widestWord("കൊ\u200d")).toBe(widestWord("ക\u0d46\u0d3e"));
   });
 
