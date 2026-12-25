@@ -148,6 +148,12 @@ export async function searchProducts(admin: SupabaseClient, organizationId: stri
 const MAX_CARDS = 5;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
+/** A name can be made of invisible characters only. */
+function visibleName(card: Detail) {
+  const name = cardName(card);
+  return /[^\s\p{C}]/u.test(name) ? name.trim() : "View product";
+}
+
 /** Instagram fetches the photo itself, so only a full https address works. */
 function cardImage(url: string | undefined) {
   const parsed = url && URL.canParse(url) ? new URL(url) : null;
@@ -188,7 +194,7 @@ export async function buyableProducts(
   if (!productIds.length || !(await storeReady(admin, organizationId)).ok) return [];
   return (await loadPublicProductDetails(admin, organizationId, productIds))
     .filter(cardInStock)
-    .map((card) => ({ id: card.id, name: cardName(card), price: priceLabel(card) }));
+    .map((card) => ({ id: card.id, name: visibleName(card), price: priceLabel(card) }));
 }
 
 /** Cards for products customers can buy now, in the order given. Any other id is left out. */
@@ -216,11 +222,9 @@ export async function buildCards(
     }
   }
   return products.map((product, index) => {
-    const name = cardName(product);
     const page = product.slug ? `/products/${encodeURIComponent(product.slug)}` : "";
     return {
-      // A name can be made of invisible characters only.
-      title: /[^\s\p{C}]/u.test(name) ? shorten(name.trim()) : "View product",
+      title: shorten(visibleName(product)),
       subtitle: `${shownPrice(product)} · In stock`,
       imageUrl: cardImage(product.imageUrls[0]),
       url: codes[index] ? `${publicAppOrigin()}/ig/${codes[index]}` : storePublicUrl(store.workspace, page, publicAppOrigin()),

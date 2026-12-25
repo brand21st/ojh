@@ -54,25 +54,42 @@ async function saveMessage(admin: SupabaseClient, organizationId: string, messag
   );
 }
 
-export async function findChat(admin: SupabaseClient, conn: Connection, igsid: string): Promise<string | null> {
-  const row = unwrap<{ id: string } | null>(
+type FoundChat = { id: string; name: string | null; last_customer_at: string | null };
+
+async function readChat(admin: SupabaseClient, conn: Connection, igsid: string): Promise<FoundChat | null> {
+  return unwrap(
     "find a chat",
     await admin
       .from("instagram_chats")
-      .select("id")
+      .select("id, name, last_customer_at")
       .eq("organization_id", conn.organizationId)
       .eq("connection_id", conn.id)
       .eq("customer_igsid", igsid)
       .maybeSingle()
   );
-  return row?.id ?? null;
+}
+
+export async function findChat(admin: SupabaseClient, conn: Connection, igsid: string): Promise<string | null> {
+  return (await readChat(admin, conn, igsid))?.id ?? null;
+}
+
+/** A campaign's DM made this chat, and the person writes for the first time. Only now does Instagram share the name. */
+async function startedByCampaign(admin: SupabaseClient, conn: Connection, chat: FoundChat): Promise<boolean> {
+  if (chat.name || chat.last_customer_at) return false;
+  const rows = unwrap<unknown[]>(
+    "find a campaign's message",
+    await admin.from("instagram_messages").select("id").eq("organization_id", conn.organizationId).eq("chat_id", chat.id).eq("sender", "rule").limit(1)
+  );
+  return rows.length > 0;
 }
 
 async function saveName(admin: SupabaseClient, conn: Connection, chatId: string, igsid: string) {
   try {
     const token = await loadToken(admin, conn.id);
     if (!token) return;
-    const customer = await getCustomer(token, igsid);
+    // What Instagram leaves out must not erase the username that came with a comment.
+    const customer = Object.fromEntries(Object.entries(await getCustomer(token, igsid)).filter(([, value]) => value));
+    if (!Object.keys(customer).length) return;
     unwrap(
       "save a name",
       await admin.from("instagram_chats").update(customer).eq("organization_id", conn.organizationId).eq("id", chatId)
@@ -86,10 +103,11 @@ async function saveName(admin: SupabaseClient, conn: Connection, chatId: string,
   }
 }
 
-/** Saves the message in its chat, creating the chat first if needed. A new chat gets the customer's name, once. */
+/** Saves the message in its chat, creating the chat first if needed. A new chat gets the customer's name, once: one that a campaign made, when the customer first writes. */
 async function record(admin: SupabaseClient, conn: Connection, igsid: string, message: Omit<NewMessage, "chatId">) {
-  let chatId = await findChat(admin, conn, igsid);
-  let created = false;
+  const chat = await readChat(admin, conn, igsid);
+  let chatId = chat?.id ?? null;
+  let nameless = chat !== null && message.sender === "customer" && (await startedByCampaign(admin, conn, chat));
   if (!chatId) {
     const { data, error } = await insertOnce(
       admin,
@@ -98,13 +116,13 @@ async function record(admin: SupabaseClient, conn: Connection, igsid: string, me
       "connection_id,customer_igsid"
     );
     if (error && error.code !== "23505") unwrap("create a chat", { data, error });
-    created = data !== null;
+    nameless = data !== null;
     chatId = data?.id ?? (await findChat(admin, conn, igsid));
   }
   if (!chatId) throw new Error("Instagram: the chat is missing.");
   await saveMessage(admin, conn.organizationId, { ...message, chatId });
   // Last, because Instagram can take 10 seconds and the message must not wait for it.
-  if (created) await saveName(admin, conn, chatId, igsid);
+  if (nameless) await saveName(admin, conn, chatId, igsid);
   return { chatId };
 }
 

@@ -13,6 +13,10 @@ drop index if exists public.instagram_chats_org_idx;
 -- False until the owner allows it at a login. Campaigns work without it; Instagram's numbers are then not shared.
 alter table public.instagram_connections add column if not exists insights_allowed boolean not null default false;
 
+-- As send_after and slow_downs, for answers to comments only, so that a busy post does not stop the chats.
+alter table public.instagram_connections add column if not exists comments_after timestamptz;
+alter table public.instagram_connections add column if not exists comment_slow_downs int not null default 0;
+
 create table if not exists public.instagram_campaigns (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
@@ -87,9 +91,11 @@ create table if not exists public.instagram_posts (
   primary key (connection_id, media_id),
   foreign key (organization_id, connection_id) references public.instagram_connections(organization_id, id) on delete cascade
 );
--- "Let AI choose": the products picked for this post, and when. Without products, the pick was started and is not finished.
+-- "Let AI choose": the products picked for this post, and when. And when the last question to the AI began that has
+-- brought nothing yet: it is running, or it failed.
 alter table public.instagram_posts add column if not exists picked_product_ids uuid[];
 alter table public.instagram_posts add column if not exists picked_at timestamptz;
+alter table public.instagram_posts add column if not exists pick_tried_at timestamptz;
 create index if not exists instagram_posts_org_idx on public.instagram_posts (organization_id, media_id);
 
 -- Totals since the post was published, as they stood on that day in India. Null means Instagram did not give the number.
@@ -262,6 +268,29 @@ begin
 end;
 $$;
 
+-- As before, but a comment that still waits is kept a day longer. It can come in up to 7 days after it was written and
+-- must not go before it is handled, which saves how it ended.
+create or replace function public.instagram_delete_old_events(p_limit int)
+returns int
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_count int;
+begin
+  delete from public.instagram_events
+   where id in (
+     select id from public.instagram_events
+      where created_at < now() - interval '7 days'
+        and not (kind = 'comment' and status in ('new', 'working') and created_at >= now() - interval '8 days')
+      order by created_at limit p_limit for update skip locked
+   );
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
 -- As before, but rule sends now go with their connection, like campaigns, their sends, posts and post numbers.
 create or replace function public.instagram_delete_account(p_org uuid, p_connection uuid)
 returns void
@@ -307,6 +336,8 @@ grant all on public.instagram_campaigns, public.instagram_campaign_sends, public
 
 revoke all on function public.instagram_claim_rule_send(uuid, uuid, text, text, text, int) from public, anon, authenticated;
 revoke all on function public.instagram_delete_account(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.instagram_delete_old_events(int) from public, anon, authenticated;
+grant execute on function public.instagram_delete_old_events(int) to service_role;
 grant execute on function public.instagram_claim_rule_send(uuid, uuid, text, text, text, int) to service_role;
 grant execute on function public.instagram_delete_account(uuid, uuid) to service_role;
 revoke all on function public.instagram_claim_campaign_send(uuid, uuid, uuid, uuid, text, text, text, int) from public, anon, authenticated;

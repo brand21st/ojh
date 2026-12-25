@@ -179,42 +179,52 @@ async function findSend(admin: SupabaseClient, organizationId: string, sendKey: 
   );
 }
 
+/** What a rate limit slows down, and where its wait and the slow-downs in a row are saved. A busy post must not stop the chats. */
+const LANES = {
+  chats: { after: "send_after", count: "slow_downs" },
+  comments: { after: "comments_after", count: "comment_slow_downs" },
+} as const;
+type Lane = keyof typeof LANES;
+
 /** Several chats can be refused at the same moment. That is one slow-down, so it counts once. */
-async function slowDown(admin: SupabaseClient, conn: Connection) {
-  const row = unwrap<{ send_after: string | null; slow_downs: number }>(
+async function slowDown(admin: SupabaseClient, conn: Connection, lane: Lane) {
+  const { after, count } = LANES[lane];
+  const row = unwrap<Record<string, string | number | null>>(
     "read the slow-downs",
-    await admin.from("instagram_connections").select("send_after, slow_downs").eq("organization_id", conn.organizationId).eq("id", conn.id).single()
+    await admin.from("instagram_connections").select(`${after}, ${count}`).eq("organization_id", conn.organizationId).eq("id", conn.id).single()
   );
-  if (time(row.send_after) > Date.now()) return;
-  const minutes = SLOW_DOWN_MINUTES[Math.min(row.slow_downs, SLOW_DOWN_MINUTES.length - 1)];
+  if (time(row[after] as string | null) > Date.now()) return;
+  const before = Number(row[count]);
+  const minutes = SLOW_DOWN_MINUTES[Math.min(before, SLOW_DOWN_MINUTES.length - 1)];
   unwrap(
     "slow down",
     await admin
       .from("instagram_connections")
-      .update({ send_after: new Date(Date.now() + minutes * 60_000).toISOString(), slow_downs: row.slow_downs + 1 })
+      .update({ [after]: new Date(Date.now() + minutes * 60_000).toISOString(), [count]: before + 1 })
       .eq("organization_id", conn.organizationId)
       .eq("id", conn.id)
-      .eq("slow_downs", row.slow_downs)
+      .eq(count, before)
   );
 }
 
 /** A send went through after the wait, so the next slow-down starts at 5 minutes again. */
-export async function endSlowDown(admin: SupabaseClient, conn: Connection) {
+export async function endSlowDown(admin: SupabaseClient, conn: Connection, lane: Lane = "chats") {
+  const { after, count } = LANES[lane];
   unwrap(
     "end the slow-downs",
     await admin
       .from("instagram_connections")
-      .update({ slow_downs: 0 })
+      .update({ [count]: 0 })
       .eq("organization_id", conn.organizationId)
       .eq("id", conn.id)
-      .gt("slow_downs", 0)
-      .lt("send_after", new Date().toISOString())
+      .gt(count, 0)
+      .lt(after, new Date().toISOString())
   );
 }
 
 /** What a refusal means for the whole account. */
-export async function reactTo(admin: SupabaseClient, conn: Connection, token: string, error: InstagramError) {
-  if (error.kind === "rate_limit") await slowDown(admin, conn);
+export async function reactTo(admin: SupabaseClient, conn: Connection, token: string, error: InstagramError, lane: Lane = "chats") {
+  if (error.kind === "rate_limit") await slowDown(admin, conn, lane);
   // A login that finished in the meantime brought another token, which still works.
   if (error.kind === "auth" && (await loadToken(admin, conn.id)) === token) await markReconnectNeeded(admin, conn.id);
 }

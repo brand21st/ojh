@@ -8,6 +8,7 @@ const TABLES = ["instagram_campaigns", "instagram_campaign_sends", "instagram_po
 const FUNCTIONS = [
   "instagram_claim_rule_send(uuid,uuid,text,text,text,int)",
   "instagram_delete_account(uuid,uuid)",
+  "instagram_delete_old_events(int)",
   "instagram_claim_campaign_send(uuid,uuid,uuid,uuid,text,text,text,int)",
   "instagram_release_campaign_send(uuid,uuid,boolean)",
   "instagram_finish_campaign_send(uuid,uuid,text,text,text,timestamptz,text,text)",

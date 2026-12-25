@@ -27,6 +27,7 @@ export type ClaimedEvent = {
   payload: Record<string, unknown>;
   attempts: number;
   run_after: string;
+  created_at: string;
 };
 
 /** Takes due events for this worker. Pass each one to `processClaimedEvent`, never to `processEvent`. */
@@ -100,7 +101,7 @@ async function handleEcho(admin: SupabaseClient, conn: Connection, event: Extrac
  * Every step may run twice: a crash can come after the work and before the event is marked done.
  * A customer's message gives the chat that now waits for a reply. "later" and "until" have the event taken again.
  */
-async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent): Promise<"done" | "later" | { until: Date } | { chatId: string }> {
+async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent, arrivedAt: Date): Promise<"done" | "later" | { until: Date } | { chatId: string }> {
   switch (event.kind) {
     case "message":
     case "postback": {
@@ -117,7 +118,7 @@ async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent): 
       await forget(admin, conn, event.mid);
       return "done";
     case "comment":
-      return handleComment(admin, conn, event);
+      return handleComment(admin, conn, event, arrivedAt);
   }
 }
 
@@ -134,7 +135,7 @@ export async function processClaimedEvent(admin: SupabaseClient, row: ClaimedEve
       return null;
     }
     const event = { ...row.payload, at: new Date(String(row.payload.at)) } as IgEvent;
-    const result = await handle(admin, conn, event);
+    const result = await handle(admin, conn, event, new Date(row.created_at));
     if (result === "later" || (typeof result === "object" && "until" in result)) {
       // Waiting is not a failure, so it does not use up an attempt.
       await release(admin, row, {

@@ -115,6 +115,7 @@ beforeAll(async () => {
   await pg.exec(sql(`${MIGRATIONS}20261121120000_tenant_wallet.sql`));
   await pg.exec(sql(`${MIGRATIONS}20261121180000_wallet_ai_usage.sql`));
   await pg.exec(sql(`${MIGRATIONS}20261227090000_instagram_automation.sql`));
+  await pg.exec(sql(`${MIGRATIONS}20261227100000_instagram_campaigns.sql`));
   await pg.exec(sql(PRICE));
   await pg.exec(sql(PRICE));
 

@@ -45,6 +45,8 @@ export type Connection = {
   couponIds: string[];
   pauseReason: "credits" | "daily_cap" | "plan" | null;
   sendAfter: string | null;
+  /** Like sendAfter, for answers to comments only. */
+  commentsAfter: string | null;
 };
 
 /** Why a login did not end in a connection. Shown to the page as `?instagram=<reason>`. */
@@ -52,7 +54,7 @@ export type ConnectFailure = "expired" | "login_failed" | "permissions" | "perso
 
 /** Never includes the token, so a Connection is safe to pass around. */
 const COLUMNS =
-  "id, organization_id, ig_user_id, username, status, ai_on, comments_on, stories_on, tone, shop_facts, coupon_ids, pause_reason, send_after";
+  "id, organization_id, ig_user_id, username, status, ai_on, comments_on, stories_on, tone, shop_facts, coupon_ids, pause_reason, send_after, comments_after";
 
 type Row = Record<string, unknown>;
 type Result = { data: unknown; error: { code?: string; message: string } | null };
@@ -77,6 +79,7 @@ function toConnection(row: Row): Connection {
     couponIds: row.coupon_ids as string[],
     pauseReason: row.pause_reason as Connection["pauseReason"],
     sendAfter: row.send_after as string | null,
+    commentsAfter: row.comments_after as string | null,
   };
 }
 

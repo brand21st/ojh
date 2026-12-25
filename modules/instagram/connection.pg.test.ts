@@ -327,6 +327,18 @@ describe("connecting", () => {
     expect(await claim((await connect()).id)).toBe(false);
   });
 
+  it("keeps both waits that Instagram asked for when the owner connects again", async () => {
+    await connect();
+    await pg.exec("update instagram_connections set status = 'RECONNECT_NEEDED', send_after = now() + interval '10 minutes', slow_downs = 1, comments_after = now() + interval '20 minutes', comment_slow_downs = 2");
+    const [before] = await rows();
+    const { sendAfter, commentsAfter } = await connect();
+    const [{ send_after, slow_downs, comments_after, comment_slow_downs }] = await rows();
+    expect({ send_after, slow_downs, comments_after, comment_slow_downs }).toEqual({
+      send_after: before.send_after, slow_downs: 1, comments_after: before.comments_after, comment_slow_downs: 2,
+    });
+    expect([sendAfter, commentsAfter].map((time) => new Date(time!))).toEqual([before.send_after, before.comments_after]);
+  });
+
   it("does not look connected when Instagram refuses to turn on events", async () => {
     meta.subscribe = "down";
     await expect(connect()).rejects.toMatchObject({ details: { reason: "login_failed" } });
