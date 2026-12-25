@@ -37,7 +37,7 @@ const categoryNames = [...new Set(EVAL_PRODUCTS.map(({ category }) => category))
 const categories = categoryNames.map((name, index): Row => ({ id: uuid(8, index + 1), organization_id: ORG, name, active: true }));
 const categoryOf = (row: Row) => EVAL_PRODUCTS.find(({ key }) => key === keyOfId.get(String(row.id)))!.category;
 
-const TABLES: Record<string, Row[]> = {
+export const TABLES: Record<string, Row[]> = {
   products,
   product_groups: groups,
   product_categories: categories,
@@ -49,12 +49,19 @@ const TABLES: Record<string, Row[]> = {
   tracking_pages: [],
 };
 
+type Report = (gap: string) => void;
+function gap(report: Report, what: string): never {
+  const message = `The sample shop has no ${what}.`;
+  // The tools catch errors and tell the AI, so throwing alone would hide it.
+  report(message);
+  throw new Error(message);
+}
+
 /** Whole rows come back whatever was selected. An unknown table or call is an error, so a new need shows at once. */
-function from(table: string) {
-  let rows = TABLES[table];
-  if (!rows) throw new Error(`The sample shop has no table ${table}.`);
+function from(table: string, report: Report) {
+  let rows = TABLES[table] ?? gap(report, `table ${table}`);
   const value = (row: Row, column: string) => {
-    if (!(column in row)) throw new Error(`The sample shop has no column ${table}.${column}.`);
+    if (!(column in row)) gap(report, `column ${table}.${column}`);
     return row[column];
   };
   const query = {
@@ -105,13 +112,12 @@ function search({ p_words, p_category_ids, p_price_min, p_price_max }: Search) {
   return [...cards.values()].slice(0, 24).map((product_id) => ({ product_id }));
 }
 
-export const evalAdmin = {
-  from,
-  rpc: async (name: string, args: Search) => {
-    if (name !== "instagram_product_search") throw new Error(`The sample shop has no function ${name}.`);
-    return { data: search(args), error: null };
-  },
-} as unknown as SupabaseClient;
+/** `report` hears of everything the code asked for that this shop does not have. */
+export const sampleShop = (report: Report) =>
+  ({
+    from: (table: string) => from(table, report),
+    rpc: async (name: string, args: Search) => (name === "instagram_product_search" ? { data: search(args), error: null } : gap(report, `function ${name}`)),
+  }) as unknown as SupabaseClient;
 
 export const evalConnection: Connection = {
   id: uuid(3, 1), organizationId: ORG, igUserId: "1", username: "kasavucorner", status: "CONNECTED", aiOn: true, commentsOn: false, storiesOn: false,

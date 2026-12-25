@@ -102,6 +102,27 @@ describe("the amount", () => {
     expect((await read()).body.data).toEqual({ everyone: 100, workspaces: [] });
   });
 
+  it("stays right when the database returns only part of a long list", async () => {
+    await pg.query("insert into instagram_free_replies (organization_id, monthly_replies) values ($1, 5), ($2, 6)", [ORG, OTHER_ORG]);
+    await pg.exec("update instagram_free_replies set monthly_replies = 70 where organization_id is null");
+    const whole = mocks.db as SupabaseClient;
+    // Supabase cuts a list off at its row limit and does not say so.
+    mocks.db = {
+      rpc: whole.rpc.bind(whole),
+      from: (table: string) => {
+        const query = whole.from(table);
+        return table === "instagram_free_replies" ? Object.assign(query, { max: 1 }) : query;
+      },
+    };
+    try {
+      const { body } = await read();
+      expect(body.data.everyone).toBe(70);
+      expect(body.data.workspaces).toHaveLength(1);
+    } finally {
+      mocks.db = whole;
+    }
+  });
+
   it.each([0, 1, 10_000])("accepts %i", async (amount) => {
     const answer = await change({ organizationId: null, monthlyReplies: amount });
     expect(answer.status).toBe(200);

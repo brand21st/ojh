@@ -24,9 +24,16 @@ function failed(action: string, error: { code?: string; message: string }): neve
 }
 
 async function loadFreeReplies(supabase: SupabaseClient): Promise<FreeReplies> {
-  const { data, error } = await supabase.from("instagram_free_replies").select("organization_id, monthly_replies");
-  if (error) failed("read", error);
-  const own = (data ?? []).filter((row) => row.organization_id !== null);
+  const table = () => supabase.from("instagram_free_replies").select("organization_id, monthly_replies");
+  // Read on its own: a long list is cut off at the row limit, and this row could be the one left out.
+  const [everyone, workspaces] = await Promise.all([
+    table().is("organization_id", null).maybeSingle(),
+    // Leaves out the row without a workspace.
+    table().gte("organization_id", "00000000-0000-0000-0000-000000000000").order("organization_id"),
+  ]);
+  if (everyone.error) failed("read", everyone.error);
+  if (workspaces.error) failed("read", workspaces.error);
+  const own = workspaces.data ?? [];
   const names = new Map<string, string>();
   if (own.length) {
     const found = await supabase.from("organizations").select("id, name").in("id", own.map((row) => row.organization_id));
@@ -34,7 +41,7 @@ async function loadFreeReplies(supabase: SupabaseClient): Promise<FreeReplies> {
     for (const row of found.data ?? []) names.set(String(row.id), String(row.name));
   }
   return {
-    everyone: Number((data ?? []).find((row) => row.organization_id === null)?.monthly_replies ?? 0),
+    everyone: Number(everyone.data?.monthly_replies ?? 0),
     workspaces: own
       .map((row) => ({
         organizationId: String(row.organization_id),

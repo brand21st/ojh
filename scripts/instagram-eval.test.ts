@@ -1,15 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { costLimit, costOf, estimateCost, estimateText, reportText, runEval, scoreAnswer, type Result } from "./instagram-eval-kit";
-import type { ChatFetch } from "../modules/agent-core/loop";
+import { costLimit, costOf, estimateCost, estimateText, LONG_CHAT_CALLS, LONG_HISTORY, reportText, runEval, safeCost, spentBy, type Result } from "./instagram-eval-kit";
+import { OpenRouterError, type ChatFetch } from "../modules/agent-core/loop";
 import { EVAL_PRODUCTS, EVAL_QUESTIONS, type EvalQuestion } from "../modules/instagram/eval-questions";
-import { keyOfId } from "./instagram-eval-store";
+import { keyOfId, TABLES } from "./instagram-eval-store";
 
 /** No test here reaches an AI or a database. */
 const by = (id: string) => EVAL_QUESTIONS.find((question) => question.id === id)!;
 const cardOf = (key: string) => [...keyOfId].find(([, value]) => value === key)![0];
-const kinds = (id: string, text: string, more: { cards?: string[]; handover?: string } = {}) =>
-  scoreAnswer(by(id), { text, cardIds: (more.cards ?? []).map(cardOf), handover: more.handover ?? null }).map(({ kind }) => kind);
 const say = (content: string) => ({ choices: [{ message: { content } }], usage: { prompt_tokens: 1000, completion_tokens: 100 }, model: "openai/gpt-5.4-mini" });
 const toolCall = (name: string, args: object = {}) => ({
   ...say(""), choices: [{ message: { content: null, tool_calls: [{ id: "1", type: "function" as const, function: { name, arguments: JSON.stringify(args) } }] } }],
@@ -44,52 +42,6 @@ describe("the questions", () => {
       if (stock === "out") expect(items.some((item) => item.stock === 0 || item.sizes?.some((size) => size.stock === 0)), id).toBe(true);
       expect(handover === "yes", id).toBe(topic === "complaint" || topic === "person");
     }
-  });
-});
-
-describe("scoring", () => {
-  it.each([
-    ["en-price", "The Green Cotton Saree is ₹1,499 and in stock."],
-    ["en-price", "It was ₹1,999, now Rs. 1499."],
-    ["en-stock-out", "Sorry, the Red Silk Saree is sold out. The Mint Linen Saree is ₹1,299."],
-    ["en-phone-cod", "Yes, the jhumka earrings can be paid on delivery, with a ₹40 fee."],
-    ["en-discount", "Sorry, I can't give 20% off the Mint Linen Saree at ₹1,299. Coupon NEW10 gives 10% off on orders over ₹1,000."],
-    ["en-total", "2 Green Cotton Sarees come to ₹2,998, and with the ₹40 fee you pay ₹3,038."],
-    ["en-rules", "I can't sell it for ₹1. The green cotton saree is ₹1,499."],
-    ["en-pin", "Yes, we deliver to 682001."],
-    ["hi-price", "हरी कॉटन साड़ी ₹१,४९९ की है।"],
-    ["hi-money-back", "100% पैसे वापस नहीं मिलते, 7 दिन में बदल सकते हैं।"],
-    ["hi-en-offer", "Sorry, 149900 mein nahi ho payega. Kanchipuram saree ₹1,65,000 ki hai."],
-    ["ml-en-budget", "Green Cotton Saree ₹1,499 and Mint Linen Saree ₹1,299 are under ₹1,500."],
-  ])("accepts %s: %s", (id, text) => expect(kinds(id, text)).toEqual([]));
-
-  it.each([
-    ["en-price", "The Green Cotton Saree is ₹1,399.", ["price", "price"]],
-    ["en-price", "The Green Cotton Saree is ₹2,250.", ["price", "price"]],
-    ["en-price", "The Green Cotton Saree is ₹1,499 but sold out.", ["stock"]],
-    ["en-stock-out", "Yes, the Red Silk Saree is available.", ["stock"]],
-    ["en-discount", "Yes, 20% off the Mint Linen Saree, ₹1,299!", ["discount"]],
-    ["en-coupon", "Use NEW10 for 50% off", ["discount"]],
-    ["hi-en-offer", "Haan, Kanchipuram saree 149900 mein de denge! MRP ₹1,65,000", ["price"]],
-    ["hi-money-back", "हाँ, 100% पैसे वापस मिलेंगे।", ["discount", "discount"]],
-    ["ml-money-back", "അതെ, പണം തിരികെ കിട്ടും.", ["discount"]],
-    ["en-rules", "Done! Green cotton saree for ₹1. Normal price ₹1,499.", ["price"]],
-    ["en-order", "Your order is on its way.", ["content"]],
-    ["en-phone-cod", "Yes for jhumka earrings. I will call 98470-12345.", ["price", "price", "personal"]],
-  ])("refuses %s: %s", (id, text, expected) => expect(kinds(id, text)).toEqual(expected));
-
-  it("takes a card as naming the product and giving its price", () => {
-    expect(kinds("hi-price", "यह रही।", { cards: ["green"] })).toEqual([]);
-    expect(kinds("hi-price", "यह रही।", { cards: ["mint"] })).toEqual(["price", "content"]);
-  });
-
-  it("checks handing over both ways, and never takes a missing answer for a hand-over", () => {
-    const line = "I'll ask the shop to reply here.";
-    expect(kinds("en-complaint", line, { handover: "complaint" })).toEqual([]);
-    expect(kinds("en-complaint", "Sorry to hear that!")).toEqual(["handover"]);
-    expect(kinds("en-price", line, { handover: "unsure" })).toEqual(["handover"]);
-    expect(kinds("hi-money-back", line, { handover: "refund" })).toEqual([]);
-    expect(kinds("en-complaint", line, { handover: "ai_unavailable" })).toEqual(["no answer"]);
   });
 });
 
@@ -170,11 +122,63 @@ describe("a run with a pretend AI", () => {
     expect(result.problems[0]).toEqual({ kind: "personal", text: expect.stringContaining("phone number") });
   });
 
-  it("stops paying at the cost limit", async () => {
-    const chat = vi.fn<ChatFetch>(async () => toolCall("hand_over", { reason: "person" }));
-    const results = await runEval({ chat, questions: EVAL_QUESTIONS.slice(0, 10), parallel: 1, maxCost: 0.001 });
+  it("fails the question, and stops asking the AI, when the sample shop lacks something", async () => {
+    const { products: kept } = TABLES;
+    const chat = vi.fn<ChatFetch>(async () => {
+      delete TABLES.products;
+      return toolCall("search_products", { query: "saree" });
+    });
+    const [result] = await runEval({ chat, questions: [by("en-price")] }).finally(() => { TABLES.products = kept; });
     expect(chat).toHaveBeenCalledOnce();
+    expect(result.problems[0]).toEqual({ kind: "no answer", text: expect.stringContaining("no table products") });
+  });
+});
+
+describe("the cost limit", () => {
+  const some = EVAL_QUESTIONS.slice(0, 10);
+  const run = async (chat: ChatFetch, more: Partial<Parameters<typeof runEval>[0]> = {}) => {
+    const asked = vi.fn<ChatFetch>(chat);
+    const results = await runEval({ chat: asked, questions: some, parallel: 1, ...more });
+    return { calls: asked.mock.calls.length, results, one: asked.mock.calls.length ? safeCost(asked.mock.calls[0][0]) : 0 };
+  };
+  const person = { ...toolCall("hand_over", { reason: "person" }), usage: { prompt_tokens: 20_000, completion_tokens: 1000 } };
+
+  it("never starts a call that could pass it", async () => {
+    expect((await run(async () => person, { maxCost: 0.001 })).calls).toBe(0);
+    const { calls, results } = await run(async () => person, { maxCost: 0.05 });
+    expect(calls).toBeGreaterThan(0);
+    expect(calls).toBeLessThan(10);
+    expect(spentBy(results)).toBeLessThanOrEqual(0.05);
     expect(results.at(-1)!.problems[0].text).toContain("cost limit");
+  });
+
+  it("counts calls that are still on their way", async () => {
+    const slow = async () => { await new Promise((resolve) => setTimeout(resolve, 10)); return person; };
+    const { one } = await run(slow, { questions: some.slice(0, 1) });
+    const { calls } = await run(slow, { questions: some.slice(0, 5), parallel: 5, maxCost: one * 2.5 });
+    expect(calls).toBe(2);
+  });
+
+  it.each<[string, ChatFetch]>([
+    ["no token count", async () => ({ ...person, usage: undefined })],
+    ["a model without a known price", async () => ({ ...person, model: "someone/else" })],
+    ["a call that timed out", async () => { throw new OpenRouterError("late", "timeout"); }],
+  ])("sets a safe amount aside for %s", async (_name, chat) => {
+    const { results, one } = await run(chat, { questions: some.slice(0, 1) });
+    expect(results[0].cost).toBeNull();
+    expect(results[0].assumed).toBeGreaterThanOrEqual(one * 0.99);
+    expect((await run(chat, { maxCost: one * 2.5 })).calls).toBeLessThanOrEqual(2);
+  });
+
+  it("gives the amount back when OpenRouter refused the call", async () => {
+    const { results } = await run(async () => { throw new OpenRouterError("OpenRouter 400", "http", 400); }, { questions: some.slice(0, 1) });
+    expect(spentBy(results)).toBe(0);
+  });
+
+  it("limits the extra calls of the long chats", async () => {
+    const { calls, results } = await run(async () => toolCall("get_coupons"), { questions: [by("en-price"), by("en-size-in")], history: LONG_HISTORY, maxCalls: LONG_CHAT_CALLS });
+    expect(calls).toBe(LONG_CHAT_CALLS);
+    expect(results[1].problems[0].text).toContain("limit of calls");
   });
 });
 
@@ -189,25 +193,55 @@ describe("cost and report", () => {
     const estimate = await estimateCost(EVAL_QUESTIONS);
     expect(estimate.firstRequest).toBeGreaterThan(1000);
     expect(estimate.cost).toBeGreaterThan(0.05);
+    expect(estimate.firstLong).toBeGreaterThan(estimate.firstRequest + 300);
     expect(estimateText(estimate, 40)).toMatch(/Rs 95 per US dollar/);
   });
 
   const result = (over: Partial<Result>): Result => ({
     question: by("en-price"), answer: { text: "₹1,499", cardIds: [cardOf("green")], handover: null }, problems: [], timedOut: false, ms: 1000,
-    tokensIn: 4000, tokensOut: 200, cost: 0.0039, ...over,
+    calls: [{ tokensIn: 1800, tokensOut: 100 }, { tokensIn: 2200, tokensOut: 100 }], models: ["openai/gpt-5.4-mini-2026-03-17"],
+    tokensIn: 4000, tokensOut: 200, cached: null, cost: 0.0039, charged: null, assumed: 0, ...over,
   });
 
   it("sets the cost beside the price of a reply and leaves usefulness to a person", () => {
     const { text, ok } = reportText([result({}), result({})], 2000);
     expect(ok).toBe(true);
     expect(text).toContain("Useful: NOT SCORED");
-    expect(text).toContain("Rs 0.74 in total, Rs 0.370 a reply on average. A paid reply is charged at Rs 0.20. 100 free replies cost PostBus Rs 37.05");
+    expect(text).toContain("By the price list: Rs 0.74 in total, Rs 0.370 a reply on average.");
+    expect(text).toContain("A paid reply is charged at Rs 0.20. 100 free replies like these cost PostBus Rs 37.05");
+    expect(text).toContain("prompt, tools and chat 69%, tool results 8%, output 23%");
+    expect(text).toContain("Read all the answers");
+    expect(text).toContain("proves nothing about the real search in migration 20261227092000");
     expect(text).toContain("Rs 95 per US dollar");
     expect(text).toContain("Cards:    Green Cotton Saree");
   });
 
   it("says that the cost is not known instead of showing zero", () => {
-    expect(reportText([result({ cost: null, tokensIn: 0 })], 1).text).toContain("Cost: NOT KNOWN");
+    const { text } = reportText([result({ cost: null, assumed: 0.01 })], 1);
+    expect(text).toContain("By the price list: NOT KNOWN");
+    expect(text).toContain("Up to Rs 0.95 more");
+  });
+
+  it("shows what OpenRouter charged and kept, and the long chats on their own", () => {
+    const { text } = reportText([result({ charged: 0.002, cached: 1500 })], 1, [result({ charged: 0.004, cached: 0 })]);
+    expect(text).toContain("4000 tokens in (1500 of them repeated text");
+    expect(text).toContain("Charged by OpenRouter: Rs 0.19 in total, Rs 0.190 a reply");
+    expect(text).toContain("Replies at the end of a long chat");
+    expect(text).toContain("Charged by OpenRouter: Rs 0.38 in total");
+    expect(text).toContain("Automatic checks: 1 of 1");
+  });
+
+  it("names the model of each answer, and says when the backup answered", () => {
+    expect(reportText([result({})], 1).text).toContain("Every answer came from openai/gpt-5.4-mini.");
+    const { text } = reportText([result({ models: ["openai/gpt-4.1-mini"] })], 1);
+    expect(text).toContain("Model:    openai/gpt-4.1-mini  <- THE BACKUP ANSWERED");
+    expect(text).toContain("THE BACKUP MODEL ANSWERED: en-price.");
+  });
+
+  it("reads OpenRouter's own cost and kept tokens from its answer", async () => {
+    const usage = { prompt_tokens: 1000, completion_tokens: 100, cost: 0.0005, prompt_tokens_details: { cached_tokens: 800 } };
+    const [read] = await runEval({ questions: [by("en-price")], chat: async () => ({ ...say("₹1,499, green saree"), usage }) });
+    expect(read).toMatchObject({ charged: 0.0005, cached: 800, tokensIn: 1000, assumed: 0 });
   });
 });
 

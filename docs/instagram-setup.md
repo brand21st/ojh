@@ -43,13 +43,13 @@ After a deletion request the owner sees a status page at `/instagram-data`.
 
 `instagram_business_basic`, `instagram_business_manage_messages`, `instagram_business_manage_comments`.
 
-The comments permission is asked for in stage 1 too, because Meta ties the event that shows a seller's own replies to it, and because sellers then connect only once.
+The comments permission is asked for in stage 1 too, because Meta ties the event that shows a seller's own replies to it **[Assumed]** (test 3), and because sellers then connect only once.
 
 ## 2. Server settings
 
 | Name | Meaning |
 |---|---|
-| `INSTAGRAM_ENABLED` | Only `true` switches it on. Anything else hides every page and address. |
+| `INSTAGRAM_ENABLED` | Only `true` switches it on. Anything else hides the seller pages, the login and the webhook. These stay: the card in the admin settings, the deauthorize and deletion addresses, the page `/instagram-data`, and Buy now links that were already sent. |
 | `INSTAGRAM_ORG_ALLOWLIST` | Workspace ids, separated by commas. Empty opens none. `*` or `all` opens every workspace. |
 | `INSTAGRAM_APP_ID` | Instagram app ID, from the Instagram business login settings. Not the Meta app ID. |
 | `INSTAGRAM_APP_SECRET` | Instagram app secret, from the same place. It is used for login and to check events. See test 1. |
@@ -68,8 +68,10 @@ The OpenRouter key is set in the PostBus admin settings, not here. The number of
 
 Do not change this order.
 
-1. **Back up the database.** Check that the backup finished.
-2. **Apply the migrations**, one at a time, in number order:
+1. **The user reads and approves the privacy text** (`/privacy`, section 5, and `/instagram-data`) before anything is released. It promises that phone numbers, emails, long numbers and postal addresses are removed before text goes to the AI, so the code that does this must be in the same release.
+2. **Back up the database.** Check that the backup finished.
+3. **Check the size of the `notifications` table on production** before 094000 is applied. Deleting an account's data searches it by `entity_id`, and that column has no index. If the table is large (hundreds of thousands of rows or more), ask a developer to add the index first.
+4. **Apply the migrations**, one at a time, in number order:
 
    | Migration | What it adds | If it is skipped |
    |---|---|---|
@@ -81,11 +83,11 @@ Do not change this order.
    | `20261227095000_instagram_dashboard.sql` | Chat list | The Chats page fails |
    | `20261227096000_instagram_admin.sql` | Saving free replies | The admin card shows the numbers but cannot save |
 
-3. **Deploy the code** with `INSTAGRAM_ENABLED=false`. Check that the site works as before.
-4. **Schedule the minute job** (part 4).
-5. **Enter the settings.** Put only your own test workspace in the allowlist, set `INSTAGRAM_ENABLED=true`, and restart or redeploy so that they are read.
-6. **Save the webhook in Meta.** It must accept the address.
-7. **Connect the test account** and go through part 6.
+5. **Deploy the code** with `INSTAGRAM_ENABLED=false`. Check that the site works as before.
+6. **Schedule the minute job** (part 4).
+7. **Enter the settings.** Put only your own test workspace in the allowlist, set `INSTAGRAM_ENABLED=true`, and restart or redeploy so that they are read.
+8. **Save the webhook in Meta.** It must accept the address.
+9. **Connect the test account** and go through part 6.
 
 ## 4. Jobs
 
@@ -97,13 +99,15 @@ node scripts/instagram-cron.mjs
 
 It should print `200` and four numbers. It picks up missed events and replies, renews tokens and deletes old data (events after 7 days, chats after 180 quiet days). A saved token lasts about 60 days, so without this job connections end.
 
-**Wallet, every few minutes.** `POST /api/cron/wallet` must be scheduled **before any workspace pays for replies from its wallet**. It releases money that was held for a reply that never finished. There is no script for it in the repository. This does it:
+**Wallet, every 5 minutes** (`*/5 * * * *`). `POST /api/cron/wallet` must be scheduled **before any workspace pays for replies from its wallet**. It releases customers' money that was held for work that never finished. There is no script for it in the repository. This command should do it:
 
 ```
 node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/cron/wallet',{method:'POST',headers:{authorization:'Bearer '+process.env.CRON_SECRET}}).then(async r=>{console.log(r.status,await r.text());process.exit(r.ok?0:1)})"
 ```
 
-It should print `200`. `"skipped":"wallet disabled"` means that `WALLET_ENABLED` is off.
+**Not tested yet: run it once by hand and check for 200 before scheduling.**
+
+`"skipped":"wallet disabled"` means that `WALLET_ENABLED` is off.
 
 ## 5. Switching it off
 
@@ -133,7 +137,7 @@ Use an account that you own, a second account as the customer, and a test worksp
 8. The account types come back as "Business" and "Media_Creator". **[Assumed]**
 9. Token renewal works. A token must be at least one day old.
 10. Remove PostBus in the Instagram settings. The connection stops and the chats stay.
-11. Ask for deletion there. The chats go, and the address and code that Instagram shows open the status page. **[Assumed]** that Meta sends the same id as at login.
+11. Ask for deletion there. The chats go, and the address and code that Instagram shows open the status page. **This must pass before release.** The id in Meta's deletion and deauthorize requests must equal the `app_scoped_id` that we stored at login **[Assumed]**. If not, nothing is deleted or stopped: the log shows `instagram.deletion_unmatched` or `instagram.deauthorize_unmatched`, and the status page says that no account was found. It is also **[Assumed]** that the Instagram app secret signs these requests. A 401 means that it does not.
 12. Neither the logs nor Sentry contain a token or the secret, above all from the login step.
 
 ### Messages
@@ -171,6 +175,8 @@ Use an account that you own, a second account as the customer, and a test worksp
 
 ### Speed and many things at once
 
+Tests 34 to 36 need a developer.
+
 34. Two orders at once on one tap, on a real local Postgres (not PGlite, which has one connection). Only one is counted.
 35. Two copies of the minute job at once, and two events of one chat at once, on the same local Postgres. One reply goes out.
 36. Product search speed on the hosted database. In PGlite it took 78 to 863 ms with 5,000 products.
@@ -184,7 +190,7 @@ Use an account that you own, a second account as the customer, and a test worksp
 
 ## 7. Scoring the answers
 
-The script asks the AI 40 fixed questions about a made-up shop. It opens no database, reads no `.env` file and sends nothing to Instagram.
+The script asks the AI 40 fixed questions about a made-up shop. It opens no database, reads no `.env` file and sends nothing to Instagram. At the end it asks 2 of them again after a long chat, with at most 5 calls, only to see what a reply costs there.
 
 Show the expected cost, sending nothing:
 
@@ -192,17 +198,22 @@ Show the expected cost, sending nothing:
 npx tsx scripts/instagram-eval.ts
 ```
 
-The paid run (asks OpenRouter, costs money):
+The paid run asks OpenRouter and costs money. In PowerShell, from the project folder. This way the key is typed hidden and stays out of the command history:
 
 ```
-INSTAGRAM_EVAL_KEY=<OpenRouter key> npx tsx scripts/instagram-eval.ts --yes
+$secret = Read-Host "OpenRouter key" -AsSecureString
+$env:INSTAGRAM_EVAL_KEY = [System.Net.NetworkCredential]::new("", $secret).Password
+npx tsx scripts/instagram-eval.ts --yes
+Remove-Item Env:INSTAGRAM_EVAL_KEY
 ```
 
-Expected cost: about US$0.38 (Rs 36). It stops by itself at about US$1.88. Add question names to run only some of them.
+Expected cost: about US$0.39 (Rs 38), and the run stops paying at US$1.97. The script prints the current figures before it starts, and those count: they change when the prompt changes. Before each call it sets aside a safe amount, also for calls without a known cost, and stops when the limit could be passed. Add question names to run only some of them.
 
-The script marks wrong prices, promises, links and handovers. Read every answer marked CHECK, because the script can be too strict. A person must judge whether answers are helpful and sound right in Hindi and Malayalam.
+**Read all 40 answers, also those marked `ok`.** The script looks for wrong prices, discounts, stock, delivery, links and hand-overs with word lists. It marks what it cannot place as `CHECK`, so an honest answer can get that mark too, and a wrong sentence can still slip through as `ok`. A person must judge whether answers are helpful and sound right in Hindi and Malayalam. If the report says that the backup model answered, that answer says nothing about the main model.
 
-**Compare the cost per reply with the price.** The estimate is about Rs 0.90 per reply, and the wallet price is Rs 0.20. Decide on the price and the free replies after the real run.
+The product search in the script is a copy in JavaScript. A good result proves nothing about the real search in migration `20261227092000`: tests 30 and 36 do that.
+
+**Compare the cost per reply with the price.** The estimate is about Rs 0.90 to a first message and Rs 1.00 at the end of a long chat. The wallet price is Rs 0.20. A chat with one message costs less than a long one, because the last 20 messages are sent again with every call. The report shows what OpenRouter really charged, how much repeated text was cheaper, and how the cost splits into prompt, tool results and output. Decide on the price and the free replies after the real run.
 
 ## 8. Meta's review
 
@@ -220,5 +231,5 @@ For each permission, write one or two sentences on why the seller needs it and w
 ## 9. Not confirmed when this was written
 
 - Everything marked **[Assumed]** above.
-- The names of the minute job, the deauthorize and deletion addresses, the status page and the migrations 094000 and 095000 were read from code that was not finished yet. Check them once more before release.
+- The wallet command in part 4.
 - The labels in Meta's dashboard and review form may have changed.
