@@ -4,7 +4,7 @@ vi.mock("@/lib/supabase/admin", () => ({ hasAdminClient: () => false, createAdmi
 
 import { buildLayoutFromAi, contrastRatio, extractJsonObject } from "./ai-site";
 import { isGeminiSiteModel, mergeSiteModels, sanitizeSiteBuilderModel } from "@/modules/openrouter/site-models";
-import { makeSection, storeLayoutSchema } from "./layout/schema";
+import { makeSection, storeLayoutSchema, type StoreLayout } from "./layout/schema";
 
 const cat = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`;
 const prod = (n: number) => `10000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`;
@@ -140,6 +140,12 @@ describe("AI website builder: turning the model reply into a safe layout", () =>
     const { layout } = buildLayoutFromAi({ themeId: "pulse", sections: [] }, store, "x".repeat(20), "verdant", current);
     expect(layout.themeId).toBe("verdant");
     expect(layout.sections.find((s) => s.id === "mine")).toMatchObject({ visible: false });
+  });
+
+  it("keeps the store's motion level, and never takes one from the AI", () => {
+    const motionOf = (current: StoreLayout | null) => buildLayoutFromAi({ motion: "gentle" }, store, "x".repeat(20), "auto", current).layout.motion;
+    expect(motionOf(storeLayoutSchema.parse({ motion: "lively", sections: [] }))).toBe("lively");
+    expect(motionOf(null)).toBe("off");
   });
 
   it("returns a valid layout even from an empty reply", () => {

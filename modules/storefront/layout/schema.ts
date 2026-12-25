@@ -426,10 +426,46 @@ export function layoutProductIds(layout: Pick<StoreLayout, "sections"> | null | 
   if (!layout) return [];
   const ids = new Set<string>();
   for (const section of layout.sections) {
-    if (!section.visible || section.type !== "video_shopping") continue;
-    for (const video of (section as LayoutSection<"video_shopping">).settings.videos) for (const id of video.productIds) ids.add(id);
+    if (!section.visible) continue;
+    if (section.type === "video_shopping") {
+      for (const video of (section as LayoutSection<"video_shopping">).settings.videos) for (const id of video.productIds) ids.add(id);
+    }
+    if (section.type === "product_spotlight") {
+      const { productId } = (section as LayoutSection<"product_spotlight">).settings;
+      if (productId) ids.add(productId);
+    }
+    if (section.type === "shop_look") {
+      for (const { productId } of (section as LayoutSection<"shop_look">).settings.points) if (productId) ids.add(productId);
+    }
   }
   return [...ids];
+}
+
+/** The photos of the premium sections and of the hero's photo styles. Only these must be the store's own. */
+export function sectionPhotoUrls(section: LayoutSection): string[] {
+  const urls = () => {
+    switch (section.type) {
+      case "hero":
+        return (section as LayoutSection<"hero">).settings.photos.map((photo) => photo.url);
+      case "photo_strip":
+        return (section as LayoutSection<"photo_strip">).settings.photos.map((photo) => photo.url);
+      case "product_spotlight":
+        return [(section as LayoutSection<"product_spotlight">).settings.imageUrl];
+      case "before_after": {
+        const { beforeUrl, afterUrl } = (section as LayoutSection<"before_after">).settings;
+        return [beforeUrl, afterUrl];
+      }
+      case "shop_look":
+        return [(section as LayoutSection<"shop_look">).settings.imageUrl];
+      case "tile_mosaic":
+        return (section as LayoutSection<"tile_mosaic">).settings.tiles.map((tile) => tile.imageUrl);
+      case "story_steps":
+        return (section as LayoutSection<"story_steps">).settings.steps.map((step) => step.imageUrl);
+      default:
+        return [];
+    }
+  };
+  return urls().filter(Boolean);
 }
 
 /** Categories shown as product rows (category grid in "rows" style), max 4. */

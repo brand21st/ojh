@@ -1,8 +1,11 @@
+import { FESTIVE_TEXT, isSampleReview } from "./premium";
 import {
+  SECTION_SETTINGS,
   defaultSections,
   layoutTokensSchema,
   makeSection,
   normalizeSections,
+  sectionPhotoUrls,
   type LayoutSection,
   type LayoutTokens,
   type SectionType,
@@ -235,11 +238,39 @@ export function isRecommended(theme: StoreThemeDefinition, category: string | nu
   return Boolean(category) && theme.id !== "classic" && theme.recommendedFor.includes(category as BusinessCategory);
 }
 
-/** Sections a merchant filled in themselves; installing a theme must never drop them. */
-export function hasMerchantContent(section: LayoutSection) {
+/** The built-in labels and titles, which nobody wrote. */
+const BEFORE_AFTER = SECTION_SETTINGS.before_after.parse({});
+const COUNTDOWN_TITLES: string[] = ["", SECTION_SETTINGS.countdown.parse({}).title, FESTIVE_TEXT.title];
+
+/**
+ * Sections a merchant filled in themselves; installing a theme must never drop them. A title alone does not count
+ * where a layout can supply it, or empty sections would pile up.
+ */
+export function hasMerchantContent(section: LayoutSection): boolean {
+  if (sectionPhotoUrls(section).length) return true;
   const settings = section.settings as Record<string, unknown>;
   switch (section.type) {
+    case "hero":
+      return Boolean(settings.title || settings.subtitle);
+    case "countdown":
+      return Boolean(settings.body) || !COUNTDOWN_TITLES.includes(settings.title as string);
     case "testimonials":
+      return (section as LayoutSection<"testimonials">).settings.items.some((item) => Boolean(item.name || item.quote) && !isSampleReview(item));
+    case "scrolling_words":
+      return (section as LayoutSection<"scrolling_words">).settings.words.some(Boolean);
+    case "product_spotlight":
+      return Boolean(settings.productId || settings.title || settings.body);
+    case "before_after": {
+      const { beforeLabel, afterLabel } = (section as LayoutSection<"before_after">).settings;
+      return !["", BEFORE_AFTER.beforeLabel].includes(beforeLabel) || !["", BEFORE_AFTER.afterLabel].includes(afterLabel);
+    }
+    case "shop_look":
+      return (section as LayoutSection<"shop_look">).settings.points.length > 0;
+    case "tile_mosaic":
+      return (section as LayoutSection<"tile_mosaic">).settings.tiles.some((tile) => Boolean(tile.label));
+    case "story_steps":
+      return (section as LayoutSection<"story_steps">).settings.steps.some((step) => Boolean(step.title || step.body));
+    case "trust_badges":
     case "faq":
       return Array.isArray(settings.items) && settings.items.length > 0;
     case "video_shopping":

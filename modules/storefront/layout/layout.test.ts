@@ -10,9 +10,11 @@ import {
   normalizeSections,
   normalizeStoreLayout,
   storeLayoutSchema,
+  type LayoutSection,
 } from "./schema";
 import { BUSINESS_CATEGORIES, BUSINESS_CATEGORY_IDS, STORE_THEMES, findTheme, hasMerchantContent, installTheme, isRecommended, recommendThemes } from "./themes";
 import { applyLayoutPreset, findLayout, isLayoutRecommended, recommendLayouts, STORE_LAYOUTS } from "./layouts";
+import { FESTIVE_TEXT } from "./premium";
 import { videoEmbed } from "./video";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -82,6 +84,18 @@ describe("store layout schema", () => {
     });
     expect(layoutProductIds(layout)).toEqual([uuid(1), uuid(2)]);
     expect(layoutCollectionCategoryIds(layout)).toEqual([uuid(9)]);
+  });
+
+  it("collects the products of visible spotlights and look points", () => {
+    const point = (id: string, productId: string | null) => ({ id, x: 1, y: 1, productId });
+    const sections = [
+      makeSection("product_spotlight", "a", { productId: uuid(1) }),
+      makeSection("product_spotlight", "b"),
+      makeSection("shop_look", "c", { points: [point("1", uuid(2)), point("2", null), point("3", uuid(1))] }),
+      { ...makeSection("product_spotlight", "d", { productId: uuid(3) }), visible: false },
+      { ...makeSection("shop_look", "e", { points: [point("1", uuid(4))] }), visible: false },
+    ];
+    expect(layoutProductIds({ sections })).toEqual([uuid(1), uuid(2)]);
   });
 
   const video = { url: "https://youtu.be/abcdefghijk", caption: "Demo", productIds: [uuid(1)] };
@@ -209,6 +223,61 @@ describe("themes", () => {
     expect(hasMerchantContent(makeSection("image_text"))).toBe(false);
     const next = installTheme(storeLayoutSchema.parse({ sections: filled }), findTheme("fresh-mart"), { applyLayout: true });
     for (const { id, settings } of filled) expect(next.sections.find((s) => s.id === id)).toMatchObject({ visible: false, settings });
+  });
+
+  const photo = "https://cdn.example/a.jpg";
+  const review = { name: "", quote: "", rating: 5, location: "" };
+  it.each<[string, LayoutSection]>([
+    ["hero title", makeSection("hero", "a", { title: "Woven in Kerala" })],
+    ["hero subtitle", makeSection("hero", "a", { subtitle: "Since 1950" })],
+    ["hero photo", makeSection("hero", "a", { photos: [{ url: photo, alt: "" }] })],
+    ["trust badge", makeSection("trust_badges", "a", { items: [{ title: "Fast", body: "" }] })],
+    ["countdown title", makeSection("countdown", "a", { title: "Onam sale" })],
+    ["countdown text", makeSection("countdown", "a", { body: "Until Sunday" })],
+    ["review name", makeSection("testimonials", "a", { items: [{ ...review, name: "Asha" }] })],
+    ["review quote", makeSection("testimonials", "a", { items: [{ ...review, quote: "Lovely" }] })],
+    ["strip photo", makeSection("photo_strip", "a", { photos: [{ url: photo, alt: "", href: "" }] })],
+    ["scrolling word", makeSection("scrolling_words", "a", { words: ["", "Handmade"] })],
+    ["spotlight product", makeSection("product_spotlight", "a", { productId: uuid(1) })],
+    ["spotlight title", makeSection("product_spotlight", "a", { title: "Our favourite" })],
+    ["spotlight text", makeSection("product_spotlight", "a", { body: "Six yards" })],
+    ["spotlight photo", makeSection("product_spotlight", "a", { imageUrl: photo })],
+    ["before photo", makeSection("before_after", "a", { beforeUrl: photo })],
+    ["after photo", makeSection("before_after", "a", { afterUrl: photo })],
+    ["before label", makeSection("before_after", "a", { beforeLabel: "Day 1" })],
+    ["after label", makeSection("before_after", "a", { afterLabel: "Day 30" })],
+    ["look photo", makeSection("shop_look", "a", { imageUrl: photo })],
+    ["look point", makeSection("shop_look", "a", { points: [{ id: "1", x: 10, y: 10, productId: null }] })],
+    ["tile photo", makeSection("tile_mosaic", "a", { tiles: [{ imageUrl: photo, imageAlt: "", label: "", href: "" }] })],
+    ["tile label", makeSection("tile_mosaic", "a", { tiles: [{ imageUrl: "", imageAlt: "", label: "Sarees", href: "" }] })],
+    ["step photo", makeSection("story_steps", "a", { steps: [{ imageUrl: photo, imageAlt: "", title: "", body: "" }] })],
+    ["step title", makeSection("story_steps", "a", { steps: [{ imageUrl: "", imageAlt: "", title: "We weave", body: "" }] })],
+    ["step text", makeSection("story_steps", "a", { steps: [{ imageUrl: "", imageAlt: "", title: "", body: "By hand" }] })],
+  ])("keeps a section with a written %s, hidden, when a theme does not use it", (_name, section) => {
+    expect(hasMerchantContent(section)).toBe(true);
+    const theme = { ...findTheme("fresh-mart"), sections: ["catalog" as const] };
+    const next = installTheme(storeLayoutSchema.parse({ sections: [section] }), theme, { applyLayout: true });
+    expect(next.sections.find((s) => s.id === "a")).toMatchObject({ visible: false });
+  });
+
+  it.each<[string, LayoutSection]>([
+    ...(["hero", "trust_badges", "countdown", "testimonials", "photo_strip", "scrolling_words", "product_spotlight", "before_after", "shop_look", "tile_mosaic", "story_steps"] as const)
+      .map((type): [string, LayoutSection] => [`fresh ${type}`, makeSection(type)]),
+    ["festive countdown", makeSection("countdown", "a", { style: "festive", title: FESTIVE_TEXT.title })],
+    ["countdown with only an end date", makeSection("countdown", "a", { endsAt: "2027-01-01T00:00:00Z" })],
+    ["sample review", makeSection("testimonials", "a", { items: [{ ...review, name: "Customer", quote: "Lovely quality and quick delivery!" }] })],
+    ["blank review", makeSection("testimonials", "a", { items: [review] })],
+    ["blank strip row", makeSection("photo_strip", "a", { photos: [{ url: "", alt: "", href: "" }] })],
+    ["blank tile", makeSection("tile_mosaic", "a", { tiles: [{ imageUrl: "", imageAlt: "", label: "", href: "" }] })],
+    ["blank step", makeSection("story_steps", "a", { steps: [{ imageUrl: "", imageAlt: "", title: "", body: "" }] })],
+    ["blank words", makeSection("scrolling_words", "a", { words: ["", ""] })],
+    ["retitled empty strip", makeSection("photo_strip", "a", { title: "From our studio" })],
+    ["retitled empty mosaic", makeSection("tile_mosaic", "a", { title: "Shop the season" })],
+    ["retitled empty steps", makeSection("story_steps", "a", { title: "How it is made" })],
+    ["retitled empty before and after", makeSection("before_after", "a", { title: "Look" })],
+    ["retitled empty look", makeSection("shop_look", "a", { title: "Look" })],
+  ])("a %s is not something the merchant wrote", (_name, section) => {
+    expect(hasMerchantContent(section)).toBe(false);
   });
 
   it("style-only install keeps sections and can keep brand colours", () => {

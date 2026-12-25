@@ -314,7 +314,7 @@ export async function loadLayoutSectionProducts(
   const featured = layout.sections.filter(
     (section): section is LayoutSection<"featured_products"> => Boolean(options.pageFeatured) && section.visible && section.type === "featured_products"
   );
-  const videoIds = layoutProductIds(layout);
+  const linkedIds = layoutProductIds(layout);
   const rowCategories = layoutCategoryRowIds(layout, activeCategoryIds);
   const categoryIds = [...new Set([...layoutCollectionCategoryIds(layout), ...Object.values(rowCategories).flat()])];
   const { data: members } = categoryIds.length
@@ -359,7 +359,7 @@ export async function loadLayoutSectionProducts(
   const inCategory = (categoryId: string) => [...(cardsByCategory.get(categoryId)?.values() ?? [])];
   const wanted = [...new Set([
     ...featured.flatMap((section) => section.settings.productIds),
-    ...videoIds,
+    ...linkedIds,
     ...collections.flatMap((section) => inCategory(section.settings.categoryId!).slice(0, 40)),
     ...Object.values(rowCategories).flat().flatMap((id) => inCategory(id).slice(0, 24)),
   ])];

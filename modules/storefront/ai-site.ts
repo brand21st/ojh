@@ -226,6 +226,7 @@ export function buildLayoutFromAi(raw: unknown, store: StoreContext, brief: stri
   const base = storeLayoutSchema.parse({
     themeId,
     tokens,
+    motion: current?.motion,
     sections: ordered,
     header: {
       announcement: { enabled: typeof announcement.text === "string" && announcement.text.trim().length > 0, text: announcement.text, style: announcement.style },

@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/hooks/use-api";
-import { layoutTokensSchema, SECTION_LABELS, type LayoutTokens } from "@/modules/storefront/layout/schema";
+import { layoutTokensSchema, SECTION_LABELS, type LayoutSection, type LayoutTokens, type StoreLayout } from "@/modules/storefront/layout/schema";
+import { completeTestimonials } from "@/modules/storefront/layout/premium";
 import {
   applyLayoutPreset,
   isLayoutRecommended,
@@ -27,6 +28,22 @@ import { cardStyle, FONT_STACK, RADIUS } from "./theme-tokens";
 import { useBuilderMutations, useCanEditStore, useStoreBuilder, useStorefront } from "./use-store-builder";
 
 const DEFAULT_TOKENS = layoutTokensSchema.parse({});
+
+/** Sections this layout adds that the merchant still has to fill in. */
+export function sectionsToFill(draft: StoreLayout | null, layout: StoreLayoutPreset) {
+  const next = applyLayoutPreset(draft, layout);
+  return layout.needsContent.filter((type) => {
+    const section = next.sections.find((s) => s.type === type && s.visible);
+    if (!section) return false;
+    const before = draft?.sections.find((s) => s.id === section.id);
+    const settings = (before ?? section).settings as Record<string, unknown>;
+    if (type === "testimonials") return !completeTestimonials((settings as LayoutSection<"testimonials">["settings"]).items).length;
+    if (type === "video_shopping") return !(settings.videos as unknown[] | undefined)?.length;
+    if (type === "rich_text") return !settings.body;
+    if (type === "promo_banner") return !settings.body && !settings.ctaHref;
+    return !before;
+  });
+}
 
 /** One wireframe row per block, drawn in the store's current theme tokens. */
 function WireBlock({ block, tokens }: { block: LayoutBlock; tokens: LayoutTokens }) {
@@ -196,23 +213,6 @@ export function LayoutGallery() {
     }
   }
 
-  // Sections this layout adds that the merchant still has to fill in.
-  const toFill = (layout: StoreLayoutPreset) => {
-    const current = builder.data?.draft.layout.sections ?? [];
-    const next = applyLayoutPreset(builder.data?.draft.layout ?? null, layout);
-    return layout.needsContent.filter((type) => {
-      const section = next.sections.find((s) => s.type === type && s.visible);
-      if (!section) return false;
-      const before = current.find((s) => s.id === section.id);
-      const settings = (before ?? section).settings as Record<string, unknown>;
-      if (type === "testimonials") return !(settings.items as unknown[] | undefined)?.length;
-      if (type === "video_shopping") return !(settings.videos as unknown[] | undefined)?.length;
-      if (type === "rich_text") return !settings.body;
-      if (type === "promo_banner") return !settings.body && !settings.ctaHref;
-      return !before;
-    });
-  };
-
   if (builder.isError) {
     return <div className="rounded-xl border border-border bg-card p-6 text-center text-sm">Could not load layouts. <Button size="xs" variant="ghost" onClick={() => void builder.refetch()}>Retry</Button></div>;
   }
@@ -297,7 +297,7 @@ export function LayoutGallery() {
             </DialogDescription>
           </DialogHeader>
           {applying ? (() => {
-            const fill = new Set(toFill(applying));
+            const fill = new Set(sectionsToFill(builder.data?.draft.layout ?? null, applying));
             const order = applyLayoutPreset(builder.data?.draft.layout ?? null, applying).sections.filter((section) => section.visible);
             return (
               <div className="rounded-xl border border-border bg-surface-soft/60 p-3">
