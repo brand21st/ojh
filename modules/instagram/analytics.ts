@@ -20,7 +20,10 @@ export type Funnel = {
   dmed: number;
   /** People whose DM Instagram never confirmed, and who did not react to it either. Not part of `dmed`. */
   notConfirmed: number;
-  /** Of `dmed`: wrote back within 7 days. */
+  /**
+   * Of `dmed`: wrote back within 7 days. A message answers only the newest DM before it. So someone who writes after two DMs
+   * counts as not answered on the first one's post, and in a period that ends before the second.
+   */
   answered: number;
   /** Of `dmed`: opened a Buy now link of this campaign. */
   tapped: number;
@@ -93,7 +96,7 @@ export type CampaignReport = {
 export type AccountReport = {
   /** The last days, today included. The same as instagramStats. */
   now: Totals;
-  /** The same number of whole days before these. */
+  /** The same stretch moved back by the number of days, up to the same time of day, because today is not over. So part of a day lies between the two. */
   before: Totals;
   /** Adds up to `now`. */
   bySource: { campaigns: Totals; chats: Totals };

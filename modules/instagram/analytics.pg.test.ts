@@ -12,7 +12,7 @@ import { accountReport, campaignList, campaignReport, reportCsv, type AccountRep
 import { ORG, OTHER_ORG, addProduct, createShopDb, resetShops } from "@/modules/instagram/reply.testkit";
 import { instagramStats } from "@/modules/instagram/stats";
 
-/** 17:30 in India. The last 7 days are 19 to 25 December, the 7 before them 12 to 18 December. */
+/** 17:30 in India. The last 7 days are 19 to 25 December, the 7 before them 12 to 18 December, 17:30. */
 const NOW = "2026-12-25T12:00:00Z";
 const DAY = 24 * 60 * 60_000;
 
@@ -340,7 +340,8 @@ describe("a shop worked out by hand", () => {
 
     const result = await accountReport(admin, ORG, 7);
     expect(result.now).toEqual(totals(4, 6, 4, 3299.75));
-    expect(result.before).toEqual(totals(3, 4, 1, 100));
+    // Without Indu's order: at this time of the day it had not been placed.
+    expect(result.before).toEqual(totals(3, 4, 0, 0));
     expect(result.bySource).toEqual({ campaigns: totals(3, 4, 3, 2999.5), chats: totals(1, 2, 1, 300.25) });
     expect(result.campaigns.map(({ id, status, dms, chats, taps, orders, sales }) => [id, status, dms, chats, taps, orders, sales])).toEqual([
       [a, "active", 5, 1, 3, 2, 1999.5],
@@ -431,14 +432,29 @@ describe("the account", () => {
 
   it("counts a chat that goes on in both periods", async () => {
     const asha = await chat("asha");
-    await writes(asha, "18 23:59");
+    await writes(asha, "18 17:29");
     await writes(asha, "19 00:01");
     await writes(asha, "11 23:59");
     const result = await accountReport(admin, ORG, 7);
     expect([result.now.chats, result.before.chats]).toEqual([1, 1]);
     // The seller's own messages are not the customer's.
-    await rows("update instagram_messages set direction = 'outbound', sender = 'seller' where created_at = $1", [at("18 23:59")]);
+    await rows("update instagram_messages set direction = 'outbound', sender = 'seller' where created_at = $1", [at("18 17:29")]);
     expect((await accountReport(admin, ORG, 7)).before.chats).toBe(0);
+  });
+
+  it("compares with the same stretch of time, not with whole days", async () => {
+    for (const time of ["11 23:59", "12 00:01", "18 17:29", "18 17:31", "18 23:00"]) {
+      await order(await link(null, saree, time), 100, time);
+      await writes(await chat(time), time);
+    }
+    const result = await accountReport(admin, ORG, 7);
+    expect([result.now, result.before]).toEqual([totals(0, 0, 0, 0), totals(2, 2, 2, 200)]);
+    // Later that day the evening counts too.
+    vi.setSystemTime(india("25 23:30"));
+    expect((await accountReport(admin, ORG, 7)).before).toEqual(totals(4, 4, 4, 400));
+    // Early on a day nothing of that day a week ago.
+    vi.setSystemTime(india("25 00:30"));
+    expect((await accountReport(admin, ORG, 7)).before).toEqual(totals(1, 1, 1, 100));
   });
 
   it("notes when the AI hands a chat over, and only then", async () => {
@@ -453,6 +469,11 @@ describe("the account", () => {
     await rows("update instagram_chats set ai_state = 'on'");
     expect((await noted())?.toISOString()).toBe(at("20 10:00"));
     expect((await accountReport(admin, ORG, 7)).ai.handedOver).toBe(1);
+    // Handed over again, after the seller turned AI back on.
+    await rows("update instagram_chats set ai_state = 'needs_you'");
+    expect((await noted())!.getTime()).toBeGreaterThan(india("20 10:00").getTime());
+    await insert("instagram_chats", { organization_id: ORG, connection_id: await connection(), customer_igsid: "new", ai_state: "needs_you" });
+    expect(await rows("select 1 from instagram_chats where needs_you_at is null")).toEqual([]);
   });
 
   it("shows zeros for a workspace with nothing", async () => {
@@ -590,7 +611,7 @@ it("keeps the figures in order on made-up shops", async () => {
   }
   const [{ chats: wrote }] = await rows<{ chats: number }>(
     "select count(distinct chat_id)::int as chats from instagram_messages where direction = 'inbound' and created_at >= $1 and created_at < $2",
-    ["2026-10-26T18:30:00Z", "2026-11-25T18:30:00Z"]
+    ["2026-10-26T18:30:00Z", "2026-11-25T12:00:00Z"]
   );
   expect((await accountReport(admin, ORG, 30)).before.chats).toBe(wrote);
 
