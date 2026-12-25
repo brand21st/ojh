@@ -21,6 +21,7 @@ function shop(options: Options = {}) {
     order_line_items: [],
     shipments: [],
     accounting_account_totals: [],
+    journal_entries: [],
   };
   const order = (id: string, parcels: Row[], items: Row[] = [{}], extra: Row = {}) => {
     tables.orders!.push({ id, organization_id: ORG, order_number: `#${id}`, total_amount: "1180.00", shipping_amount: "0", shipping_address_id: "kerala", metadata: {}, ...extra });
@@ -37,12 +38,14 @@ function shop(options: Options = {}) {
     if (!("totals" in payload)) throw new Error("not a draft");
     return payload;
   };
+  const posted = (id: string, event: string, on: string) =>
+    tables.journal_entries!.push({ id: `${id}-${event}`, organization_id: ORG, source_type: "order", source_id: id, source_event: event, entry_date: on, reversal_of: null });
   /** Sales and returned order numbers of a month. */
   const month = async (m: number, year?: number) => {
     const { invoiceCount, creditNotes, totals } = await draft(m, year);
     return { sales: invoiceCount, returns: creditNotes.unregistered.map((note) => [note.orderNumber, note.date]), taxable: totals.taxablePaise };
   };
-  return { ...db, tables, order, draft, month };
+  return { ...db, tables, order, posted, draft, month };
 }
 const booked = (on: string, extra: Row = {}): Row => ({ booked_at: on + NOON, ...extra });
 const back = (on: string | null, seen: string): Row => ({ status: "RTO", rto_initiated_at: on && on + NOON, updated_at: seen + NOON });
@@ -90,6 +93,36 @@ describe("which sales and returns a month holds", () => {
     s.order("a", [booked("2026-12-01", back("2026-11-30", "2026-12-01"))]);
     expect(await s.month(11)).toMatchObject({ sales: 0, returns: [] });
     expect(await s.month(12)).toEqual({ sales: 1, returns: [["#a", "2026-12-01"]], taxable: 0 });
+  });
+
+  describe("a return already in the books", () => {
+    it("keeps its month when the parcel changes later", async () => {
+      const s = shop();
+      s.order("a", [booked("2026-10-20", back("2026-12-03", "2026-12-03"))]);
+      s.posted("a", "rto", "2026-11-28");
+      expect((await s.month(11)).returns).toEqual([["#a", "2026-11-28"]]);
+      expect((await s.month(12)).returns).toEqual([]);
+      // A second parcel, or a corrected status, does not take it back either.
+      s.tables.shipments![0]!.status = "DELIVERED";
+      expect((await s.month(11)).returns).toEqual([["#a", "2026-11-28"]]);
+    });
+
+    it("counts by its parcels again after it was reversed by hand", async () => {
+      const s = shop();
+      s.order("a", [booked("2026-10-20", back("2026-12-03", "2026-12-03"))]);
+      s.posted("a", "rto", "2026-11-28");
+      s.tables.journal_entries!.push({ id: "r", organization_id: ORG, source_type: "reversal", source_id: "a-rto", source_event: "reverse", entry_date: "2026-12-20", reversal_of: "a-rto" });
+      expect((await s.month(11)).returns).toEqual([]);
+      expect((await s.month(12)).returns).toEqual([["#a", "2026-12-03"]]);
+    });
+
+    it("of another workspace is ignored", async () => {
+      const s = shop();
+      s.order("a", [booked("2026-10-20", back("2026-12-03", "2026-12-03"))]);
+      s.posted("a", "rto", "2026-11-28");
+      s.tables.journal_entries![0]!.organization_id = "org-2";
+      expect((await s.month(11)).returns).toEqual([]);
+    });
   });
 
   it("uses the India date at a month's edge", async () => {
@@ -151,7 +184,7 @@ describe("rates", () => {
 
 describe("failed reads and writes", () => {
   it("a failed read never shows as zero", async () => {
-    for (const table of ["accounting_settings", "gst_registrations", "shipments", "orders", "order_line_items", "addresses", "accounting_items", "accounting_account_totals"]) {
+    for (const table of ["accounting_settings", "gst_registrations", "shipments", "orders", "order_line_items", "addresses", "accounting_items", "accounting_account_totals", "journal_entries"]) {
       const s = shop({ fail: (call) => call.table === table && call.kind === "read" });
       s.order("a", [booked("2026-12-10")]);
       await expect(computeGstReturn(s.supabase, ORG, { type: "GSTR3B", month: 12, year: 2026 }), table).rejects.toThrow();

@@ -5,7 +5,7 @@ import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
 import { ensureChartOfAccounts } from "@/modules/ai-accountant/chart";
 import { loadBooksContext } from "@/modules/ai-accountant/books-context";
-import { fetchAllIn } from "@/lib/supabase/fetch-all";
+import { fetchAll, fetchAllIn } from "@/lib/supabase/fetch-all";
 import { collectCorrections, collectEntries, logProblems, type Collected } from "@/modules/ai-accountant/ledger/collect";
 import { assertBalanced, type PostingEntry, type PostingLine } from "@/modules/ai-accountant/ledger/posting-rules";
 import { istDate } from "@/modules/ai-accountant/period";
@@ -281,6 +281,35 @@ export async function reverseEntry(supabase: SupabaseClient, organizationId: str
   return { entryId: String(data) };
 }
 
+const JOURNAL_COLUMNS =
+  "id, entry_number, entry_date, memo, source_type, source_id, source_event, reversal_of, status, journal_lines(id, debit_paise, credit_paise, memo, party, gst_component, ledger_accounts(code, name, type))";
+
+export type JournalLine = {
+  debit_paise: number;
+  credit_paise: number;
+  memo: string | null;
+  party: string | null;
+  gst_component: string | null;
+  ledger_accounts: { code: string; name: string } | Array<{ code: string; name: string }> | null;
+};
+export type JournalEntry = { entry_number: number; entry_date: string; memo: string | null; source_type: string | null; journal_lines: JournalLine[] | null };
+
+/** Every entry of a period with its lines, oldest first. */
+export async function listAllJournal(supabase: SupabaseClient, organizationId: string, period: { from: string; to: string }) {
+  // Read by number: entries posted meanwhile come last, so they cannot shift the pages.
+  const entries = await fetchAll<JournalEntry>((from, to) =>
+    supabase
+      .from("journal_entries")
+      .select(JOURNAL_COLUMNS)
+      .eq("organization_id", organizationId)
+      .gte("entry_date", period.from)
+      .lte("entry_date", period.to)
+      .order("entry_number")
+      .range(from, to)
+  );
+  return entries.sort((a, b) => (a.entry_date === b.entry_date ? 0 : a.entry_date < b.entry_date ? -1 : 1));
+}
+
 export async function listJournal(
   supabase: SupabaseClient,
   organizationId: string,
@@ -290,10 +319,7 @@ export async function listJournal(
   const page = Math.max(input.page ?? 1, 1);
   let query = supabase
     .from("journal_entries")
-    .select(
-      "id, entry_number, entry_date, memo, source_type, source_id, source_event, reversal_of, status, journal_lines(id, debit_paise, credit_paise, memo, party, gst_component, ledger_accounts(code, name, type))",
-      { count: "exact" }
-    )
+    .select(JOURNAL_COLUMNS, { count: "exact" })
     .eq("organization_id", organizationId)
     .gte("entry_date", input.from)
     .lte("entry_date", input.to)

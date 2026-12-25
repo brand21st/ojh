@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export type AccountType = "ASSET" | "LIABILITY" | "EQUITY" | "REVENUE" | "EXPENSE";
 
@@ -101,10 +102,14 @@ export async function ensureChartOfAccounts(supabase: SupabaseClient, organizati
 
 export async function listAccounts(supabase: SupabaseClient, organizationId: string) {
   await ensureChartOfAccounts(supabase, organizationId);
-  const { data } = await supabase
-    .from("ledger_accounts")
-    .select("id, code, name, type, system_key, is_system")
-    .eq("organization_id", organizationId)
-    .order("code");
-  return data ?? [];
+  type Account = { id: string; code: string; name: string; type: string; system_key: string | null; is_system: boolean };
+  // The code is unique in a workspace.
+  return fetchAll<Account>((from, to) =>
+    supabase
+      .from("ledger_accounts")
+      .select("id, code, name, type, system_key, is_system")
+      .eq("organization_id", organizationId)
+      .order("code")
+      .range(from, to)
+  );
 }

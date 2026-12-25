@@ -7,9 +7,9 @@ import { writeWorkbook, type SheetInput } from "@/lib/xlsx/write";
 import { writeAccountingAudit } from "@/modules/ai-accountant/audit";
 import { listAccounts } from "@/modules/ai-accountant/chart";
 import { listAllReconciliations } from "@/modules/ai-accountant/cod/ingest";
-import { listExpenses } from "@/modules/ai-accountant/expenses";
+import { listAllExpenses } from "@/modules/ai-accountant/expenses";
 import { prepareGstReturn } from "@/modules/ai-accountant/gst-service";
-import { listJournal } from "@/modules/ai-accountant/ledger/post";
+import { listAllJournal, type JournalLine } from "@/modules/ai-accountant/ledger/post";
 import { buildTallyXml } from "@/modules/ai-accountant/exports/tally";
 import { AI_ACCOUNTANT_BUCKET, signedUrl } from "@/modules/ai-accountant/receipts";
 import { balanceSheet, cashflow, profitAndLoss, trialBalance } from "@/modules/ai-accountant/reports/service";
@@ -27,22 +27,9 @@ export const exportSchema = z.object({
 
 const rs = (paise: number | string | null | undefined) => (paise === null || paise === undefined ? null : Number(paise) / 100);
 
-type Line = { debit_paise: number; credit_paise: number; memo?: string | null; party?: string | null; gst_component?: string | null; ledger_accounts?: unknown };
-type Entry = { entry_number: number; entry_date: string; memo: string | null; source_type: string | null; journal_lines?: Line[] };
-
-function account(line: Line) {
-  const value = line.ledger_accounts as { code: string; name: string } | Array<{ code: string; name: string }> | null;
+function account(line: JournalLine) {
+  const value = line.ledger_accounts;
   return (Array.isArray(value) ? value[0] : value) ?? { code: "", name: "" };
-}
-
-async function allJournal(supabase: SupabaseClient, organizationId: string, period: Period): Promise<Entry[]> {
-  const out: Entry[] = [];
-  for (let page = 1; page <= 100; page += 1) {
-    const chunk = await listJournal(supabase, organizationId, { ...period, page, pageSize: 200 });
-    out.push(...(chunk.entries as unknown as Entry[]));
-    if (out.length >= chunk.total || !chunk.entries.length) break;
-  }
-  return out.reverse();
 }
 
 function statementRows(title: string, sections: Array<{ heading: string; lines: Array<{ code: string; name: string; amountPaise: number }>; totalPaise?: number }>, footer: Array<[string, number]>, notes: string[]) {
@@ -76,7 +63,7 @@ export async function buildExport(
   switch (kind) {
     case "JOURNAL": {
       const rows: SheetInput["rows"] = [["Entry #", "Date", "Memo", "Source", "Account code", "Account", "Debit (₹)", "Credit (₹)", "Party", "GST", "Line memo"]];
-      for (const entry of await allJournal(supabase, organizationId, period)) {
+      for (const entry of await listAllJournal(supabase, organizationId, period)) {
         for (const line of entry.journal_lines ?? []) {
           const acc = account(line);
           rows.push([
@@ -249,18 +236,18 @@ export async function buildExport(
       return { sheets: [{ name: "COD reconciliation", rows }] };
     }
     case "EXPENSES": {
-      const data = await listExpenses(supabase, organizationId, period);
+      const data = await listAllExpenses(supabase, organizationId, period);
       const rows: SheetInput["rows"] = [["Date", "Category", "Vendor", "Amount (₹)", "GST (₹)", "Rate %", "Paid from", "Memo"]];
-      for (const e of data.expenses as Array<Record<string, unknown>>) {
+      for (const e of data.expenses) {
         rows.push([
-          e.incurred_on as string,
-          e.category as string,
-          (e.vendor_name as string) ?? null,
-          rs(e.amount_paise as number),
-          rs(e.tax_paise as number),
+          e.incurred_on,
+          e.category,
+          e.vendor_name,
+          rs(e.amount_paise),
+          rs(e.tax_paise),
           Number(e.rate_bps ?? 0) / 100,
-          e.payment_account_key as string,
-          (e.memo as string) ?? null,
+          e.payment_account_key,
+          e.memo,
         ]);
       }
       return { sheets: [{ name: "Expenses", rows }] };
@@ -268,7 +255,7 @@ export async function buildExport(
     case "TALLY": {
       const [accounts, entries, { data: org, error }] = await Promise.all([
         listAccounts(supabase, organizationId),
-        allJournal(supabase, organizationId, period),
+        listAllJournal(supabase, organizationId, period),
         supabase.from("organizations").select("name").eq("id", organizationId).maybeSingle(),
       ]);
       if (error) throw new Error(error.message, { cause: error });
@@ -320,13 +307,23 @@ export async function createExport(supabase: SupabaseClient, organizationId: str
     const path = `${organizationId}/exports/${row.id}-${body.kind.toLowerCase()}-${body.from}-${body.to}.${file.ext}`;
     const { error: uploadError } = await supabase.storage.from(AI_ACCOUNTANT_BUCKET).upload(path, file.bytes, { upsert: true, contentType: file.contentType });
     if (uploadError) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not store the export.");
-    await supabase.from("accounting_exports").update({ file_path: path, byte_size: file.bytes.byteLength }).eq("id", row.id);
+    const { error: saveError } = await supabase
+      .from("accounting_exports")
+      .update({ file_path: path, byte_size: file.bytes.byteLength })
+      .eq("organization_id", organizationId)
+      .eq("id", row.id);
+    if (saveError) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not save the export. Please try again.");
     await writeAccountingAudit(supabase, { organizationId, actorId: userId, action: "export.created", targetType: "accounting_export", targetId: row.id, metadata: body });
     return { id: row.id as string, url: await signedUrl(supabase, organizationId, path) };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Export failed.";
     logError("ai_accountant.export_failed", { organizationId, kind: body.kind, message });
-    await supabase.from("accounting_exports").update({ status: "FAILED", error_message: message.slice(0, 300) }).eq("id", row.id);
+    const { error: statusError } = await supabase
+      .from("accounting_exports")
+      .update({ status: "FAILED", error_message: message.slice(0, 300) })
+      .eq("organization_id", organizationId)
+      .eq("id", row.id);
+    if (statusError) logError("ai_accountant.export_status_failed", { organizationId, exportId: row.id, message: statusError.message });
     throw error instanceof AppError ? error : new AppError(ERROR_CODES.JOB_FAILED, "The export failed.");
   }
 }

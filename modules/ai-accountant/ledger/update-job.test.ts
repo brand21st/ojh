@@ -39,7 +39,7 @@ beforeEach(() => {
     clock += monthMs;
     return { posted: 10, skipped: 1, failed: 1, bySource: {} };
   });
-  computeGstReturn.mockReset().mockResolvedValue({ payload: { type: "GSTR3B", status: "NEEDS_REVIEW", missing: { tax_rate: 3, place_of_supply: 1 }, totalCashPaise: 4200 } });
+  computeGstReturn.mockReset().mockResolvedValue({ payload: { type: "GSTR3B", status: "NEEDS_REVIEW", missing: { tax_rate: 3, place_of_supply: 1 }, incompleteCount: 4, totalCashPaise: 4200 } });
   errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -64,7 +64,7 @@ describe("runLedgerUpdate", () => {
     expect(months()).toEqual([[ORG, "2026-10-15", "2026-10-31"], [ORG, "2026-11-01", "2026-11-30"], [ORG, "2026-12-01", TODAY]]);
     expect(w.settings()).toMatchObject({
       last_synced_at: ago(0),
-      update_state: { state: "idle", startedAt: ago(0), through: "2026-12", posted: 30, failed: 3, gst: { month: "2026-12", payablePaise: 4200, ordersMissingRate: 3 } },
+      update_state: { state: "idle", startedAt: ago(0), through: "2026-12", posted: 30, failed: 3, gst: { month: "2026-12", payablePaise: 4200, ordersMissingRate: 3, ordersLeftOut: 4 } },
     });
     expect(computeGstReturn).toHaveBeenCalledWith(w.supabase, ORG, { type: "GSTR3B", month: 12, year: 2026 });
   });
@@ -99,7 +99,7 @@ describe("runLedgerUpdate", () => {
   });
 
   it("a failure keeps the old updated time", async () => {
-    const gst = { month: "2026-11", payablePaise: 7, ordersMissingRate: 0 };
+    const gst = { month: "2026-11", payablePaise: 7, ordersMissingRate: 0, ordersLeftOut: 2 };
     const w = workspace([jobRow("a", { progress: { from: "2026-11-01", to: TODAY } })], { settings: { update_state: { state: "idle", gst } } });
     syncLedger.mockRejectedValueOnce(new Error("relation orders: Asha 98470 failed"));
     await expect(w.run("a")).rejects.toMatchObject({ message: "relation orders: Asha 98470 failed", code: "TEMPORARY_PROVIDER_FAILURE" });
@@ -494,8 +494,13 @@ describe("parseUpdateState", () => {
     expect(parseUpdateState({ state: "failed", startedAt: 5, through: "2026-11", posted: 3, failed: -1, gst: { month: 1 }, note: "x" })).toEqual({
       state: "failed", through: "2026-11", posted: 3,
     });
-    const gst = { month: "2026-12", payablePaise: 1, ordersMissingRate: 0 };
+    const gst = { month: "2026-12", payablePaise: 1, ordersMissingRate: 0, ordersLeftOut: 5 };
     expect(parseUpdateState({ state: "idle", gst })).toEqual({ state: "idle", gst });
     expect(parseUpdateState({ state: "idle", gst: null })).toEqual({ state: "idle", gst: null });
+  });
+
+  it("reads an estimate saved before left-out orders were counted", () => {
+    const gst = { month: "2026-12", payablePaise: 1, ordersMissingRate: 3 };
+    expect(parseUpdateState({ state: "idle", gst }).gst).toEqual({ ...gst, ordersLeftOut: 3 });
   });
 });

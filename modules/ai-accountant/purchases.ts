@@ -1,9 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import { writeAccountingAudit } from "@/modules/ai-accountant/audit";
 import { loadBooksContext } from "@/modules/ai-accountant/books-context";
 import { PAYMENT_ACCOUNTS, PURCHASE_CATEGORIES, ensureChartOfAccounts } from "@/modules/ai-accountant/chart";
+import { LIST_LIMIT } from "@/modules/ai-accountant/expenses";
 import { gstinStateCode } from "@/modules/ai-accountant/gst";
 import { purchaseEntry, splitTax, type GstSplit } from "@/modules/ai-accountant/ledger/posting-rules";
 import { postEntry, reverseSourceEntries } from "@/modules/ai-accountant/ledger/post";
@@ -37,25 +39,29 @@ export function purchaseTax(body: PurchaseInput, merchantState: string | null): 
   return { gst: splitTax(taxPaise, merchantState, supplierState ?? merchantState), supplierState };
 }
 
+type PurchaseRow = Record<"cgst_paise" | "sgst_paise" | "igst_paise" | "total_paise", string | number | null> & { id: string; itc_eligible: boolean };
+
+/** The latest purchases of a period, with the count and totals of all of them. */
 export async function listPurchases(supabase: SupabaseClient, organizationId: string, input: { from: string; to: string }) {
-  const { data, error } = await supabase
-    .from("purchase_invoices")
-    .select(
-      "id, vendor_name, invoice_number, invoice_date, gstin, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, rate_bps, category, itc_eligible, payment_account_key, receipt_path, created_at"
-    )
-    .eq("organization_id", organizationId)
-    .is("deleted_at", null)
-    .gte("invoice_date", input.from)
-    .lte("invoice_date", input.to)
-    .order("invoice_date", { ascending: false })
-    .limit(500);
-  if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not load purchases.");
-  const rows = data ?? [];
+  const rows = await fetchAll<PurchaseRow>((from, to) =>
+    supabase
+      .from("purchase_invoices")
+      .select(
+        "id, vendor_name, invoice_number, invoice_date, gstin, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, rate_bps, category, itc_eligible, payment_account_key, receipt_path, created_at"
+      )
+      .eq("organization_id", organizationId)
+      .is("deleted_at", null)
+      .gte("invoice_date", input.from)
+      .lte("invoice_date", input.to)
+      .order("invoice_date", { ascending: false })
+      .order("id")
+      .range(from, to)
+  );
   const itcPaise = rows
     .filter((row) => row.itc_eligible)
     .reduce((sum, row) => sum + Number(row.cgst_paise) + Number(row.sgst_paise) + Number(row.igst_paise), 0);
   const totalPaise = rows.reduce((sum, row) => sum + Number(row.total_paise ?? 0), 0);
-  return { purchases: rows, totalPaise, itcPaise };
+  return { purchases: rows.slice(0, LIST_LIMIT), count: rows.length, totalPaise, itcPaise };
 }
 
 async function persistAndPost(

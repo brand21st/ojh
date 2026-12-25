@@ -7,7 +7,7 @@ import { loadBooksContext, type BooksContext } from "@/modules/ai-accountant/boo
 import { computeGst, stateCodeFromName } from "@/modules/ai-accountant/gst";
 import { buildGstr1, buildGstr3b, type CreditLedger, type SupplyLine } from "@/modules/ai-accountant/gst-returns";
 import { itemKey, loadOrderLines, type OrderLine } from "@/modules/ai-accountant/items";
-import { loadPeriodParcels, returnDate, sentParcels } from "@/modules/ai-accountant/ledger/collect";
+import { loadOrderEntries, loadPeriodParcels, returnDate, sentParcels } from "@/modules/ai-accountant/ledger/collect";
 import { paiseFromNumeric } from "@/modules/ai-accountant/money";
 import { istDate, monthPeriod } from "@/modules/ai-accountant/period";
 import { accountTotals } from "@/modules/ai-accountant/reports/service";
@@ -222,12 +222,36 @@ async function loadRates(supabase: SupabaseClient, organizationId: string) {
   };
 }
 
+/** Orders with a return in the books in a month. A later parcel change can hide them from the parcel search. */
+async function ordersReturnedInBooks(supabase: SupabaseClient, organizationId: string, month: { from: string; to: string }) {
+  const rows = await fetchAll<{ source_id: string }>((from, to) =>
+    supabase
+      .from("journal_entries")
+      .select("source_id")
+      .eq("organization_id", organizationId)
+      .eq("source_type", "order")
+      .eq("source_event", "rto")
+      .gte("entry_date", month.from)
+      .lte("entry_date", month.to)
+      .order("id")
+      .range(from, to)
+  );
+  return rows.map((row) => row.source_id);
+}
+
 /**
  * Supplies of a month by the ledger's rules, so drafts agree with the books: one sale per order on
- * the day of its first parcel, and one return once every parcel is back.
+ * the day of its first parcel, and one return once every parcel is back. A return already in the
+ * books keeps its date there, unless it was reversed by hand.
  */
 async function supplyLinesForMonth(supabase: SupabaseClient, organizationId: string, ctx: BooksContext, month: { from: string; to: string }) {
-  const { orderIds, parcels } = await loadPeriodParcels(supabase, organizationId, month);
+  const { orderIds, parcels } = await loadPeriodParcels(
+    supabase,
+    organizationId,
+    month,
+    await ordersReturnedInBooks(supabase, organizationId, month)
+  );
+  const books = await loadOrderEntries(supabase, organizationId, orderIds);
   const inMonth = (date: string) => date >= month.from && date <= month.to;
   const events: Array<{ orderId: string; date: string; addressId: string | null; isReturn: boolean }> = [];
   for (const orderId of orderIds) {
@@ -236,7 +260,8 @@ async function supplyLinesForMonth(supabase: SupabaseClient, organizationId: str
     if (!first) continue;
     const addressId = first.shipping_address_id;
     const soldOn = istDate(first.booked_at!);
-    const returnedOn = returnDate(own, soldOn);
+    const posted = books.get(orderId)?.find((entry) => entry.event === "rto" && !entry.reversed);
+    const returnedOn = posted?.date ?? returnDate(own, soldOn);
     if (inMonth(soldOn)) events.push({ orderId, date: soldOn, addressId, isReturn: false });
     if (returnedOn && inMonth(returnedOn)) events.push({ orderId, date: returnedOn, addressId, isReturn: true });
   }

@@ -19,7 +19,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const gst = (month: string) => ({ state: "idle", gst: { month, payablePaise: 1865000, ordersMissingRate: 12 } });
+const gst = (month: string) => ({ state: "idle", gst: { month, payablePaise: 1865000, ordersMissingRate: 12, ordersLeftOut: 15 } });
 
 function books(settings: Row = {}, fail?: (call: { table: string; kind: string }) => boolean) {
   const total = (key: string, debit: number, credit = 0): Row => {
@@ -58,7 +58,7 @@ describe("loadOverview", () => {
         buckets: [{ bucket: "0-15", parcels: 0, amountPaise: 0 }, { bucket: "16-30", parcels: 0, amountPaise: 0 }, { bucket: "30+", parcels: 2, amountPaise: 900 }],
         needsReview: 2,
       },
-      gst: { registered: true, payablePaise: 1865000, ordersMissingRate: 12 },
+      gst: { registered: true, payablePaise: 1865000, ordersMissingRate: 12, ordersLeftOut: 15 },
       todo: { itemsMissingCost: 6, ordersCovered: 398, itemsMissingRate: 4 },
     });
     expect(db.rpcs.find((call) => call.name === "accounting_cost_coverage")!.args).toEqual({ p_org: ORG, p_from: "2027-01-01", p_to: "2027-01-31" });
@@ -67,12 +67,12 @@ describe("loadOverview", () => {
 
   it("does not show a GST estimate from last month", async () => {
     const { gst: shown } = await loadOverview(books({ update_state: gst("2026-12") }).supabase, ORG);
-    expect(shown).toEqual({ registered: true, payablePaise: null, ordersMissingRate: 0 });
+    expect(shown).toEqual({ registered: true, payablePaise: null, ordersMissingRate: 0, ordersLeftOut: 0 });
   });
 
   it.each([false, null])("shows no GST amount when registration is %s", async (registered) => {
     const { gst: shown } = await loadOverview(books({ gst_registered: registered }).supabase, ORG);
-    expect(shown).toEqual({ registered, payablePaise: null, ordersMissingRate: 0 });
+    expect(shown).toEqual({ registered, payablePaise: null, ordersMissingRate: 0, ordersLeftOut: 0 });
   });
 
   it("asks for no item rates when unregistered or a default rate is set", async () => {
@@ -115,13 +115,34 @@ describe("reports", () => {
 });
 
 describe("assistant tools", () => {
-  const ask = async (db: ReturnType<typeof books>, name: string) => {
-    const answer = await runAssistantTool(db.supabase, ORG, name, "{}");
+  const ask = async (db: ReturnType<typeof books>, name: string, args: Row = {}) => {
+    const answer = await runAssistantTool(db.supabase, ORG, name, JSON.stringify(args));
     return answer.ok ? JSON.parse(answer.result!) : answer;
   };
 
   it("get_books_status returns the overview with its warnings", async () => {
     expect(await ask(books(), "get_books_status")).toMatchObject({ pnl: { completeness: "INCOMPLETE", notes: [expect.any(String)] }, cod: { over30Paise: 900 } });
+  });
+
+  it("list_top_expenses adds up every expense and finds the largest of all", async () => {
+    const db = books();
+    db.tables.expenses = Array.from({ length: 2300 }, (_, i) => ({
+      id: `e${String(i).padStart(4, "0")}`, organization_id: ORG, incurred_on: i ? "2026-12-20" : "2026-12-01", category: i ? "rent" : "packaging", amount: i ? 1 : 90, amount_paise: i ? 100 : 9000, deleted_at: null,
+    }));
+    expect(await ask(db, "list_top_expenses", { from: "2026-12-01", to: "2026-12-31" })).toMatchObject({
+      totalPaise: 2299 * 100 + 9000, byCategory: { rent: 229900, packaging: 9000 }, expenseCount: 2300, top: { 0: { amountPaise: 9000 }, length: 10 },
+    });
+  });
+
+  it("get_gst_summary says how many orders are left out", async () => {
+    const db = books();
+    Object.assign(db.tables, {
+      gst_registrations: [{ organization_id: ORG, gstin: "32ABCDE1234F1Z5", state_code: "32" }],
+      shipments: ["a", "b"].map((id) => ({ id, organization_id: ORG, order_id: id, status: "BOOKED", booked_at: "2026-12-05T06:00:00Z", updated_at: "2026-12-05T06:00:00Z", shipping_address_id: id })),
+      addresses: [{ id: "a", organization_id: ORG, state: "Kerala" }, { id: "b", organization_id: ORG, state: "?" }],
+      orders: ["a", "b"].map((id) => ({ id, organization_id: ORG, total_amount: "100.00" })),
+    });
+    expect(await ask(db, "get_gst_summary", { month: 12, year: 2026 })).toMatchObject({ missing: { tax_rate: 1, place_of_supply: 1 }, ordersLeftOut: 2 });
   });
 
   it("get_cod_status adds COD outstanding and hides nothing that needs review", async () => {
@@ -132,6 +153,7 @@ describe("assistant tools", () => {
       outstanding: { totalPaise: 900, parcels: 2 },
       summary: { RECONCILED: 300, UNMATCHED: 1 },
       needsAttention: [{ status: "UNMATCHED", reason: "missing_shipment" }],
+      needsAttentionCount: 1,
     });
   });
 

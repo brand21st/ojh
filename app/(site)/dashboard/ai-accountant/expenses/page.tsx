@@ -260,7 +260,7 @@ export default function ExpensesPage() {
   const list = useQuery({
     queryKey: ["ai-accountant", tab, period.from, period.to],
     queryFn: () =>
-      api<{ expenses?: Expense[]; purchases?: Purchase[]; totalPaise: number; itcPaise?: number; byCategory?: Record<string, number> }>(
+      api<{ expenses?: Expense[]; purchases?: Purchase[]; count: number; totalPaise: number; itcPaise?: number; byCategory?: Record<string, number> }>(
         `/api/v1/ai-accountant/${tab}${qs(period)}`
       ),
   });
@@ -269,6 +269,7 @@ export default function ExpensesPage() {
     onSuccess: () => (toast.success("Removed and reversed in the ledger."), client.invalidateQueries({ queryKey: ["ai-accountant"] })),
     onError: (error: Error) => toast.error(error.message),
   });
+  const shown = (tab === "expenses" ? list.data?.expenses : list.data?.purchases)?.length ?? 0;
   const topCategory = Object.entries(list.data?.byCategory ?? {}).sort((a, b) => b[1] - a[1])[0];
 
   return (
@@ -280,7 +281,7 @@ export default function ExpensesPage() {
         ) : (
           <Kpi label="Input tax credit" value={<Money paise={list.data?.itcPaise ?? 0} />} hint="From eligible supplier invoices" />
         )}
-        <Kpi label="Entries" value={(tab === "expenses" ? list.data?.expenses : list.data?.purchases)?.length ?? 0} />
+        <Kpi label="Entries" value={list.data?.count ?? 0} />
       </div>
       <Card>
         <CardHeader className="gap-3">
@@ -374,7 +375,7 @@ export default function ExpensesPage() {
                       </td>
                     </tr>
                   ))}
-              {list.data && !(tab === "expenses" ? list.data.expenses : list.data.purchases)?.length ? (
+              {list.data && !shown ? (
                 <tr>
                   <td colSpan={7} className={cn(td, "py-10 text-center text-muted")}>
                     Nothing recorded in this period.
@@ -383,6 +384,11 @@ export default function ExpensesPage() {
               ) : null}
             </tbody>
           </TableShell>
+          {list.data && list.data.count > shown ? (
+            <p className="mt-2 text-xs text-muted">
+              Showing the latest {shown} of {list.data.count}. The totals above cover all of them.
+            </p>
+          ) : null}
         </CardContent>
       </Card>
       {tab === "expenses" ? <ExpenseDialog open={open} onOpenChange={setOpen} /> : <PurchaseDialog open={open} onOpenChange={setOpen} />}

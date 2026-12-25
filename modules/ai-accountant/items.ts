@@ -289,6 +289,6 @@ export async function saveItems(supabase: SupabaseClient, organizationId: string
     targetType: "item",
     metadata: { items: items.length, costs: items.filter((item) => item.unitCostPaise !== undefined).length, appliesFrom },
   });
-  await queueUpdateAfterSave(supabase, organizationId, userId);
+  await queueUpdateAfterSave(supabase, organizationId, { userId });
   return { saved: items.length };
 }

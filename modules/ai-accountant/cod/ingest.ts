@@ -10,6 +10,7 @@ import { parseCodFile, type CodColumnMap, type CodExtractedRow } from "@/modules
 import { countReconciliations } from "@/modules/ai-accountant/cod/outstanding";
 import { logProblems } from "@/modules/ai-accountant/ledger/collect";
 import { codRemittanceEntry, type PostingEntry } from "@/modules/ai-accountant/ledger/posting-rules";
+import { queueUpdateAfterSave } from "@/modules/ai-accountant/ledger/update-job";
 import { postEntries } from "@/modules/ai-accountant/ledger/post";
 import { paiseFromNumeric } from "@/modules/ai-accountant/money";
 import { istDate } from "@/modules/ai-accountant/period";
@@ -24,6 +25,17 @@ const IMPORT_CUT_OFF_MS = 15 * 60_000;
 
 export function sourceHash(bytes: Uint8Array | string) {
   return createHash("sha256").update(typeof bytes === "string" ? bytes : Buffer.from(bytes)).digest("hex");
+}
+
+/**
+ * The same file always gives a parcel the same row id. Money is posted once per row id, so a row
+ * that comes back after a failed import does not post again. A UUID of version 8.
+ */
+function reportRowId(organizationId: string, fileHash: string, article: string) {
+  const bytes = createHash("sha256").update(`${organizationId}:${fileHash}:${article}`).digest().subarray(0, 16);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x80;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  return bytes.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
 
 export const columnMapSchema = z
@@ -53,8 +65,8 @@ export function classifyRow(row: CodExtractedRow, shipment: ShipmentMatch | null
 
 type Remittance = { rowId: string; row: CodExtractedRow; fallbackDate: string };
 
-/** Best effort: the books update posts whatever is missing for reconciled rows. */
-async function postRemittances(supabase: SupabaseClient, organizationId: string, remittances: Remittance[]) {
+/** Best effort: the books update posts whatever is missing for reconciled rows. True when nothing is. */
+async function postRemittances(supabase: SupabaseClient, organizationId: string, remittances: Remittance[]): Promise<boolean> {
   const entries: PostingEntry[] = [];
   const problems: string[] = [];
   for (const { rowId, row, fallbackDate } of remittances) {
@@ -73,13 +85,16 @@ async function postRemittances(supabase: SupabaseClient, organizationId: string,
       problems.push(error instanceof Error ? error.message : "unknown");
     }
   }
+  let refused = 0;
   try {
     await ensureChartOfAccounts(supabase, organizationId);
-    await postEntries(supabase, organizationId, entries);
+    // It logs the entries the database refuses itself.
+    refused = (await postEntries(supabase, organizationId, entries)).failed;
   } catch (error) {
     problems.push(error instanceof Error ? error.message : "unknown");
   }
   logProblems("ai_accountant.cod_post_failed", organizationId, problems);
+  return !refused && !problems.length;
 }
 
 export async function previewCodReport(file: File, columnMap?: CodColumnMap | null) {
@@ -93,9 +108,12 @@ function assertDone(error: { message: string } | null) {
   if (error) throw new Error(error.message, { cause: error });
 }
 
+const stillImporting = () => new AppError(ERROR_CODES.CONFLICT, "This file is still being imported. Check again in a few minutes.");
+
 /**
- * The report already stored for this file. One without any reconciliation has posted no money and
- * is replaceable: at once when no rows were read, else only when its import must have been cut off.
+ * The report already stored for this file. `complete`: every row is decided, or a person decided
+ * one, so it stays. `importing`: it may still be on its way. `replaceable`: nothing was read, or its
+ * import was cut off before every row was decided.
  */
 async function findStoredReport(supabase: SupabaseClient, organizationId: string, hash: string) {
   const { data: report, error } = await supabase
@@ -106,15 +124,20 @@ async function findStoredReport(supabase: SupabaseClient, organizationId: string
     .maybeSingle();
   assertDone(error);
   if (!report) return null;
-  const { data: decided, error: decidedError } = await supabase
-    .from("cod_reconciliations")
-    .select("id, cod_report_rows!inner(report_id)")
-    .eq("organization_id", organizationId)
-    .eq("cod_report_rows.report_id", report.id)
-    .limit(1);
-  assertDone(decidedError);
-  const cutOff = Date.now() - Date.parse(report.created_at) > IMPORT_CUT_OFF_MS;
-  return { id: report.id as string, status: report.status as string, replaceable: !decided?.length && (!report.row_count || cutOff) };
+  const stored = { id: report.id as string, status: report.status as string };
+  if (!report.row_count) return { ...stored, state: "replaceable" as const };
+  const decisions = () =>
+    supabase
+      .from("cod_reconciliations")
+      .select("id, cod_report_rows!inner(report_id)", { count: "exact", head: true })
+      .eq("organization_id", organizationId)
+      .eq("cod_report_rows.report_id", report.id);
+  const [decided, byPerson] = await Promise.all([decisions(), decisions().not("resolved_by", "is", null)]);
+  assertDone(decided.error ?? byPerson.error);
+  if (decided.count === null || byPerson.count === null) throw new Error("The reconciliations could not be counted.");
+  if (decided.count >= report.row_count) return { ...stored, state: "complete" as const };
+  if (Date.now() - Date.parse(report.created_at) <= IMPORT_CUT_OFF_MS) return { ...stored, state: "importing" as const };
+  return { ...stored, state: byPerson.count ? ("complete" as const) : ("replaceable" as const) };
 }
 
 /** Its rows and their reconciliations go with it. */
@@ -164,27 +187,37 @@ async function matchRows(supabase: SupabaseClient, organizationId: string, rows:
 }
 
 /** Stores the report, its rows and their reconciliations, or nothing at all. */
-async function storeReport(supabase: SupabaseClient, organizationId: string, matches: RowMatch[], details: Record<string, unknown>) {
+async function storeReport(
+  supabase: SupabaseClient,
+  organizationId: string,
+  matches: RowMatch[],
+  fileHash: string,
+  details: Record<string, unknown>
+) {
+  const rowIdOf = (row: CodExtractedRow) => reportRowId(organizationId, fileHash, row.articleBarcode);
   const { data, error } = await supabase
     .from("cod_reports")
     .insert({
       organization_id: organizationId,
       ...details,
+      source_hash: fileHash,
       status: matches.length ? "EXTRACTED" : "NEEDS_REVIEW",
       row_count: matches.length,
       net_amount: matches.reduce((sum, { row }) => sum + row.netAmountPaise, 0) / 100,
     })
     .select("id, created_at")
     .single();
+  // Another upload of the same file got here first.
+  if (error?.code === "23505") throw stillImporting();
   assertDone(error);
   const report = data as { id: string; created_at: string };
   try {
-    const rowIds = new Map<string, string>();
     for (let i = 0; i < matches.length; i += ROW_BATCH) {
-      const { data: inserted, error: rowError } = await supabase
+      const { error: rowError } = await supabase
         .from("cod_report_rows")
         .insert(
           matches.slice(i, i + ROW_BATCH).map(({ row }) => ({
+            id: rowIdOf(row),
             organization_id: organizationId,
             report_id: report.id,
             article_barcode: row.articleBarcode,
@@ -193,16 +226,9 @@ async function storeReport(supabase: SupabaseClient, organizationId: string, mat
             commission_amount: row.commissionPaise / 100,
             net_amount: row.netAmountPaise / 100,
           }))
-        )
-        .select("id, article_barcode");
+        );
       assertDone(rowError);
-      for (const row of inserted ?? []) rowIds.set(row.article_barcode, row.id);
     }
-    const rowIdOf = (row: CodExtractedRow) => {
-      const id = rowIds.get(row.articleBarcode);
-      if (!id) throw new Error("A stored COD row did not come back.");
-      return id;
-    };
     const reconciliations = matches.map(({ row, shipment, status, reason, expectedPaise }) => ({
       organization_id: organizationId,
       report_row_id: rowIdOf(row),
@@ -240,7 +266,8 @@ export async function ingestCodReport(
   const bytes = new Uint8Array(await input.file.arrayBuffer());
   const hash = sourceHash(bytes);
   const existing = await findStoredReport(supabase, organizationId, hash);
-  if (existing && !existing.replaceable) return { reportId: existing.id, duplicate: true, status: existing.status };
+  if (existing?.state === "importing") throw stillImporting();
+  if (existing?.state === "complete") return { reportId: existing.id, duplicate: true, status: existing.status };
 
   let parsed;
   try {
@@ -253,16 +280,17 @@ export async function ingestCodReport(
 
   let stored: Awaited<ReturnType<typeof storeReport>>;
   try {
-    const matches = await matchRows(supabase, organizationId, unique);
+    // It goes before the matching, or its own rows would make every parcel look paid already.
     if (existing) await deleteReport(supabase, organizationId, existing.id);
-    stored = await storeReport(supabase, organizationId, matches, {
+    const matches = await matchRows(supabase, organizationId, unique);
+    stored = await storeReport(supabase, organizationId, matches, hash, {
       file_name: input.file.name.slice(0, 200),
-      source_hash: hash,
       format: parsed.format,
       column_map: parsed.columnMap,
       created_by: input.userId,
     });
   } catch (error) {
+    if (error instanceof AppError) throw error;
     logError("ai_accountant.cod_import_failed", { organizationId, message: error instanceof Error ? error.message : "unknown" });
     throw new AppError(ERROR_CODES.JOB_FAILED, "Could not save this COD report. Please upload it again.");
   }
@@ -380,7 +408,8 @@ export async function resolveReconciliation(
   if (updateError) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not save your decision. Please try again.");
   if (!changed?.length) throw new AppError(ERROR_CODES.CONFLICT, "This row is already reconciled.");
   if (body.status === "RECONCILED") {
-    await postRemittances(supabase, organizationId, [
+    const createdOn = istDate(recon.created_at as string);
+    const posted = await postRemittances(supabase, organizationId, [
       {
         rowId: row.id,
         row: {
@@ -390,9 +419,11 @@ export async function resolveReconciliation(
           commissionPaise: paiseFromNumeric(row.commission_amount),
           netAmountPaise: paiseFromNumeric(row.net_amount),
         },
-        fallbackDate: istDate(recon.created_at as string),
+        fallbackDate: createdOn,
       },
     ]);
+    // An update finds the row by the day it was created, which the daily one may no longer reach.
+    if (!posted) await queueUpdateAfterSave(supabase, organizationId, { userId, from: createdOn });
   }
   await writeAccountingAudit(supabase, {
     organizationId,

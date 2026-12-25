@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowRight, CheckCircle2, Circle, RefreshCw, Sparkles } from "lucide-react";
 import { FEATURES, SETUP_STEP_COPY, type FeatureKey } from "@/components/ai-accountant/features";
+import { gstHint } from "@/components/ai-accountant/gst-hint";
 import { useAccountantStatus, useReadOnly, type AccountantStatus } from "@/components/ai-accountant/shell";
 import { HelpHint, Kpi, Money, Notes, presetPeriods, qs } from "@/components/ai-accountant/shared";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,7 @@ type Overview = {
   period: { label: string };
   pnl: { revenuePaise: number; netProfitPaise: number; coverage: { orders: number; costed: number }; completeness: string; notes: string[] };
   cod: { needsReview: number };
-  gst: { registered: boolean | null; payablePaise: number | null; ordersMissingRate: number };
+  gst: { registered: boolean | null; payablePaise: number | null; ordersMissingRate: number; ordersLeftOut: number };
 };
 
 type Pnl = { series: Array<{ month: string; revenuePaise: number; expensePaise: number; netProfitPaise: number }> };
@@ -166,17 +167,7 @@ export default function AiAccountantOverviewPage() {
         <Kpi
           label="GST payable (draft)"
           value={data.gst.payablePaise === null ? "—" : formatPaise(data.gst.payablePaise)}
-          hint={
-            data.gst.registered === null
-              ? "GST registration not confirmed"
-              : !data.gst.registered
-                ? "Not registered for GST"
-                : data.gst.payablePaise === null
-                  ? "Worked out in the next update"
-                  : data.gst.ordersMissingRate
-                    ? `${data.gst.ordersMissingRate} orders have no GST rate`
-                    : "Estimate from the last update"
-          }
+          hint={gstHint(data.gst, s?.gst.gstin)}
         />
       </div>
       <Notes notes={data.pnl.notes} />

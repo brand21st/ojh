@@ -42,7 +42,12 @@ export async function loadOverview(supabase: SupabaseClient, organizationId: str
       notes: pnl.notes,
     },
     cod: { ...outstanding, needsReview },
-    gst: { registered, payablePaise: gst?.payablePaise ?? null, ordersMissingRate: gst?.ordersMissingRate ?? 0 },
+    gst: {
+      registered,
+      payablePaise: gst?.payablePaise ?? null,
+      ordersMissingRate: gst?.ordersMissingRate ?? 0,
+      ordersLeftOut: gst?.ordersLeftOut ?? 0,
+    },
     todo: {
       itemsMissingCost: todo.missingCost,
       ordersCovered: todo.ordersMissingCost,

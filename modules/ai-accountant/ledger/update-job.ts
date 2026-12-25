@@ -14,7 +14,7 @@ export const STEP_ASIDE_MS = 60_000;
 const WAITING = ["PENDING", "QUEUED", "RETRYING"];
 const UNFINISHED = [...WAITING, "RUNNING"];
 
-type GstEstimate = { month: string; payablePaise: number; ordersMissingRate: number };
+type GstEstimate = { month: string; payablePaise: number; ordersMissingRate: number; /** Every order left out, whatever it lacks. */ ordersLeftOut: number };
 
 /** Shown to the seller only. Owners can write this column, so nothing is ever decided from it. */
 export type UpdateState = {
@@ -56,9 +56,12 @@ export function parseUpdateState(raw: unknown): UpdateState {
   if (isMonth(through)) parsed.through = through;
   if (isCount(posted)) parsed.posted = posted;
   if (isCount(failed)) parsed.failed = failed;
-  const { month, payablePaise, ordersMissingRate } = asRecord(gst);
+  const { month, payablePaise, ordersMissingRate, ordersLeftOut } = asRecord(gst);
   if (gst === null) parsed.gst = null;
-  else if (isMonth(month) && isCount(payablePaise) && isCount(ordersMissingRate)) parsed.gst = { month, payablePaise, ordersMissingRate };
+  else if (isMonth(month) && isCount(payablePaise) && isCount(ordersMissingRate)) {
+    // States saved before every left-out order was counted have only the missing rates.
+    parsed.gst = { month, payablePaise, ordersMissingRate, ordersLeftOut: isCount(ordersLeftOut) ? ordersLeftOut : ordersMissingRate };
+  }
   return parsed;
 }
 
@@ -174,7 +177,12 @@ async function estimateGst(supabase: SupabaseClient, organizationId: string, tod
   const [year, month] = today.split("-").map(Number);
   const { payload } = await computeGstReturn(supabase, organizationId, { type: "GSTR3B", month, year });
   if (!("totalCashPaise" in payload)) return null;
-  return { month: today.slice(0, 7), payablePaise: payload.totalCashPaise, ordersMissingRate: payload.missing.tax_rate ?? 0 };
+  return {
+    month: today.slice(0, 7),
+    payablePaise: payload.totalCashPaise,
+    ordersMissingRate: payload.missing.tax_rate ?? 0,
+    ordersLeftOut: payload.incompleteCount,
+  };
 }
 
 /**
@@ -346,9 +354,9 @@ export async function queueLedgerUpdate(
 }
 
 /** For use after a save, which must not be reported as failed. The daily job is the fallback. */
-export async function queueUpdateAfterSave(supabase: SupabaseClient, organizationId: string, userId?: string) {
+export async function queueUpdateAfterSave(supabase: SupabaseClient, organizationId: string, input: { from?: string; userId?: string } = {}) {
   try {
-    await queueLedgerUpdate(supabase, organizationId, { userId });
+    await queueLedgerUpdate(supabase, organizationId, input);
   } catch (error) {
     logError("ai_accountant.update_queue_failed", { organizationId, message: error instanceof Error ? error.message : "unknown" });
   }

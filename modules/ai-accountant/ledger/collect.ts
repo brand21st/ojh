@@ -74,7 +74,7 @@ export function orderGst(
 type BookEntry = { id: string; event: string; date: string; reversed: boolean };
 
 /** What the books already hold for each order, by order id. */
-async function loadOrderEntries(supabase: SupabaseClient, organizationId: string, orderIds: string[]) {
+export async function loadOrderEntries(supabase: SupabaseClient, organizationId: string, orderIds: string[]) {
   const [rows, reversals] = await Promise.all([
     fetchAllIn<{ id: string; source_id: string; source_event: string | null; entry_date: string }>(orderIds, (ids, from, to) =>
       supabase
@@ -382,8 +382,9 @@ export function returnDate(parcels: Parcel[], soldOn: string): string | null {
 /**
  * All parcels of every order booked in the period, and of every order with a parcel that came back
  * or last changed as a return in it. The last search finds returns whose scan reached us late.
+ * `alsoOrderIds` adds orders the caller knows of.
  */
-export async function loadPeriodParcels(supabase: SupabaseClient, organizationId: string, period: Period) {
+export async function loadPeriodParcels(supabase: SupabaseClient, organizationId: string, period: Period, alsoOrderIds: string[] = []) {
   const fromUtc = istDayStartUtc(period.from);
   const toUtc = istDayEndExclusiveUtc(period.to);
   const shipments = () => supabase.from("shipments").select("order_id").eq("organization_id", organizationId);
@@ -398,7 +399,7 @@ export async function loadPeriodParcels(supabase: SupabaseClient, organizationId
       shipments().eq("status", "RTO").gte("updated_at", fromUtc).lt("updated_at", toUtc).order("id").range(from, to)
     ),
   ]);
-  const orderIds = [...new Set([...booked, ...returned, ...changed].map((row) => row.order_id))];
+  const orderIds = [...new Set([...[...booked, ...returned, ...changed].map((row) => row.order_id), ...alsoOrderIds])];
   const rows = await fetchAllIn<Parcel>(orderIds, (ids, from, to) =>
     supabase
       .from("shipments")

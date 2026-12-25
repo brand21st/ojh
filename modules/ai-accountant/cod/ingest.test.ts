@@ -16,15 +16,33 @@ function shop(parcels = 2) {
     })),
     journal_entries: [],
   };
-  const control = { fail: "", failPosting: false, beforePosting: () => {} };
+  const control = {
+    fail: "" as string | ((call: string) => boolean),
+    lose: "",
+    failPosting: false,
+    refusePosting: false,
+    beforePosting: () => {},
+    beforeCleanup: () => {},
+  };
+  /** Like the database, an entry whose source is already in the books is not posted again. */
+  const post = (entry: Row, bank: unknown) => {
+    const key = (row: Row) => `${row.source_type}:${row.source_id}:${row.source_event}`;
+    if (!tables.journal_entries!.some((row) => key(row) === key(entry))) tables.journal_entries!.push({ ...entry, organization_id: ORG, bank });
+  };
   const db = fakeDb(tables, {
-    fail: ({ table, kind }) => `${table}:${kind}` === control.fail,
+    fail: ({ table, kind }) => {
+      const call = `${table}:${kind}`;
+      if (call === "cod_reports:delete") control.beforeCleanup();
+      return typeof control.fail === "string" ? call === control.fail : control.fail(call);
+    },
+    lose: (table) => table === control.lose,
     rpc: {
-      accounting_post_entries: (args, all) => {
+      accounting_post_entries: (args) => {
         control.beforePosting();
         if (control.failPosting) return { data: null, error: { message: "statement timeout" } };
         const data = (args.p_entries as Array<{ entry: Row; lines: Row[] }>).map(({ entry, lines }, idx) => {
-          all.journal_entries!.push({ ...entry, organization_id: ORG, bank: lines.find((l) => l.account_key === "bank")?.debit_paise });
+          if (control.refusePosting) return { idx, entry_id: null, error: "the period is closed" };
+          post(entry, lines.find((l) => l.account_key === "bank")?.debit_paise);
           return { idx, entry_id: `e${idx}`, error: null };
         });
         return { data, error: null };
@@ -33,10 +51,18 @@ function shop(parcels = 2) {
   });
   const upload = (file: File) => ingestCodReport(db.supabase, { organizationId: ORG, userId: "u", file });
   const resolve = (id: string, status = "RECONCILED") => resolveReconciliation(db.supabase, ORG, id, { status, note: "checked" }, "u");
+  /** What a books update does with the reconciled rows it finds. */
+  const booksUpdate = () => {
+    for (const recon of db.tables.cod_reconciliations ?? []) {
+      const row = db.tables.cod_report_rows!.find((candidate) => candidate.id === recon.report_row_id)!;
+      if (recon.status === "RECONCILED") post({ source_type: "cod_report_row", source_id: row.id, source_event: "remittance" }, Number(row.net_amount) * 100);
+    }
+  };
+  const age = (minutes: number) => (db.tables.cod_reports![0]!.created_at = new Date(Date.now() - minutes * 60_000).toISOString());
   const count = (table: string) => (db.tables[table] ?? []).length;
   /** Money posted to the bank so far. */
   const banked = () => db.tables.journal_entries!.reduce((sum, row) => sum + Number(row.bank), 0);
-  return { ...db, control, upload, resolve, count, banked };
+  return { ...db, control, upload, resolve, booksUpdate, age, count, banked };
 }
 
 beforeEach(() => {
@@ -112,12 +138,82 @@ describe("ingestCodReport", () => {
     await s.upload(report(line(1)));
     s.tables.cod_reconciliations = [];
     s.tables.journal_entries = [];
-    const stored = s.tables.cod_reports![0]!;
-    stored.created_at = new Date(Date.now() - 14 * 60_000).toISOString();
-    expect(await s.upload(report(line(1)))).toMatchObject({ duplicate: true });
-    stored.created_at = new Date(Date.now() - 16 * 60_000).toISOString();
+    s.age(14);
+    await expect(s.upload(report(line(1)))).rejects.toThrow("This file is still being imported. Check again in a few minutes.");
+    s.age(16);
     expect(await s.upload(report(line(1)))).toMatchObject({ duplicate: false, matched: 1 });
     expect([s.count("cod_reports"), s.count("cod_report_rows"), s.banked()]).toEqual([1, 1, 9500]);
+  });
+
+  it("counts the money once when an update posts rows the import then takes back", async () => {
+    const s = shop();
+    s.control.lose = "cod_reconciliations";
+    s.control.beforeCleanup = s.booksUpdate;
+    await expect(s.upload(report(line(1), line(2)))).rejects.toThrow("upload it again");
+    expect([s.count("cod_reports"), s.banked()]).toEqual([0, 19000]);
+    s.control.lose = "";
+    expect(await s.upload(report(line(1), line(2)))).toMatchObject({ duplicate: false, matched: 2 });
+    expect(s.banked()).toBe(19000);
+  });
+
+  it("counts the money once when the second batch of a large report fails", async () => {
+    const s = shop(5001);
+    const file = () => report(...Array.from({ length: 5001 }, (_, i) => line(i + 1)));
+    let batches = 0;
+    s.control.fail = (call) => call === "cod_reconciliations:insert" && (batches += 1) === 2;
+    s.control.beforeCleanup = s.booksUpdate;
+    await expect(s.upload(file())).rejects.toThrow("upload it again");
+    expect([s.count("cod_reports"), s.banked()]).toEqual([0, 5000 * 9500]);
+    expect(await s.upload(file())).toMatchObject({ duplicate: false, matched: 5001 });
+    expect(s.banked()).toBe(5001 * 9500);
+  }, 60_000);
+
+  describe("a report left partly decided", () => {
+    /** The first of two rows is decided and posted; the clean-up failed. */
+    const partly = async () => {
+      const s = shop();
+      await s.upload(report(line(1), line(2)));
+      s.tables.cod_reconciliations!.pop();
+      s.tables.journal_entries!.pop();
+      return s;
+    };
+
+    it("is replaced once its import must have been cut off", async () => {
+      const s = await partly();
+      s.age(14);
+      await expect(s.upload(report(line(1), line(2)))).rejects.toThrow("still being imported");
+      s.age(16);
+      expect(await s.upload(report(line(1), line(2)))).toMatchObject({ duplicate: false, matched: 2 });
+      expect([s.count("cod_reports"), s.count("cod_reconciliations"), s.banked()]).toEqual([1, 2, 19000]);
+    });
+
+    it("is kept when a person decided a row", async () => {
+      const s = await partly();
+      s.tables.cod_reconciliations![0]!.resolved_by = "u";
+      s.age(16);
+      expect(await s.upload(report(line(1), line(2)))).toMatchObject({ duplicate: true });
+      expect(s.count("cod_reconciliations")).toBe(1);
+    });
+  });
+
+  it("two uploads of one file at once give one report and post once", async () => {
+    const s = shop();
+    const results = await Promise.allSettled([s.upload(report(line(1), line(2))), s.upload(report(line(1), line(2)))]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(results.find((result) => result.status === "rejected")).toMatchObject({ reason: { message: expect.stringContaining("still being imported") } });
+    expect([s.count("cod_reports"), s.count("cod_report_rows"), s.count("cod_reconciliations"), s.banked()]).toEqual([1, 2, 2, 19000]);
+  });
+
+  it("gives a row an id that depends on the workspace, the file and the parcel", async () => {
+    const rows = async (organizationId: string, ...lines: string[]) => {
+      const db = fakeDb({});
+      await ingestCodReport(db.supabase, { organizationId, userId: "u", file: report(...lines) });
+      return db.tables.cod_report_rows!.map((row) => row.id as string);
+    };
+    const first = await rows(ORG, line(1), line(2));
+    for (const id of first) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(await rows(ORG, line(1), line(2))).toEqual(first);
+    expect(new Set([...first, ...(await rows("org-2", line(1), line(2))), ...(await rows(ORG, line(1), line(2), line(3)))]).size).toBe(7);
   });
 
   it("a parcel paid under both its numbers is matched once", async () => {
@@ -141,6 +237,21 @@ describe("resolveReconciliation", () => {
     expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(s.rpcs.filter((call) => call.name === "accounting_post_entries")).toHaveLength(1);
     expect(s.banked()).toBe(7500);
+  });
+
+  it.each(["failPosting", "refusePosting"] as const)("queues an update that covers the row when posting fails (%s)", async (how) => {
+    const s = await review();
+    // 2 September in India.
+    s.tables.cod_reconciliations![0]!.created_at = "2026-09-01T20:00:00Z";
+    s.control[how] = true;
+    expect(await s.resolve(s.id)).toMatchObject({ status: "RECONCILED" });
+    expect(s.tables.background_jobs).toMatchObject([{ organization_id: ORG, job_type: "accounting-rebuild", progress: { from: "2026-09-02" } }]);
+  });
+
+  it("queues nothing when the money was posted", async () => {
+    const s = await review();
+    await s.resolve(s.id);
+    expect(s.count("background_jobs")).toBe(0);
   });
 
   it.each(["cod_reconciliations:read", "cod_report_rows:read", "cod_reconciliations:update"])("changes nothing when %s fails", async (fail) => {

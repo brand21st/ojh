@@ -5,6 +5,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 export type Row = Record<string, unknown>;
 export type Write = { table: string; kind: "upsert" | "insert" | "update" | "delete" };
 
+/** Unique columns besides `id`, checked on insert. */
+const UNIQUE: Record<string, string[]> = { cod_reports: ["organization_id", "source_hash"] };
+
 const PRIMARY_KEYS: Record<string, string[]> = {
   accounting_items: ["organization_id", "item_key"],
   accounting_item_costs: ["organization_id", "item_key", "effective_from"],
@@ -24,6 +27,8 @@ export function fakeDb(
   tables: Record<string, Row[]> = {},
   options: {
     fail?: (write: Write | { table: string; kind: "read" }) => boolean;
+    /** An insert that is stored although its answer is an error. */
+    lose?: (table: string) => boolean;
     /** Functions that write. Any other rpc name reads the table of that name. */
     rpc?: Record<string, (args: Row, tables: Record<string, Row[]>) => { data: unknown; error: { message: string } | null }>;
   } = {}
@@ -91,6 +96,7 @@ export function fakeDb(
       neq: (column: string, value: unknown) => (filters.push((row) => row[column] !== value), query),
       in: (column: string, values: unknown[]) => (filters.push((row) => values.includes(row[column])), query),
       gte: (column: string, value: string) => (filters.push((row) => row[column] != null && (row[column] as string) >= value), query),
+      lte: (column: string, value: string) => (filters.push((row) => row[column] != null && (row[column] as string) <= value), query),
       lt: (column: string, value: string) => (filters.push((row) => row[column] != null && (row[column] as string) < value), query),
       /** Only `column.in.(a,b)` parts, joined by commas. */
       or: (parts: string) => {
@@ -113,17 +119,21 @@ export function fakeDb(
   }
 
   const client = {
-    storage: { from: () => ({ upload: async () => ({ data: null, error: null }) }) },
+    storage: { from: () => ({ upload: async () => ({ data: null, error: null }), createSignedUrl: async (path: string) => ({ data: { signedUrl: `https://files.test/${path}` }, error: null }) }) },
     from: (table: string) => ({
       ...read(table, (tables[table] ??= [])),
       insert: (input: Row | Row[]) => {
         const failed = options.fail?.({ table, kind: "insert" });
         const rows = (Array.isArray(input) ? input : [input]).map((row): Row => ({ id: `${table}-${(lastId += 1)}`, ...row }));
-        if (!failed) {
+        const ids = new Set(tables[table]!.map((row) => row.id));
+        const unique = UNIQUE[table];
+        const taken = rows.some((row) => ids.has(row.id) || (unique && tables[table]!.some((have) => unique.every((column) => have[column] === row[column]))));
+        if (!failed && !taken) {
           writes.push({ table, kind: "insert" });
           tables[table]!.push(...rows);
         }
-        const answer = <T>(data: T) => Promise.resolve(failed ? failure : { data, error: null });
+        const error = taken ? { message: "duplicate key value violates unique constraint", code: "23505" } : failed || options.lose?.(table) ? failure.error : null;
+        const answer = <T>(data: T) => Promise.resolve(error ? { data: null, error } : { data, error: null });
         const copies = () => rows.map((row) => ({ ...row }));
         return {
           select: () => ({
