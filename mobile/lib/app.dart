@@ -181,6 +181,7 @@ class _HomeShellState extends State<HomeShell> {
     id,
     initial: order,
     orders: _orders,
+    newOrder: _newOrder,
     workspace: widget.session.workspace!,
     live: _live,
     banner: IndiaPostBanner(_indiaPost),

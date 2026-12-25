@@ -1,5 +1,6 @@
 import '../core/api_client.dart';
 import 'models.dart';
+import 'new_order/draft.dart';
 
 enum OrderTab {
   toBook('To book', 'IMPORTED,READY,PROCESSING,FAILED'),
@@ -47,12 +48,12 @@ class OrdersApi {
   Future<void> saveAddress(String orderId, Address address) =>
       _api.patch('/api/v1/orders/$orderId/address', address.toJson());
 
-  Future<void> saveWeight(Order order, int grams) => _api.patch('/api/v1/orders/${order.id}/weights', {
-    'parcelWeightMode': 'manual',
-    'parcelWeightGrams': grams,
-    'lineItems': [
-      for (final item in order.items)
-        if (item.id != null) {'id': item.id, 'weightGrams': item.weightGrams ?? 0},
-    ],
+  /// The server puts the box on the open shipment, or starts a draft one.
+  Future<void> saveBox(Order order, ParcelBox box) => _api.patch('/api/v1/orders/${order.id}/dimensions', {
+    'lengthCm': box.lengthCm,
+    'widthCm': box.widthCm,
+    'heightCm': box.heightCm,
+    'boxWeightGrams': box.weightGrams,
+    'presetId': ?box.presetId,
   });
 }

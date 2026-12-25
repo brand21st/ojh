@@ -9,9 +9,12 @@ import 'package:url_launcher/url_launcher.dart';
 import '../auth/session.dart';
 import '../core/api_client.dart';
 import '../core/theme.dart';
+import 'box_picker.dart';
 import 'edit_sheets.dart';
 import 'live_sync.dart';
 import 'models.dart';
+import 'new_order/draft.dart';
+import 'new_order/new_order_api.dart';
 import 'order_tile.dart';
 import 'orders_api.dart';
 import 'section.dart';
@@ -21,6 +24,7 @@ class OrderScreen extends StatefulWidget {
     super.key,
     required this.orderId,
     required this.orders,
+    required this.newOrder,
     required this.workspace,
     required this.changes,
     this.initial,
@@ -31,6 +35,9 @@ class OrderScreen extends StatefulWidget {
   final String orderId;
   final Order? initial;
   final OrdersApi orders;
+
+  /// Saved box sizes and PIN lookup.
+  final NewOrderApi newOrder;
   final Workspace workspace;
   final Stream<void> changes;
   final Widget? banner;
@@ -42,6 +49,7 @@ class OrderScreen extends StatefulWidget {
     String orderId, {
     Order? initial,
     required OrdersApi orders,
+    required NewOrderApi newOrder,
     required Workspace workspace,
     required LiveSync live,
     Widget? banner,
@@ -51,6 +59,7 @@ class OrderScreen extends StatefulWidget {
       orderId: orderId,
       initial: initial,
       orders: orders,
+      newOrder: newOrder,
       workspace: workspace,
       changes: live.changes,
       banner: banner,
@@ -150,6 +159,41 @@ class _OrderScreenState extends State<OrderScreen> {
       if (mounted) setState(() => _bookError = null);
       await _load();
     }
+  }
+
+  static ParcelBox? _boxOf(Order order) {
+    final shipment = order.shipment;
+    final length = shipment?.lengthCm ?? 0, width = shipment?.widthCm ?? 0, height = shipment?.heightCm ?? 0;
+    if (length <= 0 || width <= 0 || height <= 0) return null;
+    return ParcelBox(
+      weightGrams: order.weightGrams,
+      lengthCm: length,
+      widthCm: width,
+      heightCm: height,
+      serviceCode: shipment?.serviceCode ?? '',
+    );
+  }
+
+  Future<void> _editBox(Order order) async {
+    final box = await showBoxPicker(
+      context,
+      api: widget.newOrder,
+      current: _boxOf(order),
+      suggestedWeight: order.weightGrams,
+      // The size is saved on its own; the order keeps its service.
+      services: const [],
+      serviceCode: order.shipment?.serviceCode ?? '',
+    );
+    if (box == null || !mounted) return;
+    try {
+      await widget.orders.saveBox(order, box);
+      if (!mounted) return;
+      showMessage(context, 'Saved.');
+      setState(() => _bookError = null);
+    } on ApiException catch (failure) {
+      if (mounted) showMessage(context, failure.message);
+    }
+    if (mounted) await _load();
   }
 
   @override
@@ -308,7 +352,7 @@ class _OrderScreenState extends State<OrderScreen> {
             ? () => _edit(
                 () => showEditAddress(context, address ?? const Address(), (value) {
                   return widget.orders.saveAddress(order.id, value);
-                }),
+                }, place: widget.newOrder.place),
               )
             : null,
         child: Column(
@@ -357,15 +401,13 @@ class _OrderScreenState extends State<OrderScreen> {
       ),
       const SizedBox(height: 12),
       Section(
-        title: 'Parcel weight',
-        onEdit: canEdit && order.items.any((item) => item.id != null)
-            ? () => _edit(
-                () => showEditWeight(context, order.weightGrams, (grams) {
-                  return widget.orders.saveWeight(order, grams);
-                }),
-              )
-            : null,
-        child: Text(order.weightGrams > 0 ? '${order.weightGrams} g' : 'Not set. PostBus uses your default weight.'),
+        title: 'Parcel',
+        onEdit: canEdit ? () => _editBox(order) : null,
+        child: Text(
+          order.weightGrams > 0
+              ? '${order.weightGrams} g · ${_boxOf(order)?.sizeLabel ?? 'your default box'}'
+              : _boxOf(order)?.sizeLabel ?? 'Not set. PostBus uses your default box.',
+        ),
       ),
       const SizedBox(height: 12),
       Section(

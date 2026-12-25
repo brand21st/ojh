@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/api_client.dart';
 import 'address_fields.dart';
@@ -37,25 +36,6 @@ Future<bool?> showConfirmBooking(
         ),
       ),
     ),
-  );
-}
-
-Future<bool?> showEditWeight(BuildContext context, int current, Future<void> Function(int grams) save) {
-  final field = TextEditingController(text: current > 0 ? '$current' : '');
-  return _showForm(
-    context,
-    title: 'Parcel weight',
-    fields: [
-      TextFormField(
-        controller: field,
-        autofocus: true,
-        decoration: const InputDecoration(labelText: 'Weight with packing', suffixText: 'g'),
-        keyboardType: TextInputType.number,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(5)],
-        validator: (value) => (int.tryParse(value ?? '') ?? 0) > 0 ? null : 'Enter the weight in grams.',
-      ),
-    ],
-    save: () => save(int.parse(field.text)),
   );
 }
 

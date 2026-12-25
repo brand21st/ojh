@@ -67,7 +67,17 @@ class LineItem {
 }
 
 class Shipment {
-  const Shipment({required this.id, required this.status, this.trackingNumber, this.lastError, this.weightGrams});
+  const Shipment({
+    required this.id,
+    required this.status,
+    this.trackingNumber,
+    this.lastError,
+    this.weightGrams,
+    this.lengthCm,
+    this.widthCm,
+    this.heightCm,
+    this.serviceCode,
+  });
 
   factory Shipment.fromJson(Map<String, dynamic> json) => Shipment(
     id: json['id'].toString(),
@@ -75,8 +85,14 @@ class Shipment {
     trackingNumber: _text(json['trackingNumber'] ?? json['tracking_number']) ?? _text(json['barcode']),
     lastError: _text(json['lastError'] ?? json['last_error']),
     weightGrams: _num(json['weightGrams'] ?? json['weight_grams'])?.toInt(),
+    lengthCm: _num(json['lengthCm'] ?? json['length_cm']),
+    widthCm: _num(json['widthCm'] ?? json['width_cm']),
+    heightCm: _num(json['heightCm'] ?? json['height_cm']),
+    serviceCode: _text(json['serviceCode'] ?? json['service_code']),
   );
 
+  final num? lengthCm, widthCm, heightCm;
+  final String? serviceCode;
   final String id;
   final String status;
   final String? trackingNumber;
