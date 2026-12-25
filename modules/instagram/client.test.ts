@@ -365,6 +365,18 @@ describe("posts", () => {
     expect(await failure(getPost(TOKEN, POST.id))).toMatchObject({ kind: "rejected", code: 100 });
   });
 
+  it("does not take a failure that passes as a deleted post or a refused field", async () => {
+    for (const passing of [{ ...MISSING, is_transient: true }, { code: 100, is_transient: true }]) {
+      fetchMock.mockClear();
+      refuse(passing);
+      expect(await failure(getPost(TOKEN, POST.id))).toMatchObject({ kind: "temporary", code: 100 });
+      refuse(passing);
+      expect(await failure(getPostNumbers(TOKEN, POST.id))).toMatchObject({ kind: "temporary", code: 100 });
+      // Nothing was asked for again without a field.
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it("does not take an unknown answer as no posts or a deleted post", async () => {
     reply({});
     expect(await failure(listPosts(TOKEN, IG))).toMatchObject({ kind: "temporary" });
@@ -391,6 +403,11 @@ describe("posts", () => {
         reply(answer);
         expect(await numbers()).toEqual(NONE);
       }
+    });
+
+    it("takes only whole numbers from 0 up", async () => {
+      reply({ data: [metric("views", -1), metric("reach", 1.5), metric("likes", 1e300), metric("comments", true), metric("saved", 0), metric("shares", 7)] });
+      expect(await numbers()).toEqual({ ...NONE, saves: 0, shares: 7 });
     });
 
     it("keeps the other numbers when Meta refuses one metric for this kind of post", async () => {

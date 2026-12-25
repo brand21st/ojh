@@ -315,6 +315,28 @@ Database backups keep the old data until they are replaced. Say so if the person
 
    ```sql
    begin;
+   -- First, because a comment can name the person by another id than their messages do, and the events below show which.
+   -- The campaign's counts stay.
+   with chat as (
+     select * from instagram_chats where id = 'CHAT-ID'
+   ), sends as (
+     select s.id, s.person_id
+       from instagram_campaign_sends s
+       join chat c on c.connection_id = s.connection_id
+      where s.chat_id = c.id or s.person_id = c.customer_igsid
+         or s.comment_id in (
+              select e.payload ->> 'commentId' from instagram_events e
+               where e.connection_id = c.connection_id and e.kind = 'comment'
+                 and lower(e.payload #>> '{from,username}') = lower(c.username))
+   ), cleared as (
+     update instagram_campaign_sends set person_id = null
+      where connection_id = (select connection_id from chat)
+        and (id in (select id from sends) or person_id in (select person_id from sends))
+   )
+   delete from instagram_rule_sends s
+    using chat c
+    where s.organization_id = c.organization_id
+      and (s.person_id = c.customer_igsid or s.person_id in (select person_id from sends));
    -- Emptied, not deleted: Instagram repeats an event for up to 36 hours, and a repeat of a deleted one would be saved
    -- again. The empty rows go after 7 days.
    update instagram_events e
@@ -324,14 +346,11 @@ Database backups keep the old data until they are replaced. Say so if the person
       and (e.payload ->> 'igsid' = c.customer_igsid
         or e.payload #>> '{from,id}' = c.customer_igsid
         or lower(e.payload #>> '{from,username}') = lower(c.username));
-   delete from instagram_rule_sends s
-    using instagram_chats c
-    where c.id = 'CHAT-ID' and s.organization_id = c.organization_id and s.person_id = c.customer_igsid;
    delete from notifications n
     using instagram_chats c
     where c.id = 'CHAT-ID' and n.organization_id = c.organization_id
       and n.entity_type = 'instagram_chat' and n.entity_id = c.id;
-   -- The messages go with the chat. Counted replies and sent links stay, without the chat they belonged to.
+   -- The messages go with the chat. Counted replies, campaign counts and sent links stay, without the chat they belonged to.
    delete from instagram_chats where id = 'CHAT-ID';
    commit;
    ```

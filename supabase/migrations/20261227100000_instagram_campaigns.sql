@@ -69,7 +69,10 @@ create table if not exists public.instagram_campaign_sends (
 );
 create index if not exists instagram_campaign_sends_campaign_idx on public.instagram_campaign_sends (campaign_id, created_at);
 create index if not exists instagram_campaign_sends_chat_idx on public.instagram_campaign_sends (chat_id, created_at desc);
-create index if not exists instagram_campaign_sends_connection_idx on public.instagram_campaign_sends (connection_id);
+-- Also finds an account's posts with sends, without reading every send.
+create index if not exists instagram_campaign_sends_post_idx on public.instagram_campaign_sends (connection_id, media_id, created_at);
+-- For taking away the person after 180 days.
+create index if not exists instagram_campaign_sends_person_idx on public.instagram_campaign_sends (created_at) where person_id is not null;
 create index if not exists instagram_campaign_sends_open_idx on public.instagram_campaign_sends (connection_id, created_at) where state = 'sending';
 
 -- Keyed by account, not workspace: someone who logs in again while a deletion runs gets a new connection with the
@@ -86,16 +89,19 @@ create table if not exists public.instagram_posts (
   posted_at timestamptz,
   -- When Instagram first said that the post does not exist any more.
   missing_at timestamptz,
-  -- When its numbers were last asked for.
+  -- When the minute job last asked Instagram about it. A new row starts with this, before its details are known.
   checked_at timestamptz,
   primary key (connection_id, media_id),
   foreign key (organization_id, connection_id) references public.instagram_connections(organization_id, id) on delete cascade
 );
 -- "Let AI choose": the products picked for this post, and when. And when the last question to the AI began that has
--- brought nothing yet: it is running, or it failed.
+-- brought nothing yet: it is running, or it failed. Both can hold a shifted time, up to a day earlier or 2 hours later than
+-- it happened, to look again sooner or later (see post-products.ts), so never show them as the time of something.
 alter table public.instagram_posts add column if not exists picked_product_ids uuid[];
 alter table public.instagram_posts add column if not exists picked_at timestamptz;
 alter table public.instagram_posts add column if not exists pick_tried_at timestamptz;
+-- When Instagram last gave the details. Null: only the id is known, or that the post is gone.
+alter table public.instagram_posts add column if not exists details_at timestamptz;
 create index if not exists instagram_posts_org_idx on public.instagram_posts (organization_id, media_id);
 
 -- Totals since the post was published, as they stood on that day in India. Null means Instagram did not give the number.
@@ -128,6 +134,7 @@ alter table public.instagram_rule_sends drop constraint if exists instagram_rule
 alter table public.instagram_rule_sends add constraint instagram_rule_sends_connection_fkey
   foreign key (organization_id, connection_id) references public.instagram_connections(organization_id, id) on delete cascade;
 create index if not exists instagram_rule_sends_connection_idx on public.instagram_rule_sends (connection_id);
+create index if not exists instagram_rule_sends_sent_idx on public.instagram_rule_sends (sent_at);
 
 -- As before, and saves which account sends. The limit still counts per workspace.
 drop function if exists public.instagram_claim_rule_send(uuid, text, text, text, int);
@@ -334,6 +341,184 @@ begin
 end;
 $$;
 
+-- As instagram_claim_events, but only comments or only the rest: answering comments is slow, and chats must not wait for it.
+create or replace function public.instagram_claim_events_by_kind(p_limit int, p_comments boolean)
+returns setof public.instagram_events
+language sql
+security invoker
+set search_path = public
+as $$
+  with due as (
+    select id
+      from public.instagram_events
+     where status in ('new', 'working') and run_after <= now() and (kind = 'comment') = p_comments
+     order by run_after
+     limit p_limit
+     for update skip locked
+  )
+  select e.* from due cross join lateral public.instagram_claim_events(1, due.id) e order by e.created_at;
+$$;
+
+-- Posts to ask Instagram about: those of campaigns that run or ended in the last 7 days, and those with a send in the last
+-- 30 days. Each once in 6 hours, a missing one once a day. Only accounts that are connected now. One post of each account
+-- first, then a second of each, so a large account does not hold back the others. The longest unasked come first.
+create or replace function public.instagram_due_posts(p_limit int, p_now timestamptz)
+returns table (organization_id uuid, connection_id uuid, media_id text, checked_at timestamptz)
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  with recursive accounts as (
+    select n.id, n.organization_id from public.instagram_connections n where n.status = 'CONNECTED' and n.deletion_code is null
+  ), answered as (
+    -- Jumps from post to post in the index. An account can have very many sends for one post.
+    select a.id, (select min(s.media_id) from public.instagram_campaign_sends s where s.connection_id = a.id) as media_id
+      from accounts a
+    union all
+    select b.id, (select min(s.media_id) from public.instagram_campaign_sends s where s.connection_id = b.id and s.media_id > b.media_id)
+      from answered b
+     where b.media_id is not null
+  ), wanted as (
+    select b.id, b.media_id
+      from answered b
+     where exists (
+       select 1 from public.instagram_campaign_sends s
+        where s.connection_id = b.id and s.media_id = b.media_id and s.created_at > p_now - interval '30 days')
+    union
+    select a.id, unnest(c.post_ids)
+      from accounts a
+      join public.instagram_campaigns c on c.connection_id = a.id
+     where c.launched_at is not null and c.archived_at is null
+       and case when c.ends_at <= p_now then c.ends_at > p_now - interval '7 days'
+                else c.paused_at is null and coalesce(c.starts_at, p_now) <= p_now end
+  ), known as (
+    select a.organization_id, w.id, w.media_id, p.checked_at, p.missing_at, max(p.checked_at) over (partition by w.id) as last_asked
+      from wanted w
+      join accounts a on a.id = w.id
+      left join public.instagram_posts p on p.connection_id = w.id and p.media_id = w.media_id
+  ), due as (
+    select k.*, row_number() over (partition by k.id order by k.checked_at nulls first, k.media_id) as place
+      from known k
+     where (k.checked_at is null or k.checked_at <= p_now - interval '6 hours')
+       and (k.missing_at is null or coalesce(k.checked_at, k.missing_at) <= p_now - interval '1 day')
+  )
+  select d.organization_id, d.id, d.media_id, d.checked_at
+    from due d
+   order by d.place, d.last_asked nulls first, d.id
+   limit p_limit;
+$$;
+
+-- True for one caller: the others see that the post was just asked about.
+create or replace function public.instagram_claim_post(p_org uuid, p_connection uuid, p_media text, p_now timestamptz)
+returns boolean
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  insert into public.instagram_posts as p (organization_id, connection_id, media_id, checked_at)
+  values (p_org, p_connection, p_media, p_now)
+  on conflict (connection_id, media_id) do update set checked_at = excluded.checked_at
+   where p.organization_id = p_org and (p.checked_at is null or p.checked_at <= p_now - interval '6 hours');
+  return found;
+end;
+$$;
+
+-- Closes sends whose worker died, perhaps after the DM went out. No worker lives for 10 minutes. With the chat, so that
+-- answers are still traced.
+create or replace function public.instagram_close_campaign_sends(p_limit int)
+returns int
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_count int;
+begin
+  update public.instagram_campaign_sends s
+     set state = 'unknown',
+         chat_id = (select c.id from public.instagram_chats c
+                     where c.organization_id = s.organization_id and c.connection_id = s.connection_id and c.customer_igsid = s.person_id)
+   where s.id in (
+     select id from public.instagram_campaign_sends
+      where state = 'sending' and created_at < now() - interval '10 minutes'
+      order by created_at limit p_limit for update skip locked
+   );
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
+-- Who got a campaign's DM, after 180 days. The send stays for the numbers.
+create or replace function public.instagram_forget_people(p_limit int)
+returns int
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_count int;
+begin
+  update public.instagram_campaign_sends set person_id = null
+   where id in (
+     select id from public.instagram_campaign_sends
+      where person_id is not null and created_at < now() - interval '180 days'
+      order by created_at limit p_limit for update skip locked
+   );
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
+-- They guard 24 hours and name a person.
+create or replace function public.instagram_delete_old_rule_sends(p_limit int)
+returns int
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_count int;
+begin
+  delete from public.instagram_rule_sends
+   where (organization_id, kind, person_id, target_id) in (
+     select organization_id, kind, person_id, target_id from public.instagram_rule_sends
+      where sent_at < now() - interval '2 days'
+      order by sent_at limit p_limit for update skip locked
+   );
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
+-- Before instagram_delete_account: an account can have too many of these for one statement. Returns how many went.
+create or replace function public.instagram_delete_campaign_sends(p_org uuid, p_connection uuid, p_limit int)
+returns int
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_sends int;
+  v_claims int;
+begin
+  delete from public.instagram_campaign_sends
+   where id in (
+     select id from public.instagram_campaign_sends
+      where organization_id = p_org and connection_id = p_connection limit p_limit for update skip locked
+   );
+  get diagnostics v_sends = row_count;
+  delete from public.instagram_rule_sends
+   where (organization_id, kind, person_id, target_id) in (
+     select organization_id, kind, person_id, target_id from public.instagram_rule_sends
+      where organization_id = p_org and connection_id = p_connection limit p_limit for update skip locked
+   );
+  get diagnostics v_claims = row_count;
+  return v_sends + v_claims;
+end;
+$$;
+
 -- As before, but rule sends now go with their connection, like campaigns, their sends, posts and post numbers.
 create or replace function public.instagram_delete_account(p_org uuid, p_connection uuid)
 returns void
@@ -392,3 +577,17 @@ grant execute on function public.instagram_finish_campaign_send(uuid, uuid, text
 revoke all on function public.instagram_mark_answers(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.instagram_mark_answers(uuid, uuid) to service_role;
 revoke all on function public.instagram_mark_answers_of_send() from public, anon, authenticated;
+revoke all on function public.instagram_claim_events_by_kind(int, boolean) from public, anon, authenticated;
+grant execute on function public.instagram_claim_events_by_kind(int, boolean) to service_role;
+revoke all on function public.instagram_due_posts(int, timestamptz) from public, anon, authenticated;
+grant execute on function public.instagram_due_posts(int, timestamptz) to service_role;
+revoke all on function public.instagram_claim_post(uuid, uuid, text, timestamptz) from public, anon, authenticated;
+grant execute on function public.instagram_claim_post(uuid, uuid, text, timestamptz) to service_role;
+revoke all on function public.instagram_close_campaign_sends(int) from public, anon, authenticated;
+grant execute on function public.instagram_close_campaign_sends(int) to service_role;
+revoke all on function public.instagram_forget_people(int) from public, anon, authenticated;
+grant execute on function public.instagram_forget_people(int) to service_role;
+revoke all on function public.instagram_delete_old_rule_sends(int) from public, anon, authenticated;
+grant execute on function public.instagram_delete_old_rule_sends(int) to service_role;
+revoke all on function public.instagram_delete_campaign_sends(uuid, uuid, int) from public, anon, authenticated;
+grant execute on function public.instagram_delete_campaign_sends(uuid, uuid, int) to service_role;

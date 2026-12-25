@@ -58,7 +58,7 @@ async function newCampaign(over: Record<string, unknown> = {}) {
   return id;
 }
 const savePost = async (caption: string | null, media = "reel") =>
-  rows("insert into instagram_posts (organization_id, connection_id, media_id, caption) values ($1, $2, $3, $4)", [ORG, await connectionId(), media, caption]);
+  rows("insert into instagram_posts (organization_id, connection_id, media_id, caption, details_at) values ($1, $2, $3, $4, now())", [ORG, await connectionId(), media, caption]);
 
 let ids = 0;
 async function receive(entry: object) {

@@ -8,11 +8,13 @@ import { renewDueTokens } from "@/modules/instagram/connection";
 import { unwrap } from "@/modules/instagram/db";
 import { isInstagramEnabled } from "@/modules/instagram/flags";
 import { finishDeletions } from "@/modules/instagram/privacy";
-import { claimEvents, processClaimedEvent } from "@/modules/instagram/process";
+import { refreshPostNumbers } from "@/modules/instagram/posts";
+import { claimEventsByKind, processClaimedEvent } from "@/modules/instagram/process";
 import { runDueReply, tellUnclear } from "@/modules/instagram/reply";
 import type { SendStatus } from "@/modules/instagram/types";
 import { clearEndedPauses, settleReply } from "@/modules/instagram/usage";
 
+/** For comments, and again for the rest. */
 const MAX_EVENTS = 50;
 /** Claimed a few at a time: a claimed event that is not reached has used up one of its 5 attempts. */
 const EVENTS_AT_ONCE = 10;
@@ -28,6 +30,7 @@ const HOLD_MS = 150_000;
 const FIRST_ID = "00000000-0000-0000-0000-000000000000";
 const EVENTS_A_TIME = 1000;
 const CHATS_A_TIME = 100;
+const SENDS_A_TIME = 1000;
 
 /**
  * Milliseconds from the start: the last moments to begin events, replies and the other parts, and the end.
@@ -54,10 +57,11 @@ async function claimJob(admin: SupabaseClient, name: string, everySeconds: numbe
 }
 
 /** Returns the chats in which a customer wrote. */
-async function handleEvents(admin: SupabaseClient, result: SweepResult, hasTime: HasTime): Promise<string[]> {
+async function handleEvents(admin: SupabaseClient, result: SweepResult, comments: boolean, hasTime: HasTime): Promise<string[]> {
   const chatIds: string[] = [];
-  while (result.events < MAX_EVENTS && hasTime()) {
-    const events = await claimEvents(admin, { limit: Math.min(EVENTS_AT_ONCE, MAX_EVENTS - result.events) });
+  for (let taken = 0; taken < MAX_EVENTS && hasTime(); ) {
+    const events = await claimEventsByKind(admin, { limit: Math.min(EVENTS_AT_ONCE, MAX_EVENTS - taken), comments });
+    taken += events.length;
     const chats = await Promise.all(events.map((event) => processClaimedEvent(admin, event)));
     result.events += events.length;
     chatIds.push(...chats.filter((id) => id !== null));
@@ -155,6 +159,15 @@ async function settleOpenReplies(admin: SupabaseClient, hasTime: HasTime) {
   }
 }
 
+/** Campaign DMs whose worker died and that no event comes back for. They may have arrived, so they are never sent again. */
+async function closeCampaignSends(admin: SupabaseClient, hasTime: HasTime) {
+  let closed = 0;
+  for (let batch = SENDS_A_TIME; batch === SENDS_A_TIME && hasTime(); closed += batch) {
+    batch = unwrap<number>("close campaign sends", await admin.rpc("instagram_close_campaign_sends", { p_limit: SENDS_A_TIME }));
+  }
+  if (closed) logError("instagram.campaign_sends_unclear", { count: closed });
+}
+
 /** Goes on where the last run ran out of time, so the last workspaces have their turn too. */
 async function clearPauses(admin: SupabaseClient, hasTime: HasTime) {
   const job = () => admin.from("instagram_jobs");
@@ -183,7 +196,12 @@ async function releaseStrayCredits(admin: SupabaseClient, hasTime: HasTime) {
 }
 
 async function deleteOldData(admin: SupabaseClient, result: SweepResult, hasTime: HasTime) {
-  for (const [name, limit] of [["instagram_delete_old_events", EVENTS_A_TIME], ["instagram_delete_chats", CHATS_A_TIME]] as const) {
+  for (const [name, limit] of [
+    ["instagram_delete_old_events", EVENTS_A_TIME],
+    ["instagram_delete_chats", CHATS_A_TIME],
+    ["instagram_forget_people", SENDS_A_TIME],
+    ["instagram_delete_old_rule_sends", SENDS_A_TIME],
+  ] as const) {
     await step(name, async () => {
       for (let batch: number = limit; batch === limit && hasTime(); result.deleted += batch) {
         batch = unwrap<number>("delete old data", await admin.rpc(name, { p_limit: limit }));
@@ -197,7 +215,7 @@ async function deleteOldData(admin: SupabaseClient, result: SweepResult, hasTime
 
 /**
  * The every-minute job. Catches events and replies that the webhook missed, closes what dead runs left open,
- * and renews tokens and deletes old data once an hour. Safe to run twice at once. Never throws.
+ * reads the numbers of posts, and renews tokens and deletes old data once an hour. Safe to run twice at once. Never throws.
  */
 export async function runInstagramSweep(admin: SupabaseClient, limits: Partial<typeof LIMITS> = {}): Promise<SweepResult> {
   const startedAt = Date.now();
@@ -214,15 +232,21 @@ export async function runInstagramSweep(admin: SupabaseClient, limits: Partial<t
   // What sellers and customers were promised holds while Instagram is switched off too.
   const cleanUp = () => every(HOUR, "clean-up", () => deleteOldData(admin, result, canTidy));
 
-  const answer = async () => {
+  const answerPeople = async () => {
     let chatIds: string[] = [];
     await step("events", async () => {
-      chatIds = await handleEvents(admin, result, before(eventsMs));
+      chatIds = await handleEvents(admin, result, false, before(eventsMs));
     });
     await step("replies", () => answerChats(admin, result, chatIds, before(repliesMs)));
   };
+  const answer = async () => {
+    // Side by side: a comment can take a minute, and the people in chats must not wait for it.
+    await Promise.all([answerPeople(), step("comments", () => handleEvents(admin, result, true, before(eventsMs)))]);
+    await step("post numbers", () => refreshPostNumbers(admin, new Date(), canTidy));
+  };
   const tidy = async () => {
     await step("open replies", () => settleOpenReplies(admin, canTidy));
+    await step("campaign sends", () => closeCampaignSends(admin, canTidy));
     await every(FIVE_MINUTES, "pauses", () => clearPauses(admin, canTidy));
     await every(HOUR, "stray credits", () => releaseStrayCredits(admin, canTidy));
     await Promise.all([

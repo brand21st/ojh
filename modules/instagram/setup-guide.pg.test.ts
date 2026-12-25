@@ -41,6 +41,18 @@ async function customer(org: string, igsid: string, username: string, text: stri
   return id;
 }
 
+/** A DM for each way in which a person gets into the sends: the chat, their id, and a comment that names them by another id. */
+async function campaignSends(org: string, igsid: string, username: string, chatId: string) {
+  const tag = `${org === ORG ? "ours" : "theirs"}:${username}`;
+  const [{ id: connection }] = await rows<{ id: string }>("select id from instagram_connections where organization_id = $1", [org]);
+  const [{ id: campaign }] = await rows<{ id: string }>("insert into instagram_campaigns (organization_id, connection_id, name, message) values ($1, $2, 'c', 'm') returning id", [org, connection]);
+  for (const [comment, person, chat] of [["by-chat", `third-${igsid}`, chatId], ["by-id", igsid, null], ["by-name", `other-${igsid}`, null], ["by-same-id", `other-${igsid}`, null]] as const) {
+    await rows("insert into instagram_campaign_sends (organization_id, connection_id, campaign_id, media_id, comment_id, person_id, chat_id, state) values ($1, $2, $3, 'post', $4, $5, $6, 'sent')", [org, connection, campaign, `${tag}:${comment}`, person, chat]);
+    await rows("insert into instagram_rule_sends (organization_id, connection_id, kind, person_id, target_id) values ($1, $2, 'comment', $3, 'post') on conflict do nothing", [org, connection, person]);
+  }
+  await rows("update instagram_events set payload = payload || jsonb_build_object('commentId', $2::text) where dedupe_key = $1", [`${tag}:comment-2`, `${tag}:by-name`]);
+}
+
 beforeAll(async () => {
   ({ pg, admin } = await createShopDb());
   await pg.exec(`
@@ -55,9 +67,9 @@ beforeEach(async () => {
   await rows("insert into organization_members (organization_id, user_id, role) values ($1, '60000000-0000-4000-8000-000000000001', 'OWNER'), ($1, '60000000-0000-4000-8000-000000000003', 'OPERATOR'), ($2, '60000000-0000-4000-8000-000000000002', 'OWNER')", [ORG, OTHER_ORG]);
   await rows("update instagram_connections set username = 'demoshop', app_scoped_id = 'account-1', encrypted_token = null where organization_id = $1", [ORG]);
   await rows("update instagram_connections set username = 'rivalshop', app_scoped_id = 'account-2', encrypted_token = null where organization_id = $1", [OTHER_ORG]);
-  await customer(ORG, "501", "asha.k", "My address is 12 ABC House. delete-4821");
-  await customer(ORG, "502", "ravi", "Is the kurta in stock?");
-  await customer(OTHER_ORG, "501", "asha.k", "Hello rival");
+  await campaignSends(ORG, "501", "asha.k", await customer(ORG, "501", "asha.k", "My address is 12 ABC House. delete-4821"));
+  await campaignSends(ORG, "502", "ravi", await customer(ORG, "502", "ravi", "Is the kurta in stock?"));
+  await campaignSends(OTHER_ORG, "501", "asha.k", await customer(OTHER_ORG, "501", "asha.k", "Hello rival"));
   for (const level of ["info", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation(() => undefined);
 });
 
@@ -67,9 +79,12 @@ const left = async () => ({
   messages: await list("select ig_message_id as v from instagram_messages"),
   events: await list("select dedupe_key as v from instagram_events where payload <> '{}'"),
   sends: await list("select organization_id || ':' || person_id as v from instagram_rule_sends"),
+  campaignSends: await list("select comment_id || ' ' || coalesce(person_id, 'nobody') as v from instagram_campaign_sends"),
   notices: await list("select body as v from notifications"),
   clicks: await list("select code as v from instagram_clicks"),
 });
+const people = (org: string, igsid: string) => [igsid, `other-${igsid}`, `third-${igsid}`].map((person) => `${org}:${person}`);
+const sent = (tag: string, igsid: string) => [`${tag}:by-chat third-${igsid}`, `${tag}:by-id ${igsid}`, `${tag}:by-name other-${igsid}`, `${tag}:by-same-id other-${igsid}`];
 const events = (tag: string) => ["comment", "comment-2", "message"].map((kind) => `${tag}:${kind}`);
 
 it("deletes one customer of one shop and nobody else", async () => {
@@ -82,7 +97,8 @@ it("deletes one customer of one shop and nobody else", async () => {
     chats: ["demoshop:ravi", "rivalshop:asha.k"],
     messages: ["ours:ravi", "theirs:asha.k"],
     events: [...events("ours:ravi"), ...events("theirs:asha.k")],
-    sends: [`${ORG}:502`, `${OTHER_ORG}:501`],
+    sends: [...people(ORG, "502"), ...people(OTHER_ORG, "501")],
+    campaignSends: [...["by-chat", "by-id", "by-name", "by-same-id"].map((name) => `ours:asha.k:${name} nobody`), ...sent("ours:ravi", "502"), ...sent("theirs:asha.k", "501")],
     notices: ["ours:ravi", "theirs:asha.k"],
     clicks: ["ours:asha.k", "ours:ravi", "theirs:asha.k"],
   });
@@ -116,7 +132,8 @@ it("deletes one shop as a request from Meta does, and leaves the other shop alon
     chats: ["rivalshop:asha.k"],
     messages: ["theirs:asha.k"],
     events: events("theirs:asha.k"),
-    sends: [`${OTHER_ORG}:501`],
+    sends: people(OTHER_ORG, "501"),
+    campaignSends: sent("theirs:asha.k", "501"),
     notices: ["theirs:asha.k"],
     clicks: ["ours:asha.k", "ours:ravi", "theirs:asha.k"],
   });

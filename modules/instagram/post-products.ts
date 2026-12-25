@@ -5,6 +5,7 @@ import { resilientChat } from "@/modules/agent-core/resilient-chat";
 import { InstagramError, getPost } from "@/modules/instagram/client";
 import type { Connection } from "@/modules/instagram/connection";
 import { unwrap } from "@/modules/instagram/db";
+import { savePost } from "@/modules/instagram/posts";
 import { searchProducts, type ProductFact } from "@/modules/instagram/products";
 import { maskPersonal } from "@/modules/instagram/safety";
 import { getPlatformOpenRouterConfig } from "@/modules/openrouter/platform-config";
@@ -41,7 +42,14 @@ const PICK_PROMPT = [
  * `picked_at`: when the products were picked, or up to a day earlier for a result that lasts less long.
  * `pick_tried_at`: when the last question began that has brought nothing yet, or up to 2 hours later when the next one must wait longer.
  */
-type PostRow = { caption: string | null; picked_product_ids: string[] | null; picked_at: string | null; pick_tried_at: string | null };
+type PostRow = {
+  caption: string | null;
+  picked_product_ids: string[] | null;
+  picked_at: string | null;
+  pick_tried_at: string | null;
+  details_at: string | null;
+  missing_at: string | null;
+};
 
 const wait = (ms: number) => ({ until: new Date(Date.now() + ms) });
 const since = (time: string | null) => (time ? Date.now() - Date.parse(time) : Infinity);
@@ -116,14 +124,15 @@ async function readPost(admin: SupabaseClient, conn: Connection, token: string, 
       "read a post",
       await admin
         .from("instagram_posts")
-        .select("caption, picked_product_ids, picked_at, pick_tried_at")
+        .select("caption, picked_product_ids, picked_at, pick_tried_at, details_at, missing_at")
         .eq("organization_id", conn.organizationId)
         .eq("connection_id", conn.id)
         .eq("media_id", mediaId)
         .maybeSingle()
     );
   const row = await saved();
-  if (row) return row;
+  // The minute job saves a post before it has read it.
+  if (row?.details_at || row?.missing_at) return row;
   let post: Awaited<ReturnType<typeof getPost>>;
   try {
     post = await getPost(token, mediaId);
@@ -132,23 +141,7 @@ async function readPost(admin: SupabaseClient, conn: Connection, token: string, 
     if (error instanceof InstagramError && (error.kind === "rejected" || error.code === 10)) return null;
     throw error;
   }
-  unwrap(
-    "save a post",
-    await admin.from("instagram_posts").upsert(
-      {
-        organization_id: conn.organizationId,
-        connection_id: conn.id,
-        media_id: mediaId,
-        permalink: post?.permalink ?? null,
-        thumbnail_url: post?.thumbnailUrl ?? null,
-        caption: post?.caption ?? null,
-        is_reel: post?.isReel ?? false,
-        posted_at: post?.postedAt ?? null,
-        missing_at: post ? null : new Date().toISOString(),
-      },
-      { onConflict: "connection_id,media_id", ignoreDuplicates: true }
-    )
-  );
+  await savePost(admin, conn, mediaId, post);
   return saved();
 }
 

@@ -9,6 +9,7 @@ const LIVE = ["CONNECTED", "RECONNECT_NEEDED"];
 /** Meta waits for the answer. What is left after this is deleted by the minute job. */
 const ANSWER_MS = 8_000;
 const CHATS_A_TIME = 100;
+const SENDS_A_TIME = 1000;
 const ACCOUNTS_A_TIME = 20;
 const UNSUBSCRIBE_MS = 3_000;
 /** A real request is well under 1 KB. */
@@ -202,6 +203,10 @@ async function finishDeletion(admin: SupabaseClient, account: Marked, hasTime: (
   for (let batch = CHATS_A_TIME; batch === CHATS_A_TIME; deleted += batch) {
     if (!hasTime()) return deleted;
     batch = unwrap<number>("delete chats", await admin.rpc("instagram_delete_chats", { p_limit: CHATS_A_TIME, p_connection: id }));
+  }
+  for (let batch = 1; batch > 0; deleted += batch) {
+    if (!hasTime()) return deleted;
+    batch = unwrap<number>("delete campaign sends", await admin.rpc("instagram_delete_campaign_sends", { p_org: organizationId, p_connection: id, p_limit: SENDS_A_TIME }));
   }
   unwrap("delete an account", await admin.rpc("instagram_delete_account", { p_org: organizationId, p_connection: id }));
   return deleted;

@@ -235,9 +235,11 @@ async function changeSubscription(token: string, igUserId: string, method: "POST
 export const subscribe = (token: string, igUserId: string): Promise<void> => changeSubscription(token, igUserId, "POST");
 export const unsubscribe = (token: string, igUserId: string): Promise<void> => changeSubscription(token, igUserId, "DELETE");
 
-const isMissing = (error: unknown) => error instanceof InstagramError && error.code === 100 && error.subcode === MISSING_SUBCODE;
+/** Meta can also give code 100 for a moment ("temporary"). That says nothing about the post. */
+const isBadRequest = (error: unknown): error is InstagramError => error instanceof InstagramError && error.kind === "rejected" && error.code === 100;
+const isMissing = (error: unknown) => isBadRequest(error) && error.subcode === MISSING_SUBCODE;
 /** Code 100 is "invalid parameter": here, a field or metric this login or this kind of post does not have. */
-const isRefusedField = (error: unknown) => error instanceof InstagramError && error.code === 100 && !isMissing(error);
+const isRefusedField = (error: unknown) => isBadRequest(error) && !isMissing(error);
 
 function toPost(row: Json): Post | null {
   const id = asText(row.id);
@@ -298,11 +300,13 @@ export async function getPost(token: string, mediaId: string): Promise<Post | nu
   return post;
 }
 
+const asCount = (value: unknown) => (Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null);
+
 async function readMetrics(token: string, mediaId: string, metrics: string): Promise<Map<unknown, number | null>> {
   const url = `${API}/${encodeURIComponent(mediaId)}/insights?metric=${metrics}`;
   const body = await request({ url, action: "read post numbers", token });
   const rows = (Array.isArray(body.data) ? body.data : []) as ({ name?: unknown; values?: { value?: unknown }[] } | null)[];
-  return new Map(rows.map((row) => [row?.name, asNumber(row?.values?.[0]?.value)]));
+  return new Map(rows.map((row) => [row?.name, asCount(row?.values?.[0]?.value)]));
 }
 
 /**

@@ -13,6 +13,13 @@ const FUNCTIONS = [
   "instagram_release_campaign_send(uuid,uuid,boolean)",
   "instagram_finish_campaign_send(uuid,uuid,text,text,text,timestamptz,text,text)",
   "instagram_mark_answers(uuid,uuid)",
+  "instagram_claim_events_by_kind(int,boolean)",
+  "instagram_due_posts(int,timestamptz)",
+  "instagram_claim_post(uuid,uuid,text,timestamptz)",
+  "instagram_close_campaign_sends(int)",
+  "instagram_forget_people(int)",
+  "instagram_delete_old_rule_sends(int)",
+  "instagram_delete_campaign_sends(uuid,uuid,int)",
 ];
 
 let db: PGlite;
@@ -123,6 +130,18 @@ it("removes exactly one account's rows on a deletion request, also inside one wo
     { code: "live", organization_id: ORG, campaign_send_id: live.send, order_id: live.order },
     { code: "old", organization_id: ORG, campaign_send_id: null, order_id: old.order },
   ]);
+});
+
+it("deletes one account's sends in batches, with their claims, and keeps the links", async () => {
+  const mine = await account(ORG, "mine");
+  const old = await account(ORG, "old", "DISCONNECTED");
+  for (let n = 0; n < 5; n += 1) await newSend(ORG, old.connection, old.campaign, `more-${n}`);
+  const batch = (org = ORG) => one<number>("select instagram_delete_campaign_sends($1, $2, 4) as value", [org, old.connection]);
+  expect(await batch(OTHER_ORG)).toBe(0);
+  // 4 sends and the claim, then the other 2.
+  expect([await batch(), await batch(), await batch()]).toEqual([5, 2, 0]);
+  for (const table of ["instagram_campaign_sends", "instagram_rule_sends"]) expect(await rows(`select connection_id from ${table}`)).toEqual([{ connection_id: mine.connection }]);
+  expect(await rows("select code, campaign_send_id from instagram_clicks order by code")).toEqual([{ code: "mine", campaign_send_id: mine.send }, { code: "old", campaign_send_id: null }]);
 });
 
 it("refuses links to another account or another workspace", async () => {

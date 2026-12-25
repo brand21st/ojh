@@ -23,8 +23,8 @@ class Query implements PromiseLike<unknown> {
   private payload: Record<string, unknown> = {};
   /** Set by insert with a list. All rows must have the same keys. */
   private list: Record<string, unknown>[] | null = null;
-  /** Set by upsert: rows to insert, skipping any that clash on these columns. */
-  private upserts: { rows: Record<string, unknown>[]; onConflict: string } | null = null;
+  /** Set by upsert: rows to insert, skipping or changing any that clash on these columns. */
+  private upserts: { rows: Record<string, unknown>[]; onConflict: string; ignoreDuplicates?: boolean } | null = null;
   private values: unknown[] = [];
   private where: string[] = [];
   private orders: string[] = [];
@@ -55,11 +55,10 @@ class Query implements PromiseLike<unknown> {
     else this.payload = row;
     return this;
   }
-  /** Only the skip-duplicates form. All rows must have the same keys. */
-  upsert(rows: Record<string, unknown> | Record<string, unknown>[], options: { onConflict: string; ignoreDuplicates: true }) {
-    if (!options.ignoreDuplicates) throw new Error("only upsert with ignoreDuplicates is supported");
+  /** All rows must have the same keys. Like PostgREST, a clash changes only the columns given. */
+  upsert(rows: Record<string, unknown> | Record<string, unknown>[], options: { onConflict: string; ignoreDuplicates?: boolean }) {
     this.op = "insert";
-    this.upserts = { rows: Array.isArray(rows) ? rows : [rows], onConflict: options.onConflict };
+    this.upserts = { rows: Array.isArray(rows) ? rows : [rows], ...options };
     return this;
   }
   update(row: Record<string, unknown>) {
@@ -135,7 +134,7 @@ class Query implements PromiseLike<unknown> {
         const keys = Object.keys(rows[0]);
         const tuples = rows.map((row) => `(${keys.map((key) => this.param(row[key])).join(", ")})`);
         const skip = this.upserts
-          ? ` on conflict (${this.upserts.onConflict.split(",").map((column) => ident(column.trim())).join(", ")}) do nothing`
+          ? ` on conflict (${this.upserts.onConflict.split(",").map((column) => ident(column.trim())).join(", ")}) do ${this.upserts.ignoreDuplicates ? "nothing" : `update set ${keys.map((key) => `${ident(key)} = excluded.${ident(key)}`).join(", ")}`}`
           : "";
         sql = `insert into ${table} (${keys.map(ident).join(", ")}) values ${tuples.join(", ")}${skip} returning ${columns}`;
       } else if (this.op === "update") {

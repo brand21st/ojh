@@ -35,6 +35,11 @@ export async function claimEvents(admin: SupabaseClient, input: { limit: number;
   return unwrap("claim events", await admin.rpc("instagram_claim_events", { p_limit: input.limit, p_id: input.id ?? null }));
 }
 
+/** The same, but only comments, or only what is not a comment. */
+export async function claimEventsByKind(admin: SupabaseClient, input: { limit: number; comments: boolean }): Promise<ClaimedEvent[]> {
+  return unwrap("claim events", await admin.rpc("instagram_claim_events_by_kind", { p_limit: input.limit, p_comments: input.comments }));
+}
+
 /** Lets go of an event, unless another worker has taken it since. */
 async function release(admin: SupabaseClient, event: ClaimedEvent, change: Record<string, unknown>) {
   unwrap(

@@ -280,6 +280,42 @@ describe("events and replies", () => {
     expect(await count("instagram_events", "status = 'new'")).toBe(5);
   }, 30_000);
 
+  it("answers chats while comments are still being answered", async () => {
+    // Ten comments, so that the message waits behind a full batch of them.
+    await rows("update instagram_connections set comments_on = true where organization_id = $1", [ORG]);
+    await rows(
+      `insert into instagram_campaigns (organization_id, connection_id, name, message, post_ids, product_ids, launched_at)
+       select $1, c.id, 'Kurtas', 'Here it is', '{post}', array[p.id], now() - interval '1 day' from instagram_connections c, products p where c.organization_id = $1 and p.organization_id = $1`,
+      [ORG]
+    );
+    for (let n = 0; n < 10; n += 1) {
+      const payload = { kind: "comment", igUserId: "1784", at: at(MINUTE), commentId: `c${n}`, mediaId: "post", originalMediaId: null, parentId: null, from: { id: `80${n}`, username: "ravi" }, text: "Price?" };
+      await rows("insert into instagram_events (dedupe_key, organization_id, connection_id, kind, payload, run_after) select $2, $1, id, 'comment', $3::jsonb, now() - interval '1 minute' from instagram_connections where organization_id = $1", [ORG, `comment-${n}`, JSON.stringify(payload)]);
+    }
+    await savedEvent("m1", "777");
+    await says("Hello?", { ago: 2 * MINUTE });
+    await pg.exec("update instagram_chats set reply_due_at = now() - interval '1 minute' where reply_due_at is not null");
+
+    let finish: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => { finish = resolve; });
+    let waiting = 0;
+    const usual = fetch;
+    vi.stubGlobal("fetch", async (url: string, init: { body?: string }) => {
+      if (init?.body?.includes('"comment_id"')) {
+        waiting += 1;
+        await slow;
+        return new Response(JSON.stringify({ message_id: `dm-${Math.random()}`, recipient_id: "800" }));
+      }
+      return usual(url, init);
+    });
+    const run = runInstagramSweep(db());
+    await vi.waitFor(() => expect(meta.sent.map(({ to }) => to).sort()).toEqual(["555", "777"]), 10_000);
+    expect([waiting, await count("instagram_campaign_sends", "state = 'sending'")]).toEqual([10, 10]);
+    finish();
+    expect(await run).toMatchObject({ events: 11, replies: 2 });
+    expect(await count("instagram_campaign_sends", "state = 'sent'")).toBe(10);
+  }, 20_000);
+
   it("starts nothing when there is no time left, and does not wait past the total", async () => {
     await savedEvent("m1", "777");
     await says("Hello?", { ago: 2 * MINUTE });
