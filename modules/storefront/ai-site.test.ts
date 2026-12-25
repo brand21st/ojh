@@ -180,6 +180,20 @@ describe("AI website builder: turning the model reply into a safe layout", () =>
     expect(countdowns(build(dated)).find((s) => s.id === "mine")).toMatchObject({ visible: false });
   });
 
+  it.each([[27, 2], [28, 1], [29, 0]])("keeps all %i sections the seller wrote when the design is full, and leaves out new ones instead", (count, added) => {
+    const photos = [{ url: "https://cdn.example/mine.jpg", alt: "Loom" }];
+    const mine = Array.from({ length: count }, (_, n) => makeSection("rich_text", `mine-${n}`, { title: `Story ${n}`, body: "Mine" }));
+    const hero = added ? [makeSection("hero", "hero", { title: "Old", photos })] : [];
+    const current = storeLayoutSchema.parse({ sections: [...hero, ...mine, makeSection("catalog", "catalog")] });
+    const reply = { sections: [{ type: "category_grid" }, { type: "best_sellers" }, { type: "hero", settings: { title: "New" } }, { type: "featured_products" }] };
+    const { layout } = buildLayoutFromAi(reply, store, "x".repeat(20), "auto", current);
+    expect(layout.sections.filter((s) => s.id.startsWith("mine-")).map((s) => s.id)).toEqual(mine.map((s) => s.id));
+    expect(layout.sections.at(-1)!.type).toBe("catalog");
+    // The hero comes first, because it carries the seller's own photos.
+    expect(layout.sections.filter((s) => s.visible).map((s) => s.type)).toEqual([["catalog"], ["hero", "catalog"], ["category_grid", "hero", "catalog"]][added]);
+    if (added) expect(layout.sections.find((s) => s.type === "hero")).toMatchObject({ settings: { title: "New", photos } });
+  });
+
   it("returns a valid layout even from an empty reply", () => {
     const { layout } = buildLayoutFromAi({}, store, "x".repeat(20), "auto", null);
     expect(layout.themeId).toBe("classic");

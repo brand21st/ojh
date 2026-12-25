@@ -22,7 +22,7 @@ import {
   type SectionType,
   type StoreLayout,
 } from "./layout/schema";
-import { AI_THEMES, BUSINESS_CATEGORIES, findTheme, hasMerchantContent, themedHeader } from "./layout/themes";
+import { AI_THEMES, BUSINESS_CATEGORIES, findTheme, hasMerchantContent, roomForNew, themedHeader } from "./layout/themes";
 import { videoEmbed } from "./layout/video";
 
 export const AI_CREDIT_REASON_SITE_BUILDER = "AI_SITE_BUILDER";
@@ -226,7 +226,10 @@ export function buildLayoutFromAi(raw: unknown, store: StoreContext, brief: stri
   // the AI wrote its own, because a store has only one of each, and countdowns with no end date, which earlier AI designs leave.
   const isUndatedCountdown = (s: LayoutSection) => s.type === "countdown" && !(s as LayoutSection<"countdown">).settings.endsAt;
   const kept = currentSections.filter((s) => hasMerchantContent(s) && !isUndatedCountdown(s)).map((s) => ({ ...s, visible: false }));
-  const ordered = normalizeSections([...withoutCatalog, ...kept, makeSection("catalog", "catalog")]);
+  // The new hero replaces the kept one, and is the last of the new sections to be left out because it has the merchant's photos.
+  const room = roomForNew(kept.filter((s) => s.type !== "hero").length + 1);
+  const added = new Set([...withoutCatalog].sort((a, b) => Number(b.type === "hero") - Number(a.type === "hero")).slice(0, room));
+  const ordered = normalizeSections([...withoutCatalog.filter((s) => added.has(s)), ...kept, makeSection("catalog", "catalog")]);
 
   const announcement = (data.announcement ?? {}) as Record<string, unknown>;
   const base = storeLayoutSchema.parse({

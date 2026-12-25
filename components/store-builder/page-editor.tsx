@@ -102,6 +102,8 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
   const [panel, setPanel] = useState<Panel>("sections");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [asking, setAsking] = useState<"publish" | "discard" | null>(null);
+  /** Pressed and not finished. It can first have to wait for a save. */
+  const [acting, setActing] = useState<"publish" | "discard" | null>(null);
   const openedBy = useRef<string | null>(null);
   const sectionOpened = useRef(false);
   useEffect(() => {
@@ -160,13 +162,15 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
     setAsking(question);
   }
   async function doPublish() {
-    const { ok, problem: refusal } = await draft.publish();
+    setActing("publish");
+    const { ok, problem: refusal } = await draft.publish().finally(() => setActing(null));
     setAsking(null);
     if (ok) toast.success(unfinished ? "Published, except what isn’t finished." : store && !store.published ? "Published. Customers can open it once your store is visible." : "Published. Customers can open this page now.");
     else if (refusal) toast.error(refusal);
   }
   async function doDiscard() {
-    const { ok, problem: refusal } = await draft.discard();
+    setActing("discard");
+    const { ok, problem: refusal } = await draft.discard().finally(() => setActing(null));
     setAsking(null);
     if (ok) {
       setSelectedId(null);
@@ -198,10 +202,10 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
             {url ? <a href={url} target="_blank" rel="noreferrer" className={cn(buttonVariants({ size: "xs", variant: "secondary" }), bigButton)}>View<ExternalLink className="size-3.5" aria-hidden /></a> : null}
             {canWrite && !deleted ? (
               <>
-                {isLive && (unpublished || draft.unsaved) && !conflict ? <Button id={DISCARD_ID} type="button" size="xs" variant="ghost" onClick={() => ask("discard")}><Undo2 />Discard changes</Button> : null}
+                {isLive && (unpublished || draft.unsaved) && !conflict ? <Button id={DISCARD_ID} type="button" size="xs" variant="ghost" disabled={acting !== null} onClick={() => ask("discard")}><Undo2 />Discard changes</Button> : null}
                 <Button type="button" size="xs" variant="secondary" disabled={!(draft.dirty || draft.slug !== server.slug) || conflict || busy !== null} onClick={() => void draft.save().then((ok) => ok && toast.success(unfinished ? "Draft saved, except what isn’t finished." : "Draft saved."))}>Save draft</Button>
-                <Button id={PUBLISH_ID} type="button" size="xs" disabled={!unpublished || Boolean(problem) || conflict || busy === "publishing"} aria-describedby={problem ? "page-editor-problem" : undefined} onClick={() => ask("publish")}>
-                  {busy === "publishing" ? <Loader2 className="animate-spin" /> : <Rocket />}Publish
+                <Button id={PUBLISH_ID} type="button" size="xs" disabled={!unpublished || Boolean(problem) || conflict || acting !== null} aria-describedby={problem ? "page-editor-problem" : undefined} onClick={() => ask("publish")}>
+                  {acting === "publish" ? <Loader2 className="animate-spin" /> : <Rocket />}Publish
                 </Button>
               </>
             ) : null}
@@ -294,7 +298,7 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
         </aside>
       </div>
 
-      <Dialog open={asking !== null} onOpenChange={(isOpen) => !isOpen && busy !== "publishing" && busy !== "discarding" && setAsking(null)}>
+      <Dialog open={asking !== null} onOpenChange={(isOpen) => !isOpen && acting === null && setAsking(null)}>
         <DialogContent onCloseAutoFocus={(event) => { event.preventDefault(); focusFirst(openedBy.current, HEADING_ID); }}>
           {asking === "discard" ? (
             <>
@@ -303,8 +307,8 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
                 <DialogDescription>The page goes back to what customers see now. Changes you have not published are lost.</DialogDescription>
               </DialogHeader>
               <DialogFooter>
-                <Button type="button" variant="ghost" disabled={busy === "discarding"} onClick={() => setAsking(null)}>Keep editing</Button>
-                <Button type="button" className="bg-red-600 hover:bg-red-700" disabled={busy === "discarding"} onClick={() => void doDiscard()}>{busy === "discarding" ? <Loader2 className="animate-spin" /> : null}Discard changes</Button>
+                <Button type="button" variant="ghost" disabled={acting !== null} onClick={() => setAsking(null)}>Keep editing</Button>
+                <Button type="button" className="bg-red-600 hover:bg-red-700" disabled={acting !== null} onClick={() => void doDiscard()}>{acting === "discard" ? <Loader2 className="animate-spin" /> : null}Discard changes</Button>
               </DialogFooter>
             </>
           ) : (
@@ -320,8 +324,8 @@ function PageEditor({ initial, refetch }: { initial: StorePageState; refetch: Pa
               {unfinished ? <p className="rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-200">{unfinished}</p> : null}
               {store && !store.published ? <p className="rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-200">Your store is hidden, so customers won’t see the page until you turn on Store visible in Settings.</p> : null}
               <DialogFooter>
-                <Button type="button" variant="ghost" disabled={busy === "publishing"} onClick={() => setAsking(null)}>Cancel</Button>
-                <Button type="button" disabled={busy === "publishing"} onClick={() => void doPublish()}>{busy === "publishing" ? <Loader2 className="animate-spin" /> : <Rocket />}Publish</Button>
+                <Button type="button" variant="ghost" disabled={acting !== null} onClick={() => setAsking(null)}>Cancel</Button>
+                <Button type="button" disabled={acting !== null} onClick={() => void doPublish()}>{acting === "publish" ? <Loader2 className="animate-spin" /> : <Rocket />}Publish</Button>
               </DialogFooter>
             </>
           )}

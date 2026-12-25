@@ -26,7 +26,7 @@ import { buildStorefrontPreview, STORE_PREVIEW_PAGE_SIZE, type PreviewBundle, ty
 import type { Paginated, ProductRecord } from "@/types/api";
 import { DeviceStage, GalleryCard, galleryStyles, LookChange, PillFilter, StatusBadge } from "./gallery-ui";
 import { LayoutWireframe } from "./layout-wireframe";
-import { StorefrontPreviewPane, type PreviewMode } from "./parts";
+import { RetryButton, StorefrontPreviewPane, useRetry, type PreviewMode } from "./parts";
 import { useBuilderMutations, useCanEditStore, useStoreBuilder, useStorefront } from "./use-store-builder";
 
 const DEFAULT_TOKENS = layoutTokensSchema.parse({});
@@ -86,6 +86,7 @@ export function LayoutGallery() {
   const { canWrite } = useCanEditStore();
   const storefront = useStorefront();
   const builder = useStoreBuilder();
+  const storeRetry = useRetry(storefront.refetch);
   const { saveDraft } = useBuilderMutations();
   const [goal, setGoal] = useState<LayoutGoal | "all" | "premium">("all");
   const [previewing, setPreviewing] = useState<StoreLayoutPreset | null>(null);
@@ -254,6 +255,11 @@ export function LayoutGallery() {
           {previewing?.premium ? <LookOptions look={look} onLook={setLook} keepBrandColors={keepBrandColors} onKeepBrandColors={setKeepBrandColors} /> : null}
           {preview && storefront.data ? (
             <StorefrontPreviewPane key={`${previewing?.id}-${previewMode}`} store={preview} published initialMode={previewMode} label="Layout preview" note="desktop and mobile · orders can’t be placed here" />
+          ) : storefront.isError || storeRetry.retrying ? (
+            <div role="alert" className="grid h-[60vh] w-full place-content-center justify-items-center gap-3 rounded-xl border border-border p-6 text-center text-sm">
+              <p>Could not load your store, so there is no preview. Check your connection and try again.</p>
+              <RetryButton size="sm" variant="secondary" label="Try again" retry={storeRetry} />
+            </div>
           ) : (
             <Skeleton className="h-[60vh] w-full" />
           )}

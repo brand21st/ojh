@@ -29,7 +29,7 @@ const push = vi.hoisted(() => vi.fn());
 const shown = vi.hoisted(() => ({ list: [] as StorePayload[] }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("@/components/store-builder/parts", () => ({ StorefrontPreviewPane: ({ store }: { store: StorePayload }) => { shown.list.push(store); return null; } }));
+vi.mock("@/components/store-builder/parts", async (original) => ({ ...(await original<typeof import("@/components/store-builder/parts")>()), StorefrontPreviewPane: ({ store }: { store: StorePayload }) => { shown.list.push(store); return null; } }));
 
 MotionGlobalConfig.skipAnimations = true;
 
@@ -349,6 +349,25 @@ it("an older layout keeps its window", async () => {
   expect(saves[0].layout).toMatchObject({ layoutId: "brand-story", themeId: "aurum", motion: "off" });
 });
 
+it("Preview says when the store did not load, and tries again", async () => {
+  await open();
+  const answer = answers["/api/v1/inventory/storefront"];
+  delete answers["/api/v1/inventory/storefront"];
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await act(async () => root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><LayoutGallery /></QueryClientProvider>));
+  await settle();
+  await click("Preview the Cinema layout");
+  expect(dialog().querySelector("[role=alert]")!.textContent).toContain("Could not load your store, so there is no preview.");
+  expect(shown.list).toEqual([]);
+  await click("Try again");
+  expect(dialog().querySelector("[role=alert]")).not.toBeNull();
+  answers["/api/v1/inventory/storefront"] = answer;
+  await click("Try again");
+  expect(dialog().querySelector("[role=alert]")).toBeNull();
+  expect(shown.list.at(-1)!.storeName).toBe("Demo");
+});
+
 describe("what a premium layout would not show yet", () => {
   const payload = (sections: LayoutSection[], over: object = {}) => ({ layout: { sections } as unknown as StoreLayout, categories: [], featuredProductIds: [], products: { items: [{ id: "a", imageUrls: [] }], featured: [], total: 1 }, sectionProducts: {}, ...over }) as unknown as StorePayload;
   const look = { ...makeSection("shop_look", "look"), settings: { title: "", imageUrl: "/look.jpg", imageAlt: "", points: [{ id: "", x: 1, y: 1, productId: "far" }] } } as LayoutSection;
@@ -402,13 +421,25 @@ describe("what a premium layout would not show yet", () => {
     { name: layout.name, layout, about: "photos and one featured pick", store: { products: 4, photos: true, featured: [uuid(2)] } },
     { name: layout.name, layout, about: "no products", store: { products: 0 } },
   ]);
-  it.each(cases)("is what the store leaves out: $name with $about", async ({ layout, store: options }) => {
-    const store = built(applyLayoutPreset(null, layout).sections, options);
+  async function leavesOutWhatItSays(store: StorePayload) {
     // In Browse, sections are marked but look as they do to shoppers.
     await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><PreviewModeProvider value={{ edit: false, selectedId: null }}><StoreApp preview={store} workspace="demo" /></PreviewModeProvider></QueryClientProvider>));
     const marks = [...host.querySelectorAll<HTMLElement>("[data-preview-section]")];
     expect(marks.map((mark) => mark.dataset.previewSection).sort()).toEqual(store.layout!.sections.filter((section) => section.visible).map((section) => section.id).sort());
     expect(marks.filter((mark) => !mark.childNodes.length).map((mark) => mark.dataset.previewSection).sort()).toEqual([...hiddenSections(store).keys()].sort());
+  }
+  it.each(cases)("is what the store leaves out: $name with $about", ({ layout, store: options }) => leavesOutWhatItSays(built(applyLayoutPreset(null, layout).sections, options)));
+
+  const point = (id: string, n: number) => ({ id, x: 50, y: 50, productId: uuid(n) });
+  const step = (n: number, imageUrl = `/step${n}.jpg`) => ({ imageUrl, imageAlt: "", title: `Step ${n}`, body: "" });
+  const written = (...[shop, sides, steps]: [object, object, object]) => [makeSection("shop_look", "look", shop), makeSection("before_after", "sides", sides), makeSection("story_steps", "steps", steps), makeSection("catalog", "catalog")];
+  it.each([
+    ["filled in", written({ imageUrl: "/look.jpg", points: [point("a", 1), point("b", 2)] }, { beforeUrl: "/before.jpg", afterUrl: "/after.jpg" }, { steps: [step(1), step(2)] }), []],
+    ["half filled in", written({ imageUrl: "/look.jpg", points: [point("a", 99)] }, { beforeUrl: "/before.jpg" }, { steps: [step(1), step(2, "")] }), ["look", "sides", "steps"]],
+  ])("is what the store leaves out: a shop the look, a before and after and story steps %s", async (_, sections, hidden) => {
+    const store = built(sections, { products: 4, photos: true });
+    await leavesOutWhatItSays(store);
+    expect([...hiddenSections(store).keys()].sort()).toEqual(hidden);
   });
 
   it("covers every section that premium layouts use", () => {

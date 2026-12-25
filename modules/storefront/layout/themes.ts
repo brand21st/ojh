@@ -423,6 +423,9 @@ export function installTheme(
   return { ...base, themeId: theme.id, layoutId: "", tokens, header: themedHeader(base, theme, sections), sections };
 }
 
+/** How many new sections fit in a design beside `existing` ones, which are never left out for them. */
+export const roomForNew = (existing: number) => Math.max(0, MAX_SECTIONS - existing);
+
 /**
  * Orders sections to match `plan` (a list of section types). Existing sections are reused by
  * type, in their current order, so a plan asking for two category grids takes the merchant's
@@ -443,7 +446,7 @@ export function arrangeSections<T extends SectionType>(
   const kept = pool.filter(hasMerchantContent).map((section) => ({ ...section, visible: false }));
   // The catalog is always there, so a fresh one takes its place first.
   const needsCatalog = plan.some((type, index) => type === "catalog" && !reused[index]);
-  let room = MAX_SECTIONS - kept.length - reused.filter(Boolean).length - (needsCatalog ? 1 : 0);
+  let room = roomForNew(kept.length + reused.filter(Boolean).length + (needsCatalog ? 1 : 0));
   const ordered = plan.flatMap((type, index): LayoutSection[] => {
     const own = reused[index];
     if (own) return [own];

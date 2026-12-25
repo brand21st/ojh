@@ -798,6 +798,31 @@ describe("publishing and discarding", () => {
     expect(text()).not.toContain("Someone else changed this page.");
   });
 
+  it.each([["Publish", "Publish", "POST", "Cancel"], ["Discard changes", "Discard changes", "DELETE", "Keep editing"]])("%s waiting for a save can’t be pressed twice", async (opener, confirm, method, cancel) => {
+    rows.a = live();
+    await render("a");
+    await openRow("Our story");
+    const finish = defer(`PUT ${PAGES}/a/draft`);
+    await type("Text", "Mine");
+    await autosave();
+    await click(opener);
+    await inDialog(confirm);
+    const pressed = [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((item) => nameOf(item) === confirm)!;
+    expect(pressed.disabled).toBe(true);
+    expect(pressed.querySelector(".animate-spin")).not.toBeNull();
+    expect((control(cancel) as HTMLButtonElement).disabled).toBe(true);
+    await inDialog(confirm);
+    await act(async () => { document.querySelector("[role=dialog]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.querySelector("[role=dialog]")).not.toBeNull();
+    await finish();
+    await settle();
+    expect(count(method)).toBe(1);
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect((control("Publish") as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("a discard after the merchant's own lost save works, without blaming someone else", async () => {
     rows.a = live();
     await render("a");
