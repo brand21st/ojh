@@ -5,6 +5,12 @@
 export const TRACES_SAMPLE_RATE = 0.05;
 
 /**
+ * Request bodies hold customers' messages, addresses and passwords, and Sentry attaches them unless this list is
+ * empty. A stack frame's variables can hold the same text; they are only read when `includeLocalVariables` is on.
+ */
+export const DATA_COLLECTION = { httpBodies: [], stackFrameVariables: false };
+
+/**
  * Scripts injected by browser extensions. Sentry rewrites `chrome-extension://<id>/x.js` to
  * `app:///x.js`, so extensions seen in our reports are listed by path.
  */
