@@ -83,6 +83,7 @@ export function TopBar({
   campaign,
   title = "New campaign",
   notConfirmed = false,
+  back = "All campaigns",
   onBack,
   children,
 }: {
@@ -90,6 +91,8 @@ export function TopBar({
   title?: string;
   /** It may have been launched since `campaign` was read. */
   notConfirmed?: boolean;
+  /** Where `onBack` leads. */
+  back?: string;
   onBack: () => void;
   children?: ReactNode;
 }) {
@@ -101,7 +104,7 @@ export function TopBar({
         className="inline-flex min-h-11 items-center gap-1.5 text-sm text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand sm:min-h-0"
       >
         <ArrowLeft aria-hidden className="size-4" />
-        All campaigns
+        {back}
       </button>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-1">

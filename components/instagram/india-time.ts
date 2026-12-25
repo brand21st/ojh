@@ -23,3 +23,13 @@ export function fromIndiaInput(value: string): string | null {
   const time = new Date(`${value}:00+05:30`);
   return Number.isNaN(time.getTime()) ? null : time.toISOString();
 }
+
+/** Today in India as 2026-12-25, or some days before that. */
+export const indiaToday = (daysAgo = 0) => new Date(Date.now() + INDIA_MS - daysAgo * 24 * 60 * 60_000).toISOString().slice(0, 10);
+
+const DATE = new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+const SHORT_DATE = new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", day: "numeric", month: "short" });
+
+/** For days such as 2026-12-25, which are India days already. */
+export const dateText = (day: string) => DATE.format(new Date(day));
+export const shortDate = (day: string) => SHORT_DATE.format(new Date(day));

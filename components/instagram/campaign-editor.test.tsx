@@ -68,6 +68,7 @@ vi.mock("@/lib/hooks/use-api", async (original) => ({
       if (state.details.has(body.id)) throw changed();
       return keep(body);
     }
+    if (action === "report") return NO_RESULTS;
     const campaign = state.details.get(id);
     if (!campaign) throw new ApiError("This campaign was not found.", 404);
     if (init?.method === "DELETE") return state.details.delete(id);
@@ -100,6 +101,8 @@ function keep(campaign: Record<string, unknown>) {
   state.details.set(String(campaign.id), made);
   return made;
 }
+const nobody = { dmed: 0, notConfirmed: 0, answered: 0, tapped: 0, ordered: 0, orders: 0, sales: 0 };
+const NO_RESULTS = { funnel: nobody, days: [], posts: [], products: [] };
 const input = { name: "Onam sarees", posts: ["p1"], words: ["price"], products: { mode: "pick", ids: [SAREE] }, message: "Here it is", publicReplies: [], startsAt: null, endsAt: null };
 const active = { launchedAt: "2026-12-20T05:00:00Z", status: "active" };
 const row = (over: Record<string, unknown> = {}) => ({
@@ -359,7 +362,7 @@ it("launches the version that was saved", async () => {
 
 it("says that a scheduled campaign starts at once, and refuses a start that has passed", async () => {
   keep({ id: "c1", ...input, ...active, status: "scheduled", startsAt: "2099-01-01T04:30:45.123Z" });
-  await show("tab=campaigns&campaign=c1");
+  await show("tab=campaigns&campaign=c1&edit=1");
   await type("Start (India time)", "2020-01-01T10:00");
   await press("Save changes");
   expect(text()).toContain("This time has passed. Choose a later one, or start now.");
@@ -372,7 +375,7 @@ it("says that a scheduled campaign starts at once, and refuses a start that has 
 
 it("pauses at once, but never saves an old text over a newer one", async () => {
   const opened = keep({ id: "c1", ...input, ...active });
-  await show("tab=campaigns&campaign=c1");
+  await show("tab=campaigns&campaign=c1&edit=1");
   await type("Message in the DM", "Mine");
   keep({ id: "c1", ...input, ...active, message: "Theirs" });
   await press("Pause");
@@ -393,7 +396,7 @@ it("pauses at once, but never saves an old text over a newer one", async () => {
 
 it("saves after a pause when nobody changed the text, and shows a newer text when nothing was typed", async () => {
   keep({ id: "c1", ...input, ...active });
-  await show("tab=campaigns&campaign=c1");
+  await show("tab=campaigns&campaign=c1&edit=1");
   await type("Message in the DM", "Mine");
   await press("Pause");
   expect(text()).not.toContain("changed somewhere else");
@@ -550,7 +553,7 @@ it("does not say that a campaign was launched when it is paused", async () => {
 
 it("says that a change to a live campaign may be saved when it cannot check", async () => {
   keep({ id: "c1", ...input, ...active });
-  await show("tab=campaigns&campaign=c1");
+  await show("tab=campaigns&campaign=c1&edit=1");
   state.answer = (call) => {
     if (call.endsWith("campaigns/c1")) throw lost();
   };
@@ -585,7 +588,7 @@ it("does not take the seller's own version for someone else's", async () => {
     keep({ ...opened, message: "Mine" });
     throw lost();
   };
-  await show("tab=campaigns&campaign=c1");
+  await show("tab=campaigns&campaign=c1&edit=1");
   await type("Message in the DM", "Mine");
   await press("Save changes");
   expect(text()).toContain("We could not check whether it was saved");
@@ -624,17 +627,17 @@ it("offers what was typed after another page was opened by itself", async () => 
 
 it("keeps the conflict check for text that is offered again", async () => {
   const opened = keep({ id: "c1", ...input, ...active });
-  await show("tab=campaigns&campaign=c1");
+  await show("tab=campaigns&campaign=c1&edit=1");
   await type("Message in the DM", "Mine");
   await goAway();
   // Another workspace in the same tab does not see it.
   signIn("OWNER", "other");
-  await show("tab=campaigns&campaign=c1");
+  await show("tab=campaigns&campaign=c1&edit=1");
   expect(text()).not.toContain("were not saved");
   await goAway();
   signIn("OWNER");
   keep({ id: "c1", ...input, ...active, message: "Theirs" });
-  await show("tab=campaigns&campaign=c1");
+  await show("tab=campaigns&campaign=c1&edit=1");
   await press("Use them");
   expect(field("Message in the DM").value).toBe("Mine");
   expect(text()).toContain("This campaign was changed somewhere else");
@@ -655,7 +658,7 @@ it("shows in the editor what stops this campaign", async () => {
   Object.assign(state.view, { storeProblem: "unpublished" });
   state.view.connection.commentsOn = false;
   keep({ id: "c1", ...input, ...active });
-  await show("tab=campaigns&campaign=c1");
+  await show("tab=campaigns&campaign=c1&edit=1");
   expect(text()).toContain("Comments are not answered: campaign replies are off");
   expect(text()).toContain("Your Mini Store is not published.");
   const done = vi.spyOn(toast, "success");
@@ -715,7 +718,7 @@ it("leads to the marked fields, also for screen readers, and keeps the focus", a
 
 it("offers the newer version after a conflict, and keeps what was typed until then", async () => {
   keep({ id: "c1", ...input, ...active });
-  await show("tab=campaigns&campaign=c1");
+  await show("tab=campaigns&campaign=c1&edit=1");
   await type("Message in the DM", "Mine");
   keep({ id: "c1", ...input, ...active, message: "Theirs" });
   await press("Save changes");

@@ -6,7 +6,9 @@ import { Megaphone, Plus } from "lucide-react";
 import { CampaignEditor, NEW_CAMPAIGN } from "@/components/instagram/campaign-editor";
 import { CAMPAIGNS, CAMPAIGNS_KEY, CampaignStatusBadge, GoodToKnow, productWarning, statusNow, whenText } from "@/components/instagram/campaign-parts";
 import { CampaignProblems, useRepliesSwitch } from "@/components/instagram/campaign-notices";
+import { Defined } from "@/components/instagram/defined";
 import type { LeaveGuard } from "@/components/instagram/leave-guard";
+import { MEANING, rupees } from "@/components/instagram/results";
 import { LoadError, NotRefreshing, type InstagramConnection } from "@/components/instagram/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,7 +18,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import type { InstagramView } from "@/lib/api/v1/instagram";
-import { formatCurrency, formatNumber } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
 import { ApiError, api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 import type { CampaignListView, CampaignRow } from "@/modules/instagram/campaign-dashboard";
@@ -69,10 +71,11 @@ function RepliesSwitch({ on, canManage }: { on: boolean; canManage: boolean }) {
 
 // ---------------------------------------------------------------- the list
 
-const COLUMNS: Array<{ label: string; value: (row: CampaignRow) => ReactNode }> = [
+const COLUMNS: Array<{ label: string; meaning?: string; value: (row: CampaignRow) => ReactNode }> = [
   { label: "Posts", value: ({ posts }) => (posts === "all" ? "All" : formatNumber(posts.length)) },
   {
     label: "DMs",
+    meaning: MEANING.dmed,
     value: ({ dmed, notConfirmed }) => (
       <>
         {formatNumber(dmed)}
@@ -80,9 +83,9 @@ const COLUMNS: Array<{ label: string; value: (row: CampaignRow) => ReactNode }> 
       </>
     ),
   },
-  { label: "Taps", value: ({ tapped }) => formatNumber(tapped) },
-  { label: "Orders", value: ({ orders }) => formatNumber(orders) },
-  { label: "Sales", value: ({ sales }) => formatCurrency(Math.round(sales)).replace(/\.00$/, "") },
+  { label: "Taps", meaning: MEANING.tapped, value: ({ tapped }) => formatNumber(tapped) },
+  { label: "Orders", meaning: MEANING.peopleOrders, value: ({ orders }) => formatNumber(orders) },
+  { label: "Sales", meaning: MEANING.sales, value: ({ sales }) => rupees(sales) },
 ];
 
 /** A table. On a phone each row is a card with its own labels. */
@@ -90,12 +93,12 @@ function CampaignTable({ campaigns, onOpen }: { campaigns: CampaignRow[]; onOpen
   return (
     <Card className="overflow-hidden">
       <table className="w-full text-sm max-lg:block">
-        <thead className="border-b border-border text-xs text-muted max-lg:sr-only">
+        <thead className="border-b border-border text-xs text-muted max-lg:hidden">
           <tr>
             <th scope="col" className="px-4 py-3 text-left font-medium">Name</th>
             <th scope="col" className="px-4 py-3 text-left font-medium">Status</th>
-            {COLUMNS.map(({ label }) => (
-              <th key={label} scope="col" className="px-4 py-3 text-right font-medium">{label}</th>
+            {COLUMNS.map(({ label, meaning }) => (
+              <th key={label} scope="col" className="px-4 py-3 text-right font-medium">{meaning ? <Defined label={label} meaning={meaning} /> : label}</th>
             ))}
           </tr>
         </thead>
@@ -230,6 +233,7 @@ export function Campaigns({
   connection,
   canManage,
   campaignId,
+  editing,
   onOpen,
   guard,
 }: {
@@ -238,7 +242,9 @@ export function Campaigns({
   canManage: boolean;
   /** From the address: an id, "new", or null for the list. */
   campaignId: string | null;
-  onOpen: (id: string | null, how: "push" | "replace") => void;
+  /** From the address: a launched campaign opens in the editor. */
+  editing: boolean;
+  onOpen: (id: string | null, how: "push" | "replace", editing?: boolean) => void;
   guard: LeaveGuard;
 }) {
   // The editor needs the others too, to warn about the same post.
@@ -256,6 +262,8 @@ export function Campaigns({
       canManage={canManage}
       campaigns={list.data?.campaigns ?? []}
       guard={guard}
+      editing={editing}
+      onEdit={(on) => onOpen(campaignId, on ? "push" : "replace", on)}
       onBack={() => onOpen(null, "replace")}
       onCreated={(id) => {
         setCreated(id);

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { choice, mark } from "@/components/instagram/ai-settings";
 import { asUnsaved, check, sameContent, toForm, whyNoAi, withTypedWord, type Errors, type Form, type Unsaved } from "@/components/instagram/campaign-form";
 import { CampaignFacts } from "@/components/instagram/campaign-facts";
+import { CampaignReport } from "@/components/instagram/campaign-report";
 import { CampaignProblems, TurnOnReplies } from "@/components/instagram/campaign-notices";
 import {
   CAMPAIGNS,
@@ -425,7 +426,7 @@ function CampaignForm({
 
   return (
     <div ref={root} className="space-y-6">
-      <TopBar campaign={now} notConfirmed={notConfirmed} onBack={onBack}>
+      <TopBar campaign={now} notConfirmed={notConfirmed} back={now?.launchedAt ? "Results" : undefined} onBack={onBack}>
         {now && !notConfirmed ? (
           <CampaignActions
             campaign={now}
@@ -745,7 +746,7 @@ function CampaignForm({
 
 // ---------------------------------------------------------------- one campaign
 
-/** The editor, or a view of the campaign when it cannot be changed. Its numbers can go between the top and the rest. */
+/** A new campaign or a draft opens in the editor. One that was launched, or that cannot be changed, opens as a page to read. */
 export function CampaignEditor({
   campaignId,
   view,
@@ -753,6 +754,8 @@ export function CampaignEditor({
   connection,
   canManage,
   campaigns,
+  editing,
+  onEdit,
   onCreated,
   onBack,
   guard,
@@ -765,12 +768,18 @@ export function CampaignEditor({
   connection: InstagramConnection;
   canManage: boolean;
   campaigns: CampaignRow[];
+  /** Opens a launched campaign in the editor instead of with its results. */
+  editing: boolean;
+  onEdit: (editing: boolean) => void;
   onCreated: (id: string) => void;
+  /** To the list. */
   onBack: () => void;
   guard: LeaveGuard;
 }) {
   const isNew = campaignId === NEW_CAMPAIGN;
   const [startedNew] = useState(isNew);
+  /** Opened as a draft: the editor stays after the launch, with what it says about it, until the seller leaves it. */
+  const [asDraft, setAsDraft] = useState(isNew);
   const query = useQuery({
     queryKey: campaignKey(campaignId),
     queryFn: () => read(campaignId),
@@ -820,13 +829,25 @@ export function CampaignEditor({
     );
   }
 
+  if (campaign && !campaign.launchedAt && !asDraft) setAsDraft(true);
   const row = campaigns.find(({ id }) => id === campaignId);
   const warning = row ? productWarning(row) : null;
-  if (campaign && (!editable || !campaign.current || ["ended", "archived"].includes(statusNow(campaign)))) {
+  const changeable = editable && (!campaign || !isOver(campaign));
+  if (campaign && (!changeable || !(editing || asDraft))) {
     const status = statusNow(campaign);
     const sending = campaign.current && ["active", "scheduled"].includes(status) && connection.status !== "DISCONNECTED";
     const problems = sending ? <CampaignProblems view={view} repliesOff={SENDS_NOTHING} waitUntil={status === "active" ? waitUntil : null} canManage={canManage} /> : null;
-    return <CampaignFacts campaign={campaign} warning={warning} problems={problems} canManage={canManage} onBack={onBack} />;
+    return (
+      <CampaignFacts
+        campaign={campaign}
+        warning={warning}
+        problems={problems}
+        canManage={canManage}
+        report={<CampaignReport campaign={campaign} connection={connection} canManage={canManage} />}
+        onEdit={changeable ? () => onEdit(true) : undefined}
+        onBack={onBack}
+      />
+    );
   }
   return (
     <CampaignForm
@@ -837,7 +858,13 @@ export function CampaignEditor({
       others={campaigns.filter(({ id }) => id !== campaignId)}
       warning={warning}
       guard={guard}
-      onBack={() => guard.ask(onBack)}
+      onBack={() =>
+        guard.ask(() => {
+          if (!campaign?.launchedAt) return onBack();
+          setAsDraft(false);
+          onEdit(false);
+        })
+      }
       onDeleted={onBack}
       onSaved={(fresh) => (isNew ? onCreated(fresh.id) : null)}
     />

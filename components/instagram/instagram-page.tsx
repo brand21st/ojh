@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { InstagramLogo } from "@/components/brand/instagram-logo";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { AiSettings, type Draft } from "@/components/instagram/ai-settings";
+import { Analytics, toDays } from "@/components/instagram/analytics";
 import { Campaigns } from "@/components/instagram/campaign-list";
 import { Chats } from "@/components/instagram/chats";
 import { useLeaveGuard } from "@/components/instagram/leave-guard";
@@ -171,6 +172,7 @@ function DisconnectButton({ username }: { username: string | null }) {
 const TABS = [
   { value: "overview", label: "Overview", manage: false },
   { value: "campaigns", label: "Campaigns", manage: false },
+  { value: "analytics", label: "Analytics", manage: false },
   { value: "chats", label: "Chats", manage: false },
   { value: "settings", label: "AI settings", manage: true },
 ] as const;
@@ -214,10 +216,10 @@ export function InstagramPage() {
   const tabs = TABS.filter((item) => !item.manage || (canManage && live));
   const wanted = params.get("tab");
   const tab: Tab = tabs.find(({ value }) => value === wanted)?.value ?? "overview";
-  const openTab = (value: string) =>
+  const openTab = (value: string, changes: Record<string, string | null> = {}) =>
     guard.ask(() => {
       setOutcome(null);
-      go({ tab: value, chat: null, campaign: null });
+      go({ tab: value, chat: null, campaign: null, edit: null, days: null, ...changes });
     });
 
   const header = (
@@ -285,7 +287,7 @@ export function InstagramPage() {
       ) : null}
       {live ? null : <ConnectPanel canManage={canManage} />}
       {connection && view ? (
-        <Tabs value={tab} onValueChange={openTab}>
+        <Tabs value={tab} onValueChange={(value) => openTab(value)}>
           <TabsList className="h-auto max-w-full overflow-x-auto" aria-label="Instagram">
             {tabs.map((item) => (
               <TabsTrigger key={item.value} value={item.value} className="min-h-11 sm:min-h-9">
@@ -294,7 +296,7 @@ export function InstagramPage() {
             ))}
           </TabsList>
           <TabsContent value="overview">
-            <Overview view={view} connection={connection} canManage={canManage && live} onTry={() => openTab("settings")} />
+            <Overview view={view} connection={connection} canManage={canManage && live} onTry={() => openTab("settings")} onAnalytics={(days) => openTab("analytics", { days })} />
           </TabsContent>
           <TabsContent value="campaigns">
             <Campaigns
@@ -302,8 +304,18 @@ export function InstagramPage() {
               connection={connection}
               canManage={canManage}
               campaignId={params.get("campaign")}
-              onOpen={(id, how) => go({ campaign: id }, how)}
+              editing={params.get("edit") === "1"}
+              onOpen={(id, how, editing) => go({ campaign: id, edit: editing ? "1" : null }, how)}
               guard={guard}
+            />
+          </TabsContent>
+          <TabsContent value="analytics">
+            <Analytics
+              connection={connection}
+              canManage={canManage}
+              days={toDays(params.get("days"))}
+              onDays={(days) => go({ days })}
+              onOpenCampaign={(id) => go({ tab: "campaigns", campaign: id, days: null }, "push")}
             />
           </TabsContent>
           <TabsContent value="chats">

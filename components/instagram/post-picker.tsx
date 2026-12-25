@@ -15,8 +15,8 @@ import { LIMITS } from "@/modules/instagram/campaign-rules";
 const MEDIA_QUERY = ["instagram", "media"];
 const GRID = "grid grid-cols-3 gap-2 sm:grid-cols-4 2xl:grid-cols-5";
 
-const kindOf = (post: PostView) => (post.isReel ? "Reel" : "Post");
-const dateOf = (post: PostView) => (post.postedAt ? indiaDay(post.postedAt) : "Date not known");
+export const kindOf = (post: Pick<PostView, "isReel">) => (post.isReel ? "Reel" : "Post");
+export const dateOf = (post: Pick<PostView, "postedAt">) => (post.postedAt ? indiaDay(post.postedAt) : "Date not known");
 
 function nameOf(post: PostView) {
   const caption = post.caption?.replace(/\s+/g, " ").trim();

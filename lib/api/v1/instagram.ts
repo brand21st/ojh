@@ -4,7 +4,9 @@ import { z } from "zod";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { ok } from "@/lib/api/response";
+import { istCalendarDate } from "@/lib/dashboard/billing-announcement";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { accountReport, campaignReport, reportCsv, type AccountReport } from "@/modules/instagram/analytics";
 import { campaignDetail, campaignListView, mediaPage } from "@/modules/instagram/campaign-dashboard";
 import { LIMITS } from "@/modules/instagram/campaign-rules";
 import {
@@ -42,6 +44,11 @@ const settingsSchema = z.strictObject({
 });
 
 const statsSchema = z.enum(["7", "30", "90"]).default("30").transform((value) => Number(value) as 7 | 30 | 90);
+/** Both days or neither. Whether they are a good range is checked where the report is made. */
+const rangeSchema = z.union([
+  z.object({ from: z.string(), to: z.string() }),
+  z.object({ from: z.null(), to: z.null() }).transform(() => null),
+]);
 const filterSchema = z.enum(CHAT_FILTERS).default("all");
 const messageSchema = z.strictObject({ text: z.string().trim().min(1).max(4000), requestId: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/) });
 const chatSchema = z.strictObject({ aiState: z.enum(["on", "paused"]) });
@@ -66,7 +73,7 @@ const LIVE: Array<Connection["status"]> = ["CONNECTED", "RECONNECT_NEEDED"];
 export type InstagramView = {
   connection: Pick<
     Connection,
-    "status" | "username" | "aiOn" | "commentsOn" | "storiesOn" | "tone" | "shopFacts" | "couponIds" | "pauseReason"
+    "status" | "username" | "aiOn" | "commentsOn" | "storiesOn" | "tone" | "shopFacts" | "couponIds" | "pauseReason" | "insightsAllowed"
   > | null;
   /** Null while no account is connected. */
   freeReplies: { left: number; total: number } | null;
@@ -82,7 +89,7 @@ export type InstagramView = {
 async function publicView(db: SupabaseClient, organizationId: string): Promise<InstagramView> {
   const connection = await loadConnection(db, organizationId);
   if (!connection) return { connection: null, freeReplies: null, storeProblem: null, billing: null, replyPrice: null };
-  const { status, username, aiOn, commentsOn, storiesOn, tone, shopFacts, couponIds } = connection;
+  const { status, username, aiOn, commentsOn, storiesOn, tone, shopFacts, couponIds, insightsAllowed } = connection;
   const live = LIVE.includes(status);
   const [pauseReason, freeReplies, store, paid] = await Promise.all([
     live ? currentPause(db, connection) : null,
@@ -91,7 +98,7 @@ async function publicView(db: SupabaseClient, organizationId: string): Promise<I
     live ? replyBilling(organizationId) : null,
   ]);
   return {
-    connection: { status, username, aiOn, commentsOn, storiesOn, tone, shopFacts, couponIds, pauseReason },
+    connection: { status, username, aiOn, commentsOn, storiesOn, tone, shopFacts, couponIds, pauseReason, insightsAllowed },
     freeReplies,
     storeProblem: store && !store.ok ? store.reason : null,
     billing: paid?.billing ?? null,
@@ -184,7 +191,16 @@ async function handleCampaigns(request: NextRequest, db: SupabaseClient, { organ
     }
     return null;
   }
-  if (method !== "POST" || rest.length) return null;
+  if (rest.length) return null;
+  if (method === "GET" && action === "report") {
+    const params = request.nextUrl.searchParams;
+    const range = rangeSchema.safeParse({ from: params.get("from"), to: params.get("to") });
+    if (!range.success) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Choose the first and the last day.");
+    const report = await campaignReport(db, organizationId, id, range.data);
+    if (!report) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "This campaign was not found.");
+    return report;
+  }
+  if (method !== "POST") return null;
   if (action === "launch") {
     const { updatedAt } = seenSchema.parse(await readBody(request));
     return campaignDetail(db, organizationId, await launchCampaign(db, organizationId, id, updatedAt));
@@ -192,6 +208,22 @@ async function handleCampaigns(request: NextRequest, db: SupabaseClient, { organ
   // Without a version: stopping DMs must always work.
   if (!Object.hasOwn(CAMPAIGN_ACTIONS, action)) return null;
   return campaignDetail(db, organizationId, await CAMPAIGN_ACTIONS[action as keyof typeof CAMPAIGN_ACTIONS](db, organizationId, id));
+}
+
+export type AnalyticsView = AccountReport & { days: 7 | 30 | 90 };
+
+/** The campaigns and posts of the period, as a file for Excel. */
+async function exportReport(db: SupabaseClient, organizationId: string, days: 7 | 30 | 90) {
+  const now = Date.now();
+  const report = await accountReport(db, organizationId, days);
+  const [from, to] = [days - 1, 0].map((ago) => istCalendarDate(new Date(now - ago * 24 * 60 * 60_000)));
+  return new Response(reportCsv(report), {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="instagram-results-${from}-to-${to}.csv"`,
+      "Cache-Control": "no-store",
+    },
+  });
 }
 
 /** The tables are closed to signed-in users, so this uses the service role and every query names the workspace. */
@@ -231,6 +263,14 @@ export async function handleInstagramRoutes(request: NextRequest, ctx: TenantCon
   if (key === "GET instagram/stats") {
     const days = statsSchema.parse(params.get("days") ?? undefined);
     return { days, ...(await instagramStats(db, ctx.organizationId, days)) };
+  }
+
+  if (key === "GET instagram/analytics") {
+    const days = statsSchema.parse(params.get("days") ?? undefined);
+    return { days, ...(await accountReport(db, ctx.organizationId, days)) } satisfies AnalyticsView;
+  }
+  if (key === "GET instagram/analytics/export") {
+    return exportReport(db, ctx.organizationId, statsSchema.parse(params.get("days") ?? undefined));
   }
 
   if (key === "GET instagram/chats") {

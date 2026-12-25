@@ -4,6 +4,7 @@ import { DmPreview } from "@/components/instagram/dm-preview";
 import { indiaTime } from "@/components/instagram/india-time";
 import { PostTiles } from "@/components/instagram/post-picker";
 import { Notice } from "@/components/instagram/shared";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CampaignDetail } from "@/modules/instagram/campaign-dashboard";
 import type { ChosenProduct } from "@/modules/instagram/products";
@@ -19,12 +20,14 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 const PRODUCT_STATE: Record<ChosenProduct["state"], string | null> = { for_sale: null, sold_out: "sold out", hidden: "not shown in your store", deleted: "deleted" };
 
-/** A campaign that cannot be changed, or not by this person. */
+/** One campaign: what it brought and what it does. Changing it is in the editor. */
 export function CampaignFacts({
   campaign,
   warning,
   problems,
   canManage,
+  report,
+  onEdit,
   onBack,
 }: {
   campaign: CampaignDetail;
@@ -32,6 +35,10 @@ export function CampaignFacts({
   /** What stops it, while it should be sending. */
   problems: ReactNode;
   canManage: boolean;
+  /** What it brought. */
+  report?: ReactNode;
+  /** Left out when it cannot be changed. */
+  onEdit?: () => void;
   onBack: () => void;
 }) {
   const { products, chosenProducts, posts, chosenPosts, words, publicReplies, startsAt, endsAt } = campaign;
@@ -39,6 +46,11 @@ export function CampaignFacts({
   return (
     <div className="space-y-6">
       <TopBar campaign={campaign} onBack={onBack}>
+        {onEdit ? (
+          <Button type="button" size="sm" className="max-sm:h-11" onClick={onEdit}>
+            Edit
+          </Button>
+        ) : null}
         {canManage ? <CampaignActions campaign={campaign} onDeleted={onBack} /> : null}
       </TopBar>
       {campaign.current ? null : (
@@ -48,6 +60,8 @@ export function CampaignFacts({
       )}
       {problems}
       {warning ? <ProductWarning>{warning}</ProductWarning> : null}
+      {report}
+      <h3 className="text-base font-semibold text-ink">What this campaign does</h3>
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <Card>
           <CardContent className="space-y-5 pt-6">

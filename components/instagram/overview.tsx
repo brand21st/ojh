@@ -1,18 +1,19 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import type { Days } from "@/components/instagram/analytics";
+import { ESTIMATE, Figures } from "@/components/instagram/results";
 import { INSTAGRAM_QUERY, LoadError, Notice, putInCache, saveSettings, type InstagramConnection } from "@/components/instagram/shared";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import type { InstagramView } from "@/lib/api/v1/instagram";
-import { formatCurrency, formatNumber } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
 import { api } from "@/lib/hooks/use-api";
 import { useMe } from "@/lib/hooks/use-me";
 import { meCan } from "@/lib/permissions/me";
@@ -86,24 +87,19 @@ const PERIODS = [
   { value: "90", label: "Last 90 days" },
 ];
 
-function Numbers() {
-  const [days, setDays] = useState("30");
+/** Only the four figures. What is behind them is in the analytics. */
+function Numbers({ onAnalytics }: { onAnalytics: (days: Days) => void }) {
+  const [days, setDays] = useState<Days>("30");
   const query = useQuery({
     queryKey: ["instagram", "stats", days],
     queryFn: () => api<InstagramStats>(`/api/v1/instagram/stats?days=${days}`),
   });
   const stats = query.data;
-  const tiles: Array<[label: string, value: ReactNode]> = [
-    ["Chats", formatNumber(stats?.chats)],
-    ["Buy now taps", formatNumber(stats?.taps)],
-    ["Orders", formatNumber(stats?.orders)],
-    ["Sales", formatCurrency(stats && Math.round(stats.sales)).replace(/\.00$/, "")],
-  ];
   return (
     <Card>
       <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
         <CardTitle as="h2">Results</CardTitle>
-        <Select value={days} onValueChange={setDays}>
+        <Select value={days} onValueChange={(value) => setDays(value as Days)}>
           <SelectTrigger aria-label="Period" className="w-40">
             <SelectValue />
           </SelectTrigger>
@@ -120,19 +116,11 @@ function Numbers() {
         <LoadError what="Your numbers" onRetry={() => void query.refetch()} />
       ) : (
         <CardContent className="space-y-4">
-          <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {tiles.map(([label, value]) => (
-              <div key={label} className="min-w-0 rounded-xl border border-border p-4">
-                <dt className="text-xs text-muted">{label}</dt>
-                <dd className="mt-1 text-lg font-semibold tabular-nums text-ink [overflow-wrap:anywhere] sm:text-2xl">
-                  {stats ? value : <Skeleton className="h-8 w-16" />}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          <p className="text-xs text-muted">
-            Orders and sales are an estimate: orders placed in the same browser within 7 days of a Buy now tap.
-          </p>
+          <Figures now={stats} />
+          <p className="text-xs text-muted">{ESTIMATE}</p>
+          <Button variant="secondary" size="sm" className="max-sm:h-11" onClick={() => onAnalytics(days)}>
+            See more in Analytics
+          </Button>
         </CardContent>
       )}
     </Card>
@@ -150,11 +138,13 @@ export function Overview({
   connection,
   canManage,
   onTry,
+  onAnalytics,
 }: {
   view: InstagramView;
   connection: InstagramConnection;
   canManage: boolean;
   onTry: () => void;
+  onAnalytics: (days: Days) => void;
 }) {
   const queryClient = useQueryClient();
   const { aiOn, pauseReason } = connection;
@@ -218,7 +208,7 @@ export function Overview({
           </CardContent>
         </Card>
       ) : null}
-      <Numbers />
+      <Numbers onAnalytics={onAnalytics} />
     </div>
   );
 }

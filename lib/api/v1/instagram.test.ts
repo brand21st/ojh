@@ -37,6 +37,7 @@ const ROUTES = [
   ["GET", "instagram/stats"], ["GET", "instagram/chats"], ["GET", `instagram/chats/${ASHA}`], ["PATCH", `instagram/chats/${ASHA}`], ["POST", `instagram/chats/${ASHA}/messages`],
   ["GET", "instagram/campaigns"], ["POST", "instagram/campaigns"], ["GET", `instagram/campaigns/${ASHA}`], ["PATCH", `instagram/campaigns/${ASHA}`], ["DELETE", `instagram/campaigns/${ASHA}`],
   ["POST", `instagram/campaigns/${ASHA}/launch`], ["GET", "instagram/media"], ["GET", "instagram/products"],
+  ["GET", `instagram/campaigns/${ASHA}/report`], ["GET", "instagram/analytics"], ["GET", "instagram/analytics/export"],
 ] as const;
 let pg: PGlite;
 let admin: SupabaseClient;
@@ -60,6 +61,14 @@ beforeAll(async () => {
   ({ pg, admin } = await createShopDb());
   await pg.exec(readFileSync("supabase/migrations/20261023101000_shared_rate_limit.sql", "utf8"));
   await pg.exec("alter table orders add column if not exists total_amount numeric, add column if not exists payment_mode text, add column if not exists payment_status text, add column if not exists metadata jsonb");
+  // Whether an order counts can depend on these.
+  await pg.exec(`
+    create table audit_logs (id bigserial primary key, organization_id uuid, actor_id uuid, action text, entity_type text, entity_id text, after jsonb);
+    create table idempotency_keys (organization_id uuid, key text, request_hash text, response jsonb, primary key (organization_id, key));
+  `);
+  for (const file of ["20261120090000_merchant_razorpay_payments.sql", "20261120100000_merchant_cashfree_payments.sql"]) {
+    await pg.exec(readFileSync(`supabase/migrations/${file}`, "utf8"));
+  }
   await pg.query("insert into profiles(id) values ($1)", [ASHA]);
   holder.db = admin;
 }, 90_000);
@@ -98,7 +107,7 @@ describe("Instagram API", () => {
     expect(view).toEqual({
       connection: {
         status: "CONNECTED", username: "demoshop", aiOn: false, commentsOn: false, storiesOn: false,
-        tone: "friendly", shopFacts: "", couponIds: [], pauseReason: null,
+        tone: "friendly", shopFacts: "", couponIds: [], pauseReason: null, insightsAllowed: false,
       },
       freeReplies: { left: 100, total: 100 },
       storeProblem: null,
@@ -673,6 +682,95 @@ describe("campaigns", () => {
     // Known now, so Instagram is not asked again.
     await expect(media()).rejects.toMatchObject({ status: 409, details: { reason: "reconnect" } });
     expect(JSON.stringify(log.mock.calls)).not.toContain("token-1784");
+  });
+});
+
+describe("reports", () => {
+  const read = async <T>(path: string, ctx = operator()) => (await call("GET", path, undefined, ctx)) as T;
+  type Report = { funnel: Record<string, number>; days: Array<{ day: string }>; posts: Array<{ id: string }>; products: Array<{ name: string }> };
+  type Account = { days: number; now: Record<string, number>; campaigns: Array<{ name: string }>; posts: Array<{ id: string }> };
+  /** A campaign with one DM an hour ago, whose link was opened and led to an order. */
+  async function campaignWithOrder(org: string, name: string, product: string, total: number) {
+    const [{ id: connection }] = await rows<{ id: string }>("select id from instagram_connections where organization_id = $1", [org]);
+    const [{ id: productId }] = await rows<{ id: string }>("select id from products where name = $1", [product]);
+    const [{ id }] = await rows<{ id: string }>(
+      "insert into instagram_campaigns(organization_id, connection_id, name, message, post_ids, launched_at) values ($1, $2, $3, 'Hi', array[$4], now() - interval '2 days') returning id",
+      [org, connection, name, `post-${name}`]
+    );
+    const [{ id: send }] = await rows<{ id: string }>(
+      "insert into instagram_campaign_sends(organization_id, connection_id, campaign_id, media_id, comment_id, person_id, person_key, state, created_at) values ($1, $2, $3, $4, $5, $5, gen_random_uuid(), 'sent', now() - interval '1 hour') returning id",
+      [org, connection, id, `post-${name}`, `comment-${name}`]
+    );
+    const [{ id: order }] = await rows<{ id: string }>("insert into orders(organization_id, status, payment_mode, payment_status, total_amount, created_at) values ($1, 'IMPORTED', 'COD', 'COD', $2, now()) returning id", [org, total]);
+    await rows("insert into instagram_clicks(code, organization_id, product_id, campaign_send_id, tapped_at, last_opened_at, order_id) values ($1, $2, $3, $4, now() - interval '30 minutes', now() - interval '30 minutes', $5)", [`code-${name}`.padEnd(16, "0"), org, productId, send, order]);
+    return id;
+  }
+
+  it("gives a chat member a campaign's results, for its whole life or for days", async () => {
+    const id = await campaignWithOrder(ORG, "Onam", "Cotton Kurta", 650);
+    const whole = await read<Report>(`instagram/campaigns/${id}/report`);
+    expect(whole).toMatchObject({ funnel: { dmed: 1, tapped: 1, ordered: 1, orders: 1, sales: 650 }, posts: [{ id: "post-Onam", whyMissing: "not_shared" }], products: [{ name: "Cotton Kurta" }] });
+    expect(whole.days.length).toBeGreaterThanOrEqual(3);
+    const before = await read<Report>(`instagram/campaigns/${id}/report?from=2026-01-01&to=2026-01-31`);
+    expect(before).toMatchObject({ funnel: { dmed: 0, sales: 0 } });
+    expect(before.days).toHaveLength(31);
+    await expect(read(`instagram/campaigns/${id}/report`, member(["orders.read"]))).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("refuses a range over 366 days", async () => {
+    const id = await campaignWithOrder(ORG, "Onam", "Cotton Kurta", 650);
+    const report = (query: string) => read<Report>(`instagram/campaigns/${id}/report?${query}`);
+    expect((await report("from=2025-01-01&to=2026-01-01")).days).toHaveLength(366);
+    for (const query of ["from=2025-01-01&to=2026-01-02", "from=2026-02-01&to=2026-01-01", "from=2026-02-30&to=2026-03-01", "from=2026-01-01", "to=2026-01-01"]) {
+      await expect(report(query)).rejects.toMatchObject({ status: 422 });
+    }
+    for (const query of ["days=365", "days=0", "days=x"]) {
+      await expect(read(`instagram/analytics?${query}`)).rejects.toMatchObject({ name: "ZodError" });
+      await expect(read(`instagram/analytics/export?${query}`)).rejects.toMatchObject({ name: "ZodError" });
+    }
+  });
+
+  it("returns 404 for the report of another workspace's campaign", async () => {
+    const id = await campaignWithOrder(ORG, "Onam", "Cotton Kurta", 650);
+    for (const [target, ctx] of [[id, member(undefined, OTHER_ORG)], [ASHA, member()], ["not-an-id", member()]] as const) {
+      await expect(read(`instagram/campaigns/${target}/report`, ctx)).rejects.toMatchObject({ status: 404 });
+    }
+    // Only this address, and only to read.
+    for (const [method, path] of [["GET", `instagram/campaigns/${id}/report/more`], ["GET", `instagram/campaigns/${id}/launch`], ["POST", `instagram/campaigns/${id}/report`], ["GET", "instagram/analytics/other"]]) {
+      expect(await Promise.resolve(call(method, path, method === "POST" ? {} : undefined)).catch((error: { status: number }) => error.status)).toBeOneOf([null, 404]);
+    }
+  });
+
+  it("gives the same totals as the overview for the same days", async () => {
+    await campaignWithOrder(ORG, "Onam", "Cotton Kurta", 650);
+    await campaignWithOrder(OTHER_ORG, "Rival", "Rival Kurta", 640);
+    await says(await newChat(), "customer", "Hi", { ago: 20 * 24 * HOUR });
+    for (const days of [7, 30, 90]) {
+      const { days: asked, ...stats } = await read<{ days: number }>(`instagram/stats?days=${days}`);
+      expect(await read<Account>(`instagram/analytics?days=${days}`)).toMatchObject({ days: asked, now: stats, campaigns: [{ name: "Onam" }], posts: [{ id: "post-Onam" }] });
+    }
+    expect(await read<Account>("instagram/analytics")).toMatchObject({ days: 30, now: { chats: 1, taps: 1, orders: 1, sales: 650 } });
+  });
+
+  it("exports only this workspace's rows", async () => {
+    await campaignWithOrder(ORG, "Onam", "Cotton Kurta", 650);
+    await campaignWithOrder(OTHER_ORG, "Rival", "Rival Kurta", 640);
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(Date.now()) });
+    const india = (daysAgo: number) => new Date(Date.now() + 5.5 * HOUR - daysAgo * 24 * HOUR).toISOString().slice(0, 10);
+    try {
+      const file = await read<Response>("instagram/analytics/export?days=7");
+      expect(file.headers.get("content-type")).toBe("text/csv; charset=utf-8");
+      expect(file.headers.get("cache-control")).toBe("no-store");
+      expect(file.headers.get("content-disposition")).toBe(`attachment; filename="instagram-results-${india(6)}-to-${india(0)}.csv"`);
+      const text = await file.text();
+      expect(text).toContain("Onam,Active");
+      expect(text).toContain("Post post-Onam");
+      expect(text).not.toContain("Rival");
+      expect(await (await read<Response>("instagram/analytics/export", member(undefined, OTHER_ORG))).text()).not.toContain("Onam");
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect(read("instagram/analytics/export", member(["orders.read"]))).rejects.toMatchObject({ status: 403 });
   });
 });
 
