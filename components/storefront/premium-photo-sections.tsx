@@ -78,15 +78,17 @@ const LONG_TITLE = 32;
 /** For a large heading (.heroTitle), so that it takes the size its words need. */
 export const titleFit = (title: string) => ({ "data-long": title.length > LONG_TITLE ? "" : undefined, style: { "--widest": widestWord(title) } as CSSProperties });
 
+/** Every word rises from behind an edge. */
+export function LiftedWords({ text }: { text: string }) {
+  return text.split(/\s+/).filter(Boolean).map((word, index) => (
+    <span key={index}>{index ? " " : null}<span className={s.word}><span style={{ "--at": Math.min(index, 5) } as CSSProperties}>{word}</span></span></span>
+  ));
+}
+
 function HeroCopy({ id, title, subtitle, ctaLabel, cta, heading: Heading }: Omit<HeroProps, "photos">) {
-  const words = title.split(/\s+/).filter(Boolean);
   return (
     <div className={s.heroCopy}>
-      <Heading id={`hero-${id}`} className={s.heroTitle} data-reveal="" {...titleFit(title)}>
-        {words.map((word, index) => (
-          <span key={index}>{index ? " " : null}<span className={s.word}><span style={{ "--at": Math.min(index, 5) } as CSSProperties}>{word}</span></span></span>
-        ))}
-      </Heading>
+      <Heading id={`hero-${id}`} className={s.heroTitle} data-reveal="" {...titleFit(title)}><LiftedWords text={title} /></Heading>
       {subtitle ? <p data-reveal="">{subtitle}</p> : null}
       <div data-reveal=""><Action to={cta} className={`${market.primary} ${s.heroButton}`}>{ctaLabel}</Action></div>
     </div>

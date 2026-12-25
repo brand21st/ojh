@@ -194,19 +194,6 @@ describe("questions", () => {
   });
 });
 
-describe("premium sections that the store does not draw yet", () => {
-  const home = (sections: LayoutSection[]) => show({ ...page([]), page: null, layout: normalizeStoreLayout({ sections }) });
-
-  it("they draw nothing, on the home page and on a page", () => {
-    const added = [
-      makeSection("before_after", "d", { title: "Unseen" }),
-      makeSection("story_steps", "g", { title: "Unseen" }),
-    ];
-    expect(home([text, ...added]).textContent).not.toContain("Unseen");
-    expect(show(page([text, ...added])).textContent).not.toContain("Unseen");
-  });
-});
-
 it("shoppers never see a half-written review", () => {
   const reviews = (...names: string[]) => makeSection("testimonials", "reviews", { title: "Reviews", items: names.map((name) => ({ name, quote: "Lovely lamps", rating: 5, location: "Kochi" })) });
   const root = show(page([reviews("", "Asha")]));

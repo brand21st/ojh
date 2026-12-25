@@ -10,6 +10,7 @@ import { StorefrontFooter } from "./storefront-footer";
 import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory } from "./store-types";
 import { HeroDuo, HeroMoving, heroPhotos, mosaicTiles, PhotoStrip, ScrollingWords, shownWords, stripPhotos, TileMosaic, type PhotoLinks } from "./premium-photo-sections";
 import { lookPoints, ProductSpotlight, ShopLook, spotlightOf, TallCards, type ProductActions } from "./premium-product-sections";
+import { BeforeAfter, comparedPhotos, FestiveCountdown, StorySteps, storySteps } from "./premium-story-sections";
 import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { defaultSections, type LayoutSection, type MenuLink } from "@/modules/storefront/layout/schema";
 import { Action, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
@@ -152,6 +153,10 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const homeSections = layout?.sections ?? DEFAULT_SECTIONS;
   const sections = page?.sections ?? homeSections;
   const heroIsHeading = !page || pageHeadingFromHero(page);
+  /** Whether a section is on the page now. A search or a category leaves only the products of the home page. */
+  const isShown = (section: LayoutSection) => section.visible && (Boolean(page) || home || section.type === "catalog");
+  /** A home page without its hero still says whose it is. Stores without a design of their own stay as they were. */
+  const needsHeading = !page && layout && !sections.some((section) => section.type === "hero" && isShown(section));
   const sectionProducts = (ids: string[]) => {
     const known = new Map([...(store.sectionProducts ? Object.values(store.sectionProducts).flat() : []), ...store.products.items, ...featured, ...best].map((p) => [p.id, p]));
     return collapseGroups(ids.map((id) => known.get(id)).filter((p): p is StoreProduct => Boolean(p)));
@@ -184,7 +189,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
   const productActions: ProductActions = { link: photoLinks.product, quantity: (product) => quantities.get(product.id) ?? 0, onAdd, onDecrease: (product) => onDecrease(product.id) };
   /** The first section with photos. They are on the first screen, so they load before the rest. */
   const firstPictured = sections.find((section) => {
-    if (!section.visible || (!page && !home && section.type !== "catalog")) return false;
+    if (!isShown(section)) return false;
     switch (section.type) {
       case "hero": {
         const { settings } = section as LayoutSection<"hero">;
@@ -198,6 +203,8 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
       case "tile_mosaic": return mosaicTiles(section as LayoutSection<"tile_mosaic">, store.categories, autoProducts, photoLinks).length > 0;
       case "product_spotlight": return Boolean(spotlight(section as LayoutSection<"product_spotlight">)?.photos.length);
       case "shop_look": return lookPoints(section as LayoutSection<"shop_look">, linkedProducts(section)).length > 0;
+      case "before_after": return comparedPhotos(section as LayoutSection<"before_after">).length > 0;
+      case "story_steps": return storySteps(section as LayoutSection<"story_steps">).length > 0;
       case "featured_products": return featuredItems(section as LayoutSection<"featured_products">).length > 0;
       case "best_sellers": return best.length > 0;
       case "collection": return Boolean(store.sectionProducts?.[section.id]?.length);
@@ -419,7 +426,9 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
           onContact={scrollToFooter}
         />;
       case "countdown":
-        return <CountdownSection section={section as LayoutSection<"countdown">} storeHref={sectionLinkFor} />;
+        return (section as LayoutSection<"countdown">).settings.style === "festive"
+          ? <FestiveCountdown section={section as LayoutSection<"countdown">} accent={layout?.tokens.accent ?? store.accentColor} linkFor={sectionLinkFor} />
+          : <CountdownSection section={section as LayoutSection<"countdown">} storeHref={sectionLinkFor} />;
       case "contact_details":
         return <ContactDetailsSection section={section as LayoutSection<"contact_details">} facts={store.facts ?? null} />;
       case "faq":
@@ -438,6 +447,14 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         const look = section as LayoutSection<"shop_look">;
         const { title, imageUrl, imageAlt } = look.settings;
         return <ShopLook id={section.id} title={title} photo={{ url: imageUrl, alt: imageAlt }} points={lookPoints(look, linkedProducts(section))} actions={productActions} first={first} />;
+      }
+      case "before_after": {
+        const compare = section as LayoutSection<"before_after">;
+        return <BeforeAfter id={section.id} title={compare.settings.title} sides={comparedPhotos(compare)} first={first} />;
+      }
+      case "story_steps": {
+        const story = section as LayoutSection<"story_steps">;
+        return <StorySteps id={section.id} title={story.settings.title} steps={storySteps(story)} first={first} />;
       }
       case "tile_mosaic": {
         const mosaic = section as LayoutSection<"tile_mosaic">;
@@ -498,9 +515,9 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         })}
       </nav></PreviewMark>}
       {heroIsHeading ? null : <h1 className={s.pageTitle}>{page?.title}</h1>}
+      {needsHeading ? <h1 className="sr-only">{store.storeName}</h1> : null}
       {sections.map((section) => {
-        if (!section.visible) return null;
-        if (!page && !home && section.type !== "catalog") return null;
+        if (!isShown(section)) return null;
         const content = !page && section.type === "catalog" ? catalogSection(section as LayoutSection<"catalog">) : renderSection(section);
         return <PreviewMark key={section.id} section={section}>{content}</PreviewMark>;
       })}

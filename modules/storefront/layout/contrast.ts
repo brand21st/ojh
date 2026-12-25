@@ -30,6 +30,16 @@ function mix(base: string, color: string, share: number) {
   }).join("")}`;
 }
 
+/** What is behind a festive countdown: the brand colour, darkened only as far as its cream text and gold heading need. */
+export function festiveGround(accent: string) {
+  for (let black = 0; isHexColor(accent) && black < 1; black += 0.05) {
+    const ground = mix(accent, "#000000", black);
+    // The timer's small text is on a slightly lighter box, and the heading is large.
+    if (contrastRatio("#fff3df", mix(ground, "#ffffff", 0.11)) >= READABLE && contrastRatio("#ffd37a", ground) >= 3) return ground;
+  }
+  return "#18181b";
+}
+
 /** The colour, lightened only as much as needed to read as text on all of these, and on a card tinted with itself. */
 function lightened(color: string, surface: string, grounds: string[]) {
   for (let white = 0; white < 1; white += 0.05) {

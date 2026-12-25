@@ -12,6 +12,7 @@ const PHOTO = {
 type Name = keyof typeof PHOTO;
 const url = (name: Name) => `/dev/fixture-photo/${PHOTO[name]}`;
 const photo = (name: Name, href = "") => ({ url: url(name), alt: "", href });
+const step = (name: Name, title: string, body: string) => ({ imageUrl: url(name), imageAlt: "", title, body });
 const tile = (name: Name, label: string, href = "/category/home") => ({ imageUrl: url(name), imageAlt: "", label, href });
 
 /** Fixture product ids are not UUIDs, which makeSection would take out. */
@@ -29,15 +30,23 @@ const SAMPLES: Record<string, () => LayoutSection[]> = {
   ],
   maison: () => [
     makeSection("hero", "hero", { style: "duo", title: "Made slowly. Kept forever.", subtitle: "Fine jewellery finished by hand, one piece at a time.", ctaLabel: "See the collection", photos: [photo("chain"), photo("ring")] }),
+    makeSection("story_steps", "story", { steps: [step("pearls", "It starts with a link", "Each chain is joined and checked by one pair of hands."), step("ring", "Then the stone", "Set low, so it catches light and not your sleeve."), step("earrings", "Then the box", "Packed ready to give, with a note in your words.")] }),
     makeSection("scrolling_words", "words", { words: ["Pearl", "Gold", "Sapphire"] }),
     makeSection("tile_mosaic", "tiles", { title: "The collection", tiles: [tile("pearls", "Pearls"), tile("band", "Rings"), tile("earrings", "Earrings")] }),
     makeSection("photo_strip", "strip", { title: "In our hands", photos: [photo("chain"), photo("band"), photo("pearls")] }),
   ],
-  living: () => [makeSection("tile_mosaic", "tiles", { tiles: [tile("room", "Rooms that feel lived in"), tile("chair", "Reading corners"), tile("sofa", "Sofas"), tile("lamp", "Work from home")] }), makeSection("photo_strip", "strip")],
+  living: () => [makeSection("tile_mosaic", "tiles", { tiles: [tile("room", "Rooms that feel lived in"), tile("chair", "Reading corners"), tile("sofa", "Sofas"), tile("lamp", "Work from home")] }),
+    makeSection("before_after", "compare", { title: "See the difference it makes", beforeUrl: url("lounge"), afterUrl: url("sofa") }), makeSection("photo_strip", "strip")],
+  utsav: () => [
+    makeSection("countdown", "festive", { style: "festive", title: "The big festive sale", body: "Gift hampers packed and posted anywhere in India.", ctaLabel: "Shop the sale", endsAt: new Date(Date.now() + 2.6 * 86_400_000).toISOString() }),
+    makeSection("tile_mosaic", "tiles", { title: "Pick a gift", tiles: [tile("rani", "For her"), tile("ring", "Jewellery"), tile("bottle", "Beauty boxes")] }),
+  ],
+
   /** Product sections. Products are picked by their place in the fixture's list, see linked(). */
   spotlight: () => [
     settle("product_spotlight", "spot", { title: "One bottle. Your whole routine.", body: "A light face oil for morning and night. Six ingredients, nothing hidden.", imageUrl: url("bottle"), productId: "p1" }),
     makeSection("scrolling_words", "words", { words: ["Six ingredients", "nothing hidden"] }),
+    makeSection("story_steps", "story", { title: "How it works", steps: [step("bottle", "Three drops", "Warm them between your palms."), step("white", "Press, don’t rub", "Work from the centre of your face outwards."), step("chair", "Done", "Leave it for a minute before sunscreen.")] }),
     settle("product_spotlight", "plain", { productId: "p2" }),
     settle("product_spotlight", "options", { title: "Handcrafted for commandments", productId: "block-print-tee-1" }),
     settle("product_spotlight", "soldout", { title: "Back soon", productId: "p4" }),
@@ -56,13 +65,15 @@ const SAMPLES: Record<string, () => LayoutSection[]> = {
   auto: () => [makeSection("hero", "hero", { style: "moving" }), makeSection("scrolling_words", "words"), makeSection("product_spotlight", "spot"), makeSection("tile_mosaic", "tiles"), makeSection("photo_strip", "strip")],
 };
 
-/** Dev-only. Puts photos on the fixture's products and shows the premium sections of one mockup layout, or null. `count` limits the products. */
-export function withPremiumSample<T extends StorePayload>(store: T, name: string | undefined, photos: boolean, count?: number): T | null {
+/** Dev-only. Puts photos on the fixture's products and shows the premium sections of one mockup layout, or null. `count` limits the products, `ends` is the festive end date in seconds from now, or "none". */
+export function withPremiumSample<T extends StorePayload>(store: T, name: string | undefined, photos: boolean, count?: number, ends?: string): T | null {
   const sections = name ? SAMPLES[name]?.() : undefined;
   if (!sections || !store.layout) return null;
   const names = Object.keys(PHOTO) as Name[];
   const items = store.products.items.slice(0, count).map((product, index) => ({ ...product, imageUrls: photos ? [url(names[index % names.length])] : [] }));
-  const all = [...sections, makeSection("catalog", "catalog")];
+  const endsAt = ends === "none" ? null : ends ? new Date(Date.now() + Number(ends) * 1000).toISOString() : undefined;
+  const dated = endsAt === undefined ? sections : sections.map((section) => (section.type === "countdown" ? { ...section, settings: { ...section.settings, endsAt } as LayoutSection["settings"] } : section));
+  const all = [...dated, makeSection("catalog", "catalog")];
   return {
     ...store,
     products: { ...store.products, items, featured: [] },

@@ -285,8 +285,7 @@ export function HeroStatement({ title, subtitle, ctaLabel, imageUrl, onImageFail
   );
 }
 
-function remaining(endsAt: string | null, now: number) {
-  const ms = endsAt ? new Date(endsAt).getTime() - now : 0;
+export function remaining(ms: number) {
   const total = Math.max(0, Math.floor(ms / 1000));
   return { done: total === 0, days: Math.floor(total / 86_400), hours: Math.floor((total % 86_400) / 3600), mins: Math.floor((total % 3600) / 60), secs: total % 60 };
 }
@@ -300,7 +299,7 @@ export function CountdownSection({ section, storeHref }: { section: LayoutSectio
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  const left = remaining(endsAt, now ?? 0);
+  const left = remaining(endsAt ? new Date(endsAt).getTime() - (now ?? 0) : 0);
   if (!endsAt || (now !== null && left.done)) return null;
   const href = ctaHref ? storeHref(ctaHref) : "";
   const cells: Array<[string, number]> = [["Days", left.days], ["Hours", left.hours], ["Mins", left.mins], ["Secs", left.secs]];
