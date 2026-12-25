@@ -4,12 +4,14 @@ import {
   arrangeSections,
   BUSINESS_CATEGORY_IDS,
   findTheme,
-  sectionsWithoutPremium,
+  isPremiumDesign,
   starterMenu,
   themedHeader,
   themedTokens,
   withAutomaticEnd,
   withoutAutomaticEnd,
+  withoutPremiumDisplay,
+  withoutPremiumTitles,
   withoutTitles,
   type BusinessCategory,
 } from "./themes";
@@ -415,7 +417,7 @@ function undated(section: LayoutSection): LayoutSection {
 export function applyLayoutPreset(current: StoreLayout | null, preset: StoreLayoutPreset, options: { look?: boolean; keepBrandColors?: boolean } = {}): StoreLayout {
   const base = current ?? storeLayoutSchema.parse({ sections: defaultSections() });
   const toPremium = Boolean(preset.premium);
-  const existing = toPremium ? base.sections : sectionsWithoutPremium(base);
+  const existing = !toPremium && isPremiumDesign(base) ? withoutPremiumTitles(base).map(withoutPremiumDisplay) : base.sections;
   const fresh = new Set<string>();
   const arranged = arrangeSections(existing, preset.blocks.map((block) => block.type), (type) => {
     const section = makeSection(type, type === "catalog" ? "catalog" : undefined);

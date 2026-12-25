@@ -691,6 +691,30 @@ describe("premium layouts", () => {
     expect(settingsOf(installTheme(lookbook, findTheme("nest")), "featured_products")).toMatchObject({ title: "New arrivals", autoFill: false });
   });
 
+  it("a premium look tried on and taken off again changes no title", () => {
+    for (const title of ["New arrivals", "The collection", "New in"]) {
+      for (const layoutId of ["", "lookbook", "runway"]) {
+        const own = storeLayoutSchema.parse({ themeId: "nest", layoutId, sections: [makeSection("featured_products", "f", { title }), makeSection("tile_mosaic", "t", { title: "Pick a gift" })] });
+        const tried = installTheme(own, findTheme("cinema"));
+        const back = installTheme(tried, findTheme("nest"));
+        for (const layout of [tried, back]) {
+          expect(settingsOf(layout, "featured_products").title).toBe(title);
+          expect(settingsOf(layout, "tile_mosaic").title).toBe("Pick a gift");
+        }
+        // A premium layout stays in place when only the look changes, and still fills itself.
+        expect(settingsOf(back, "featured_products").autoFill).toBe(layoutId === "runway");
+      }
+    }
+  });
+
+  it("titles a premium layout supplied go when a premium theme brings its own structure; without such a layout they are the seller's", () => {
+    const install = (start: StoreLayout, id: string) => installTheme(start, findTheme(id), { applyLayout: true });
+    expect(settingsOf(install(apply(null, "living"), "runway"), "shop_look").title).toBe("Shop the look");
+    expect(settingsOf(install(apply(null, "living"), "runway"), "featured_products")).toMatchObject({ title: "Featured picks", display: "tall", autoFill: true });
+    const own = install(store(makeSection("featured_products", "f", { title: "New arrivals" })), "cinema");
+    for (const next of [own, install(own, "runway"), install(own, "atelier"), apply(own, "video-first")]) expect(settingsOf(next, "featured_products").title).toBe("New arrivals");
+  });
+
   it("the premium titles listed for clearing are the ones the layouts use", () => {
     const used: Record<string, string[]> = {};
     for (const block of STORE_LAYOUTS.filter((layout) => layout.premium).flatMap((layout) => layout.blocks)) if ("title" in block && block.title) (used[block.type] ??= []).push(block.title);

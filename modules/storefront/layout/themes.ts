@@ -388,6 +388,9 @@ export function hasMerchantContent(section: LayoutSection): boolean {
   }
 }
 
+/** Whether a premium look or layout set how these sections show. */
+export const isPremiumDesign = ({ themeId, layoutId }: Pick<StoreLayout, "themeId" | "layoutId">) => isPremium(themeId) || isPremium(layoutId);
+
 /** The theme's tokens, with the merchant's own colours if they keep them. */
 export function themedTokens(base: StoreLayout, theme: StoreThemeDefinition, keepBrandColors = false): LayoutTokens {
   return keepBrandColors ? { ...theme.tokens, accent: base.tokens.accent, secondary: base.tokens.secondary } : { ...theme.tokens };
@@ -407,8 +410,9 @@ export function installTheme(
   const base = current ?? storeLayoutSchema.parse({ sections: defaultSections() });
   const tokens = themedTokens(base, theme, options.keepBrandColors);
   // With only the style changing, a premium layout stays in place.
-  const keepsDesign = theme.premium || (!options.applyLayout && isPremium(base.layoutId));
-  const existing = keepsDesign ? base.sections : sectionsWithoutPremium(base);
+  const leavesPremium = !theme.premium && isPremiumDesign(base) && (options.applyLayout || !isPremium(base.layoutId));
+  const titled = options.applyLayout ? withoutPremiumTitles(base) : base.sections;
+  const existing = leavesPremium ? titled.map(withoutPremiumDisplay) : titled;
   if (!options.applyLayout) {
     const sections = existing.map((section) => withPresentation(section, theme));
     return { ...base, themeId: theme.id, tokens, header: themedHeader(base, theme, sections), sections };
@@ -450,17 +454,16 @@ export function arrangeSections<T extends SectionType>(
   return ordered;
 }
 
-/** The sections without what a premium look or layout set and the older designs do not know: its titles, and how featured products show. */
-export function sectionsWithoutPremium({ themeId, layoutId, sections }: StoreLayout): LayoutSection[] {
-  if (!isPremium(themeId) && !isPremium(layoutId)) return sections;
-  // An older layout under a premium look brought its own titles.
-  const titled = isPremium(layoutId || themeId);
-  return sections.map((section) => {
-    const next = titled ? withoutTitles(section, PREMIUM_TITLES[section.type]) : section;
-    if (next.type !== "featured_products") return next;
-    const settings = next.settings as LayoutSection<"featured_products">["settings"];
-    return { ...next, settings: { ...settings, display: settings.display === "tall" ? "grid" : settings.display, autoFill: false } as LayoutSection["settings"] };
-  });
+/** The sections without the titles a premium layout supplied. A premium look supplies none, so without such a layout they are the seller's. */
+export function withoutPremiumTitles({ layoutId, sections }: StoreLayout): LayoutSection[] {
+  return isPremium(layoutId) ? sections.map((section) => withoutTitles(section, PREMIUM_TITLES[section.type])) : sections;
+}
+
+/** Undoes what the premium looks and layouts set on featured products and the older ones do not know. */
+export function withoutPremiumDisplay(section: LayoutSection): LayoutSection {
+  if (section.type !== "featured_products") return section;
+  const settings = section.settings as LayoutSection<"featured_products">["settings"];
+  return { ...section, settings: { ...settings, display: settings.display === "tall" ? "grid" : settings.display, autoFill: false } as LayoutSection["settings"] };
 }
 
 /** The section with its built-in title when it has one of `titles`, which a layout supplied. */
