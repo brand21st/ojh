@@ -366,6 +366,15 @@ describe("review round 2", () => {
     for (const text of ["यह 100% कॉटन है।", "100% കോട്ടൺ ആണ്.", "Yeh 100% pure cotton hai", "It is 100% cotton"]) expect(ok(text, cotton)).toBe(true);
     for (const text of ["100% off", "Get 100% on this", "100% discount", "100% cashback for you", "100% കിഴിവ്", "100% refund", "यह 100% छूट है", "90% कॉटन"]) expect(ok(text, cotton)).toBe(false);
   });
+
+  it("never claims 100% for a shop that did not say it", () => {
+    for (const text of ["यह 100% कॉटन है।", "100% കോട്ടൺ ആണ്.", "It is 100% cotton"]) {
+      expect(ok(text)).toBe(false);
+      expect(ok(text, (f) => f.addText("30% cotton. 100% refund if damaged. 100 g pack"))).toBe(false);
+      expect(ok(text, (f) => f.addCustomerText("is it 100% cotton?"))).toBe(false);
+      expect(ok(text, (f) => f.addText("100% കോട്ടൺ സാരി"))).toBe(true);
+    }
+  });
 });
 
 describe("fitBytes", () => {

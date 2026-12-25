@@ -86,11 +86,11 @@ function isPricey(value: number, before: string, after: string) {
 
 const COMMON_WORD = /^(?:is|are|it|its|at|for|only|just|now|today|and|or|the|a|to|of|on|get|with|hai|है|ആണ്|each)$/;
 
-/** The words beside a number. "Kasavu 1100" stays a name and "30% cotton" a fabric: neither is a price or a discount. */
+/** The words beside a number, in the same sentence. "Kasavu 1100" stays a name and "30% cotton" a fabric: neither is a price or a discount. */
 function neighbours({ before, after }: Read, reach = 1) {
   const near = [
-    ...(before.match(/[\p{L}\p{M}]+|\d+/gu) ?? []).slice(-reach),
-    ...(after.replace(words.PERCENT_AFTER, "").match(/[\p{L}\p{M}]+|\d+/gu) ?? []).slice(0, reach),
+    ...(lineBefore(before).match(/[\p{L}\p{M}]+|\d+/gu) ?? []).slice(-reach),
+    ...(lineAfter(after.replace(words.PERCENT_AFTER, "")).match(/[\p{L}\p{M}]+|\d+/gu) ?? []).slice(0, reach),
   ];
   return near.filter((word) => !/\d/.test(word) && !COMMON_WORD.test(word));
 }
@@ -184,6 +184,7 @@ export class AllowedFacts {
         continue;
       }
       for (const word of neighbours(read, percent ? 2 : 1)) this.allow(`${percent ? "percent" : "name"} ${word}`, read.value);
+      if (percent && isWholeMaterial(read)) this.allowed.add("whole material");
       if (words.SINCE_BEFORE.test(read.before)) this.allow("name since", read.value);
       if (!percent && (read.kind === "money" || words.FACT_PRICE_BEFORE.test(lineBefore(read.before)) || words.FACT_PRICE_AFTER.test(lineAfter(read.after)))) {
         this.allow("money", read.value);
@@ -212,7 +213,7 @@ function numberAllowed(read: Read, facts: AllowedFacts) {
   const { value, kind, discount, before, after } = read;
   if (kind === "measure") return true;
   if (kind === "percent") {
-    return facts.allows(`percent off ${value}`) || (!discount && (neighbours(read).some((word) => facts.allows(`percent ${word} ${value}`)) || isWholeMaterial(read)));
+    return facts.allows(`percent off ${value}`) || (!discount && (neighbours(read).some((word) => facts.allows(`percent ${word} ${value}`)) || (isWholeMaterial(read) && facts.allows("whole material"))));
   }
   if (discount) return facts.allows(`money off ${value}`);
   if (kind === "bare" && value < 100 && !read.pricey) return true;
@@ -225,7 +226,7 @@ function numberAllowed(read: Read, facts: AllowedFacts) {
   return kind === "bare" && !read.pricey && isNotAPrice(read, facts);
 }
 
-/** 100% of something the shop sells, in any language, with no offer in the same phrase. */
+/** 100% of a material, with no offer in the same sentence. The shop's facts must say 100% too, in any language. */
 function isWholeMaterial({ value, before, after }: Read) {
   return value === 100 && !words.NOT_A_MATERIAL.test(lineBefore(before)) && !words.NOT_A_MATERIAL.test(lineAfter(after));
 }
