@@ -86,6 +86,18 @@ describe("darkSurface", () => {
   });
 });
 
+describe("the green and orange of a light store", () => {
+  it("can be read on the page of every theme", () => {
+    const css = readFileSync("components/storefront/marketplace.module.css", "utf8");
+    const pages = STORE_THEMES.map(({ tokens }) => tokens.background).filter((page) => !isDarkColor(page));
+    expect(pages.length).toBeGreaterThan(5);
+    for (const name of ["--ok", "--warn"]) {
+      const color = css.match(new RegExp(`${name}: (#[0-9a-f]{6});`))![1];
+      expect(pages.filter((page) => contrastRatio(color, page) < 4.5), name).toEqual([]);
+    }
+  });
+});
+
 function everyColour() {
   const steps = ["00", "22", "44", "66", "77", "88", "aa", "cc", "ee", "ff"];
   return steps.flatMap((r) => steps.flatMap((g) => steps.map((b) => `#${r}${g}${b}`)));

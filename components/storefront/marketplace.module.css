@@ -4,7 +4,7 @@
   display: flex; flex-direction: column; min-height: 100dvh; min-width: 0;
   --accent: #e11d48; --accent-text: #fff; --secondary: #0f766e;
   --ink: #15171a; --muted: #5b6270; --line: #e2e4e8; --page: #f5f6f8; --surface: #fff;
-  --ok: #0f7a4f; --warn: #b45309;
+  --ok: #0e764c; --warn: #a84d08;
   --accent-soft: color-mix(in srgb, var(--accent) 9%, var(--surface));
   /* Behind every photo while it loads, and where one is missing. */
   --photo: color-mix(in srgb, var(--accent) 8%, var(--page));
