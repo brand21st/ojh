@@ -1,49 +1,18 @@
 "use client";
 
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { SECTION_LABELS, type LayoutSection } from "@/modules/storefront/layout/schema";
+import { SECTION_LABELS } from "@/modules/storefront/layout/schema";
 import { cardName, priceLabel } from "@/modules/storefront/variants";
 import market from "./marketplace.module.css";
-import { ProductBuy, ProductPrice, ProductRow, Rail } from "./marketplace-tile";
-import { EmptySection, titleFit, useWorking, withPhoto, type Photo } from "./premium-photo-sections";
+import { ProductBuy, ProductPrice } from "./marketplace-tile";
+import type { LookPoint, Photo, ProductActions, Spotlight } from "./premium-content";
+import { EmptySection, titleFit, useWorking } from "./premium-pieces";
 import s from "./premium.module.css";
 import { StoreImage } from "./store-image";
 import { useLoop } from "./store-motion";
-import { Action, SectionHead, type ActionTarget } from "./store-sections";
-import type { StoreProduct } from "./store-types";
+import { Action, SectionHead } from "./store-sections";
 
-/** The premium sections that sell products, and what each of them shows. */
-
-/** What the store does with a product, the same as on its tiles. */
-export type ProductActions = { link: (product: StoreProduct) => ActionTarget; quantity: (product: StoreProduct) => number; onAdd: (product: StoreProduct) => void; onDecrease: (product: StoreProduct) => void };
-
-type Spotlight = { product: StoreProduct; title: string; body: string; /** The first that loads is shown. */ photos: Photo[] };
-
-/** `linked` are the section's own products. Null when there is nothing to show. */
-export function spotlightOf({ settings }: LayoutSection<"product_spotlight">, linked: StoreProduct[], featured: StoreProduct[], newest: StoreProduct[]): Spotlight | null {
-  const chosen = linked.find((product) => product.id === settings.productId);
-  const product = chosen ?? featured[0] ?? newest[0];
-  if (!product) return null;
-  // What the seller wrote and showed was about the product that is gone.
-  const words = !chosen && (settings.productId || settings.productRemoved) ? { title: "", body: "", imageUrl: "", imageAlt: "" } : settings;
-  return {
-    product,
-    title: words.title,
-    body: words.body,
-    photos: withPhoto([{ url: words.imageUrl, alt: words.imageAlt }, { url: product.imageUrls[0] ?? "", alt: "" }]),
-  };
-}
-
-type LookPoint = { x: number; y: number; product: StoreProduct };
-
-/** The points whose product is in the store. Empty without a photo. */
-export function lookPoints({ settings }: LayoutSection<"shop_look">, linked: StoreProduct[]): LookPoint[] {
-  if (!withPhoto([{ url: settings.imageUrl }]).length) return [];
-  return settings.points.flatMap(({ x, y, productId }) => {
-    const product = linked.find((one) => one.id === productId);
-    return product ? [{ x, y, product }] : [];
-  });
-}
+/** The premium sections that sell products. */
 
 /* ---------- Spotlight ---------- */
 
@@ -136,14 +105,4 @@ function Look({ id, title, photo, points, actions, first = false, onPhotoFail }:
       </div>
     </section>
   );
-}
-
-/* ---------- Tall cards ---------- */
-
-const TALL_SIZES = "(max-width: 705px) 240px, (max-width: 1529px) 34vw, 520px";
-
-/** Featured products as large cards to swipe. One would leave the row half empty, so that one is the wide card. */
-export function TallCards({ label, items, card }: { label: string; items: StoreProduct[]; card: (product: StoreProduct, options?: { wide?: boolean; tall?: boolean; sizes?: string }) => ReactNode }) {
-  if (items.length < 2) return <ProductRow label={label} items={items} card={card} />;
-  return <Rail label={label} tall>{items.map((item) => card(item, { tall: true, sizes: items.length === 2 ? "(max-width: 519px) 240px, 50vw" : TALL_SIZES }))}</Rail>;
 }

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StorefrontPreviewPane } from "@/components/store-builder/parts";
 import { StoreApp } from "@/components/storefront/store-app";
 import { StorePreviewFrame } from "@/components/storefront/store-preview-frame";
@@ -12,6 +12,9 @@ import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { STORE_PREVIEW_MESSAGE, STORE_PREVIEW_MODE, STORE_PREVIEW_PLAY, STORE_PREVIEW_READY, STORE_PREVIEW_SELECT, type PreviewTarget } from "@/modules/storefront/preview";
+import { loadParts } from "@/components/storefront/store-parts";
+
+beforeAll(() => loadParts());
 
 const faq = makeSection("faq", "faq", { title: "Help", items: [{ question: "Gift wrap?", answer: "Yes." }] });
 const sections = [

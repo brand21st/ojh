@@ -3,36 +3,17 @@
 import { useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import { MoveHorizontal } from "lucide-react";
 import { festiveGround } from "@/modules/storefront/layout/contrast";
-import { completeSteps, FESTIVE_TEXT } from "@/modules/storefront/layout/premium";
+import { FESTIVE_TEXT } from "@/modules/storefront/layout/premium";
 import { SECTION_LABELS, SECTION_SETTINGS, type LayoutSection } from "@/modules/storefront/layout/schema";
 import market from "./marketplace.module.css";
-import { EmptySection, LiftedWords, titleFit, useWorking, withPhoto, type Photo } from "./premium-photo-sections";
+import { MIN_STEPS, type Side, type Step } from "./premium-content";
+import { EmptySection, LiftedWords, titleFit, useWorking } from "./premium-pieces";
 import s from "./premium.module.css";
 import { StoreImage } from "./store-image";
 import { MotionContext, PauseButton, useLoop } from "./store-motion";
 import { Action, remaining, SectionHead } from "./store-sections";
 
 /** The premium sections that tell something: a comparison, a story and a festive offer. */
-
-type Side = Photo & { label: string };
-type Step = Photo & { title: string; body: string };
-
-export const MIN_STEPS = 2;
-
-/** The before and the after photo, or none unless both are there. */
-export function comparedPhotos({ settings }: LayoutSection<"before_after">): Side[] {
-  const sides = withPhoto([
-    { url: settings.beforeUrl, alt: settings.beforeAlt, label: settings.beforeLabel },
-    { url: settings.afterUrl, alt: settings.afterAlt, label: settings.afterLabel },
-  ]);
-  return sides.length < 2 ? [] : sides;
-}
-
-/** Empty when there are too few to show. */
-export function storySteps({ settings }: LayoutSection<"story_steps">): Step[] {
-  const steps = withPhoto(completeSteps(settings.steps).map(({ imageUrl, imageAlt, title, body }) => ({ url: imageUrl, alt: imageAlt, title, body })));
-  return steps.length < MIN_STEPS ? [] : steps;
-}
 
 /* ---------- Before and after ---------- */
 

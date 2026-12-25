@@ -9,6 +9,9 @@ import type { StoreCategory, StorePayload, StoreProduct } from "./store-types";
 export const PROFILE_TABS = ["home", "shop", "categories", "contact"] as const;
 export type ProfileTab = (typeof PROFILE_TABS)[number];
 
+/** Where the page scrolls to when a tab opens: the row itself sticks, so its place on the page is marked. */
+export const TAB_ROW_TOP = "store-tabs";
+
 /** What the viewer shows: a category's products one after another, or the products of one photo grid. */
 export type ProfileView = { kind: "story"; category: StoreCategory; items: StoreProduct[]; index: number } | { kind: "quick"; items: StoreProduct[]; index: number };
 

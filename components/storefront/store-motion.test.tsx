@@ -3,13 +3,17 @@ import { act, createRef, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreApp } from "@/components/storefront/store-app";
-import { MotionContext, PauseButton, useLoop, useStoreMotion, type StoreMotionHandle } from "@/components/storefront/store-motion";
+import { MotionContext, PauseButton, useLoop, type StoreMotionHandle } from "@/components/storefront/store-motion";
+import { useStoreMotion } from "@/components/storefront/store-arrivals";
 import type { StorePayload, StoreProductDetail } from "@/components/storefront/store-types";
 import { makeSection, normalizeStoreLayout, type StoreMotion } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import market from "./marketplace.module.css";
+import { loadParts } from "@/components/storefront/store-parts";
+
+beforeAll(() => loadParts());
 
 const SCREEN = 800;
 let scrolled = 0;

@@ -2,12 +2,15 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { ProductRow, ProductTile } from "./marketplace-tile";
 import { StoreApp } from "./store-app";
 import type { StorePayload } from "./store-types";
+import { loadParts } from "@/components/storefront/store-parts";
+
+beforeAll(() => loadParts());
 
 let host: HTMLDivElement;
 let root: Root;

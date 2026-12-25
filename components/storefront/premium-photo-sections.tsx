@@ -1,91 +1,20 @@
 "use client";
 
 import { useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent, type ReactNode } from "react";
-import { completeTiles } from "@/modules/storefront/layout/premium";
-import { PREMIUM_ROW_LIMITS as LIMITS, SECTION_LABELS, type LayoutSection } from "@/modules/storefront/layout/schema";
-import { cardName } from "@/modules/storefront/variants";
+import { SECTION_LABELS } from "@/modules/storefront/layout/schema";
 import market from "./marketplace.module.css";
+import { MIN_STRIP_PHOTOS, MIN_TILES, type LinkedPhoto, type Photo, type Tile } from "./premium-content";
+import { EmptySection, LiftedWords, titleFit, useWorking, widest } from "./premium-pieces";
 import s from "./premium.module.css";
-import { usePreviewEditing } from "./preview-mark";
 import { StoreImage } from "./store-image";
 import { MotionContext, PauseButton, useLoop } from "./store-motion";
 import { Action, SectionHead, type ActionTarget, type HeroHeading } from "./store-sections";
-import type { StoreCategory, StoreProduct } from "./store-types";
-import { widestWord } from "./word-width";
 
-/** The premium sections that are made of photos and large words, and what each of them shows. */
-
-export type Photo = { url: string; alt: string };
-type LinkedPhoto = Photo & { to?: ActionTarget; /** Names the link. */ label: string };
-type Tile = LinkedPhoto;
-
-/** Turns what a photo is of into where it leads. */
-export type PhotoLinks = { seller: (href: string) => ActionTarget | undefined; category: (category: StoreCategory) => ActionTarget; product: (product: StoreProduct) => ActionTarget };
-
-export const MIN_STRIP_PHOTOS = 3;
-export const MIN_TILES = 2;
-
-export const withPhoto = <T extends { url: string }>(photos: T[]) => photos.filter((photo) => photo.url && !photo.url.startsWith("#"));
-
-const productPhotos = (products: StoreProduct[], links: PhotoLinks, max: number): LinkedPhoto[] =>
-  products.filter((product) => product.imageUrls[0]).slice(0, max).map((product) => ({ url: product.imageUrls[0], alt: "", label: cardName(product), to: links.product(product) }));
-
-export function heroPhotos(settings: LayoutSection<"hero">["settings"], products: StoreProduct[]): Photo[] {
-  const own = withPhoto(settings.photos);
-  const photos = own.length ? own : products.filter((product) => product.imageUrls[0]).map((product) => ({ url: product.imageUrls[0], alt: "" }));
-  return [...new Map(photos.map((photo) => [photo.url, photo])).values()].slice(0, LIMITS.heroPhotos);
-}
-
-/** Empty when there are too few to show. */
-export function stripPhotos({ settings }: LayoutSection<"photo_strip">, products: StoreProduct[], links: PhotoLinks): LinkedPhoto[] {
-  const own = withPhoto(settings.photos).map(({ url, alt, href }, index) => ({ url, alt, label: alt || `Photo ${index + 1}`, to: links.seller(href) }));
-  const photos = own.length ? own : productPhotos(products, links, LIMITS.stripPhotos);
-  return photos.length < MIN_STRIP_PHOTOS ? [] : photos;
-}
-
-export function shownWords({ settings }: LayoutSection<"scrolling_words">, categories: StoreCategory[]): string[] {
-  const own = settings.words.filter((word) => word.trim());
-  return own.length || categories.length < 2 ? own : categories.slice(0, LIMITS.words).map((category) => category.name);
-}
-
-/** Empty when there are too few to show. */
-export function mosaicTiles({ settings }: LayoutSection<"tile_mosaic">, categories: StoreCategory[], products: StoreProduct[], links: PhotoLinks): Tile[] {
-  const own = completeTiles(settings.tiles).map((tile) => ({ url: tile.imageUrl, alt: tile.imageAlt, label: tile.label, to: links.seller(tile.href) }));
-  const ofCategories = categories.flatMap((category) => {
-    const url = category.imageUrl || category.photoUrl;
-    return url ? [{ url, alt: "", label: category.name, to: links.category(category) }] : [];
-  }).slice(0, LIMITS.tiles);
-  const tiles = own.length ? own : ofCategories.length >= MIN_TILES ? ofCategories : productPhotos(products, links, LIMITS.tiles);
-  return tiles.length < MIN_TILES ? [] : tiles;
-}
-
-/** Stands in for a section that shoppers don't see yet. Only in an editor. */
-export function EmptySection({ label, hint }: { label: string; hint: string }) {
-  return usePreviewEditing() ? <div className={s.empty}><strong>{label}</strong><span>{hint}</span></div> : null;
-}
-
-/** Leaves out the photos that turn out not to load. */
-export function useWorking<T extends Photo>(photos: T[]) {
-  const [failed, setFailed] = useState<string[]>([]);
-  return { working: photos.filter((photo) => !failed.includes(photo.url)), fail: (url: string) => setFailed((current) => [...current, url]) };
-}
+/** The premium sections that are made of photos and large words. */
 
 /* ---------- Heroes ---------- */
 
 type HeroProps = { id: string; title: string; subtitle: string; ctaLabel: string; photos: Photo[]; cta: ActionTarget; heading: HeroHeading };
-
-const LONG_TITLE = 32;
-/** So that large text takes the size its widest word needs. */
-const widest = (text: string) => ({ "--widest": widestWord(text) }) as CSSProperties;
-/** For a large heading (.heroTitle), so that it takes the size its words need. */
-export const titleFit = (title: string) => ({ "data-long": title.length > LONG_TITLE ? "" : undefined, style: widest(title) });
-
-/** Every word rises from behind an edge. */
-export function LiftedWords({ text }: { text: string }) {
-  return text.split(/\s+/).filter(Boolean).map((word, index) => (
-    <span key={index}>{index ? " " : null}<span className={s.word}><span style={{ "--at": Math.min(index, 5) } as CSSProperties}>{word}</span></span></span>
-  ));
-}
 
 function HeroCopy({ id, title, subtitle, ctaLabel, cta, heading: Heading }: Omit<HeroProps, "photos">) {
   return (

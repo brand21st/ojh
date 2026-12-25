@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/hooks/use-api";
 import { applyLayoutPreset, findLayout } from "@/modules/storefront/layout/layouts";
 import { makeSection, normalizeStoreLayout, type LayoutSection, type StoreMotion } from "@/modules/storefront/layout/schema";
@@ -13,6 +13,9 @@ import { PreviewModeProvider } from "./preview-mark";
 import { askedTab } from "./profile";
 import { StoreApp } from "./store-app";
 import type { StorePayload, StoreProduct } from "./store-types";
+import { loadParts } from "@/components/storefront/store-parts";
+
+beforeAll(() => loadParts());
 
 const fixture = marketplaceFixture.products.items;
 const plain = fixture[1];

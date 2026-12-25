@@ -1,9 +1,7 @@
 import { AUTO_PRODUCTS, completeTiles } from "@/modules/storefront/layout/premium";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
 import { cardIds } from "@/modules/storefront/variants";
-import { MIN_TILES, mosaicTiles, shownWords, stripPhotos, withPhoto, type PhotoLinks } from "./premium-photo-sections";
-import { lookPoints, spotlightOf } from "./premium-product-sections";
-import { comparedPhotos, storySteps } from "./premium-story-sections";
+import { comparedPhotos, lookPoints, MIN_TILES, mosaicTiles, shownWords, spotlightOf, storySteps, stripPhotos, withPhoto, type PhotoLinks } from "./premium-content";
 import type { StorePayload, StoreProduct } from "./store-types";
 
 /** The products the seller picked for the home page. */

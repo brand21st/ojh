@@ -1,49 +1,5 @@
-/* Sections arriving as they are scrolled to (store-motion.tsx). Printing and reduced motion skip all of it. */
-.motion { --shift: 16px; --arrive: .6s; --gap: 40ms; --ease: cubic-bezier(.16, .84, .3, 1); }
-.motion[data-motion="lively"] { --shift: 48px; --arrive: .7s; --gap: 50ms; }
-
-@media screen and (prefers-reduced-motion: no-preference) {
-  /* Only opacity, so what waits keeps its place and the observer sees it where it is.
-     In a product tile only the photo, or what stands in for one. */
-  .motion :is([data-wait="rise"], [data-wait="photo"], [data-wait="tile"] > a:first-child > :first-child) { opacity: 0; }
-
-  /* :where, so that the Lively rules below win. */
-  .motion :where([data-arrive~="rise"], [data-arrive~="photo"], [data-arrive~="tile"] > a:first-child > :first-child) {
-    /* Longhands: the build does not rename a keyframe it finds in a shorthand with variables. */
-    animation-name: rise;
-    animation-duration: var(--arrive);
-    animation-timing-function: var(--ease);
-    animation-delay: calc(var(--step, 0) * var(--gap));
-    animation-fill-mode: backwards;
-  }
-  .motion[data-motion="lively"] :is([data-arrive~="photo"], [data-arrive~="tile"] > a:first-child > :first-child) { animation-name: unmask; }
-  /* Not after others, so that it still ends within 0.9 s. */
-  .motion[data-motion="lively"] [data-arrive~="photo"] { animation-duration: .9s; animation-delay: 0s; }
-  /* The browser keeps the page still by following something on screen. If that is moving, the page jumps with it. */
-  .motion :is([data-wait], [data-arrive]) { overflow-anchor: none; }
-  .motion [data-arrive~="1"] { --step: 1; }
-  .motion [data-arrive~="2"] { --step: 2; }
-  .motion [data-arrive~="3"] { --step: 3; }
-  .motion [data-arrive~="4"] { --step: 4; }
-}
-@keyframes rise { from { opacity: 0; transform: translateY(var(--shift)); } }
-@keyframes unmask { from { clip-path: inset(100% 0 0 0); transform: scale(1.06); } to { clip-path: inset(0); } }
-
-.pause { display: grid; place-items: center; min-width: 44px; min-height: 32px; color: inherit; background: inherit; }
-.pause:focus-visible { outline-color: currentColor !important; outline-offset: -4px !important; }
-
-/* The cart and checkout stay light on a dark page, so they must not take its text colour. */
-.light { display: contents; }
-[data-surface="dark"] > .light { --ink: #15171a; --muted: #5b6270; --surface: #fff; --photo: #f4f4f5; --accent-ink: initial; color: var(--ink); }
-
-/* A policy page is drawn with the app's greys, so on a dark page those change instead. */
-.policy[data-surface="dark"] { --photo: var(--surface); background: var(--page); color: var(--ink); }
-.policy[data-surface="dark"] > :is(header, article) {
-  --color-white: var(--page); --color-zinc-100: var(--line); --color-zinc-200: var(--line);
-  --color-zinc-500: var(--muted); --color-zinc-800: var(--soft-ink); --color-zinc-950: var(--ink);
-}
-.policy[data-surface="dark"] > header img { background: var(--photo); }
-.policy[data-surface="dark"] > header img[data-loaded] { background: #fff; }
+/* The premium sections. Only stores that show one download this (store-parts.tsx).
+   Longhands for animations: the build does not rename a keyframe it finds in a shorthand with variables. */
 
 /* ---------- Photo sections (premium-photo-sections.tsx) ---------- */
 .photos { --gut: clamp(16px, 4cqi, 56px); --corner: 14px; }
@@ -82,8 +38,8 @@
 .word { display: inline-block; max-width: 100%; }
 .word > span { display: inline-block; max-width: 100%; }
 @media screen and (prefers-reduced-motion: no-preference) {
-  .motion .word { clip-path: inset(-.25em -.2em -.2em); }
-  .motion .word > span { animation-name: lift; animation-duration: .8s; animation-timing-function: var(--ease); animation-delay: calc(var(--at) * 70ms); animation-fill-mode: backwards; }
+  [data-motion] .word { clip-path: inset(-.25em -.2em -.2em); }
+  [data-motion] .word > span { animation-name: lift; animation-duration: .8s; animation-timing-function: var(--ease); animation-delay: calc(var(--at) * 70ms); animation-fill-mode: backwards; }
 }
 @keyframes lift { from { transform: translateY(135%); } }
 
@@ -94,12 +50,12 @@ nav + .moving { margin-top: 8px; }
 .slide { position: absolute; inset: 0; opacity: 0; }
 .slide[data-state] { opacity: 1; }
 .slide[data-state="on"] { z-index: 1; }
-.motion .slide[data-state="on"] { transition: opacity 1.4s; }
-.motion .slide[data-drift] img { animation-duration: 9s; animation-timing-function: linear; animation-fill-mode: both; animation-play-state: paused; }
-.motion[data-motion="lively"] .slide[data-drift] img { animation-duration: 6.4s; }
-.motion .slide[data-state][data-drift] img { animation-name: driftOut; }
-.motion[data-motion="lively"] .slide[data-state][data-drift="in"] img { animation-name: driftIn; }
-.motion .moving[data-moving] .slide img { animation-play-state: running; }
+[data-motion] .slide[data-state="on"] { transition: opacity 1.4s; }
+[data-motion] .slide[data-drift] img { animation-duration: 9s; animation-timing-function: linear; animation-fill-mode: both; animation-play-state: paused; }
+[data-motion][data-motion="lively"] .slide[data-drift] img { animation-duration: 6.4s; }
+[data-motion] .slide[data-state][data-drift] img { animation-name: driftOut; }
+[data-motion][data-motion="lively"] .slide[data-state][data-drift="in"] img { animation-name: driftIn; }
+[data-motion] .moving[data-moving] .slide img { animation-play-state: running; }
 @keyframes driftOut { from { transform: scale(1); } to { transform: scale(1.14) translate(-1.5%, -1.5%); } }
 @keyframes driftIn { from { transform: scale(1.16) translateX(2%); } to { transform: scale(1.02); } }
 
@@ -149,12 +105,12 @@ nav + .moving { margin-top: 8px; }
 .ticker::-webkit-scrollbar { display: none; }
 .ticker[data-ready] { overflow: hidden; }
 .track { display: flex; width: max-content; }
-.motion .track { animation-name: round; animation-duration: calc(var(--seconds) * 11.6s); animation-timing-function: linear; animation-iteration-count: infinite; animation-play-state: paused; }
-.motion[data-motion="lively"] .track { animation-duration: calc(var(--seconds) * 5.3s); }
-.motion .ticker[data-moving] .track { animation-play-state: running; }
-.motion .ticker .track:focus-within { animation-play-state: paused; }
+[data-motion] .track { animation-name: round; animation-duration: calc(var(--seconds) * 11.6s); animation-timing-function: linear; animation-iteration-count: infinite; animation-play-state: paused; }
+[data-motion][data-motion="lively"] .track { animation-duration: calc(var(--seconds) * 5.3s); }
+[data-motion] .ticker[data-moving] .track { animation-play-state: running; }
+[data-motion] .ticker .track:focus-within { animation-play-state: paused; }
 /* Not from its own button, or pressing Play would seem to do nothing. */
-@media (hover: hover) { .motion .ticker:hover:not(:has(.tickerPause:hover)) .track { animation-play-state: paused; } }
+@media (hover: hover) { [data-motion] .ticker:hover:not(:has(.tickerPause:hover)) .track { animation-play-state: paused; } }
 @keyframes round { to { transform: translateX(var(--round)); } }
 .tickerPause { position: absolute; right: 12px; bottom: 12px; overflow: hidden; border-radius: 99px; background: #111; color: #fff; }
 
@@ -183,7 +139,7 @@ nav + .moving { margin-top: 8px; }
 .tile[data-tile="wide"] { grid-column: span 2; }
 .tilePhoto { position: absolute; inset: 0; }
 .tilePhoto img { transition: transform 1s cubic-bezier(.2, .7, .2, 1); }
-@media (hover: hover) { .motion .tile:hover .tilePhoto img { transform: scale(1.07); } }
+@media (hover: hover) { [data-motion] .tile:hover .tilePhoto img { transform: scale(1.07); } }
 /* As small as its widest word needs in this tile. Below 14px a word breaks instead. */
 .tileLabel { position: relative; width: 100%; padding: 18px; font-size: max(14px, min(1em, calc((100cqi - 36px) / var(--widest)))); line-height: 1.1; overflow-wrap: anywhere; text-wrap: balance; }
 .tile:has(.tilePhoto) .tileLabel { padding-top: 74px; background: linear-gradient(0deg, rgb(0 0 0 / .74), rgb(0 0 0 / .6) calc(100% - 64px), transparent); }
@@ -217,31 +173,31 @@ nav + .moving { margin-top: 8px; }
 
 /* With motion the photos lie in one place that stays in view. On a phone on its side that would leave no room to read. */
 @media screen and (prefers-reduced-motion: no-preference) and (min-height: 480px), screen and (prefers-reduced-motion: no-preference) and (min-width: 760px) {
-  .motion .story { --tall: calc((100svh - var(--bar)) * .46); grid-template-rows: var(--tall); gap: 0; }
-  .motion .step { display: contents; }
-  .motion .story::before, .motion .stepPhoto { position: sticky; top: calc(var(--bar) + 8px); z-index: 1; grid-column: 1; grid-row: 1 / span var(--rows); align-self: start; aspect-ratio: auto; height: var(--tall); }
+  [data-motion] .story { --tall: calc((100svh - var(--bar)) * .46); grid-template-rows: var(--tall); gap: 0; }
+  [data-motion] .step { display: contents; }
+  [data-motion] .story::before, [data-motion] .stepPhoto { position: sticky; top: calc(var(--bar) + 8px); z-index: 1; grid-column: 1; grid-row: 1 / span var(--rows); align-self: start; aspect-ratio: auto; height: var(--tall); }
   /* Text passes under the photo and must not show around its corners or while one photo fades into another. */
-  .motion .story::before { content: ""; border-radius: var(--corner); background: var(--photo); box-shadow: 0 -12px 0 12px var(--page); }
-  .motion .stepPhoto { background: none; opacity: 0; transition: opacity .8s; }
-  .motion .stepPhoto[data-on] { opacity: 1; }
-  .motion[data-motion="lively"] .stepPhoto img { transform: scale(1.08); transition: transform .9s; }
-  .motion[data-motion="lively"] .stepPhoto[data-on] img { transform: none; }
-  .motion .stepCopy { grid-column: 1; grid-row: calc(var(--at) + 2); min-height: calc((100svh - var(--bar)) * .5); padding-block: 24px; }
+  [data-motion] .story::before { content: ""; border-radius: var(--corner); background: var(--photo); box-shadow: 0 -12px 0 12px var(--page); }
+  [data-motion] .stepPhoto { background: none; opacity: 0; transition: opacity .8s; }
+  [data-motion] .stepPhoto[data-on] { opacity: 1; }
+  [data-motion][data-motion="lively"] .stepPhoto img { transform: scale(1.08); transition: transform .9s; }
+  [data-motion][data-motion="lively"] .stepPhoto[data-on] img { transform: none; }
+  [data-motion] .stepCopy { grid-column: 1; grid-row: calc(var(--at) + 2); min-height: calc((100svh - var(--bar)) * .5); padding-block: 24px; }
   @container storefront (min-width: 760px) {
-    .motion .story { --tall: min(76svh, 100svh - var(--bar) - 32px); grid-template: none / 1.15fr 1fr; column-gap: var(--beside); }
-    .motion .story::before, .motion .stepPhoto { top: calc(var(--bar) + 16px); }
-    .motion .story::before { box-shadow: none; }
-    .motion .stepCopy { grid-column: 2; grid-row: calc(var(--at) + 1); min-height: 78svh; }
+    [data-motion] .story { --tall: min(76svh, 100svh - var(--bar) - 32px); grid-template: none / 1.15fr 1fr; column-gap: var(--beside); }
+    [data-motion] .story::before, [data-motion] .stepPhoto { top: calc(var(--bar) + 16px); }
+    [data-motion] .story::before { box-shadow: none; }
+    [data-motion] .stepCopy { grid-column: 2; grid-row: calc(var(--at) + 1); min-height: 78svh; }
   }
 }
 /* Nothing could change the photo, so every step has its own. */
 @media (scripting: none) {
-  .motion .story.story { grid-template: none; gap: clamp(36px, 6cqi, 88px); }
-  .motion .story.story::before { display: none; }
-  .motion .step.step { display: grid; }
-  .motion .stepPhoto.stepPhoto { position: relative; top: auto; grid-area: auto; aspect-ratio: 4 / 3; height: auto; opacity: 1; }
-  .motion .stepPhoto.stepPhoto img { transform: none; }
-  .motion .stepCopy.stepCopy { grid-row: auto; min-height: 0; padding-block: 0; }
+  [data-motion] .story.story { grid-template: none; gap: clamp(36px, 6cqi, 88px); }
+  [data-motion] .story.story::before { display: none; }
+  [data-motion] .step.step { display: grid; }
+  [data-motion] .stepPhoto.stepPhoto { position: relative; top: auto; grid-area: auto; aspect-ratio: 4 / 3; height: auto; opacity: 1; }
+  [data-motion] .stepPhoto.stepPhoto img { transform: none; }
+  [data-motion] .stepCopy.stepCopy { grid-row: auto; min-height: 0; padding-block: 0; }
 }
 
 .festive { --size: clamp(46px, 10cqi, 156px); --room: calc(100cqi - 2 * var(--gut)); --measure: 7em; position: relative; display: grid; gap: 22px; justify-items: center; padding: clamp(56px, 9cqi, 130px) var(--gut); overflow: hidden; background: radial-gradient(90% 120% at 50% 0, var(--ground), color-mix(in srgb, var(--ground) 63%, #000) 60%, color-mix(in srgb, var(--ground) 38%, #000)); color: #fff3df; text-align: center; }
@@ -263,7 +219,7 @@ nav + .festive, nav + h1 + .festive { margin-top: 8px; }
 .petals i { position: absolute; inset-block: 0; width: 14px; opacity: .9; animation-name: petalFall; animation-duration: calc(var(--fall) * 1.6); animation-delay: var(--from); animation-timing-function: linear; animation-iteration-count: infinite; animation-play-state: paused; }
 .petals i::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 80% 10%; background: #ffb020; animation: inherit; animation-name: petalTurn; }
 .petals i:nth-of-type(odd)::before { background: #ff7a1a; }
-.motion[data-motion="lively"] .petals i { animation-duration: var(--fall); }
+[data-motion][data-motion="lively"] .petals i { animation-duration: var(--fall); }
 .festive[data-moving] .petals i { animation-play-state: running; }
 @keyframes petalFall { from { transform: translateY(-20px); } to { transform: translate(var(--drift), calc(100% + 20px)); } }
 @keyframes petalTurn { to { transform: rotate(620deg); } }
@@ -274,7 +230,7 @@ nav + .festive, nav + h1 + .festive { margin-top: 8px; }
 .spotlight:has([data-long]) { --size: clamp(28px, 4.2cqi, 60px); }
 .spotlightPhoto { position: relative; display: block; width: 100%; aspect-ratio: 1 / 1.08; overflow: hidden; border-radius: var(--corner); background: var(--photo); }
 .spotlightPhoto img { transition: transform .9s cubic-bezier(.2, .7, .2, 1); }
-@media (hover: hover) { .motion .spotlightPhoto:hover img { transform: scale(1.04); } }
+@media (hover: hover) { [data-motion] .spotlightPhoto:hover img { transform: scale(1.04); } }
 .spotlightCopy { display: grid; gap: 18px; justify-items: start; min-width: 0; }
 .spotlightText { max-width: 46ch; line-height: 1.65; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; text-wrap: pretty; }
 .spotlightBuy { display: grid; width: 100%; max-width: 280px; }
@@ -300,14 +256,15 @@ nav + .festive, nav + h1 + .festive { margin-top: 8px; }
 .lookPoint[aria-pressed="true"]::before { transform: scale(1.55); }
 .lookPoint::after { border: 2px solid #fff; opacity: 0; }
 .look .lookPoint:focus-visible { outline: 3px solid #fff; outline-offset: -3px; box-shadow: 0 0 0 2px #111; }
-.motion .lookPoint::before { transition: transform .3s; }
-.motion .look[data-pulse] .lookPoint::after { animation-name: ping; animation-duration: 2.2s; animation-timing-function: ease-out; animation-iteration-count: 2; }
+[data-motion] .lookPoint::before { transition: transform .3s; }
+[data-motion] .look[data-pulse] .lookPoint::after { animation-name: ping; animation-duration: 2.2s; animation-timing-function: ease-out; animation-iteration-count: 2; }
+@keyframes rise { from { opacity: 0; transform: translateY(var(--shift)); } }
 @keyframes ping { from { opacity: 1; } to { opacity: 0; transform: scale(2.6); } }
 .lookCard { display: grid; grid-template-columns: clamp(84px, 26cqi, 104px) minmax(0, 1fr); gap: clamp(12px, 3cqi, 18px); align-items: center; padding: 14px; border-radius: var(--corner); background: color-mix(in srgb, var(--ink) 6%, var(--page)); }
 [data-surface="dark"] .lookCard { background: var(--surface); }
 .lookCard :is(del, [data-tone="muted"]) { color: color-mix(in srgb, var(--muted) 85%, var(--ink)); }
 .lookThumb { position: relative; display: block; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: calc(var(--corner) * .7); background: var(--photo); }
-.motion .lookThumb[data-opened] { animation-name: rise; animation-duration: .5s; animation-timing-function: var(--ease); }
+[data-motion] .lookThumb[data-opened] { animation-name: rise; animation-duration: .5s; animation-timing-function: var(--ease); }
 .lookCard .sale > :is(button, div:last-child) { min-width: 150px; margin-top: 6px; }
 @container storefront (min-width: 760px) { .lookRow { grid-template-columns: 1.5fr 1fr; } }
 /* Behind cut-out pictures, as on product tiles. */

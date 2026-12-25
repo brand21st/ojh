@@ -3,17 +3,20 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreApp } from "@/components/storefront/store-app";
 import { StorePolicyScreen } from "@/components/storefront/store-policy-screen";
 import { saveStoredCoupon, setSkipAutoCoupon } from "@/components/storefront/coupon-storage";
 import type { CartLine, StoreProduct, StoreProductDetail } from "@/components/storefront/store-types";
-import premiumStyles from "@/components/storefront/premium.module.css";
+import marketStyles from "@/components/storefront/marketplace.module.css";
 import { ApiError } from "@/lib/hooks/use-api";
 import { storeGroup, summaryCard, withGroup } from "@/modules/storefront/variants";
 import { makeSection, storeLayoutSchema } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { readCart, writeCart } from "@/modules/storefront/cart-storage";
+import { loadParts } from "@/components/storefront/store-parts";
+
+beforeAll(() => loadParts());
 
 const KEY = "postbus-store-cart:demo";
 const MARKER = "postbus-store-pending-order:demo";
@@ -124,8 +127,8 @@ describe("StoreApp cart", () => {
       if (!found) throw new Error("No cart");
       return found;
     });
-    expect(premiumStyles.light).toBeTruthy();
-    expect(dialog.closest(`.${premiumStyles.light}`)?.parentElement?.dataset.surface).toBe("dark");
+    expect(marketStyles.light).toBeTruthy();
+    expect(dialog.closest(`.${marketStyles.light}`)?.parentElement?.dataset.surface).toBe("dark");
   });
 
   it("sells when the browser blocks storage", async () => {

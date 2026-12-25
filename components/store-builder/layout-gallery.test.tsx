@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MotionGlobalConfig } from "motion/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { LayoutGallery, sectionsToFill, showsCovers } from "@/components/store-builder/layout-gallery";
 import { LayoutWireframe, lookOf, WireBlock } from "@/components/store-builder/layout-wireframe";
@@ -23,6 +23,9 @@ import { applyLayoutPreset, findLayout, recommendLayouts, STORE_LAYOUTS, type La
 import { defaultSections, makeSection, normalizeStoreLayout, SECTION_LABELS, SECTION_SETTINGS, SECTION_TYPES, storeLayoutSchema, type LayoutSection, type SectionType, type StoreLayout } from "@/modules/storefront/layout/schema";
 import { findTheme, STORE_THEMES } from "@/modules/storefront/layout/themes";
 import { buildStorefrontPreview, isStorePreviewMessage, STORE_PREVIEW_MESSAGE } from "@/modules/storefront/preview";
+import { loadParts } from "@/components/storefront/store-parts";
+
+beforeAll(() => loadParts());
 
 const push = vi.hoisted(() => vi.fn());
 /** The stores the preview was given, render by render. */

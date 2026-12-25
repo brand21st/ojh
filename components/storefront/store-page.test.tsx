@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreApp } from "@/components/storefront/store-app";
 import type { StorePayload } from "@/components/storefront/store-types";
 import { api } from "@/lib/hooks/use-api";
@@ -12,6 +12,9 @@ import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import type { StoreFacts } from "@/modules/storefront/pages/facts";
+import { loadParts } from "@/components/storefront/store-parts";
+
+beforeAll(() => loadParts());
 
 vi.mock("@/lib/hooks/use-api", async (original) => ({ ...(await original<typeof import("@/lib/hooks/use-api")>()), api: vi.fn(async () => ({})) }));
 

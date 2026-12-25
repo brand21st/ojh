@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent, type Ref } from "react";
 import dynamic from "next/dynamic";
 import { MarketplaceHome, EMPTY_FILTERS, type CatalogFilters } from "./marketplace-home";
 import { MarketplaceProduct } from "./marketplace-product";
 import marketStyles from "./marketplace.module.css";
-import premiumStyles from "./premium.module.css";
-import { MotionContext, useMotionLevel, useStoreMotion, type StoreMotionHandle } from "./store-motion";
+import { MotionContext, useMotionLevel, type StoreMotionHandle } from "./store-motion";
+import { loadParts, partsOf, StoreArrivals, StoreParts } from "./store-parts";
 import { contrastText, onAccent } from "@/modules/storefront/config";
 import { darkStore, tileText } from "@/modules/storefront/layout/contrast";
 import { bundleCartLine, cartRequest, ungroupBundle } from "@/modules/storefront/cart";
@@ -16,8 +16,7 @@ import { clearPendingOrder, provesNoOrder, readPendingOrder, savePendingOrder } 
 import { commerceEvent, emitStoreEvent } from "@/modules/storefront/tracking-events";
 import { StoreTracking } from "./store-tracking";
 import { usePreviewEditing, usePreviewSelected } from "./preview-mark";
-import { loadViewed, profileOf, saveViewed, storyItems, isAboveTabs, tabOfHash, tabOfSection, tabOfUrl, writeTab, type ProfileTab, type ProfileView } from "./profile";
-import { TAB_ROW_TOP } from "./profile-sections";
+import { loadViewed, profileOf, saveViewed, storyItems, isAboveTabs, tabOfHash, tabOfSection, tabOfUrl, TAB_ROW_TOP, writeTab, type ProfileTab, type ProfileView } from "./profile";
 import type { ProductViewerProps } from "./product-viewer";
 import { StoreBaseProvider, useStoreHref } from "./store-base";
 import { CouponBanner } from "./coupon-field";
@@ -200,7 +199,7 @@ function storeThemeVars(store: StorePayload, dark: DarkStore) {
 export function StoreApp({ basePath, ...props }: StoreAppProps) {
   return (
     <StoreBaseProvider workspace={props.workspace ?? ""} basePath={props.preview ? undefined : basePath}>
-      <StoreAppInner {...props} />
+      <StoreParts><StoreAppInner {...props} /></StoreParts>
     </StoreBaseProvider>
   );
 }
@@ -408,6 +407,7 @@ function StoreAppInner({
       // Its tabs are known only now. Read the one in the address before the address is written again.
       const loadedTabs = profileOf(loaded)?.tabs;
       if (loadedTabs && !window.location.pathname.includes("/products/")) showTabNow(tabOfUrl(new URL(window.location.href), loaded.layout, loadedTabs, wholeStore));
+      await loadParts(partsOf(loaded));
       setLoadedStore(loaded);
     } catch {
       setLoadError(true);
@@ -922,8 +922,10 @@ function StoreAppInner({
   const shownMotion = useMotionLevel(motion);
   const shownSections = store?.page ? store.page.content.sections : store?.layout?.sections ?? [];
   const contentKey = product ? `product:${product.group?.id ?? product.id}` : `${store?.page?.slug ?? "home"}:${shownSections.filter((section) => section.visible).map((section) => section.id).join()}`;
-  const storeMotion = useStoreMotion(root, motion, contentKey);
-  useImperativeHandle(motionRef, () => storeMotion, [storeMotion]);
+  // What comes next may need more than this page: in an editor anything, for a shopper the store behind an opened product.
+  useEffect(() => {
+    void loadParts(isPreview ? undefined : store ? partsOf(store) : []);
+  }, [isPreview, store]);
 
   if (loadError) {
     return (
@@ -983,7 +985,8 @@ function StoreAppInner({
 
   return (
     <MotionContext value={shownMotion}>
-    <div ref={root} onClickCapture={tabs ? onLinkClick : undefined} className={!store.marketplace ? undefined : shownMotion === "off" ? marketStyles.store : `${marketStyles.store} ${premiumStyles.motion}`} data-motion={shownMotion === "off" ? undefined : shownMotion} {...storeThemeAttributes(store, dark)} style={store.marketplace ? { ...storeThemeVars(store, dark), paddingBottom: product ? 0 : count ? 80 : 0 } as CSSProperties : undefined}>
+    <div ref={root} onClickCapture={tabs ? onLinkClick : undefined} className={store.marketplace ? marketStyles.store : undefined} data-motion={shownMotion === "off" ? undefined : shownMotion} {...storeThemeAttributes(store, dark)} style={store.marketplace ? { ...storeThemeVars(store, dark), paddingBottom: product ? 0 : count ? 80 : 0 } as CSSProperties : undefined}>
+      {motion === "off" ? null : <StoreArrivals root={root} level={motion} contentKey={contentKey} handle={motionRef} />}
       {storeCoupon.notice?.tone === "error" ? (
         <div role="alert" className="flex items-center justify-center gap-2 bg-zinc-900 px-4 py-2 text-center text-xs text-white sm:text-sm">
           <span>{storeCoupon.notice.text}</span>
@@ -1038,7 +1041,7 @@ function StoreAppInner({
       />}
 
       {count > 0 && !sheet && !product ? (
-        <div className={premiumStyles.light}><div className="fixed inset-x-0 bottom-0 z-40 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 lg:inset-x-auto lg:bottom-5 lg:right-6 lg:w-[22rem] lg:px-0 lg:pb-0">
+        <div className={marketStyles.light}><div className="fixed inset-x-0 bottom-0 z-40 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 lg:inset-x-auto lg:bottom-5 lg:right-6 lg:w-[22rem] lg:px-0 lg:pb-0">
           <button
             type="button"
             className="mx-auto flex h-12 w-full max-w-xl items-center gap-2 rounded-2xl bg-white px-2 text-left shadow-[0_12px_40px_rgba(0,0,0,0.22)] ring-1 ring-zinc-200 transition active:scale-[0.99] sm:h-14 sm:gap-3 sm:px-3 lg:mx-0 lg:max-w-none"
@@ -1085,7 +1088,7 @@ function StoreAppInner({
       ) : null}
 
       {sheet ? (
-        <div className={premiumStyles.light}><CartSheet
+        <div className={marketStyles.light}><CartSheet
           onUngroup={(id) => setCart((current) => ungroupBundle(current, id))}
           cart={cart}
           accent={store.accentColor}

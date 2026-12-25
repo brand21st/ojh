@@ -5,6 +5,7 @@ import { PreviewModeProvider } from "@/components/storefront/preview-mark";
 import { StoreApp } from "@/components/storefront/store-app";
 import { StoreSkeleton } from "@/components/storefront/store-skeleton";
 import type { StoreMotionHandle } from "@/components/storefront/store-motion";
+import { loadParts } from "@/components/storefront/store-parts";
 import type { StorePayload } from "@/components/storefront/store-types";
 import { isPreviewModeMessage, isPreviewPlayMessage, isStorePreviewMessage, STORE_PREVIEW_READY, STORE_PREVIEW_SELECT, type PreviewEditMode, type PreviewTarget } from "@/modules/storefront/preview";
 
@@ -121,8 +122,13 @@ export function StorePreviewFrame() {
     }
     window.addEventListener("message", onMessage);
     document.addEventListener("click", onClick, true);
-    parent.postMessage({ type: STORE_PREVIEW_READY }, window.location.origin);
+    let here = true;
+    // A section that is added or switched to then shows at once, whichever it is.
+    void loadParts().then(() => {
+      if (here) parent.postMessage({ type: STORE_PREVIEW_READY }, window.location.origin);
+    });
     return () => {
+      here = false;
       window.removeEventListener("message", onMessage);
       document.removeEventListener("click", onClick, true);
     };

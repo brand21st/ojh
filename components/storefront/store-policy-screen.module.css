@@ -1,0 +1,8 @@
+/* A policy page is drawn with the app's greys, so on a dark page those change instead. */
+.policy[data-surface="dark"] { --photo: var(--surface); background: var(--page); color: var(--ink); }
+.policy[data-surface="dark"] > :is(header, article) {
+  --color-white: var(--page); --color-zinc-100: var(--line); --color-zinc-200: var(--line);
+  --color-zinc-500: var(--muted); --color-zinc-800: var(--soft-ink); --color-zinc-950: var(--ink);
+}
+.policy[data-surface="dark"] > header img { background: var(--photo); }
+.policy[data-surface="dark"] > header img[data-loaded] { background: #fff; }

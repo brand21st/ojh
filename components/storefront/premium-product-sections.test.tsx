@@ -3,7 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PreviewModeProvider } from "@/components/storefront/preview-mark";
 import { StoreApp } from "@/components/storefront/store-app";
 import type { StorePayload, StoreProduct } from "@/components/storefront/store-types";
@@ -12,6 +12,9 @@ import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules
 import { withoutMissing } from "@/modules/storefront/references";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
 import { hasVariants } from "@/modules/storefront/variants";
+import { loadParts } from "@/components/storefront/store-parts";
+
+beforeAll(() => loadParts());
 
 const [base] = marketplaceFixture.products.items;
 const tee = marketplaceFixture.products.items.find(hasVariants)!;

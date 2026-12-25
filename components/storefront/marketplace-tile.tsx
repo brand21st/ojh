@@ -164,3 +164,11 @@ export function Rail({ label, children, wide, tall }: { label: string; children:
     </div>
   );
 }
+
+const TALL_SIZES = "(max-width: 705px) 240px, (max-width: 1529px) 34vw, 520px";
+
+/** Featured products as large cards to swipe. One would leave the row half empty, so that one is the wide card. */
+export function TallCards({ label, items, card }: { label: string; items: StoreProduct[]; card: (product: StoreProduct, options?: { wide?: boolean; tall?: boolean; sizes?: string }) => ReactNode }) {
+  if (items.length < 2) return <ProductRow label={label} items={items} card={card} />;
+  return <Rail label={label} tall>{items.map((item) => card(item, { tall: true, sizes: items.length === 2 ? "(max-width: 519px) 240px, 50vw" : TALL_SIZES }))}</Rail>;
+}

@@ -7,7 +7,7 @@ import type { StorePayload } from "@/components/storefront/store-types";
 import { StoreBaseProvider } from "@/components/storefront/store-base";
 import { darkStore } from "@/modules/storefront/layout/contrast";
 import { cn } from "@/lib/utils";
-import premiumStyles from "./premium.module.css";
+import s from "./store-policy-screen.module.css";
 
 export function StorePolicyScreen({
   store,
@@ -24,7 +24,7 @@ export function StorePolicyScreen({
   return (
     <StoreBaseProvider workspace={store.workspace} basePath={basePath}>
     <div
-      className={cn("flex min-h-dvh w-full min-w-0 flex-col bg-zinc-50 text-zinc-950", dark && premiumStyles.policy)}
+      className={cn("flex min-h-dvh w-full min-w-0 flex-col bg-zinc-50 text-zinc-950", dark && s.policy)}
       data-surface={dark ? "dark" : undefined}
       style={dark ? ({ "--page": store.layout?.tokens.background, ...dark } as CSSProperties) : undefined}
     >

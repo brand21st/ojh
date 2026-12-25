@@ -4,7 +4,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PreviewModeProvider } from "@/components/storefront/preview-mark";
 import { StoreApp } from "@/components/storefront/store-app";
 import type { StorePayload, StoreProduct } from "@/components/storefront/store-types";
@@ -12,6 +12,9 @@ import { contrastRatio } from "@/modules/storefront/layout/contrast";
 import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { makeSection, normalizeStoreLayout, type LayoutSection, type StoreMotion } from "@/modules/storefront/layout/schema";
 import { marketplaceFixture } from "@/modules/storefront/marketplace-fixture";
+import { loadParts } from "@/components/storefront/store-parts";
+
+beforeAll(() => loadParts());
 
 const [base] = marketplaceFixture.products.items;
 const product = (n: number, over: Partial<StoreProduct> = {}): StoreProduct => ({ ...base, group: undefined, id: `auto-${n}`, slug: `auto-${n}`, name: `Auto ${n}`, imageUrls: [`/auto-${n}.jpg`], ...over });

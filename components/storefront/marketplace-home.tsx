@@ -4,21 +4,18 @@ import { useMemo, useState, type CSSProperties, type FormEvent, type ReactNode }
 import { Banknote, ChevronRight, Grid2X2, Plus, RotateCcw, Search, ShoppingBag, SlidersHorizontal, Truck, Wallet, X } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { CoverHero } from "./cover-hero";
-import { ProductRow, ProductTile, Rail } from "./marketplace-tile";
+import { ProductRow, ProductTile, Rail, TallCards } from "./marketplace-tile";
 import { PlainImage, StoreImage } from "./store-image";
 import { StorefrontFooter } from "./storefront-footer";
 import type { CartLine, StorePayload, StoreProduct, StoreBundle, StoreCategory } from "./store-types";
-import { HeroDuo, HeroMoving, heroPhotos, mosaicTiles, PhotoStrip, ScrollingWords, shownWords, stripPhotos, TileMosaic, type PhotoLinks } from "./premium-photo-sections";
-import { lookPoints, ProductSpotlight, ShopLook, TallCards, type ProductActions } from "./premium-product-sections";
-import { BeforeAfter, comparedPhotos, FestiveCountdown, StorySteps, storySteps } from "./premium-story-sections";
+import { comparedPhotos, heroPhotos, lookPoints, mosaicTiles, shownWords, storySteps, stripPhotos, type PhotoLinks, type ProductActions } from "./premium-content";
 import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
 import { defaultSections, type LayoutSection, type MenuLink } from "@/modules/storefront/layout/schema";
-import { Action, AnnouncementBar, CountdownSection, HeroProfile, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
+import { Action, AnnouncementBar, CountdownSection, HeroSplit, HeroStatement, MobileTabBar, ProfileTabs, PromoBannerSection, RichTextSection, SectionHead, TestimonialsSection, TrustBadgesSection, VideoShoppingSection, ViewAllPill, WhatsAppFloat, type ActionTarget, type HeroHeading } from "./store-sections";
 import { PreviewMark, usePreviewEditing } from "./preview-mark";
 import { homeFeatured, sectionContent } from "./section-content";
 import { profileParts, type ProfilePage, type ProfileTab } from "./profile";
-import { CategoriesTab, ContactTab, PhotoGrid, ProfilePanel, ProfileTabRow, StoryCircles } from "./profile-sections";
-import profileStyles from "./profile.module.css";
+import { BeforeAfter, CategoriesTab, ContactTab, FestiveCountdown, HeroDuo, HeroMoving, HeroProfile, PhotoSection, PhotoStrip, ProductSpotlight, ProfilePanel, ProfileTabRow, ScrollingWords, ShopLook, StorySection, StorySteps, TileMosaic } from "./store-parts";
 import { ContactDetailsSection, FaqSection, ImageTextSection } from "./page-sections";
 import { pageHeadingFromHero, pageSlugFromHref } from "@/modules/storefront/pages/content";
 import { formatStorePrice } from "@/modules/storefront/pricing";
@@ -107,7 +104,8 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
 }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [failedImage, setFailedImage] = useState("");
-  if (usePreviewEditing() && filtersOpen) setFiltersOpen(false);
+  const editing = usePreviewEditing();
+  if (editing && filtersOpen) setFiltersOpen(false);
   /** The website page shown instead of the home page. */
   const page = store.page?.content ?? null;
   const quantities = useMemo(() => new Map(cart.map((line) => [line.product.id, line.quantity])), [cart]);
@@ -267,12 +265,11 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
         </section>
   );
   const photoSection = (id: string, headId: string, title: string, label: string, items: StoreProduct[], first: boolean) => (
-    <section id={id} className={`${s.section} ${profileStyles.column}`} aria-labelledby={title ? headId : undefined} aria-label={title ? undefined : label}>
-      <SectionHead id={headId} title={title} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} />
-      <PhotoGrid items={items.slice(0, PHOTO_ROWS * 3)} productHref={productHref} onOpen={profile!.onQuickView} first={first} />
-    </section>
+    <PhotoSection id={id} headId={headId} title={title} label={label} aside={<Action to={toCatalog} className={s.textButton}>View all</Action>} items={items.slice(0, PHOTO_ROWS * 3)} productHref={productHref} onOpen={profile!.onQuickView} first={first} />
   );
   function renderSection(section: LayoutSection): ReactNode {
+    // An editor says what is missing. A shopper sees nothing, so there is nothing to load either.
+    if (!editing && isEmpty(section)) return null;
     const first = section === firstPictured;
     switch (section.type) {
       case "hero": {
@@ -304,11 +301,13 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
             contactHref={store.whatsappPhone ? `https://wa.me/91${store.whatsappPhone}?text=${encodeURIComponent(layout?.whatsappButton.message || `Hi ${store.storeName}`)}` : null}
             onContact={tabs?.includes("contact") ? () => profile!.onTab("contact") : store.footer ? scrollToFooter : undefined}
             arriving={profile?.arriving}
+            instead={<h1 className="sr-only">{store.storeName}</h1>}
           />;
         }
+        const intro = <StoreIntro store={store} heading={heading} pictures={photos.slice(0, 3)} ownImage={ownImage} onImageFail={onImageFail} copy={{ ...hero.settings, title }} shop={toCatalog} browseCategories={categoryTiles ? (page ? homeCategories : scrollToCategories) : undefined} />;
         if (isPhotoHero(hero.settings.style) && !page) {
           const Hero = hero.settings.style === "moving" ? HeroMoving : HeroDuo;
-          return <Hero id={section.id} title={title} subtitle={hero.settings.subtitle || store.seoDescription || store.footer?.brand?.tagline || ""} ctaLabel={hero.settings.ctaLabel || "Shop all"} photos={heroPhotos(hero.settings, autoProducts)} cta={toCatalog} heading={heading} />;
+          return <Hero id={section.id} title={title} subtitle={hero.settings.subtitle || store.seoDescription || store.footer?.brand?.tagline || ""} ctaLabel={hero.settings.ctaLabel || "Shop all"} photos={heroPhotos(hero.settings, autoProducts)} cta={toCatalog} heading={heading} instead={intro} />;
         }
         if (hero.settings.style === "split" || hero.settings.style === "statement") {
           const props = {
@@ -326,7 +325,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
           <h1 className="sr-only">{store.storeName}</h1>
           <section className={s.banner} aria-label="Store offer"><CoverHero slide={banner} preload onVisible={() => onCoverEvent?.("COVER_IMPRESSION", banner.id)} onCtaClick={() => onCoverEvent?.("COVER_CLICK", banner.id)} /></section>
         </>;
-        return <StoreIntro store={store} heading={heading} pictures={photos.slice(0, 3)} ownImage={ownImage} onImageFail={onImageFail} copy={{ ...hero.settings, title }} shop={toCatalog} browseCategories={categoryTiles ? (page ? homeCategories : scrollToCategories) : undefined} />;
+        return intro;
       }
       case "trust_badges":
         return <TrustBadgesSection items={(section as LayoutSection<"trust_badges">).settings.items} fallback={promiseList} />;
@@ -362,13 +361,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
             })}
           </section>;
         }
-        if (profile && style === "round") {
-          return <section className={`${s.section} ${profileStyles.column}`} id={`section-${section.id}`} data-category-grid="" aria-labelledby={title ? `cat-head-${section.id}` : undefined} aria-label={title ? undefined : "Shop by category"}>
-            {head}
-            <StoryCircles categories={picked} photoOf={categoryPhoto} hrefOf={categoryHref} page={profile} sizes={CATEGORY_SIZES.round} preload={first ? FIRST_PHOTOS : 0} />
-          </section>;
-        }
-        return <section className={s.section} id={`section-${section.id}`} data-category-grid="" aria-labelledby={title ? `cat-head-${section.id}` : undefined} aria-label={title ? undefined : "Shop by category"}>
+        const plain = <section className={s.section} id={`section-${section.id}`} data-category-grid="" aria-labelledby={title ? `cat-head-${section.id}` : undefined} aria-label={title ? undefined : "Shop by category"}>
           {head}
           <div className={style === "mosaic" ? s.categoryMosaic : style === "photo" ? s.categoryPhotos : style === "round" ? s.categoryRound : s.categoryGrid}>{picked.map((c, index) => {
             const src = categoryPhoto(c);
@@ -383,6 +376,9 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
             </Action>;
           })}</div>
         </section>;
+        return profile && style === "round"
+          ? <StorySection id={section.id} title={title} head={head} categories={picked} photoOf={categoryPhoto} hrefOf={categoryHref} page={profile} sizes={CATEGORY_SIZES.round} preload={first ? FIRST_PHOTOS : 0} instead={plain} />
+          : plain;
       }
       case "featured_products": {
         const list = section as LayoutSection<"featured_products">;
@@ -452,16 +448,18 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
       case "rich_text":
         return <RichTextSection section={section as LayoutSection<"rich_text">} />;
       case "profile_tabs":
-        return page ? null : tabs ? <ProfileTabRow tabs={tabs} tab={profile!.tab} onTab={(tab) => profile!.onTab(tab)} /> : <ProfileTabs
+        return page ? null : tabs ? <ProfileTabRow tabs={tabs} tab={profile!.tab} onTab={(tab) => profile!.onTab(tab)} instead={<ProfileTabs onHome={() => profile!.onTab("home")} onShop={() => profile!.onTab("shop")} onCategories={tabs.includes("categories") ? () => profile!.onTab("categories") : undefined} onContact={() => profile!.onTab(tabs.includes("contact") ? "contact" : "home")} />} /> : <ProfileTabs
           onHome={() => window.scrollTo({ top: 0, behavior: "smooth" })}
           onShop={scrollToCatalog}
           onCategories={categoryTiles ? () => document.querySelector("[data-category-grid]")?.scrollIntoView({ behavior: "smooth" }) : undefined}
           onContact={scrollToFooter}
         />;
-      case "countdown":
+      case "countdown": {
+        const timer = <CountdownSection section={section as LayoutSection<"countdown">} storeHref={sectionLinkFor} />;
         return (section as LayoutSection<"countdown">).settings.style === "festive"
-          ? <FestiveCountdown section={section as LayoutSection<"countdown">} accent={layout?.tokens.accent ?? store.accentColor} linkFor={sectionLinkFor} />
-          : <CountdownSection section={section as LayoutSection<"countdown">} storeHref={sectionLinkFor} />;
+          ? <FestiveCountdown section={section as LayoutSection<"countdown">} accent={layout?.tokens.accent ?? store.accentColor} linkFor={sectionLinkFor} instead={timer} />
+          : timer;
+      }
       case "contact_details":
         return <ContactDetailsSection section={section as LayoutSection<"contact_details">} facts={store.facts ?? null} />;
       case "faq":
@@ -526,7 +524,7 @@ export function MarketplaceHome({ store, cart, query, categoryId, searching, fil
     const content = !page && section.type === "catalog" ? catalogSection(section as LayoutSection<"catalog">) : renderSection(section);
     return <PreviewMark key={section.id} section={section}>{content}</PreviewMark>;
   };
-  const panel = (tab: ProfileTab, content: ReactNode) => (tabs?.includes(tab) ? <ProfilePanel tab={tab} current={profile!.tab}>{content}</ProfilePanel> : null);
+  const panel = (tab: ProfileTab, content: ReactNode) => (tabs?.includes(tab) ? <ProfilePanel tab={tab} current={profile!.tab} instead={tab === profile!.tab ? content : null}>{content}</ProfilePanel> : null);
   const areaLabel = (label: string) => (page ? undefined : label);
   return <>
     <PreviewMark area="header" label={areaLabel("Header")}>

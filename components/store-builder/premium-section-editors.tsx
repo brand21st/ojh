@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { MIN_STRIP_PHOTOS, MIN_TILES } from "@/components/storefront/premium-photo-sections";
-import { festiveWords, MIN_STEPS } from "@/components/storefront/premium-story-sections";
+import { MIN_STEPS, MIN_STRIP_PHOTOS, MIN_TILES } from "@/components/storefront/premium-content";
+import { festiveWords } from "@/components/storefront/premium-story-sections";
 import { Input } from "@/components/ui/input";
 import { completeSteps, completeTiles, FESTIVE_TEXT } from "@/modules/storefront/layout/premium";
 import { PREMIUM_ROW_LIMITS as ROWS, SECTION_TEXT_LIMITS as LIMIT, type LayoutSection, type SectionType } from "@/modules/storefront/layout/schema";

@@ -7,10 +7,8 @@ import { videoEmbed } from "@/modules/storefront/layout/video";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
 import { openHere } from "./marketplace-tile";
 import { usePreviewEditing } from "./preview-mark";
-import { PlainImage } from "./store-image";
 import { PauseButton, useLoop } from "./store-motion";
 import s from "./marketplace.module.css";
-import profile from "./profile.module.css";
 
 /** Store Builder sections that only need their own settings (no cart or catalog state). */
 
@@ -217,42 +215,6 @@ export function HeroSplit({ title, subtitle, ctaLabel, imageUrl, onImageFail, ct
         <Heading id="hero-title">{title}</Heading>
         {subtitle ? <p>{subtitle}</p> : null}
         <Action to={cta} className={s.primary}>{ctaLabel}</Action>
-      </div>
-    </section>
-  );
-}
-
-/** Social-profile header: round logo, name, counts, a short bio and two buttons. */
-export function HeroProfile({ name, logoUrl, stats, headline, bio, ctaLabel, onCta, contactHref, onContact, arriving }: {
-  name: string; logoUrl: string | null; stats: Array<{ value: number; label: string }>; headline: string; bio: string;
-  ctaLabel: string; onCta: () => void; contactHref: string | null;
-  /** Left out when the store has no contact details to go to. */
-  onContact?: () => void;
-  /** The first time it is shown, so it may arrive. */
-  arriving?: boolean;
-}) {
-  return (
-    <section className={`${s.profile} ${profile.hero} ${profile.column}`} data-arriving={arriving || undefined} aria-labelledby="hero-title">
-      <span className={s.profileAvatar}>
-        {logoUrl ? (
-          <PlainImage src={logoUrl} />
-        ) : <span aria-hidden>{name.trim().charAt(0).toUpperCase()}</span>}
-      </span>
-      <div className={s.profileHead}>
-        <h1 id="hero-title">{name}</h1>
-        {stats.length ? <dl className={s.profileStats}>{stats.map((stat) => <div key={stat.label}><dt>{stat.label}</dt><dd>{stat.value.toLocaleString("en-IN")}</dd></div>)}</dl> : null}
-      </div>
-      <div className={s.profileBio}>
-        {headline ? <p className={s.profileHeadline}>{headline}</p> : null}
-        {bio ? <p>{bio}</p> : null}
-        <div className={s.profileActions}>
-          <button type="button" className={s.primary} onClick={onCta}>{ctaLabel}</button>
-          {contactHref ? (
-            <a className={s.profileIcon} href={contactHref} target="_blank" rel="noopener noreferrer" aria-label={`Message ${name} on WhatsApp`}><MessageCircle size={17} aria-hidden /></a>
-          ) : onContact && (
-            <button type="button" className={s.profileIcon} onClick={onContact} aria-label={`Contact ${name}`}><Mail size={17} aria-hidden /></button>
-          )}
-        </div>
       </div>
     </section>
   );

@@ -773,3 +773,11 @@ a.textButton { display: inline-flex; align-items: center; min-height: 44px; marg
 .previewMark[data-editing][data-preview-label] > * :is(a, button, summary, label, input, select) { cursor: inherit; }
 .previewMark[data-selected] > :not([class~="sr-only"]) { outline: 2px solid #2563eb; outline-offset: var(--mark-offset); }
 @media (hover: hover) { .previewMark[data-editing][data-preview-label]:hover > :not([class~="sr-only"]) { outline: 2px solid #2563eb; outline-offset: var(--mark-offset); } }
+
+/* The button that stops something that moves (store-motion.tsx). */
+.pause { display: grid; place-items: center; min-width: 44px; min-height: 32px; color: inherit; background: inherit; }
+.pause:focus-visible { outline-color: currentColor !important; outline-offset: -4px !important; }
+
+/* The cart and checkout stay light on a dark page, so they must not take its text colour. */
+.light { display: contents; }
+[data-surface="dark"] > .light { --ink: #15171a; --muted: #5b6270; --surface: #fff; --photo: #f4f4f5; --accent-ink: initial; color: var(--ink); }
