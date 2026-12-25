@@ -1,0 +1,116 @@
+import { readFileSync } from "node:fs";
+import type { PGlite } from "@electric-sql/pglite";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { deletionState } from "@/modules/instagram/privacy";
+import { ORG, OTHER_ORG, createShopDb, resetShops } from "@/modules/instagram/reply.testkit";
+import { runInstagramSweep } from "@/modules/instagram/sweep";
+
+vi.hoisted(() => {
+  process.env.INTEGRATION_ENCRYPTION_KEY = "test-key-test-key-test-key-test-key";
+});
+
+/** Runs the SQL of docs/instagram-setup.md, part 10, as it stands there. */
+const guide = readFileSync("docs/instagram-setup.md", "utf8").replace(/\r\n/g, "\n");
+const [FIND_CHAT, DELETE_CHAT, FIND_SHOP, DELETE_SHOP] = [...guide.slice(guide.indexOf("## 10.")).matchAll(/```sql\n([\s\S]*?)```/g)].map((match) => match[1]);
+const fill = (sql: string, values: Record<string, string>) => Object.entries(values).reduce((text, [name, value]) => text.replaceAll(name, value), sql);
+
+let pg: PGlite;
+let admin: SupabaseClient;
+const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await pg.query<T>(sql, params)).rows;
+const list = async (sql: string) => (await rows<{ v: string }>(`${sql} order by 1`)).map((row) => row.v);
+
+async function customer(org: string, igsid: string, username: string, text: string) {
+  const [{ id, connection_id }] = await rows<{ id: string; connection_id: string }>(
+    "insert into instagram_chats (organization_id, connection_id, customer_igsid, username) select $1, id, $2, $3 from instagram_connections where organization_id = $1 returning id, connection_id",
+    [org, igsid, username]
+  );
+  const tag = `${org === ORG ? "ours" : "theirs"}:${username}`;
+  await rows("select instagram_save_message(p_org => $1, p_chat => $2, p_sender => 'customer', p_status => 'received', p_at => now(), p_text => $3, p_mid => $4)", [org, id, text, tag]);
+  await rows("insert into instagram_rule_sends (organization_id, kind, person_id, target_id) values ($1, 'comment', $2, 'post')", [org, igsid]);
+  await rows("insert into notifications (organization_id, type, title, body, entity_type, entity_id) values ($1, 'instagram.needs_you', 't', $2, 'instagram_chat', $3)", [org, tag, id]);
+  await rows("insert into instagram_clicks (code, organization_id, chat_id) values ($2, $1, $3)", [org, tag, id]);
+  for (const [kind, payload] of [
+    ["message", { igsid, text }],
+    ["comment", { from: { id: igsid, username }, text }],
+    // Meta can give a commenter another id than a writer.
+    ["comment-2", { from: { id: `other-${igsid}`, username: username.toUpperCase() }, text }],
+  ] as const) {
+    await rows("insert into instagram_events (dedupe_key, organization_id, connection_id, kind, payload) values ($1, $2, $3, $4, $5)", [`${tag}:${kind}`, org, connection_id, kind.split("-")[0], JSON.stringify(payload)]);
+  }
+  return id;
+}
+
+beforeAll(async () => {
+  ({ pg, admin } = await createShopDb());
+  await pg.exec(`
+    alter table auth.users add column if not exists email text;
+    insert into auth.users (id, email) values ('60000000-0000-4000-8000-000000000001', 'owner@demo.test'), ('60000000-0000-4000-8000-000000000002', 'owner@rival.test'), ('60000000-0000-4000-8000-000000000003', 'staff@demo.test');
+  `);
+}, 90_000);
+afterAll(() => pg.close());
+beforeEach(async () => {
+  await resetShops(pg);
+  await pg.exec("delete from instagram_jobs; delete from instagram_deletions; delete from organization_members;");
+  await rows("insert into organization_members (organization_id, user_id, role) values ($1, '60000000-0000-4000-8000-000000000001', 'OWNER'), ($1, '60000000-0000-4000-8000-000000000003', 'OPERATOR'), ($2, '60000000-0000-4000-8000-000000000002', 'OWNER')", [ORG, OTHER_ORG]);
+  await rows("update instagram_connections set username = 'demoshop', app_scoped_id = 'account-1', encrypted_token = null where organization_id = $1", [ORG]);
+  await rows("update instagram_connections set username = 'rivalshop', app_scoped_id = 'account-2', encrypted_token = null where organization_id = $1", [OTHER_ORG]);
+  await customer(ORG, "501", "asha.k", "My address is 12 ABC House. delete-4821");
+  await customer(ORG, "502", "ravi", "Is the kurta in stock?");
+  await customer(OTHER_ORG, "501", "asha.k", "Hello rival");
+  for (const level of ["info", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation(() => undefined);
+});
+
+/** What is left of everybody, by table. */
+const left = async () => ({
+  chats: await list("select conn.username || ':' || c.username as v from instagram_chats c join instagram_connections conn on conn.id = c.connection_id"),
+  messages: await list("select ig_message_id as v from instagram_messages"),
+  events: await list("select dedupe_key as v from instagram_events where payload <> '{}'"),
+  sends: await list("select organization_id || ':' || person_id as v from instagram_rule_sends"),
+  notices: await list("select body as v from notifications"),
+  clicks: await list("select code as v from instagram_clicks"),
+});
+const events = (tag: string) => ["comment", "comment-2", "message"].map((kind) => `${tag}:${kind}`);
+
+it("deletes one customer of one shop and nobody else", async () => {
+  const find = fill(FIND_CHAT, { "THE-WORD": "delete-4821" });
+  const found = await rows<{ chat_id: string }>(find);
+  expect(found).toEqual([{ chat_id: expect.any(String), customer: "asha.k", shop: "demoshop" }]);
+  await pg.exec(fill(DELETE_CHAT, { "CHAT-ID": found[0].chat_id }));
+
+  expect(await left()).toEqual({
+    chats: ["demoshop:ravi", "rivalshop:asha.k"],
+    messages: ["ours:ravi", "theirs:asha.k"],
+    events: [...events("ours:ravi"), ...events("theirs:asha.k")],
+    sends: [`${ORG}:502`, `${OTHER_ORG}:501`],
+    notices: ["ours:ravi", "theirs:asha.k"],
+    clicks: ["ours:asha.k", "ours:ravi", "theirs:asha.k"],
+  });
+  expect(await rows(find)).toEqual([]);
+  // Instagram repeats the event: its key is still known, so it is not saved again, and nothing works on the empty one.
+  expect(await rows("select status, payload from instagram_events where dedupe_key = 'ours:asha.k:message'")).toEqual([{ status: "done", payload: {} }]);
+  expect(await rows("insert into instagram_events (dedupe_key, organization_id, connection_id, kind, payload) select 'ours:asha.k:message', organization_id, id, 'message', '{\"text\":\"again\"}' from instagram_connections where organization_id = $1 on conflict (dedupe_key) do nothing returning id", [ORG])).toEqual([]);
+});
+
+it("deletes one shop as a request from Meta does, and leaves the other shop alone", async () => {
+  const [found, ...more] = await rows<{ app_scoped_id: string }>(fill(FIND_SHOP, { "SHOP-USERNAME": "DemoShop" }));
+  expect(found).toMatchObject({ app_scoped_id: "account-1", username: "demoshop", owner: "owner@demo.test", deletion_code: null });
+  expect(more).toEqual([]);
+  const [started] = await rows<{ request_code: string; found_accounts: number }>(fill(DELETE_SHOP, { "APP-SCOPED-ID": found.app_scoped_id }));
+  expect(started).toEqual({ request_code: expect.stringMatching(/^[0-9a-f]{20}$/), found_accounts: 1 });
+  expect(await deletionState(admin, started.request_code)).toBe("running");
+
+  vi.stubEnv("INSTAGRAM_ENABLED", "false");
+  await runInstagramSweep(admin);
+  vi.unstubAllEnvs();
+  expect(await deletionState(admin, started.request_code)).toBe("done");
+  expect(await list("select username as v from instagram_connections")).toEqual(["rivalshop"]);
+  expect(await left()).toEqual({
+    chats: ["rivalshop:asha.k"],
+    messages: ["theirs:asha.k"],
+    events: events("theirs:asha.k"),
+    sends: [`${OTHER_ORG}:501`],
+    notices: ["theirs:asha.k"],
+    clicks: ["ours:asha.k", "ours:ravi", "theirs:asha.k"],
+  });
+});

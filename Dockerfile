@@ -30,6 +30,7 @@ COPY --from=builder --chown=node:node /app/.next/standalone ./
 COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 # Used by the Coolify scheduled task that drains background_jobs.
 COPY --from=builder --chown=node:node /app/scripts/drain-jobs.mjs ./scripts/drain-jobs.mjs
+COPY --from=builder --chown=node:node /app/scripts/instagram-cron.mjs ./scripts/instagram-cron.mjs
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]
