@@ -131,6 +131,19 @@ async function publicBestSellerIds(supabase: SupabaseClient, organizationId: str
     .map((row: { product_id: string }) => String(row.product_id));
 }
 
+/** Whether shoppers see at least one product. */
+export async function hasPublicProducts(supabase: SupabaseClient, organizationId: string) {
+  const { data, error } = await supabase
+    .from("products")
+    .select("id")
+    .eq("organization_id", organizationId)
+    .eq("active", true)
+    .eq("store_visible", true)
+    .limit(1);
+  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
+  return Boolean(data?.length);
+}
+
 /** Visible products in the order of `ids`. */
 async function readPublicRows(supabase: SupabaseClient, organizationId: string, ids: string[]) {
   if (!ids.length) return { rows: [] as Row[], error: null };

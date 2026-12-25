@@ -140,6 +140,12 @@ export function permissionForTenantRoute(
     return readable ? undefined : "integrations.manage";
   }
 
+  // Reading and answering chats is its own permission. Connecting and settings are for managers of integrations.
+  if (root === "instagram") {
+    const chat = key === "GET instagram" || slugs[1] === "chats" || slugs[1] === "stats";
+    return chat ? "instagram.chat" : "integrations.manage";
+  }
+
   if (key === "PATCH organizations") return "org.manage";
 
   if (root === "addons") {

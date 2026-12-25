@@ -11,6 +11,7 @@ import { handleBillingRoutes } from "@/lib/api/v1/billing";
 import { handleBookingQueueRoutes } from "@/lib/api/v1/booking-queue";
 import { handleCommerceRoutes } from "@/lib/api/v1/commerce";
 import { handleIntegrationRoutes } from "@/lib/api/v1/integrations";
+import { handleInstagramRoutes } from "@/lib/api/v1/instagram";
 import { handleInventoryRoutes } from "@/lib/api/v1/inventory";
 import { handleInvoiceRoutes } from "@/lib/api/v1/invoices";
 import { handleLabelTemplateRoutes } from "@/lib/api/v1/label-template";
@@ -62,6 +63,7 @@ export async function dispatchTenantRoutes(
     (await handleWalletRoutes(request, ctx, key)) ??
     (await handleAiAccountantRoutes(request, supabase, ctx, key, method, slugs)) ??
     (await handleAiConnectionRoutes(request, ctx, method, slugs)) ??
+    (await handleInstagramRoutes(request, ctx, key, slugs)) ??
     (await handleSidekickRoutes(request, supabase, ctx, method, slugs)) ??
     (await handleOnboardingRoutes(request, supabase, ctx, method, slugs)) ??
     (await handleTeamRoutes(request, supabase, ctx, method, slugs)) ??

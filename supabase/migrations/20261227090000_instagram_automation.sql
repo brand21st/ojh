@@ -8,6 +8,8 @@ create table if not exists public.instagram_connections (
   -- Deleted on disconnect.
   encrypted_token text,
   token_expires_at timestamptz,
+  -- Meta renews a token only when it is at least 24 hours old. A new value also means a new token.
+  token_issued_at timestamptz,
   status text not null default 'CONNECTED' check (status in ('CONNECTED', 'RECONNECT_NEEDED', 'DISCONNECTED')),
   ai_on boolean not null default false,
   comments_on boolean not null default false,
