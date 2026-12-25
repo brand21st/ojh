@@ -464,6 +464,32 @@ describe("money", () => {
     expect(seen.size).toBe(55);
   }, 20_000);
 
+  it.each(["sending", "unknown"])("tells the seller once about a %s message that no run comes back for", async (status) => {
+    await openReply("first");
+    await aiMessage("first", status);
+    // The run died and the 24 hours ended, so the chat waits for nothing any more.
+    await pg.exec("update instagram_chats set window_ends_at = now() - interval '1 hour', reply_due_at = null, reply_lock_until = now() - interval '1 minute'");
+    await runInstagramSweep(db());
+    await runInstagramSweep(db());
+    await openReply("second");
+    await aiMessage("second", status);
+    await runInstagramSweep(db());
+    expect([await usage("first"), await usage("second")]).toEqual(["released", "released"]);
+    expect(await rows("select organization_id, title, body, entity_type, entity_id from notifications where type = 'instagram.check_chat'")).toEqual([
+      { organization_id: ORG, title: "Check a chat on Instagram", body: "Check this chat: we could not confirm the AI's reply.", entity_type: "instagram_chat", entity_id: chatId },
+    ]);
+  });
+
+  it("has nothing to tell about a message that was sent or refused", async () => {
+    await openReply("sent");
+    await aiMessage("sent", "sent");
+    await openReply("refused");
+    await aiMessage("refused", "failed");
+    await runInstagramSweep(db());
+    expect([await usage("sent"), await usage("refused")]).toEqual(["sent", "released"]);
+    expect(await count("notifications", "type = 'instagram.check_chat'")).toBe(0);
+  });
+
   it("does not charge an unclear send, a refused one or a fixed line", async () => {
     await openReply("sending");
     await aiMessage("sending", "sending");
