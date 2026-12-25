@@ -1,5 +1,5 @@
 /* Products on the whole screen (product-viewer.tsx). Always dark, whatever the store's own look. */
-.screen { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgb(0 0 0 / .88); color: #fff; }
+.screen { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; background: rgb(0 0 0 / .88); color: #fff; }
 .screen :focus-visible { outline: 3px solid #fff !important; outline-offset: 2px; }
 .stage { display: flex; flex-direction: column; width: 100%; height: 100dvh; min-height: 0; background: #111; padding-bottom: env(safe-area-inset-bottom); }
 .stage:focus { outline: none; }
