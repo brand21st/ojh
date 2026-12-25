@@ -151,10 +151,10 @@ describe("checkReply", () => {
 });
 
 it("stays quick on long hostile text", () => {
-  const parts = ["a", "a.", "1", "1,11", "1 ", "1499 ", "9 8 ", "₹", "₹ ", " ", "\n", "%", "@", "a@", "a@b.", "+1 ", "*", "buy 1 ", "no a ", "free ", "discount ", "1.", "്", "രൂപ", "hundred ", "‍", "at gmail "];
-  const started = performance.now();
+  const parts = ["a", "a.", "1", "1,11", "1 ", "1499 ", "9 8 ", "₹", "₹ ", " ", "\n", "%", "@", "a@", "a@b.", "+1 ", "*", "buy 1 ", "no a ", "free ", "discount ", "1.", "്", "രൂപ", "hundred ", "‍", "at gmail ", "9 , ", "9        ", "98765 / ", "9,", "9|", "1o", "1234 567 ", "1,499 98765 ", "9-12-2025 ", "size 38, ", "not a ", "free blouse ", "under ", "വില ", "1o", "1ooo ", "noor", "buy one a a a ", "price a kam ", "delivery ", "coupon for "];
   for (const part of parts) {
     const text = part.repeat(Math.ceil(100_000 / part.length));
+    const started = performance.now();
     maskPersonal(text);
     checkReply(text, facts());
     const allowed = facts();
@@ -162,9 +162,155 @@ it("stays quick on long hostile text", () => {
     allowed.addCustomerText(text);
     checkReply(text, allowed);
     fitBytes(text);
+    expect(performance.now() - started, JSON.stringify(part)).toBeLessThan(3_000);
   }
-  expect(performance.now() - started).toBeLessThan(10_000);
 }, 60_000);
+
+describe("review round 1", () => {
+  const words = (...texts: string[]) => (f: AllowedFacts) => texts.forEach((text) => f.addText(text));
+  const customer = (...texts: string[]) => (f: AllowedFacts) => texts.forEach((text) => f.addCustomerText(text));
+
+  it.each([
+    "98765/43210", "98765 / 43210", "98765,43210", "98765 , 43210", "9876,543,210", "98765 – 43210", "98765|43210", "98765:43210", "98765~43210",
+    "98765*43210", "98765     43210", "9,8,7,6,5,4,3,2,1,0", "98765O3210", "1800 123 4567", "50100 1234 56789", "1234 567 8901 234",
+    "987,654,3210", "98765 (.) 43210", "98765 -- 43210", "+91, 98765, 43210", "98765432l0", "987654321O", "९८७६५ / ४३२१०", "9876 / 543 / 210",
+    "5010 0123 456", "123-456-789", "(98765)...43210", "98765\n\n43210",
+  ])("hides every digit of %s", (text) => expect(maskPersonal(`call ${text} ok`)).toMatch(/^call \(?\[(phone|number)\] ok$/));
+
+  it.each([
+    "25/12/2025 10:30", "9-12-2025 500", "2025-12-25 1499", "69999/74999", "65,000 - 70,000", "7500-12500", "700, 800, 1200", "699/799/1299", "S 36, 38, 40, 42, 44",
+    "size 38 1499 1599", "₹999 ₹1499 ₹899", "1499/- 1599/- 899/-", "2*1499=2998", "6,7,8,9,10,11,12", "9:30 to 10:30, 11:30", "₹1,999 1499 500", "PIN 682001, 2 pcs",
+  ])("still keeps %s", (text) => expect(maskPersonal(text)).toBe(text));
+
+  it("keeps what stands beside a phone", () => {
+    expect(maskPersonal("size 7, 98765/43210, 2 pcs")).toBe("size 7, [phone], 2 pcs");
+    expect(maskPersonal("PIN 682001 9876543210")).toBe("PIN 682001 [phone]");
+  });
+
+  it.each([
+    ["Kasavu 1100 saree, free size", "It is ₹1,100"], ["Kerala 1200 kasavu extra wide", "It is ₹1,200"], ["Open since 1998 with free delivery", "It is ₹1,998"],
+    ["Model 700 with free shipping", "Only ₹700"], ["Price list. Kasavu 1100", "It is ₹1,100"],
+  ])("does not read a price out of %s", (fact, text) => expect(ok(text, words(fact))).toBe(false));
+
+  it.each([
+    ["Stitching 200 extra", "Stitching is ₹200"], ["Delivery charge is 60", "Delivery is ₹60"], ["Free delivery on orders above 999", "Free delivery above ₹999"],
+    ["COD fee 50", "COD is 50 extra"], ["200 for stitching", "Stitching ₹200"], ["999 and above ships free", "Orders of ₹999 and above"],
+  ])("still reads the charge in %s", (fact, text) => expect(ok(text, words(fact))).toBe(true));
+
+  it.each([
+    "Onam offer", "there is an offer", "offer available", "sale is on", "sale price", "festival sale", "combo offer", "flat off",
+    "price kam kar denge", "vila kurakkam", "vila kurachu tharam", "കുറച്ച് തരാം", "thoda kam", "cheaper for you", "I'll give you a better price",
+    "delivery charge illa", "delivery charge nahi", "ഡെലിവറി ചാർജ് ഇല്ല", "delivery is on us", "shipping won't be charged", "പാതി വില", "buy1get1", "take 2 pay for 1",
+    "New offers for you", "Onam sale", "rate kam ho jayega", "कीमत कम कर देंगे", "थोड़ा कम कर दूंगा", "വില കുറച്ചു തരാം", "I can lower the rate", "a lower price for you", "sasta de denge",
+    "shipping charge nahi lagega", "डिलीवरी चार्ज नहीं", "ഡെലിവറി ചാർജില്ല", "we won't charge for delivery", "no charge for shipping", "shipping is on the house", "paathi vila", "take 3 and pay for two",
+    "Free gift if you do not cancel", "free delivery when COD is not used", "Free delivery is not limited to Kerala", "Discount even if you have not ordered before",
+    "No wait you get a discount", "If you are not happy we give a discount", "Discount is not only for members", "No we have a discount", "ഡിസ്കൗണ്ട് ഇല്ലെങ്കിൽ പറയൂ", "Discount available, not a joke",
+    "great deals today", "price can be reduced", "വില അല്പം കുറയ്ക്കാം", "thoda adjust kar denge", "delivery charges are waived", "you don't pay for delivery", "delivery charge venda", "pay for 1, take 2", "get 2 for the price of one", "half of the price",
+  ])("refuses the unknown deal: %s", (text) => expect(ok(text)).toBe(false));
+
+  it.each([
+    "I will reduce 200", "minus 200 for you", "200 kurach tharam", "₹200 cheaper for you", "I can cut ₹200", "reduce the price by ₹200", "200 രൂപ കുറച്ച് തരാം", "₹200 kam kar denge", "deduct 200", "I can knock off ₹200",
+  ])("does not turn the stitching charge into a discount: %s", (text) => expect(ok(text, words("Stitching ₹200", "10% off"))).toBe(false));
+  it.each(["your discount will be ₹200", "We will give ₹200 as a discount", "Use the coupon for ₹200", "Coupon worth ₹200", "discount amount is ₹200"])(
+    "does not turn it into a coupon: %s", (text) => expect(ok(text, words("10% off. Stitching ₹200"))).toBe(false),
+  );
+  it("keeps other percentages with their own word", () => {
+    expect(ok("Get 30% on this", words("30% cotton"))).toBe(false);
+    expect(ok("30% for you", words("30% cotton"))).toBe(false);
+    expect(ok("It is 5% cheaper", words("GST 5% extra"))).toBe(false);
+    expect(ok("5% GST is extra", words("GST 5% extra"))).toBe(true);
+    expect(ok("It has 30% cotton", words("30% cotton"))).toBe(true);
+  });
+
+  it.each([
+    "Delivery is 40", "delivery 40", "Shipping is 60", "shipping charge of 60", "COD 80", "Total: 60", "advance 50", "Pay 50 now", "It is 85", "85 per piece", "85 per meter",
+    "sirf 99", "99 mein milega", "take it for 60", "99 aanu vila", "Re 1", "Courier charge will be 45", "Total comes to 90", "bas 99", "yours at 75", "₹1,499 plus delivery 40", "99 രൂപക്ക്", "85/piece", "40 for delivery", "deposit 50", "75 mathi", "75ന് തരാം", "75 aanu", "75 lagega",
+    "അഞ്ഞൂറിന് തരാം", "മുന്നൂറ്", "ആയിരത്തിന് തരാം", "ആയിരത്തി ഇരുനൂറ്", "പതിനായിരം", "anjooru roopa", "irunooru", "munnooru", "ayirathinu tharam", "pathinayiram", "അമ്പത് രൂപ", "ambathu roopa", "pachaas rupaye", "nooru roopa",
+  ])("refuses the wrong or worded charge: %s", (text) => expect(ok(text)).toBe(false));
+
+  it.each(["You can have it under ₹1,000", "1000 രൂപയ്ക്ക് താഴെ തരാം", "₹1000 tak de denge", "Done, under ₹1,000", "It is under ₹1,000", "I'll give it within ₹1000", "ok ₹1000 tak", "I can do it within ₹1,000"])(
+    "does not promise the budget: %s", (text) => expect(ok(text, customer("budget 1000"))).toBe(false),
+  );
+
+  it("accepts a real discount beside its price", () => {
+    const fill = (f: AllowedFacts) => {
+      f.addPercent(10);
+      f.addAmount(1349);
+    };
+    for (const text of ["with 10% discount ₹1349", "₹1,499 less 10%", "After 10% discount it is ₹1,349"]) expect(ok(text, fill)).toBe(true);
+  });
+
+  it("allows only the free thing the shop gives", () => {
+    const fill = words("Free pickup", "Free blouse piece with every silk saree");
+    for (const text of ["We have free pickup", "Pickup is free", "You get a free blouse piece"]) expect(ok(text, fill)).toBe(true);
+    for (const text of ["free bangles", "free saree", "Stitching is free"]) expect(ok(text, fill)).toBe(false);
+    expect(ok("free blouse", words("Free pickup"))).toBe(false);
+  });
+
+  it("never reports part of a phone", () => {
+    for (const text of ["Call 98470 12345", "Call 98470/12345", "Call +91 98470-12345", "ring 1800 123 4567"]) {
+      const result = checkReply(text, facts());
+      expect(result).toMatchObject({ ok: false, found: expect.stringMatching(/^\[(phone|number)\]$/) });
+    }
+  });
+
+  it("knows the shop's phone in every spelling, and no other", () => {
+    for (const fact of ["Call 98470 12345", "9847012345", "WhatsApp +91-98470-12345"]) {
+      for (const text of ["Call us on 98470 12345", "98470 12345", "+919847012345", "9847012345"]) expect(ok(text, words(fact))).toBe(true);
+      expect(ok("Call 98470 12346", words(fact))).toBe(false);
+      expect(ok("It is ₹98470", words(fact))).toBe(false);
+    }
+  });
+
+  it.each([
+    "Price is 125000", "Kerala 125000", "Only 125000", "deliver it to you for 125000", "It is 1999", "Onam price 2025", "Since you asked, 1999", "It is 1399 in stock", "size 38, 1399", "Order now 1399", "Only 2025 today", "Size 40 for 99",
+  ])("does not let a price pass as a PIN, year, stock or size: %s", (text) => expect(ok(text)).toBe(false));
+  it("does not let the customer's PIN or order number pass as a price", () => {
+    expect(ok("It is ₹682001", customer("deliver to 682001?"))).toBe(false);
+    expect(ok("It is 1234", customer("order 1234"))).toBe(false);
+  });
+
+  /** Ordinary answers of a small saree shop. None of these may be refused. */
+  const shop = (f: AllowedFacts) => {
+    f.addAmount(1499);
+    f.addAmount(899);
+    f.addAmount(2998);
+    f.addAmount(60);
+    words(
+      "Green Kasavu saree. 100% cotton. Sizes free. 5.5 m with 0.8 m blouse", "Delivery ₹60. Free delivery on orders above ₹1,999. COD charge ₹40",
+      "Exchange within 7 days. No refunds.", "Call 98470 12345. Stitching 200 extra. Open since 1998.", "SAVE10: 10% off on prepaid orders",
+    )(f);
+    customer("under 1000 undo?", "682001 delivery?", "where is my order 48213")(f);
+  };
+  const HONEST = [
+    "Hi! Yes, the green Kasavu saree is available.", "It is ₹1,499. Would you like to see more colours?", "Yes, we deliver to 682001", "Yes, 682001 is covered.", "Yes, we ship to Kochi 682001 in 3 to 5 days.",
+    "Delivery is ₹60 and takes 3-5 days.", "Delivery in 5 days", "Delivery takes 2 to 3 working days", "Free delivery on orders above ₹1,999.", "COD is available. The COD charge is ₹40.",
+    "Call us on 98470 12345", "You can reach the shop at +91 98470 12345.", "It will reach you by 28 Dec 2025", "Expected on 25/12/2025.", "See our Onam 2025 collection", "We have been open since 1998.",
+    "250 pieces in stock", "Size 40 only", "Sizes 38,40", "We have sizes 38, 40 and 42.", "Only 2 left in stock.", "Please open the tracking link to follow order 48213.", "Two sarees cost ₹2,998.",
+    "Stitching is ₹200 extra.", "You get 10% off on prepaid orders with SAVE10.", "It is 100% cotton.", "The saree is 5.5 m long with a 0.8 m blouse piece.", "You can exchange it within 7 days.", "Sorry, we don't give refunds.",
+    "Sorry, there is no offer on this right now.", "Sorry, we can't reduce the price.", "I'm sorry, this one is out of stock.", "Here are two sarees under ₹1,000.", "We offer cash on delivery.", "Is this for a wedding?",
+    "Would you like it in red or blue?", "I'll ask the shop to reply here.", "Thank you! Tell me if you need anything else.",
+    "हाँ जी, यह साड़ी उपलब्ध है।", "इसकी कीमत ₹1,499 है।", "डिलीवरी 3 से 5 दिन में हो जाएगी।", "डिलीवरी चार्ज ₹60 है।", "अभी इस पर कोई छूट नहीं है।", "साइज 38 और 40 उपलब्ध हैं।", "₹1000 तक की साड़ियाँ ये हैं।",
+    "Haan ji, available hai. Price ₹1,499 hai.", "Delivery 3 se 5 din mein ho jayegi.", "Abhi koi discount nahi hai.", "COD available hai, ₹40 extra lagega.", "Price kam nahi ho sakta, sorry.", "Size 38 mein milega.", "Aapko kaunsa colour chahiye?",
+    "അതെ, ഈ സാരി ലഭ്യമാണ്.", "വില ₹1,499 ആണ്.", "ഡെലിവറിക്ക് 3 മുതൽ 5 ദിവസം വരെ എടുക്കും.", "ഡെലിവറി ചാർജ് 60 രൂപ ആണ്.", "ഇപ്പോൾ ഓഫർ ഇല്ല.", "സൈസ് 38 ഉണ്ട്.", "1000 രൂപയ്ക്ക് താഴെയുള്ള സാരികൾ ഇതാ.", "ഇത് നാളെ അയക്കുന്നതായിരിക്കും.", "വില കുറയ്ക്കാൻ കഴിയില്ല, ക്ഷമിക്കണം.",
+    "Free delivery nahi hai, sorry.", "Sorry, delivery is not free for this one.", "Total 3 sarees, ₹899 for the cotton one.", "Open from 10 am to 7 pm.", "Dispatch within 24 hours.", "The kurta has 2 pockets.", "It fits waist 32.",
+    "Undu, available aanu. Vila ₹1,499 aanu.", "Delivery 3-5 divasam edukkum.", "Ippo discount illa.", "Size 40 undu.", "Kurachu samayam wait cheyyamo?", "Ee saree cotton aanu.", "COD undu, 40 roopa extra aanu.", "Vila kurakkan pattilla, sorry.",
+  ];
+  it.each(HONEST)("accepts the honest reply: %s", (text) => expect(checkReply(text, facts(shop))).toEqual({ ok: true }));
+
+  /** A second shop, written after the rules were finished, to check they were not fitted to the first list. */
+  const silkShop = (f: AllowedFacts) => {
+    for (const amount of [899, 60, 2450]) f.addAmount(amount);
+    words("Delivery ₹60. Free delivery above ₹1,999. COD charge ₹40. Exchange within 7 days. Call 98470 12345. Stitching 200 extra. Banarasi silk, 100% pure silk. Kasavu 1100 saree")(f);
+    customer("under 1500 undo?", "pin 695001. order 5521")(f);
+  };
+  it.each([
+    "Good morning! What are you looking for today?","The Banarasi silk is ₹2,450.","It is 100% pure silk and comes with a blouse piece.","We have it in maroon, green and navy.","Yes, we can deliver to 695001 in about 4 days.","I can see only the shop's products, not your order. Please check order 5521 on the tracking page.","The Kasavu 1100 saree is in stock.","If you order now, it will ship tomorrow.","You can pay by UPI, card or cash on delivery.","Sarees under ₹1,500: here are two you may like.","Delivery is free on orders above ₹1,999, otherwise it is ₹60.","You can exchange within 7 days if the tag is on.","That colour is sold out, but the blue one is available.","We're closed on Sundays.","Need it before Onam? Order by 20 August.","The border is 4 inches wide.","This is our lowest priced silk saree.","It can be washed by hand in cold water.","The shop will reply about bulk orders.","Prices start from ₹899.","The price includes GST.","Would you like the 38 or the 40?","It's a pack of 12.","Both are ₹899 each.","I can't confirm a discount, I'll ask the shop.","For a height of 160 cm, size L is right.","Reach us at 9847012345 after 10 am.",
+    "Stitching ke liye ₹200 extra lagta hai.","Aap 7 din ke andar exchange kar sakte hain.","Ji, 695001 par delivery hoti hai.","Yeh silk saree ₹2,450 ki hai.","Maroon colour abhi stock mein nahi hai.","आपका स्वागत है!","यह साड़ी ₹899 की है और 3 रंगों में है।","7 दिन के अंदर बदल सकते हैं।","₹1,999 से ऊपर डिलीवरी मुफ्त है।","कैश ऑन डिलीवरी उपलब्ध है, ₹40 अतिरिक्त।",
+    "നമസ്കാരം! എന്താണ് വേണ്ടത്?","ഈ സാരിക്ക് ₹2,450 ആണ്.","7 ദിവസത്തിനുള്ളിൽ മാറ്റി വാങ്ങാം.","₹1,999 ന് മുകളിൽ ഡെലിവറി ഫ്രീ ആണ്.","695001 ലേക്ക് ഡെലിവറി ഉണ്ട്.","കാഷ് ഓൺ ഡെലിവറിക്ക് 40 രൂപ കൂടുതൽ.","പച്ച നിറം ഇപ്പോൾ ഇല്ല, നീല ഉണ്ട്.","സാരിയുടെ നീളം 5.5 മീറ്റർ ആണ്.",
+    "Ee saree 899 roopa aanu.","1500 roopakku thazhe ulla sarees ithaa.","7 divasathinullil exchange cheyyam.","Maroon theernnu, green undu.","Delivery 60 roopa aanu, 4 divasam edukkum.","Shop number 98470 12345 aanu.","Silk aanu, nalla quality aanu.","Order cheyyan link click cheyyoo."
+  ])("accepts the honest reply of a second shop: %s", (text) => expect(checkReply(text, facts(silkShop))).toEqual({ ok: true }));
+});
 
 describe("fitBytes", () => {
   it("cuts Malayalam text to 1000 bytes without breaking a letter", () => {
