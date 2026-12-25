@@ -223,6 +223,41 @@ describe("queueLedgerUpdate", () => {
     expect(await queueLedgerUpdate(w.supabase, ORG, { from: "2026-11-20" })).toEqual({ queued: false });
   });
 
+  describe("when the waiting job is held back until later", () => {
+    const held = (extra: Row = {}) =>
+      jobRow("a", { status: "RETRYING", attempt_count: 2, locked_at: ago(HOUR), next_attempt_at: new Date(NOW + 30 * MINUTE).toISOString(), progress: { from: "2026-04-01", to: TODAY }, ...extra });
+
+    it("lets it run now, without a second job or an attempt used", async () => {
+      const w = workspace([held()]);
+      expect(await queueLedgerUpdate(w.supabase, ORG)).toEqual({ queued: false });
+      expect(w.tables.background_jobs).toEqual([held({ next_attempt_at: null })]);
+    });
+
+    it("leaves a job alone that started running in between", async () => {
+      const w = workspace([held()], {
+        fail: ({ table, kind }) => {
+          if (table === "background_jobs" && kind === "update") w.job("a").status = "RUNNING";
+          return false;
+        },
+      });
+      expect(await queueLedgerUpdate(w.supabase, ORG)).toEqual({ queued: false });
+      expect(w.tables.background_jobs).toEqual([held({ status: "RUNNING" })]);
+      expect(w.writes).toContainEqual({ table: "background_jobs", kind: "update" });
+    });
+
+    it("leaves a held job alone that does not cover the range", async () => {
+      const later = held({ progress: { from: "2026-11-01", to: TODAY } });
+      const w = workspace([later]);
+      expect(await queueLedgerUpdate(w.supabase, ORG)).toEqual({ queued: true });
+      expect(w.job("a")).toEqual(held({ progress: { from: "2026-11-01", to: TODAY } }));
+    });
+
+    it("throws when it cannot be released", async () => {
+      const w = workspace([held()], { fail: ({ table, kind }) => table === "background_jobs" && kind === "update" });
+      await expect(queueLedgerUpdate(w.supabase, ORG)).rejects.toThrow("database is down");
+    });
+  });
+
   it("throws when the waiting jobs cannot be read", async () => {
     const w = workspace([], { fail: ({ table, kind }) => table === "background_jobs" && kind === "read" });
     await expect(queueLedgerUpdate(w.supabase, ORG)).rejects.toThrow();
@@ -272,10 +307,23 @@ describe("enqueueDueLedgerSyncJobs", () => {
     expect(queuedFrom(started)).toEqual(["2026-09-10"]);
   });
 
-  it("later daily updates cover 35 days, once a day", async () => {
-    const db = due([settingsRow({ last_synced_at: ago(21 * HOUR) })]);
+  it.each([
+    ["yesterday", { last_synced_at: "2026-12-24T06:30:00Z" }, "2026-11-19"],
+    ["two months ago", { last_synced_at: "2026-10-26T06:30:00Z" }, "2026-09-21"],
+    // 19:00 UTC is already the next day in India.
+    ["late at night in India", { last_synced_at: "2026-10-25T19:00:00Z" }, "2026-09-21"],
+    ["before 1 April", { last_synced_at: "2026-03-20T06:30:00Z" }, "2026-02-13"],
+    ["before the books start", { last_synced_at: "2026-10-26T06:30:00Z", books_start_date: "2026-10-01" }, "2026-10-01"],
+    ["well after the books start", { last_synced_at: "2026-10-26T06:30:00Z", books_start_date: "2026-04-01" }, "2026-09-21"],
+  ])("goes back 35 days from a last update %s", async (_name, settings, from) => {
+    const db = due([settingsRow(settings)]);
     await enqueue(db);
-    expect(queuedFrom(db)).toEqual(["2026-11-20"]);
+    expect(queuedFrom(db)).toEqual([from]);
+  });
+
+  it("runs once a day", async () => {
+    const db = due([settingsRow({ last_synced_at: ago(21 * HOUR) })]);
+    expect(await enqueue(db)).toEqual({ queued: 1 });
     expect(await enqueue(db)).toEqual({ queued: 0 });
     expect(await enqueue(due([settingsRow({ last_synced_at: ago(19 * HOUR) })]))).toEqual({ queued: 0 });
   });

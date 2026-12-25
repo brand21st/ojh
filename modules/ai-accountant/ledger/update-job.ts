@@ -11,6 +11,7 @@ const WORK_MS = 200_000;
 /** After this long claim_background_jobs takes a RUNNING job for dead and claims it again. */
 const STALE_LOCK_MS = 15 * 60_000;
 const STEP_ASIDE_MS = 60_000;
+const WAITING = ["PENDING", "QUEUED", "RETRYING"];
 
 type GstEstimate = { month: string; payablePaise: number; ordersMissingRate: number };
 
@@ -210,9 +211,21 @@ export async function createUpdateJob(supabase: SupabaseClient, input: { organiz
   await trySaveUpdateState(supabase, input.organizationId, { state: "queued" });
 }
 
+/** Lets a waiting job run on the next drain. One that started in the meantime is left alone. */
+async function releaseWaitingJob(supabase: SupabaseClient, organizationId: string, jobId: string) {
+  const { error } = await supabase
+    .from("background_jobs")
+    .update({ next_attempt_at: null })
+    .eq("organization_id", organizationId)
+    .eq("id", jobId)
+    .in("status", WAITING);
+  assertDone(error);
+}
+
 /**
  * Queues an update from `from`, or from the start of the books. Not queued when a waiting job
- * already covers it. A running job does not count: it may be past the month a new cost affects.
+ * already covers it; one held back until later is let go now. A running job does not count: it
+ * may be past the month a new cost affects.
  */
 export async function queueLedgerUpdate(
   supabase: SupabaseClient,
@@ -221,17 +234,22 @@ export async function queueLedgerUpdate(
 ): Promise<{ queued: boolean }> {
   const today = istDate();
   const from = input.from ?? booksStart((await loadSettings(supabase, organizationId))?.books_start_date, today);
-  const waiting = await fetchAll<{ progress: unknown }>((start, end) =>
+  const waiting = await fetchAll<{ id: string; progress: unknown; next_attempt_at: string | null }>((start, end) =>
     supabase
       .from("background_jobs")
-      .select("progress")
+      .select("id, progress, next_attempt_at")
       .eq("organization_id", organizationId)
       .eq("job_type", UPDATE_JOB_TYPE)
-      .in("status", ["PENDING", "QUEUED", "RETRYING"])
+      .in("status", WAITING)
       .order("id")
       .range(start, end)
   );
-  if (waiting.some((job) => readUpdateProgress(job.progress, today).from <= from)) return { queued: false };
+  const covering = waiting.filter((job) => readUpdateProgress(job.progress, today).from <= from);
+  if (covering.length) {
+    const isHeldBack = (job: { next_attempt_at: string | null }) => Boolean(job.next_attempt_at && Date.parse(job.next_attempt_at) > Date.now());
+    if (covering.every(isHeldBack)) await releaseWaitingJob(supabase, organizationId, covering[0]!.id);
+    return { queued: false };
+  }
   await createUpdateJob(supabase, { organizationId, from, to: today, userId: input.userId });
   return { queued: true };
 }

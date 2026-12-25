@@ -10,9 +10,19 @@ const RESYNC_AFTER_MS = 20 * 60 * 60 * 1000;
 const LOOKBACK_DAYS = 35;
 
 /**
+ * Going back 35 days from the last finished update catches late RTOs and COD remittances and
+ * leaves no gap after a long pause. An org that never finished an update gets the full range.
+ */
+function dailyStart(books: { last_synced_at: string | null; books_start_date: string | null } | undefined, today: string) {
+  if (!books?.last_synced_at) return booksStart(books?.books_start_date, today);
+  const last = istDate(books.last_synced_at);
+  const from = addDays(last < today ? last : today, -LOOKBACK_DAYS);
+  return books.books_start_date && books.books_start_date > from ? books.books_start_date : from;
+}
+
+/**
  * Queues one update per org with a live AI Accountant add-on whose books were not updated in
- * 20 hours. Going back 35 days catches late RTOs and COD remittances; an org that never
- * finished an update gets the full range. After a failed update it waits 20 hours.
+ * 20 hours. After a failed update it waits 20 hours.
  */
 export async function enqueueDueLedgerSyncJobs(supabase: SupabaseClient, now = new Date()) {
   const entitlements = await fetchAll<{ organization_id: string; status: string; current_period_end: string | null }>((from, to) =>
@@ -54,9 +64,8 @@ export async function enqueueDueLedgerSyncJobs(supabase: SupabaseClient, now = n
     if (busy.has(organizationId) || latestStatus.get(organizationId) === "FAILED") continue;
     const own = books.get(organizationId);
     if (own?.last_synced_at && now.getTime() - new Date(own.last_synced_at).getTime() < RESYNC_AFTER_MS) continue;
-    const from = own?.last_synced_at ? addDays(today, -LOOKBACK_DAYS) : booksStart(own?.books_start_date, today);
     try {
-      await createUpdateJob(supabase, { organizationId, from, to: today });
+      await createUpdateJob(supabase, { organizationId, from: dailyStart(own, today), to: today });
       queued += 1;
     } catch (error) {
       logError("ai_accountant.ledger_enqueue_failed", { organizationId, message: error instanceof Error ? error.message : "unknown" });
