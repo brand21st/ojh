@@ -284,7 +284,8 @@ export type Permission =
   | "accounting.read"
   | "accounting.write"
   | "packing.scan"
-  | "team.read";
+  | "team.read"
+  | "instagram.chat";
 
 export const SUPPORT_TICKET_STATUSES = [
   "open",

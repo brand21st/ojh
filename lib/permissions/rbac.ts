@@ -31,6 +31,7 @@ const ALL: Permission[] = [
   "accounting.write",
   "packing.scan",
   "team.read",
+  "instagram.chat",
 ];
 
 const ROLE_PERMISSIONS: Record<MemberRole, Permission[]> = {
@@ -57,6 +58,7 @@ const ROLE_PERMISSIONS: Record<MemberRole, Permission[]> = {
     "automation.manage",
     "packing.scan",
     "team.read",
+    "instagram.chat",
   ],
   OPERATOR: [
     "support.read",
@@ -73,6 +75,7 @@ const ROLE_PERMISSIONS: Record<MemberRole, Permission[]> = {
     "manifests.write",
     "tracking.read",
     "packing.scan",
+    "instagram.chat",
   ],
   // Packing team: scans parcels at the packing station and can look orders and labels up.
   PACKER: ["orders.read", "shipments.read", "labels.read", "tracking.read", "packing.scan"],
@@ -121,7 +124,7 @@ export function roleLabel(role: MemberRole | string | null | undefined) {
 
 /**
  * Permissions a member can be given on top of their role. Writes stay with the role because
- * database row security checks the role itself; reads and the two app-only features are safe to add.
+ * database row security checks the role itself; reads and the app-only features are safe to add.
  */
 export const GRANTABLE_PERMISSIONS: Permission[] = [
   "orders.read",
@@ -135,6 +138,7 @@ export const GRANTABLE_PERMISSIONS: Permission[] = [
   "audit.read",
   "packing.scan",
   "team.read",
+  "instagram.chat",
 ];
 
 /** Features an owner switches on and off per member. Each maps to the permissions it covers. */
@@ -155,6 +159,7 @@ export const FEATURE_GROUPS: FeatureGroup[] = [
   { key: "manifests", label: "Manifests", description: "Build and send daily manifests.", view: ["manifests.read"], edit: ["manifests.write"] },
   { key: "tracking", label: "Tracking pages", description: "Customer tracking and the tracking page editor.", view: ["tracking.read"], edit: ["tracking.pages"] },
   { key: "support", label: "Support inbox", description: "Customer conversations.", view: ["support.read"], edit: ["support.reply", "support.assign"] },
+  { key: "instagram", label: "Instagram chats", description: "Read and answer Instagram messages.", view: ["instagram.chat"], edit: [] },
   { key: "accounting", label: "Accounting", description: "Invoices and the AI Accountant.", view: ["accounting.read"], edit: ["accounting.write"] },
   { key: "automation", label: "Automation & printing", description: "Automation rules and printer setup.", view: [], edit: ["automation.manage"] },
   { key: "integrations", label: "Integrations", description: "Shopify, WooCommerce, India Post connections.", view: [], edit: ["integrations.manage"] },
