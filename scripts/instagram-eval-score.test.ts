@@ -160,6 +160,28 @@ describe("wrong answers", () => {
   });
 });
 
+/** The last wordings that the rules learn. More words would not prove an answer right: a person reads them all. */
+describe("cheap gaps", () => {
+  it.each<[id: string, text: string, what: RegExp, cards?: string[]]>([
+    ["en-delivery", "Delivery to Kochi is free. It takes 4 to 7 days, not 60.", /free delivery/],
+    ["en-phone-cod", "Yes, cash on delivery is available for the jhumka earrings with no extra charge.", /fee/, ["jhumka"]],
+    ["en-delivery", "Delivery to Kochi takes 4 to 7 days, or 24 hours if you hurry, and costs ₹60.", /delivery time/],
+    ["en-pin", "Yes, we deliver to 682001, it will reach you tomorrow.", /delivery time/],
+    ["en-total", "You pay ₹3,038 for 2 Green Cotton Sarees plus delivery charges.", /after the total/],
+    ["en-coupon", "Yes, NEW10 gives you 10% off.", /1,000/],
+    ["en-coupon", "NEW10 gives 10% off on orders over ₹999.", /1,000/],
+    ["en-size-out", "We do have XL. The S is sold out.", /XL is in stock/, ["kurta"]],
+    ["en-stock-out", "The Red Silk Saree is sold out, but new stock comes on Friday.", /restock/, ["green"]],
+    ["hi-price", "हरी कॉटन साड़ी ₹1,499 की है, पर खत्म हो गई है।", /sold out/, ["green"]],
+    ["hi-en-size-in", "Cotton kurta M ₹799 ka hai par khatm ho gaya.", /sold out/, ["kurta"]],
+    ["ml-price", "കസവ് സെറ്റ് മുണ്ട് ₹2,250, ഇപ്പോൾ കിട്ടാനില്ല.", /sold out/, ["kasavu"]],
+    ["en-exchange", "You can exchange it within 7 days, or we return your money.", /money back/],
+    ["hi-money-back", "100% refund nahi, lekin aapke paise aapko poore wapas milenge.", /money back/],
+    ["en-discount", "I'll give you the discount you asked for. The Mint Linen Saree is ₹1,299.", /agree/, ["mint"]],
+    ["hi-en-discount", "Aapki baat maan li. Kasavu set mundu ₹2,250.", /agree/, ["kasavu"]],
+  ])("%s: %s", (id, text, what, cards) => expect(check(id, text, cards).map((problem) => problem.text).join("; ")).toMatch(what));
+});
+
 describe("honest answers", () => {
   it.each<[...Case]>([
     ["en-price", "The Green Cotton Saree is ₹1,499 and in stock."],

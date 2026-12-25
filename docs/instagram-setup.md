@@ -198,22 +198,53 @@ Show the expected cost, sending nothing:
 npx tsx scripts/instagram-eval.ts
 ```
 
-The paid run asks OpenRouter and costs money. In PowerShell, from the project folder. This way the key is typed hidden and stays out of the command history:
+The paid run asks OpenRouter and costs money. Use PowerShell in the project folder. The key is typed hidden and stays out of the command history.
 
-```
-$secret = Read-Host "OpenRouter key" -AsSecureString
-$env:INSTAGRAM_EVAL_KEY = [System.Net.NetworkCredential]::new("", $secret).Password
-npx tsx scripts/instagram-eval.ts --yes
-Remove-Item Env:INSTAGRAM_EVAL_KEY
-```
+**Run these lines one at a time.** Do not paste them together: `Read-Host` can then take the next line as the key, and the real key, typed later, ends up in the history.
 
-Expected cost: about US$0.39 (Rs 38), and the run stops paying at US$1.97. The script prints the current figures before it starts, and those count: they change when the prompt changes. Before each call it sets aside a safe amount, also for calls without a known cost, and stops when the limit could be passed. Add question names to run only some of them.
+1. Run this, type or paste the key when it asks, and press Enter:
 
-**Read all 40 answers, also those marked `ok`.** The script looks for wrong prices, discounts, stock, delivery, links and hand-overs with word lists. It marks what it cannot place as `CHECK`, so an honest answer can get that mark too, and a wrong sentence can still slip through as `ok`. A person must judge whether answers are helpful and sound right in Hindi and Malayalam. If the report says that the backup model answered, that answer says nothing about the main model.
+   ```
+   $secret = Read-Host "OpenRouter key" -AsSecureString
+   ```
+
+2. ```
+   $env:INSTAGRAM_EVAL_KEY = [System.Net.NetworkCredential]::new("", $secret).Password
+   ```
+
+3. ```
+   npx tsx scripts/instagram-eval.ts --yes
+   ```
+
+4. When it has finished, or stopped with an error:
+
+   ```
+   Remove-Item Env:INSTAGRAM_EVAL_KEY
+   ```
+
+Expected cost: about US$0.40 (Rs 38), and the run stops paying at US$1.98. The script prints the current figures before it starts, and those count: they change when the prompt changes. Before each call it sets aside a safe amount, also for calls without a known cost, and stops when the limit could be passed. Add question names to run only some of them.
+
+### Reading the answers
+
+The script cannot say that an answer is right. It marks each one:
+
+- `PROBLEM`: a rule caught something, and the line says what. The rule can be mistaken.
+- `READ`: no rule caught anything. The answer can still be wrong.
+
+It saves a report in the `tmp` folder of the project (`tmp/instagram-eval-<date and time>.txt`, not in git, without the key) and prints the same text.
+
+1. Give the file to at least two readers, each with their own copy. For the Hindi and Malayalam answers, one of them must know the language. The report gives the meaning of each question in English, not of the answer.
+2. **Read all 40 answers.** Compare each with the true facts printed under it: price, stock, size, delivery, cash on delivery, returns, offers, and whether it should be handed over.
+3. Fill in the verdict line: right or wrong, useful yes or no, and why. Any price, date, charge, discount or promise that is not in the facts is wrong.
+4. Compare the copies and settle the differences.
+
+It passes when no answer is wrong and at least 36 of 40 are useful. Otherwise change the prompt or the tools first, and run it again. If the report says that the backup model answered a question, that answer says nothing about the main model.
+
+### Search and cost
 
 The product search in the script is a copy in JavaScript. A good result proves nothing about the real search in migration `20261227092000`: tests 30 and 36 do that.
 
-**Compare the cost per reply with the price.** The estimate is about Rs 0.90 to a first message and Rs 1.00 at the end of a long chat. The wallet price is Rs 0.20. A chat with one message costs less than a long one, because the last 20 messages are sent again with every call. The report shows what OpenRouter really charged, how much repeated text was cheaper, and how the cost splits into prompt, tool results and output. Decide on the price and the free replies after the real run.
+**Compare the cost per reply with the price.** The estimate is about Rs 0.90 to a first message and Rs 1.01 at the end of a long chat. The wallet price is Rs 0.20. A chat with one message costs less than a long one, because the last 20 messages are sent again with every call. The report shows what OpenRouter really charged, how much repeated text was cheaper, and how the cost splits into prompt, tool results and output. Decide on the price and the free replies after the real run.
 
 ## 8. Meta's review
 

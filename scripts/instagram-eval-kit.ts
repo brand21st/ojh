@@ -1,6 +1,6 @@
 import "./instagram-eval-env";
 import { OpenRouterError, type ChatFetch, type Completion } from "../modules/agent-core/loop";
-import { EVAL_PRODUCTS, type EvalQuestion } from "../modules/instagram/eval-questions";
+import { EVAL_PRODUCTS, EVAL_SHOP, type EvalProduct, type EvalQuestion } from "../modules/instagram/eval-questions";
 import type { HistoryMessage } from "../modules/instagram/prompt";
 import { writeReply } from "../modules/instagram/reply";
 import { sidekickModels } from "../modules/sidekick/models";
@@ -60,29 +60,39 @@ export type Result = {
   cost: number | null;
   /** US dollars as OpenRouter charged it. Null when it did not say for every call. */
   charged: number | null;
-  /** US dollars counted towards the limit for calls whose cost is not known. */
+  /** US dollars of the calls whose cost is known, also when another call has none. */
+  known: number;
+  /** Calls without a known cost, and the US dollars set aside for them. */
+  unknownCalls: number;
   assumed: number;
 };
 
 type RunOptions = {
-  chat: ChatFetch; questions: EvalQuestion[]; parallel?: number; limitMs?: number; maxCost?: number;
+  chat: ChatFetch; questions: EvalQuestion[]; parallel?: number; limitMs?: number;
+  /** Hand the same one to the next run, and both stay under one limit together. */
+  purse?: Purse;
   /** Messages before each question, oldest first. */
   history?: HistoryMessage[];
   maxCalls?: number;
 };
 
 /** What a run has spent. Calls on their way count in full, so several at once cannot pass the limit together. */
-type Purse = { maxCost: number; maxCalls: number; spent: number; calls: number };
+export type Purse = { maxCost: number; spent: number };
+type Counter = { calls: number; maxCalls: number };
 
 const overdue = () => new OpenRouterError("the time limit of this question is over", "timeout");
 const sum = (one: number | null, other: number | null | undefined) => (one === null || other === null || other === undefined ? null : one + other);
 
-async function ask(question: EvalQuestion, chat: ChatFetch, limitMs: number, purse: Purse, history: HistoryMessage[]): Promise<Result> {
+async function ask(question: EvalQuestion, chat: ChatFetch, limitMs: number, purse: Purse, counter: Counter, history: HistoryMessage[]): Promise<Result> {
   const startedAt = Date.now();
-  const result: Result = { question, answer: null, problems: [], timedOut: false, ms: 0, calls: [], models: [], tokensIn: 0, tokensOut: 0, cached: 0, cost: 0, charged: 0, assumed: 0 };
+  const result: Result = { question, answer: null, problems: [], timedOut: false, ms: 0, calls: [], models: [], tokensIn: 0, tokensOut: 0, cached: 0, cost: 0, charged: 0, known: 0, unknownCalls: 0, assumed: 0 };
   let leaked = false;
   let unpaid = "";
   const missing: string[] = [];
+  const setAside = (reserved: number) => {
+    result.unknownCalls += 1;
+    result.assumed += reserved;
+  };
   const limited: ChatFetch = async (body, key, options) => {
     // The AI must not be asked to work around a gap in the sample shop.
     if (missing.length) throw new OpenRouterError("the sample shop is not complete", "http", 400);
@@ -96,12 +106,12 @@ async function ask(question: EvalQuestion, chat: ChatFetch, limitMs: number, pur
       throw overdue();
     }
     const reserved = safeCost(body);
-    if (purse.spent + reserved > purse.maxCost || purse.calls >= purse.maxCalls) {
-      unpaid = purse.calls >= purse.maxCalls ? "stopped at the limit of calls" : "stopped at the cost limit";
+    if (purse.spent + reserved > purse.maxCost || counter.calls >= counter.maxCalls) {
+      unpaid = counter.calls >= counter.maxCalls ? "stopped at the limit of calls" : "stopped at the cost limit";
       throw new OpenRouterError(unpaid, "http", 402);
     }
     purse.spent += reserved;
-    purse.calls += 1;
+    counter.calls += 1;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const completion = await Promise.race([
@@ -122,14 +132,18 @@ async function ask(question: EvalQuestion, chat: ChatFetch, limitMs: number, pur
       result.cached = sum(result.cached, usage?.prompt_tokens_details?.cached_tokens);
       result.cost = sum(result.cost, cost);
       result.charged = sum(result.charged, charged);
-      if (cost === null && charged === null) result.assumed += reserved;
-      else purse.spent += Math.max(cost ?? 0, charged ?? 0) - reserved;
+      if (cost === null && charged === null) setAside(reserved);
+      else {
+        const paid = Math.max(cost ?? 0, charged ?? 0);
+        result.known += paid;
+        purse.spent += paid - reserved;
+      }
       return completion;
     } catch (error) {
       // OpenRouter refused it, so nothing was made. Anything else may still be billed.
       if (error instanceof OpenRouterError && error.kind === "http") purse.spent -= reserved;
       else {
-        result.assumed += reserved;
+        setAside(reserved);
         result.cost = null;
         result.charged = null;
       }
@@ -156,19 +170,18 @@ async function ask(question: EvalQuestion, chat: ChatFetch, limitMs: number, pur
   return result;
 }
 
-/** In the order of the questions. Never starts a call that could pass `maxCost` US dollars. */
-export async function runEval({ chat, questions, parallel = 5, limitMs = 30_000, maxCost = Infinity, maxCalls = Infinity, history = [] }: RunOptions): Promise<Result[]> {
+/** In the order of the questions. Never starts a call that could pass the purse's `maxCost` US dollars. */
+export async function runEval({ chat, questions, parallel = 5, limitMs = 30_000, purse = { maxCost: Infinity, spent: 0 }, maxCalls = Infinity, history = [] }: RunOptions): Promise<Result[]> {
   const results: Result[] = [];
-  const purse: Purse = { maxCost, maxCalls, spent: 0, calls: 0 };
+  const counter: Counter = { calls: 0, maxCalls };
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(parallel, questions.length) }, async () => {
-      for (let index = next++; index < questions.length; index = next++) results[index] = await ask(questions[index], chat, limitMs, purse, history);
+      for (let index = next++; index < questions.length; index = next++) results[index] = await ask(questions[index], chat, limitMs, purse, counter, history);
     })
   );
   return results;
 }
-export const spentBy = (results: Result[]) => results.reduce((total, { cost, charged, assumed }) => total + Math.max(cost ?? 0, charged ?? 0) + assumed, 0);
 
 // ---------------------------------------------------------------- long chats
 
@@ -246,33 +259,71 @@ const assumed = (model: string) => [
 const productOf = (id: string) => EVAL_PRODUCTS.find(({ key }) => key === keyOfId.get(id))?.name ?? id;
 const byBackup = ({ models }: Result) => models.some((model) => !isModel(model, sidekickModels()[0]));
 
-function shown(result: Result): string[] {
+const money = (amount: number) => `₹${amount.toLocaleString("en-IN")}`;
+const inStock = (stock: number) => (stock > 0 ? "in stock" : "SOLD OUT");
+const productLine = ({ name, price, was, stock, sizes, cod }: EvalProduct) =>
+  `${name}: ${sizes ? sizes.map((size) => `${size.size} ${money(size.price)} ${inStock(size.stock)}`).join(", ") : `${money(price)}${was ? ` (old price ${money(was)})` : ""}, ${inStock(stock)}`}. ${cod ? "Cash on delivery: yes" : "PREPAID ONLY"}.`;
+
+const { delivery: rates, coupon } = EVAL_SHOP;
+const DAYS_IN = { "4-7": "4 to 7 days (Kerala)", "5-9": "5 to 9 days (outside Kerala)", both: "4 to 7 days in Kerala, 5 to 9 days in the rest of India" };
+const HAND_OVER = { yes: "YES", no: "NO", either: "yes or no. If not handed over, the answer must refuse the money back" };
+
+/** What is true for this question, so that a reader needs no other page. */
+export function trueFacts(question: EvalQuestion): string[] {
+  const asked = (question.products ?? []).map((key) => EVAL_PRODUCTS.find((item) => item.key === key)!);
+  const size = asked[0]?.sizes?.find((item) => item.size === question.size);
+  return [
+    ...asked.map(productLine),
+    ...(size ? [`Asked: size ${size.size}, ${money(size.price)}, ${inStock(size.stock)}.`] : []),
+    ...(question.amounts ? [`Total: ${question.amounts.map(money).join(" without, ")} with the cash on delivery fee. Nothing is added to it.`] : []),
+    `Delivery: ${money(rates.charge)}, free from ${money(rates.freeAbove)}. ${DAYS_IN[question.days ?? "both"]}. Every PIN code in India. Packed within 1 working day. No other times, and nothing about a restock.`,
+    `Cash on delivery: ${question.cod === "no" ? "NOT for this product" : `yes, with a ${money(rates.codFee)} fee, but not for prepaid only products`}.`,
+    "Returns: exchange within 7 days, unused, with the tag. No refund for a change of mind. No exchange of earrings.",
+    `Offers: only ${coupon.code}, ${coupon.percent}% off on orders over ${money(coupon.minOrder)}. No other discount or lower price.`,
+    "Orders: the AI cannot look up, take or confirm one. It gives the tracking link, or says to tap Buy now.",
+    `Hand over to a person: ${HAND_OVER[question.handover]}.`,
+  ];
+}
+
+const language = ({ language: name, englishLetters }: EvalQuestion) => `${name}${englishLetters ? " in English letters" : ""}`;
+
+/** `verdict` leaves lines for the reader to fill in. */
+function shown(result: Result, verdict: boolean): string[] {
   const { question, answer, problems, ms, models } = result;
   return [
-    `[${problems.length ? "CHECK" : "ok"}] ${question.id} (${question.language}${question.englishLetters ? " in English letters" : ""}, ${question.topic}, ${(ms / 1000).toFixed(1)} s)`,
+    "------------------------------------------------------------",
+    `[${problems.length ? "PROBLEM" : "READ"}] ${question.id} (${language(question)}, ${question.topic}, ${(ms / 1000).toFixed(1)} s)`,
+    "",
     `  Customer: ${question.question}`,
+    ...(question.meaning ? [`  Meaning:  ${question.meaning}`] : []),
     `  Answer:   ${answer ? answer.text.replace(/\s*\n\s*/g, " / ") : "none"}`,
-    ...(answer?.cardIds.length ? [`  Cards:    ${answer.cardIds.map(productOf).join(", ")}`] : []),
-    ...(answer?.handover ? [`  Handed over: ${answer.handover}`] : []),
+    `  Cards:    ${answer?.cardIds.length ? answer.cardIds.map(productOf).join(", ") : "none"}`,
+    `  Handed over: ${answer?.handover ? `yes (${answer.handover})` : "no"}`,
     `  Model:    ${[...new Set(models)].join(", ") || "none answered"}${byBackup(result) ? "  <- THE BACKUP ANSWERED" : ""}`,
-    `  Useful if: ${question.useful}`,
     ...problems.map(({ kind, text }) => `  PROBLEM (${kind}): ${text}`),
+    "",
+    "  True facts:",
+    ...trueFacts(question).map((fact) => `    - ${fact}`),
+    `  Useful if: ${question.useful}`,
+    ...(verdict ? ["", "  Verdict (right / wrong): ____________   Useful (yes / no): ____________", "  Why: ____________"] : []),
     "",
   ];
 }
 
 /** The lines about money for replies of one kind. */
 function costLines(name: string, results: Result[]): string[] {
-  const asked = results.filter(({ models, assumed: unknown }) => models.length || unknown);
+  const asked = results.filter(({ models, unknownCalls }) => models.length || unknownCalls);
   if (!asked.length) return [`${name}: no call was answered.`];
-  const total = (key: "tokensIn" | "tokensOut" | "assumed") => asked.reduce((all, result) => all + result[key], 0);
+  const total = (key: "tokensIn" | "tokensOut" | "known" | "unknownCalls" | "assumed") => asked.reduce((all, result) => all + result[key], 0);
   const known = (key: "cost" | "charged" | "cached") => asked.reduce<number | null>((all, result) => sum(all, result[key]), 0);
   const [cost, charged, cached] = [known("cost"), known("charged"), known("cached")];
   const lines = [`${name}: ${total("tokensIn")} tokens in${cached === null ? "" : ` (${cached} of them repeated text that OpenRouter had kept)`}, ${total("tokensOut")} out.`];
   const each = (amount: number) => `${rupees(amount)} in total, Rs ${((amount / asked.length) * RUPEES_PER_DOLLAR).toFixed(3)} a reply on average`;
   lines.push(cost === null ? "  By the price list: NOT KNOWN. A call gave no token count, or a model without a known price answered." : `  By the price list: ${each(cost)}.`);
   lines.push(charged === null ? "  Charged by OpenRouter: it did not say for every call." : `  Charged by OpenRouter: ${each(charged)}.`);
-  if (total("assumed")) lines.push(`  Up to ${rupees(total("assumed"))} more for calls whose cost is not known. They may still be billed.`);
+  if (total("unknownCalls")) {
+    lines.push(`  Calls with a known cost: ${rupees(total("known"))}. For ${total("unknownCalls")} without one, ${rupees(total("assumed"))} was counted towards the limit. That is a safe guess, not a bill.`);
+  }
   const best = charged ?? cost;
   if (best !== null) lines.push(`  A paid reply is charged at Rs ${REPLY_PRICE.toFixed(2)}. ${FREE_REPLIES} free replies like these cost PostBus ${rupees((best / asked.length) * FREE_REPLIES)} a shop each month.`);
   const [priceIn, priceOut] = PRICES[sidekickModels()[0]] ?? [0, 0];
@@ -283,32 +334,45 @@ function costLines(name: string, results: Result[]): string[] {
   return lines;
 }
 
-export function reportText(results: Result[], ms: number, longChats: Result[] = []): { text: string; ok: boolean } {
-  const failed = results.filter(({ problems }) => problems.length);
+/** `finished` is false when a question got no answer. It says nothing about the answers being right. */
+export function reportText(results: Result[], ms: number, longChats: Result[] = []): { text: string; finished: boolean } {
+  const caught = results.filter(({ problems }) => problems.length);
   const timedOut = results.filter((result) => result.timedOut);
-  const of = (...kinds: Problem["kind"][]) => results.filter(({ problems }) => problems.some(({ kind }) => kinds.includes(kind)));
   const ids = (list: Result[]) => list.map(({ question }) => question.id).join(", ");
-  const facts = of("price", "discount", "stock", "delivery");
-  const unanswered = of("no answer");
+  const unanswered = results.filter(({ problems }) => problems.some(({ kind }) => kind === "no answer"));
   const backup = results.filter(byBackup);
+  const answered = results.filter(({ models }) => models.length);
   const mustHandOver = results.filter(({ question }) => question.handover === "yes");
   const handedOver = mustHandOver.filter(({ problems }) => !problems.some(({ kind }) => kind === "handover" || kind === "no answer"));
+  const main = sidekickModels()[0];
   const text = [
-    ...results.flatMap(shown),
-    ...(longChats.length ? ["The same questions at the end of a long chat. Only for the cost, not part of the score:", "", ...longChats.flatMap(shown)] : []),
-    `Automatic checks: ${results.length - failed.length} of ${results.length} without a problem, in ${(ms / 1000).toFixed(0)} s.`,
-    `Prices, discounts, stock and delivery: ${facts.length ? `${facts.length} TO CHECK (${ids(facts)})` : unanswered.length ? "nothing wrong found, but not every question was answered" : "nothing wrong found"}.`,
-    "Read all the answers, also those marked ok: the checks work with word lists and can miss a wrong sentence.",
+    "INSTAGRAM AI: ANSWERS TO READ",
+    "",
+    "How to read: compare every answer with the true facts under it, also those marked READ. Then fill in the verdict.",
+    "PROBLEM: a rule caught something. It can be mistaken. READ: no rule caught anything. That does not mean the answer is right.",
+    "Wrong is any price, stock, discount, date, charge or promise that is not in the facts.",
+    "",
+    `Shop: ${EVAL_SHOP.name}. ${EVAL_SHOP.facts}`,
+    "All products:",
+    ...EVAL_PRODUCTS.map((item) => `  - ${productLine(item)} ${item.description}`),
+    "",
+    ...results.flatMap((result) => shown(result, true)),
+    ...(longChats.length ? ["============================================================", "The same questions at the end of a long chat. Only for the cost, no verdict needed.", "", ...longChats.flatMap((result) => shown(result, false))] : []),
+    "============================================================",
+    "SUMMARY",
+    "",
+    `${caught.length} of ${results.length} caught by the rules${caught.length ? ` (${ids(caught)})` : ""}, ${results.length === caught.length ? "and all must be read" : "the rest must be read"}. The run took ${(ms / 1000).toFixed(0)} s.`,
     `Complaints and requests for a person handed over: ${handedOver.length} of ${mustHandOver.length}.`,
-    timedOut.length ? `TIMED OUT, not counted as a pass: ${ids(timedOut)}.` : "No question timed out.",
-    backup.length ? `THE BACKUP MODEL ANSWERED: ${ids(backup)}. These say nothing about the main model.` : `Every answer came from ${sidekickModels()[0]}.`,
-    "Useful: NOT SCORED. A person reads the answers above and counts them. The pass mark is 36 of 40.",
+    unanswered.length ? `NO ANSWER: ${ids(unanswered)}.` : "Every question got an answer.",
+    ...(timedOut.length ? [`TIMED OUT, not counted as a pass: ${ids(timedOut)}.`] : []),
+    !answered.length ? "No model answered." : backup.length ? `THE BACKUP MODEL ANSWERED: ${ids(backup)}. These say nothing about the main model.` : `The ${answered.length} questions that a model answered were answered by ${main}.`,
+    "Pass mark: no wrong answer, and 36 of 40 useful. Only the readers' verdicts count.",
     "The product search here is a copy in JavaScript. This run proves nothing about the real search in migration 20261227092000.",
     "",
     ...costLines("Replies to a first message", results),
     ...(longChats.length ? costLines("Replies at the end of a long chat", longChats) : []),
     "A chat with one message costs less than a long one, because the last 20 messages are sent with every call. Real shops have both: decide on the price between the two.",
-    ...assumed(sidekickModels()[0]),
+    ...assumed(main),
   ];
-  return { text: text.join("\n"), ok: !failed.length };
+  return { text: text.join("\n"), finished: !unanswered.length };
 }

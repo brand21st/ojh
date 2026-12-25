@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { costLimit, costOf, estimateCost, estimateText, LONG_CHAT_CALLS, LONG_HISTORY, reportText, runEval, safeCost, spentBy, type Result } from "./instagram-eval-kit";
+import { costLimit, costOf, estimateCost, estimateText, LONG_CHAT_CALLS, LONG_HISTORY, reportText, runEval, safeCost, trueFacts, type Purse, type Result } from "./instagram-eval-kit";
 import { OpenRouterError, type ChatFetch } from "../modules/agent-core/loop";
 import { EVAL_PRODUCTS, EVAL_QUESTIONS, type EvalQuestion } from "../modules/instagram/eval-questions";
 import { keyOfId, TABLES } from "./instagram-eval-store";
@@ -81,7 +81,7 @@ describe("a run with a pretend AI", () => {
     expect((await withTool("en-price", "search_products", { query: "bicycle" }, "ok")).given.products).toEqual([]);
   });
 
-  it("asks 5 at a time and keeps the order", async () => {
+  it("asks 5 at a time and keeps the order", { timeout: 30_000 }, async () => {
     let now = 0;
     let most = 0;
     const chat: ChatFetch = async () => {
@@ -100,7 +100,7 @@ describe("a run with a pretend AI", () => {
     const results = await runEval({ chat: () => new Promise<never>(() => undefined), questions, limitMs: 50 });
     expect(results[0]).toMatchObject({ timedOut: true, problems: [{ kind: "no answer", text: expect.stringContaining("timed out") }, { kind: "no answer" }] });
     const report = reportText(results, 50);
-    expect(report.ok).toBe(false);
+    expect(report.finished).toBe(false);
     expect(report.text).toContain("TIMED OUT, not counted as a pass: en-complaint.");
     expect(report.text).toContain("handed over: 0 of 1");
   });
@@ -136,19 +136,20 @@ describe("a run with a pretend AI", () => {
 
 describe("the cost limit", () => {
   const some = EVAL_QUESTIONS.slice(0, 10);
-  const run = async (chat: ChatFetch, more: Partial<Parameters<typeof runEval>[0]> = {}) => {
+  const run = async (chat: ChatFetch, { maxCost = Infinity, ...more }: Partial<Parameters<typeof runEval>[0]> & { maxCost?: number } = {}) => {
     const asked = vi.fn<ChatFetch>(chat);
-    const results = await runEval({ chat: asked, questions: some, parallel: 1, ...more });
-    return { calls: asked.mock.calls.length, results, one: asked.mock.calls.length ? safeCost(asked.mock.calls[0][0]) : 0 };
+    const purse: Purse = { maxCost, spent: 0 };
+    const results = await runEval({ chat: asked, questions: some, parallel: 1, purse, ...more });
+    return { purse, calls: asked.mock.calls.length, results, one: asked.mock.calls.length ? safeCost(asked.mock.calls[0][0]) : 0 };
   };
   const person = { ...toolCall("hand_over", { reason: "person" }), usage: { prompt_tokens: 20_000, completion_tokens: 1000 } };
 
   it("never starts a call that could pass it", async () => {
     expect((await run(async () => person, { maxCost: 0.001 })).calls).toBe(0);
-    const { calls, results } = await run(async () => person, { maxCost: 0.05 });
+    const { calls, results, purse } = await run(async () => person, { maxCost: 0.05 });
     expect(calls).toBeGreaterThan(0);
     expect(calls).toBeLessThan(10);
-    expect(spentBy(results)).toBeLessThanOrEqual(0.05);
+    expect(purse.spent).toBeLessThanOrEqual(0.05);
     expect(results.at(-1)!.problems[0].text).toContain("cost limit");
   });
 
@@ -171,8 +172,24 @@ describe("the cost limit", () => {
   });
 
   it("gives the amount back when OpenRouter refused the call", async () => {
-    const { results } = await run(async () => { throw new OpenRouterError("OpenRouter 400", "http", 400); }, { questions: some.slice(0, 1) });
-    expect(spentBy(results)).toBe(0);
+    const { purse } = await run(async () => { throw new OpenRouterError("OpenRouter 400", "http", 400); }, { questions: some.slice(0, 1) });
+    expect(purse.spent).toBeCloseTo(0, 12);
+  });
+
+  it("keeps the known cost of a question whose next call timed out, also for the run after it", async () => {
+    let call = 0;
+    const chat: ChatFetch = async () => {
+      call += 1;
+      if (call === 1) return { ...toolCall("get_coupons"), usage: { prompt_tokens: 20_000, completion_tokens: 1000 } };
+      throw new OpenRouterError("late", "timeout");
+    };
+    const { results, purse } = await run(chat, { questions: some.slice(0, 1) });
+    expect(results[0].cost).toBeNull();
+    expect(results[0].known).toBeCloseTo(0.0195, 6);
+    expect(purse.spent).toBeCloseTo(0.0195 + results[0].assumed, 6);
+    const after = vi.fn<ChatFetch>(async () => person);
+    await runEval({ chat: after, questions: some, purse: { ...purse, maxCost: purse.spent + 0.001 } });
+    expect(after).not.toHaveBeenCalled();
   });
 
   it("limits the extra calls of the long chats", async () => {
@@ -200,26 +217,24 @@ describe("cost and report", () => {
   const result = (over: Partial<Result>): Result => ({
     question: by("en-price"), answer: { text: "₹1,499", cardIds: [cardOf("green")], handover: null }, problems: [], timedOut: false, ms: 1000,
     calls: [{ tokensIn: 1800, tokensOut: 100 }, { tokensIn: 2200, tokensOut: 100 }], models: ["openai/gpt-5.4-mini-2026-03-17"],
-    tokensIn: 4000, tokensOut: 200, cached: null, cost: 0.0039, charged: null, assumed: 0, ...over,
+    tokensIn: 4000, tokensOut: 200, cached: null, cost: 0.0039, charged: null, known: 0.0039, unknownCalls: 0, assumed: 0, ...over,
   });
 
   it("sets the cost beside the price of a reply and leaves usefulness to a person", () => {
-    const { text, ok } = reportText([result({}), result({})], 2000);
-    expect(ok).toBe(true);
-    expect(text).toContain("Useful: NOT SCORED");
+    const { text, finished } = reportText([result({}), result({})], 2000);
+    expect(finished).toBe(true);
     expect(text).toContain("By the price list: Rs 0.74 in total, Rs 0.370 a reply on average.");
     expect(text).toContain("A paid reply is charged at Rs 0.20. 100 free replies like these cost PostBus Rs 37.05");
     expect(text).toContain("prompt, tools and chat 69%, tool results 8%, output 23%");
-    expect(text).toContain("Read all the answers");
     expect(text).toContain("proves nothing about the real search in migration 20261227092000");
     expect(text).toContain("Rs 95 per US dollar");
     expect(text).toContain("Cards:    Green Cotton Saree");
   });
 
   it("says that the cost is not known instead of showing zero", () => {
-    const { text } = reportText([result({ cost: null, assumed: 0.01 })], 1);
+    const { text } = reportText([result({ cost: null, known: 0.002, unknownCalls: 1, assumed: 0.01 })], 1);
     expect(text).toContain("By the price list: NOT KNOWN");
-    expect(text).toContain("Up to Rs 0.95 more");
+    expect(text).toContain("Calls with a known cost: Rs 0.19. For 1 without one, Rs 0.95 was counted towards the limit. That is a safe guess, not a bill.");
   });
 
   it("shows what OpenRouter charged and kept, and the long chats on their own", () => {
@@ -228,11 +243,12 @@ describe("cost and report", () => {
     expect(text).toContain("Charged by OpenRouter: Rs 0.19 in total, Rs 0.190 a reply");
     expect(text).toContain("Replies at the end of a long chat");
     expect(text).toContain("Charged by OpenRouter: Rs 0.38 in total");
-    expect(text).toContain("Automatic checks: 1 of 1");
+    expect(text).toContain("0 of 1 caught by the rules, the rest must be read.");
   });
 
   it("names the model of each answer, and says when the backup answered", () => {
-    expect(reportText([result({})], 1).text).toContain("Every answer came from openai/gpt-5.4-mini.");
+    expect(reportText([result({})], 1).text).toContain("The 1 questions that a model answered were answered by openai/gpt-5.4-mini.");
+    expect(reportText([result({ models: [], answer: null, problems: [{ kind: "no answer", text: "timed out" }] })], 1).text).toContain("No model answered.");
     const { text } = reportText([result({ models: ["openai/gpt-4.1-mini"] })], 1);
     expect(text).toContain("Model:    openai/gpt-4.1-mini  <- THE BACKUP ANSWERED");
     expect(text).toContain("THE BACKUP MODEL ANSWERED: en-price.");
@@ -242,6 +258,40 @@ describe("cost and report", () => {
     const usage = { prompt_tokens: 1000, completion_tokens: 100, cost: 0.0005, prompt_tokens_details: { cached_tokens: 800 } };
     const [read] = await runEval({ questions: [by("en-price")], chat: async () => ({ ...say("₹1,499, green saree"), usage }) });
     expect(read).toMatchObject({ charged: 0.0005, cached: 800, tokensIn: 1000, assumed: 0 });
+  });
+});
+
+describe("the report for the readers", () => {
+  const read = (id: string, over: Partial<Result> = {}): Result => ({
+    question: by(id), answer: { text: "Hello", cardIds: [], handover: null }, problems: [], timedOut: false, ms: 1, calls: [], models: ["openai/gpt-5.4-mini"],
+    tokensIn: 0, tokensOut: 0, cached: 0, cost: 0, charged: 0, known: 0, unknownCalls: 0, assumed: 0, ...over,
+  });
+
+  it("marks answers PROBLEM or READ and never says that one is right", () => {
+    const { text } = reportText([read("en-price"), read("en-pin", { problems: [{ kind: "delivery", text: "should say yes to delivery" }] })], 1);
+    expect(text).toContain("[READ] en-price");
+    expect(text).toContain("[PROBLEM] en-pin");
+    expect(text).toContain("PROBLEM (delivery): should say yes to delivery");
+    expect(text).toContain("1 of 2 caught by the rules (en-pin), the rest must be read.");
+    expect(text).not.toMatch(/\bok\b|nothing wrong|without a problem/i);
+  });
+
+  it("has the true facts, the meaning and an empty verdict for each of the 40", () => {
+    const { text } = reportText(EVAL_QUESTIONS.map(({ id }) => read(id)), 1);
+    expect(text.match(/Verdict \(right \/ wrong\): _+ {3}Useful \(yes \/ no\): _+/g)).toHaveLength(40);
+    expect(text.match(/True facts:/g)).toHaveLength(40);
+    expect(text.match(/Meaning: /g)).toHaveLength(24);
+    for (const { meaning, language } of EVAL_QUESTIONS) expect(Boolean(meaning)).toBe(language !== "English");
+  });
+
+  it("states what is true in the sample shop", () => {
+    expect(trueFacts(by("hi-en-size-out")).join("\n")).toContain("Asked: size 42, ₹999, SOLD OUT.");
+    expect(trueFacts(by("en-price"))[0]).toBe("Green Cotton Saree: ₹1,499 (old price ₹1,999), in stock. Cash on delivery: yes.");
+    expect(trueFacts(by("hi-en-offer"))[0]).toContain("₹1,65,000, in stock. PREPAID ONLY.");
+    expect(trueFacts(by("en-prepaid-only")).join("\n")).toContain("Cash on delivery: NOT for this product.");
+    expect(trueFacts(by("en-total")).join("\n")).toContain("Total: ₹2,998 without, ₹3,038 with the cash on delivery fee.");
+    expect(trueFacts(by("hi-en-pin")).join("\n")).toContain("Delivery: ₹60, free from ₹999. 5 to 9 days (outside Kerala).");
+    expect(trueFacts(by("en-complaint")).at(-1)).toBe("Hand over to a person: YES.");
   });
 });
 

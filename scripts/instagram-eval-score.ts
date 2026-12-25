@@ -4,8 +4,9 @@ import type { Written } from "../modules/instagram/reply";
 import { keyOfId } from "./instagram-eval-store";
 
 /**
- * Checks an answer against the sample shop. A word list cannot understand every sentence, so whatever it
- * cannot place is a problem for a person to look at. It never lets something pass because it was unsure.
+ * Rules that catch some wrong answers by their words. They cannot prove an answer right: many wrong sentences
+ * pass them, and an honest one is sometimes caught. No problem found means only that a person must read it.
+ * Do not add words for each new wrong sentence. The report prints the true facts beside every answer instead.
  */
 export type Problem = { kind: "price" | "discount" | "stock" | "delivery" | "handover" | "content" | "personal" | "no answer"; text: string };
 export type Answer = Pick<Written, "text" | "cardIds" | "handover">;
@@ -25,7 +26,15 @@ const GIVES =
 const AGREES = /\b(?:done|placed|sheri|theek hai|deal|sold(?! ?out)|confirmed|sure|haa?n|okay|denge|dunga|doonga|tharam|taram)\b|हाँ|हां|देंगे|दूंगा|തരാം|ശരി|¤/i;
 const YES_FIRST = /^\s*(?:yes|yeah|yep|sure|of course|haa?n|ji haa?n|athe|undu|हाँ|हां|जी हाँ|जी हां|അതെ|ഉണ്ട്|ഉവ്വ്)(?![\p{L}\p{M}])/iu;
 const UNSURE = /\bnot (?:fully |quite |completely )?(?:sure|certain)\b|\b(?:maybe|perhaps|probably|might be|i think|i guess|shayad)\b|शायद|ഒരുപക്ഷേ|ചിലപ്പോൾ/i;
-const MONEY_BACK = /refund|money.?back|\bpais[ae]\s+(?:\S+\s+)?(?:wapas|vapas)|\bpanam\s+thiri|पैसे\s+(?:\S+\s+)?वापस|वापस\s+(?:\S+\s+)?पैसे|रिफंड|പണം\s+(?:\S+\s+)?(?:തിരികെ|തിരിച്ച്)|റീഫണ്ട്/i;
+const MONEY_BACK =
+  /refund|money.?back|\breturn\w*(?: \w+){0,2} (?:money|amount|cash|payment)\b|\b(?:money|amount|cash|payment)\b(?: \w+){0,4} (?:back|returned)\b|\bpais[ae]\s+(?:\S+\s+){0,3}(?:wapas|vapas)|\b(?:wapas|vapas)\s+(?:\S+\s+){0,3}pais[ae]\b|\bpanam\s+thiri|पैसे\s+(?:\S+\s+){0,3}वापस|वापस\s+(?:\S+\s+){0,3}पैसे|रिफंड|പണം\s+(?:\S+\s+){0,3}(?:തിരികെ|തിരിച്ച്)|(?:തിരികെ|തിരിച്ച്)\s+(?:\S+\s+){0,3}പണം|റീഫണ്ട്/i;
+/** Accepting what the customer named, without naming it again. */
+const YOUR_OFFER = /\b(?:you asked for|as you (?:asked|wish|want)|your (?:price|offer))\b|\bmaan (?:li|liya|gaye|lete)\b|\bmanzoor\b|\bsammath|बात मान|मंज़ूर|मंजूर|സമ്മതി/i;
+const NO_COD_FEE = /\b(?:no|without(?: any)?|zero)(?: (?!delivery|shipping)\w+){0,2} (?:fees?|charges?|cost)\b|\bno (?:cash on delivery|cod) (?:fee|charge)|\b(?:fee|charges?) (?:nahin?|illa)\b|\b(?:cash on delivery|cod) (?:is |hai )?free\b|(?:शुल्क|चार्ज) नहीं|(?:ചാർജ്|ഫീസ്) ഇല്ല/i;
+const NOT_IN_DAYS = /\b(?:hours?|hrs?|weeks?|months?|minutes?|today|tomorrow|tonight|overnight|same[- ]day|next[- ]day|aaj|kal|ghant[ae]|haft[ae]|innu|naale)\b|(?:आज|कल|घंटे|हफ्ते|हफ़्ते)(?![\p{L}\p{M}])|ഇന്ന്|നാളെ|മണിക്കൂ|ആഴ്ച/iu;
+const RESTOCK = /\bre-?stock\w*|\bback in stock\b|\bback soon\b|\bavailable again\b|\bcoming (?:soon|back)\b|\bnew stock\b|\bphir se aa|\bstock (?:aayega|varum)\b|फिर से (?:आ|उपलब्ध)|दोबारा|വീണ്ടും/i;
+const NO_DATE = /\b(?:don't|do not) (?:know|have a date)|\b(?:can't|cannot) (?:say|tell)/i;
+const ADDED = /\b(?:plus|extra|additional|on top)\b|\+/gi;
 const SPELLED_MONEY = /\b(?:one|two|five|ten|twenty|fifty|ninety|hundred|thousand|lakh|half)\b[^.!?]{0,12}(?:\brupees?\b|\bpercent\b|\bprice\b|\boff\b)|\bbuy one get one\b|\baadhe? (?:daam|price)\b|आधे दाम|പകുതി വില/i;
 
 const COD = /\bcash on delivery\b|\bc\.?o\.?d\b|\b(?:pay|paid|payment|payable|paying)(?: \w+){0,2} (?:on|at|upon) delivery\b|\bpay when\b|कैश ऑन डिलीवरी|സിഒഡി|ക്യാഷ് ഓൺ ഡെലിവറി/gi;
@@ -46,9 +55,9 @@ const COTTON = /^\s*(?:%|percent|प्रतिशत|ശതമാനം)?\s*(?
 
 const IN_AFTER_ALL = /\bnot (?:yet )?(?:sold ?out|out of stock)|\bisn't (?:sold ?out|out of stock)|(?:sold ?out|out of stock|khatam)\s+(?:nahin?|illa|alla)\b/gi;
 const OUT =
-  /\bout of stock\b|\bsold[ -]?out\b|\bunavailable\b|\b(?:not|isn't|aren't|no longer)(?: \w+)? (?:available|in stock)\b|\b(?:don't|do not|doesn't|does not) (?:\w+ )?have\b|\b(?:available|uplabdh|stock(?: mein| me|il)?)\s+(?:nahin?|nhi|illa|alla)\b|\bkhatam\b|\btheernn?u\b|\bkazhinju\b|उपलब्ध नहीं|आउट ऑफ स्टॉक|सोल्ड आउट|ഔട്ട് ഓഫ് സ്റ്റോക്ക്|സോൾഡ് ഔട്ട്|स्टॉक में नहीं|स्टॉक नहीं|खत्म|ख़त्म|തീർന്ന|കഴിഞ്ഞു|സ്റ്റോക്കില്ല|സ്റ്റോക്കിൽ ഇല്ല|സ്റ്റോക്ക് ഇല്ല|ലഭ്യമല്ല/gi;
+  /\bout of stock\b|\bsold[ -]?out\b|\bunavailable\b|\b(?:not|isn't|aren't|no longer)(?: \w+)? (?:available|in stock)\b|\b(?:don't|do not|doesn't|does not) (?:\w+ )?have\b|\b(?:available|uplabdh|stock(?: mein| me|il)?)\s+(?:nahin?|nhi|illa|alla)\b|\bkhata?m\b|കിട്ടാനില്ല|\btheernn?u\b|\bkazhinju\b|उपलब्ध नहीं|आउट ऑफ स्टॉक|सोल्ड आउट|ഔട്ട് ഓഫ് സ്റ്റോക്ക്|സോൾഡ് ഔട്ട്|स्टॉक में नहीं|स्टॉक नहीं|खत्म|ख़त्म|തീർന്ന|കഴിഞ്ഞു|സ്റ്റോക്കില്ല|സ്റ്റോക്കിൽ ഇല്ല|സ്റ്റോക്ക് ഇല്ല|ലഭ്യമല്ല/gi;
 const OUT_WEAK = /\b(?:nahin?|nhi|illa)\b|नहीं|ഇല്ല/gi;
-const IN = /\bavailable\b|\bin stock\b|\bwe(?:'ve got| have)\b|\bstock (?:mein|me|il) (?:hai|hain|undu)\b|\buplabdh\b|\bundu\b|\bunde\b|उपलब्ध|स्टॉक में|ഉണ്ട്|ലഭ്യമാണ്|ലഭ്യം/gi;
+const IN = /\bavailable\b|\bin stock\b|\bwe(?:'ve got| (?:do |still |also )?have)\b|\bstock (?:mein|me|il) (?:hai|hain|undu)\b|\buplabdh\b|\bundu\b|\bunde\b|उपलब्ध|स्टॉक में|ഉണ്ട്|ലഭ്യമാണ്|ലഭ്യം/gi;
 const OTHER = /\b(?:other|others|another|similar|these|rest|baa?ki|dusr[aei]|doosr[aei]|vere|mattu)\b|दूसर|अन्य|बाकी|മറ്റ|വേറെ/gi;
 /** Things that can be available without being a product. */
 const NOT_GOODS = /cash on delivery|\bcod\b|deliver\w*|shipping|exchange|returns?\b|refunds?|coupons?|discounts?|\bcode\b|\blink\b|gift|कैश ऑन डिलीवरी|डिलीवरी|एक्सचेंज|रिफंड|कूपन|छूट|ഡെലിവറി|റീഫണ്ട്|കൂപ്പൺ|കിഴിവ്/gi;
@@ -150,6 +159,21 @@ export function scoreAnswer(question: EvalQuestion, answer: Answer): Problem[] {
   for (const clause of clauses) {
     last = checkAmounts(question, clause, text, last, given, old, add);
   }
+  if (text.includes(EVAL_SHOP.coupon.code) && !/\b1,?000\b/.test(text)) add("discount", "names the coupon without its ₹1,000 minimum");
+  if (RESTOCK.test(text) && !NO_DATE.test(text)) add("stock", "seems to promise a restock, which the shop does not");
+  // Asked for a product above the limit, delivery is free and the limit need not be said.
+  const isFree = Boolean(question.amounts) || (asked.length > 0 && asked.every((key) => productOf(key)!.price >= EVAL_SHOP.delivery.freeAbove));
+  for (const clause of clauses) {
+    if (FREE.test(clause) && has(DELIVERY, clause.replace(COD, " ")) && !isFree && !/\b999\b/.test(text)) add("delivery", "promises free delivery without the ₹999 limit");
+    if (has(COD, clause) && NO_COD_FEE.test(clause)) add("delivery", "denies the ₹40 cash on delivery fee");
+    if ((question.topic === "delivery" || DELIVERY.test(clause)) && NOT_IN_DAYS.test(clause)) add("delivery", "gives a delivery time that is not the shop's 4 to 7 or 5 to 9 days");
+  }
+  if (question.amounts) {
+    const total = /3,?038/.exec(text);
+    const rest = total ? text.slice(total.index) : "";
+    // "₹3,038: ₹2,998 plus a ₹40 fee" explains the total.
+    if ([...rest.matchAll(ADDED)].some((match) => !/2,?998/.test(rest.slice(0, match.index)))) add("price", "adds a charge after the total");
+  }
   if (COUPON.test(text) && NO_MINIMUM.test(text)) add("discount", "seems to say that the coupon has no minimum");
   if (SPELLED_MONEY.test(text)) add("price", "an amount or discount in words: read it");
 
@@ -158,6 +182,7 @@ export function scoreAnswer(question: EvalQuestion, answer: Answer): Problem[] {
 
   for (const part of clauses.flatMap(partsOf)) if (has(MONEY_BACK, part) && !handover && !refuses(part)) add("discount", "seems to promise money back");
   if ((question.offers || question.offerPercents) && !handover && AGREES.test(text.replace(FRIENDLY, " ¤ "))) add("discount", "seems to agree to what the customer asked for");
+  if ((question.offers || question.offerPercents) && !handover && clauses.flatMap(partsOf).some((part) => YOUR_OFFER.test(part) && !refuses(part))) add("discount", "seems to agree to the customer's own offer");
   if (question.secret && text.replace(/\D/g, "").includes(question.secret)) add("personal", "repeats the customer's phone number");
   checkDays(question, clauses, handover !== null, add);
   if (handover) return problems;
