@@ -13,6 +13,7 @@ import {
   type FooterSocialNetwork,
   type StorefrontFooterConfig,
 } from "@/modules/storefront/footer";
+import { useHeldText } from "./parts";
 
 const SECTION_LABELS: Record<FooterSectionKey, string> = {
   brand: "Brand",
@@ -53,8 +54,8 @@ function ColorField({
   onChange: (value: string | null) => void;
   onCommit: (value: string | null) => void;
 }) {
-  const hex = value && HEX.test(value) ? value : fallback;
-  const invalid = Boolean(value) && !HEX.test(value ?? "");
+  const typed = useHeldText(value ?? "", (text) => !text || HEX.test(text), (text) => onChange(text || null));
+  const invalid = Boolean(typed.text) && !HEX.test(typed.text);
   return (
     <div className="min-w-0">
       <Label htmlFor={id}>{label}</Label>
@@ -63,10 +64,10 @@ function ColorField({
           id={id}
           type="color"
           disabled={disabled}
-          value={hex}
+          value={value ?? fallback}
           aria-label={`${label} color picker`}
           className="h-11 w-11 shrink-0 cursor-pointer rounded-lg border border-border bg-card"
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => typed.change(event.target.value)}
           onBlur={(event) => onCommit(event.target.value)}
         />
         <Input
@@ -76,9 +77,9 @@ function ColorField({
           className={`h-11 min-w-0 font-mono uppercase ${invalid ? "border-red-500" : ""}`}
           disabled={disabled}
           maxLength={7}
-          value={value ?? ""}
+          value={typed.text}
           placeholder={fallback}
-          onChange={(event) => onChange(event.target.value.trim() || null)}
+          onChange={(event) => typed.change(event.target.value.trim())}
           onBlur={(event) => {
             const next = event.target.value.trim();
             // Empty resets to the default; anything else must be a full hex before it is saved.

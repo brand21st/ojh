@@ -78,21 +78,26 @@ export function useStoreBuilder() {
 
 export function useBuilderMutations() {
   const queryClient = useQueryClient();
-  const onState = (state: StoreBuilderState) => {
+  /** Stops a read that started before the change, so it can't put the old copy back. */
+  const setState = async (state: StoreBuilderState) => {
+    await queryClient.cancelQueries({ queryKey: BUILDER_KEY, exact: true });
     queryClient.setQueryData(BUILDER_KEY, state);
+  };
+  const onState = async (state: StoreBuilderState) => {
+    await setState(state);
     void queryClient.invalidateQueries({ queryKey: STOREFRONT_KEY });
   };
   const saveDraft = useMutation({
     scope: { id: "store-builder-draft" },
     mutationFn: (input: StoreDraft & { expectedDraftUpdatedAt?: string | null }) =>
       api<StoreBuilderState>("/api/v1/inventory/storefront/builder/draft", { method: "PUT", body: JSON.stringify(input) }),
-    onSuccess: (state) => queryClient.setQueryData(BUILDER_KEY, state),
+    onSuccess: setState,
   });
   const publish = useMutation({
     mutationFn: (expectedDraftUpdatedAt: string | null) =>
       api<StoreBuilderState>("/api/v1/inventory/storefront/builder/publish", { method: "POST", body: JSON.stringify({ expectedDraftUpdatedAt }) }),
-    onSuccess: (state) => {
-      onState(state);
+    onSuccess: async (state) => {
+      await onState(state);
       void queryClient.invalidateQueries({ queryKey: VERSIONS_KEY });
     },
   });
@@ -106,8 +111,8 @@ export function useBuilderMutations() {
   });
   const revertClassic = useMutation({
     mutationFn: () => api<StoreBuilderState>("/api/v1/inventory/storefront/builder/revert-classic", { method: "POST" }),
-    onSuccess: (state) => {
-      onState(state);
+    onSuccess: async (state) => {
+      await onState(state);
       void queryClient.invalidateQueries({ queryKey: VERSIONS_KEY });
     },
   });

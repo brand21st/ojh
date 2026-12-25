@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StoreCustomizer } from "@/components/store-builder/customizer";
 import type { StoreBuilderState, StoreDraft } from "@/modules/storefront/builder";
-import { DEFAULT_FOOTER_CONFIG } from "@/modules/storefront/footer";
+import { DEFAULT_FOOTER_CONFIG, normalizeStorefrontFooterConfig } from "@/modules/storefront/footer";
 import { makeSection, normalizeStoreLayout, type LayoutSection } from "@/modules/storefront/layout/schema";
 
 /** Customize with a server that tidies what it stores, as the real one does. */
@@ -24,6 +24,11 @@ let saves: StoreDraft[];
 let clean: (draft: StoreDraft) => StoreDraft;
 /** An answer that waits, for one address. */
 let hold: { url: string; release: () => void; until: Promise<void> } | null;
+/** What goes wrong with saves: refused, or stored while the answer gets lost. */
+let trouble: "refused" | "answer lost" | null;
+/** What a restore puts in the draft, and what a discard goes back to. */
+let older: StoreDraft;
+let client: QueryClient;
 
 const settings = { published: true, storeName: "Demo", logoUrl: null, accentColor: "#E11D48", seoTitle: null, seoDescription: null, featuredProductIds: [], featuredProducts: [], slides: [], workspace: "demo", footer: DEFAULT_FOOTER_CONFIG, pageLinks: [] };
 const store = (draft: StoreDraft): StoreDraft => clean({ ...draft, layout: normalizeStoreLayout(JSON.parse(JSON.stringify(draft.layout)))! });
@@ -41,13 +46,24 @@ async function type(label: string, value: string) {
     field(label).dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-async function open(section: LayoutSection) {
-  state = { ...state, draft: { layout: normalizeStoreLayout({ sections: [section, makeSection("catalog", "catalog")] })!, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] } };
-  await act(async () => root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><StoreCustomizer /></QueryClientProvider>));
+const draftOf = (section: LayoutSection, layout: object = {}): StoreDraft => ({ layout: normalizeStoreLayout({ ...layout, sections: [section, makeSection("catalog", "catalog")] })!, footer: DEFAULT_FOOTER_CONFIG, featuredProductIds: [] });
+async function open(section: LayoutSection, layout?: object) {
+  state = { ...state, draft: draftOf(section, layout) };
+  older = state.draft;
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await act(async () => root.render(<QueryClientProvider client={client}><StoreCustomizer /></QueryClientProvider>));
   await settle();
   await act(async () => host.querySelector<HTMLButtonElement>("ol li button")!.click());
 }
 const stored = () => state.draft.layout.sections[0].settings as Record<string, unknown>;
+const status = () => host.querySelector("[role=status]")!.textContent;
+const attempts = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => url === `${BUILDER}/draft` && init?.method === "PUT").length;
+/** Another person saves, and this screen reads the draft again. */
+async function someoneElseSaves(draft: StoreDraft) {
+  state = { ...state, draft, draftUpdatedAt: `s${++stamp}`, hasUnpublishedChanges: true };
+  await act(async () => { await client.invalidateQueries({ queryKey: ["store-builder"], exact: true }); });
+  await settle();
+}
 const waiting = (url: string) => {
   let release = () => {};
   const until = new Promise<void>((done) => { release = done; });
@@ -62,10 +78,13 @@ beforeEach(() => {
   saves = [];
   clean = (draft) => draft;
   hold = null;
+  trouble = null;
   state = { draftUpdatedAt: null, publishedLayout: null, publishedAt: null, hasUnpublishedChanges: false, businessCategory: null } as unknown as StoreBuilderState;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const reply = (data: unknown) => new Response(JSON.stringify({ success: true, data, errors: [] }));
+    const refuse = (message: string, code: string, status: number) => new Response(JSON.stringify({ success: false, message, errors: [{ code }] }), { status });
+    const stale = () => refuse("Someone else changed this draft. Reload to see the latest version.", "CONFLICT", 409);
     const input = typeof init?.body === "string" ? JSON.parse(init.body) : null;
     if (hold?.url === url) await hold.until;
     if (url === "/api/v1/me") return reply({ role: "OWNER" });
@@ -73,10 +92,19 @@ beforeEach(() => {
     if (url.endsWith("/pages/image")) return reply({ url: "/new.jpg" });
     if (url === `${BUILDER}/draft` && method === "PUT") {
       const { expectedDraftUpdatedAt, ...draft } = input;
-      if (expectedDraftUpdatedAt !== state.draftUpdatedAt) return new Response(JSON.stringify({ success: false, message: "Someone else changed this draft.", errors: [{ code: "CONFLICT" }] }), { status: 409 });
+      if (expectedDraftUpdatedAt !== state.draftUpdatedAt) return stale();
+      if (trouble === "refused") return refuse("Choose this photo again.", "VALIDATION_ERROR", 422);
       saves.push(draft);
       state = { ...state, draft: store(draft), draftUpdatedAt: `s${++stamp}`, hasUnpublishedChanges: true };
+      if (trouble === "answer lost") return refuse("Bad gateway", "INTERNAL_ERROR", 502);
     }
+    if (url === `${BUILDER}/draft` && method === "DELETE") state = { ...state, draft: older, draftUpdatedAt: null, hasUnpublishedChanges: false };
+    if (url.endsWith("/versions")) return reply([{ id: "v1", label: "published", publishedAt: "2026-01-01T00:00:00.000Z", publishedBy: null, themeId: null, sectionCount: 2, accentColor: null }]);
+    if (url.endsWith("/versions/v1/restore")) {
+      state = { ...state, draft: older, draftUpdatedAt: `s${++stamp}`, hasUnpublishedChanges: true };
+      return reply(state);
+    }
+    if (url === `${BUILDER}/publish` && input.expectedDraftUpdatedAt !== state.draftUpdatedAt) return stale();
     if (url === `${BUILDER}/publish`) state = { ...state, draftUpdatedAt: null, publishedLayout: state.draft.layout, hasUnpublishedChanges: false };
     if (url.startsWith(BUILDER) && !url.includes("summaries")) return reply(state);
     if (url.startsWith("/api/v1/products")) return reply({ items: [], total: 0 });
@@ -172,4 +200,235 @@ it("a photo that finishes uploading after its section was removed changes nothin
   await finish();
   await autosave();
   expect(state.draft.layout.sections.map(({ id }) => id)).toEqual(["catalog"]);
+});
+
+it("a half-typed footer colour stays in its field, and the last one stays saved", async () => {
+  await open(makeSection("rich_text", "story"));
+  const hex = () => host.querySelector<HTMLInputElement>('[aria-label="Background hex"]')!;
+  const typeHex = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(hex(), value);
+    hex().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  clean = (draft) => ({ ...draft, footer: normalizeStorefrontFooterConfig(draft.footer) });
+  await click("Footer");
+  await typeHex("#112233");
+  await autosave();
+  await typeHex("#1122");
+  await click("Show Brand");
+  await autosave();
+  expect(hex().value).toBe("#1122");
+  expect(state.draft.footer).toMatchObject({ backgroundColor: "#112233", sections: { brand: false } });
+  await typeHex("");
+  await autosave();
+  expect(state.draft.footer.backgroundColor).toBeNull();
+});
+
+const LINK = "https://youtu.be/dQw4w9WgXcQ";
+const video = (url: string) => ({ url, caption: "", productIds: [] });
+const publish = async () => { await click("Publish"); await click("Publish"); };
+const live = () => state.publishedLayout!.sections[0].settings as Record<string, unknown>;
+
+it("a video whose link is being retyped keeps its last link, in the draft and when published, and the screen says so", async () => {
+  await open(makeSection("video_shopping", "videos", { videos: [video(LINK)] }));
+  await type("Heading", "Watch");
+  await type("YouTube or Vimeo link", "");
+  await autosave();
+  expect(stored()).toMatchObject({ title: "Watch", videos: [{ url: LINK }] });
+  const notice = "1 video isn’t finished, so your changes to it aren’t saved or published yet. The last saved version stays.";
+  expect(host.textContent).toContain(notice);
+  expect(status()).toBe("Unfinished items not saved");
+  await click("Publish");
+  expect(document.querySelector("[role=dialog]")!.textContent).toContain(notice);
+  await click("Publish");
+  expect(live()).toMatchObject({ title: "Watch", videos: [{ url: LINK }] });
+  expect(toast.success).toHaveBeenLastCalledWith("Published, except what isn’t finished.");
+  expect(field("YouTube or Vimeo link").value).toBe("");
+
+  await type("YouTube or Vimeo link", "https://youtu.be/aqz-KE-bpKQ");
+  await autosave();
+  expect(stored()).toMatchObject({ videos: [{ url: "https://youtu.be/aqz-KE-bpKQ" }] });
+  expect(host.textContent).not.toContain("isn’t finished");
+  expect(status()).toBe("Draft saved · not published");
+});
+
+it("a new video without a link stays on screen and is said not to be saved", async () => {
+  await open(makeSection("video_shopping", "videos", { videos: [video(LINK)] }));
+  await click("Add video");
+  await autosave();
+  expect(stored().videos).toHaveLength(1);
+  expect(host.textContent).toContain("1 video isn’t finished, so it isn’t saved or published yet.");
+  expect(host.textContent).toContain("Video 2");
+});
+
+it("a badge whose title is being retyped keeps its last title", async () => {
+  await open(makeSection("trust_badges", "badges", { items: [{ title: "Fast", body: "3 days" }, { title: "Safe", body: "" }] }));
+  await type("Title", "");
+  await type("Detail", "2 days");
+  await autosave();
+  await publish();
+  expect(live()).toEqual({ items: [{ title: "Fast", body: "3 days" }, { title: "Safe", body: "" }] });
+  expect(host.textContent).toContain("1 badge isn’t finished");
+  await type("Title", "Quick");
+  await autosave();
+  expect(stored().items).toMatchObject([{ title: "Quick", body: "2 days" }, { title: "Safe" }]);
+});
+
+it("a menu link to a deleted category goes when the server drops it, and the other links stay as typed", async () => {
+  await open(makeSection("rich_text", "story"), { header: { menu: [{ label: "Help", kind: "policy", value: "shipping" }, { label: "Lamps", kind: "category", value: LAMP }, { label: "Shop", kind: "url", value: "/shop" }] } });
+  clean = (draft) => ({ ...draft, layout: { ...draft.layout, header: { ...draft.layout.header, menu: draft.layout.header.menu.filter(({ kind }) => kind !== "category") } } });
+  await click("Header");
+  expect(host.textContent).toContain("3/8");
+  await act(async () => { const label = document.querySelector<HTMLInputElement>("#menu-2-label")!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(label, "Shop all "); label.dispatchEvent(new Event("input", { bubbles: true })); });
+  await autosave();
+  expect(host.textContent).toContain("2/8");
+  expect([...host.querySelectorAll<HTMLInputElement>("[id^=menu-][id$=-label]")].map(({ value }) => value)).toEqual(["Help", "Shop all "]);
+  await autosave();
+  expect(saves).toHaveLength(1);
+});
+
+it("a blank selling point title doesn’t lose the selling points", async () => {
+  await open(makeSection("rich_text", "story"), { productPage: { highlights: [{ title: "Handmade", body: "" }, { title: "Cotton", body: "" }] } });
+  await click("Product page");
+  await type("Title", "");
+  await type("Detail", "In Kochi");
+  await autosave();
+  expect(state.draft.layout.productPage.highlights).toEqual([{ title: "Handmade", body: "In Kochi" }, { title: "Cotton", body: "" }]);
+  expect(field("Title").value).toBe("");
+});
+
+it("a half-typed colour or announcement link stays in its field, and the last one stays saved", async () => {
+  await open(makeSection("rich_text", "story"), { tokens: { accent: "#112233" }, header: { announcement: { enabled: true, text: "Sale", href: "/sale" } } });
+  await click("Theme");
+  await type("Accent colour", "#4455");
+  await click("Bottom tab bar on phones");
+  await autosave();
+  expect(field("Accent colour").value).toBe("#4455");
+  expect(host.textContent).toContain("Use a hex colour like #E11D48.");
+  expect(state.draft.layout.tokens.accent).toBe("#112233");
+  await type("Accent colour", "#445566");
+  await click("Header");
+  await type("Link (optional)", "sal");
+  await type("Message", "Big sale");
+  await autosave();
+  expect(field("Link (optional)").value).toBe("sal");
+  expect(state.draft.layout).toMatchObject({ tokens: { accent: "#445566" }, header: { announcement: { text: "Big sale", href: "/sale" } } });
+});
+
+it("a save slower than the autosave does not start a second one, so nobody is said to have changed the draft", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  const finish = waiting(`${BUILDER}/draft`);
+  await type("Heading", "One");
+  await autosave();
+  await type("Heading", "One two");
+  for (let i = 0; i < 3; i++) await autosave();
+  expect(attempts()).toBe(1);
+  await finish();
+  expect(host.textContent).not.toContain("Someone else changed this draft");
+  await autosave();
+  expect(stored()).toMatchObject({ title: "One two" });
+  expect(attempts()).toBe(2);
+});
+
+it("publishing during an autosave waits for it and publishes the latest words", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  const finish = waiting(`${BUILDER}/draft`);
+  await type("Heading", "One");
+  await autosave();
+  await type("Heading", "One two");
+  await publish();
+  await finish();
+  await settle();
+  expect(live()).toMatchObject({ title: "One two" });
+  expect(host.textContent).not.toContain("Someone else changed this draft");
+  expect(toast.success).toHaveBeenCalledWith("Published. Your store is updated.");
+});
+
+it("someone else’s version that arrives over unsaved edits is a conflict, and is not overwritten", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  await type("Heading", "Mine");
+  await someoneElseSaves(draftOf(makeSection("rich_text", "story", { title: "Theirs" })));
+  expect(host.textContent).toContain("Someone else changed this draft.");
+  expect(field("Heading").value).toBe("Mine");
+  await autosave();
+  expect(stored()).toMatchObject({ title: "Theirs" });
+  await click("Reload draft");
+  expect(field("Heading").value).toBe("Theirs");
+  expect(host.textContent).not.toContain("Someone else changed this draft.");
+});
+
+it("someone else’s version is simply shown when nothing is unsaved", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  await someoneElseSaves(draftOf(makeSection("rich_text", "story", { title: "Theirs" })));
+  expect(field("Heading").value).toBe("Theirs");
+  expect(host.textContent).not.toContain("Someone else changed this draft.");
+});
+
+it.each(["Discard", "Restore", "Reload"])("a photo that finishes uploading after %s doesn’t land in the new draft", async (how) => {
+  await open(makeSection("image_text", "photo", { title: "Ours" }));
+  await type("Heading", "Ours too");
+  await autosave();
+  const finish = waiting("/api/v1/inventory/storefront/pages/image");
+  const input = host.querySelector<HTMLInputElement>("input[type=file]")!;
+  Object.defineProperty(input, "files", { configurable: true, value: [new File(["x"], "a.jpg", { type: "image/jpeg" })] });
+  await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+  await settle();
+  if (how === "Discard") {
+    await click("Discard");
+    await click("Discard draft");
+  } else if (how === "Restore") {
+    await click("History");
+    await click("Restore to draft");
+  } else {
+    await type("Heading", "Mine");
+    await someoneElseSaves(draftOf(makeSection("image_text", "photo", { title: "Theirs" })));
+    await autosave();
+    await click("Reload draft");
+  }
+  await finish();
+  await autosave();
+  expect(stored()).toMatchObject({ title: how === "Reload" ? "Theirs" : "Ours", imageUrl: "" });
+  expect(status()).not.toBe("Unsaved changes");
+});
+
+it("a restore is not overwritten by an edit from just before it", async () => {
+  await open(makeSection("rich_text", "story", { title: "Old" }));
+  await type("Heading", "New");
+  await click("History");
+  const finish = waiting("/api/v1/inventory/storefront/versions/v1/restore");
+  await click("Restore to draft");
+  await autosave();
+  await finish();
+  await autosave();
+  expect(stored()).toMatchObject({ title: "Old" });
+  expect(attempts()).toBe(0);
+  expect(host.textContent).not.toContain("Someone else changed this draft.");
+});
+
+it("a refused draft is not sent again until it changes or the seller asks", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  trouble = "refused";
+  await type("Heading", "One");
+  for (let i = 0; i < 4; i++) await autosave();
+  expect(attempts()).toBe(1);
+  expect(status()).toBe("Not saved");
+  expect(host.textContent).toContain("Your latest edits are not saved yet. Choose this photo again.");
+  await type("Heading", "Two");
+  await autosave();
+  expect(attempts()).toBe(2);
+  trouble = null;
+  await click("Try again");
+  expect(stored()).toMatchObject({ title: "Two" });
+  expect(host.textContent).not.toContain("not saved yet");
+});
+
+it("a save whose answer got lost is recognised and not called someone else’s change", async () => {
+  await open(makeSection("rich_text", "story", { title: "A" }));
+  trouble = "answer lost";
+  await type("Heading", "One");
+  await autosave();
+  trouble = null;
+  await type("Heading", "One two");
+  await autosave();
+  expect(stored()).toMatchObject({ title: "One two" });
+  expect(host.textContent).not.toContain("Someone else changed this draft.");
 });

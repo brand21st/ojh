@@ -209,6 +209,18 @@ describe("a photo that finishes uploading late", () => {
   });
 });
 
+describe("hero description", () => {
+  it.each([
+    ["covers", "Your live covers, or a branded intro when there are none."],
+    ["moving", "Large photos that change. Covers are not used, and your product photos show when you add none."],
+    ["duo", "Two photos beside your text. Covers are not used, and your product photos show when you add none."],
+  ] as const)("the %s style is described as it is", async (style, words) => {
+    await edit("hero", { style });
+    expect(host.textContent).toContain(words);
+    if (style !== "covers") expect(host.textContent).not.toMatch(/live covers|branded intro when/);
+  });
+});
+
 describe("what is missing", () => {
   const step = { imageUrl: "/a.jpg", imageAlt: "", title: "One", body: "" };
   const strip = { url: "/a.jpg", alt: "", href: "" };
@@ -368,6 +380,18 @@ describe("festive countdown", () => {
     await festive({ endsAt: "2020-01-01T00:00:00.000Z", title: "Big sale" });
     expect(host.textContent).toContain("This date has passed, so shoppers see “Festive picks are here” and not your words.");
   });
+
+  it("says so when the date passes while the form is open", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: new Date("2026-01-01T00:00:00Z") });
+    try {
+      await festive({ endsAt: "2026-01-01T00:01:00.000Z", title: "Big sale" });
+      expect(host.textContent).not.toContain("This date has passed");
+      await act(async () => { vi.advanceTimersByTime(61_000); });
+      expect(host.textContent).toContain("This date has passed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("look points", () => {
@@ -386,7 +410,7 @@ describe("look points", () => {
       const at = this.id.match(/-point(\d)$/);
       if (!at) return new DOMRect(10, 20, 400, 200);
       const { x, y } = points()[Number(at[1])];
-      return new DOMRect(10 + x * 4 - 22, 20 + y * 2 - 22, 44, 44);
+      return new DOMRect(10 + Math.min(378, Math.max(22, x * 4)) - 22, 20 + Math.min(178, Math.max(22, y * 2)) - 22, 44, 44);
     });
   });
 
@@ -428,6 +452,32 @@ describe("look points", () => {
     expect(points()).toMatchObject([{ id: "a", x: 75, y: 75, productId: uuid(1) }, { id: "b", x: 10, y: 10 }]);
     await pointer(1, "pointermove", 20, 30);
     expect(points()[0]).toMatchObject({ x: 75, y: 75 });
+  });
+
+  it("dragging a point along an edge keeps it on that edge", async () => {
+    await open(point("a", 0, 50));
+    // The button is drawn whole, so its centre is 22 px in from the edge.
+    await pointer(1, "pointerdown", 32, 120);
+    await pointer(1, "pointermove", 32, 160);
+    await pointer(1, "pointerup", 32, 160);
+    expect(points()[0]).toMatchObject({ x: 0, y: 70 });
+    await pointer(1, "pointerdown", 32, 160);
+    await pointer(1, "pointermove", 132, 160);
+    await pointer(1, "pointerup", 132, 160);
+    expect(points()[0]).toMatchObject({ x: 25, y: 70 });
+  });
+
+  it("the first arrow press away from an edge already shows, and the other direction stays put", async () => {
+    await open(point("a", 0, 100));
+    await press(1, "ArrowRight");
+    // 22 of 400 px is 5.5%, where the button is drawn.
+    expect(points()[0]).toMatchObject({ x: 6.5, y: 100 });
+    await press(1, "ArrowUp");
+    expect(points()[0]).toMatchObject({ x: 6.5, y: 88 });
+    await press(1, "ArrowLeft");
+    expect(points()[0]).toMatchObject({ x: 5.5, y: 88 });
+    await press(1, "ArrowLeft");
+    expect(points()[0]).toMatchObject({ x: 4.5, y: 88 });
   });
 
   it("stays on the photo, and goes back when the browser takes the touch", async () => {

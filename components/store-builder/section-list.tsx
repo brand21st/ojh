@@ -9,9 +9,20 @@ import { SECTION_LABELS, SINGLETON_SECTIONS, makeSection, sectionTitle, type Lay
 
 export type SectionContext = "home" | "page";
 
-/** Covers never show on a page, so its hero is described without them. */
-export function sectionDescription(type: SectionType, context: SectionContext) {
-  return context === "page" && type === "hero" ? "A headline with a photo and a button." : SECTION_LABELS[type].description;
+const HERO_DESCRIPTIONS: Record<LayoutSection<"hero">["settings"]["style"], string> = {
+  covers: SECTION_LABELS.hero.description,
+  intro: "Your headline with a few product photos. Covers are not used.",
+  split: "Your headline beside one photo: your live cover’s, or a product photo when there is none.",
+  statement: "A giant headline with one photo: your live cover’s, or a product photo when there is none.",
+  profile: "Your logo, counts and a short bio. Covers are not used.",
+  moving: "Large photos that change. Covers are not used, and your product photos show when you add none.",
+  duo: "Two photos beside your text. Covers are not used, and your product photos show when you add none.",
+};
+
+/** Covers never show on a page, so its hero is described without them. A section that exists is described by its style. */
+export function sectionDescription(type: SectionType, context: SectionContext, section?: LayoutSection) {
+  if (type !== "hero") return SECTION_LABELS[type].description;
+  return context === "page" ? "A headline with a photo and a button." : HERO_DESCRIPTIONS[(section as LayoutSection<"hero"> | undefined)?.settings.style ?? "covers"];
 }
 
 /** The ordered section list of the home page or a website page. */

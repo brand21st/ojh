@@ -30,6 +30,7 @@ import { ShopLookForm } from "./look-editor";
 import { ACCENT_PRESETS, AreaField, Choice, Field, HEX_COLOR, TextField, selectClass, useHeldText } from "./parts";
 import { BeforeAfterForm, CountdownForm, HeroPhotosForm, PhotoStripForm, ProductSpotlightForm, ScrollingWordsForm, StoryStepsForm, TileMosaicForm } from "./premium-section-editors";
 import { ProductPicker, type PickedProduct } from "./product-picker";
+import { editRow, rowKey } from "./row-identity";
 import { sectionDescription, type SectionContext } from "./section-list";
 import styles from "./store-builder.module.css";
 
@@ -341,7 +342,7 @@ export function SectionSettingsForm({
     <div className={cn("grid gap-3", largeTargets && styles.touch)}>
       <div>
         <p className="text-sm font-semibold">{meta.label}</p>
-        <p className="text-xs text-muted">{sectionDescription(section.type, context)}</p>
+        <p className="text-xs text-muted">{sectionDescription(section.type, context, section)}</p>
       </div>
       {body}
     </div>
@@ -353,22 +354,23 @@ const FONT_LABELS: Record<(typeof STORE_FONTS)[number], string> = {
 };
 
 function ColorField({ id, label, value, onChange, presets }: { id: string; label: string; value: string; onChange: (value: string) => void; presets?: string[] }) {
-  const valid = HEX_COLOR.test(value);
+  const hex = useHeldText(value, (text) => HEX_COLOR.test(text), onChange);
+  const valid = HEX_COLOR.test(hex.text);
   return (
     <div className="min-w-0">
       <Label htmlFor={`${id}-hex`}>{label}</Label>
       {presets ? (
         <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label={`${label} presets`}>
-          {presets.map((hex) => (
-            <button key={hex} type="button" aria-label={`Use ${hex}`} aria-pressed={value.toLowerCase() === hex.toLowerCase()} title={hex} onClick={() => onChange(hex)}
-              className={cn("size-7 rounded-full border border-black/10 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand", value.toLowerCase() === hex.toLowerCase() && "ring-2 ring-offset-2 ring-offset-card")}
-              style={{ backgroundColor: hex, ["--tw-ring-color" as string]: hex }} />
+          {presets.map((preset) => (
+            <button key={preset} type="button" aria-label={`Use ${preset}`} aria-pressed={value.toLowerCase() === preset.toLowerCase()} title={preset} onClick={() => hex.change(preset)}
+              className={cn("size-7 rounded-full border border-black/10 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand", value.toLowerCase() === preset.toLowerCase() && "ring-2 ring-offset-2 ring-offset-card")}
+              style={{ backgroundColor: preset, ["--tw-ring-color" as string]: preset }} />
           ))}
         </div>
       ) : null}
       <div className="mt-2 flex min-w-0 items-center gap-2">
-        <Input id={id} aria-label={`Pick ${label.toLowerCase()}`} type="color" className="shrink-0 cursor-pointer" value={valid ? value : "#000000"} onChange={(event) => onChange(event.target.value)} />
-        <Input id={`${id}-hex`} className="min-w-0 font-mono uppercase" maxLength={7} value={value} aria-invalid={!valid || undefined} onChange={(event) => onChange(event.target.value.startsWith("#") ? event.target.value : `#${event.target.value}`)} />
+        <Input id={id} aria-label={`Pick ${label.toLowerCase()}`} type="color" className="shrink-0 cursor-pointer" value={value} onChange={(event) => hex.change(event.target.value)} />
+        <Input id={`${id}-hex`} className="min-w-0 font-mono uppercase" maxLength={7} value={hex.text} aria-invalid={!valid || undefined} onChange={(event) => hex.change(event.target.value.startsWith("#") ? event.target.value : `#${event.target.value}`)} />
       </div>
       {!valid ? <p className="mt-1 text-xs text-red-600">Use a hex colour like #E11D48.</p> : null}
     </div>
@@ -520,7 +522,7 @@ export function HeaderForm({ header, sections, categories, pages, onChange }: { 
         {header.announcement.enabled ? (
           <>
             <TextField id="hdr-ann-text" label="Message" value={header.announcement.text} max={120} placeholder="Free shipping on prepaid orders above ₹999" onChange={(text) => set({ announcement: { ...header.announcement, text } })} />
-            <TextField id="hdr-ann-href" label="Link (optional)" value={header.announcement.href} max={300} placeholder="#all-products" onChange={(href) => set({ announcement: { ...header.announcement, href } })} />
+            <StoreLinkField id="hdr-ann-href" label="Link (optional)" value={header.announcement.href} placeholder="#all-products" onChange={(href) => set({ announcement: { ...header.announcement, href } })} />
             <Choice id="hdr-ann-style" label="Style" value={header.announcement.style} onChange={(style) => set({ announcement: { ...header.announcement, style } })} options={[{ value: "static", label: "Static" }, { value: "marquee", label: "Scrolling ticker" }]} />
           </>
         ) : null}
@@ -544,22 +546,29 @@ export function HeaderForm({ header, sections, categories, pages, onChange }: { 
   );
 }
 
+type SellingPoint = StoreLayout["productPage"]["highlights"][number];
+
+function SellingPointRow({ item, index, onChange, onRemove }: { item: SellingPoint; index: number; onChange: (patch: Partial<SellingPoint>) => void; onRemove: () => void }) {
+  /** One without a title would take all of them out of the saved draft. */
+  const title = useHeldText(item.title, notBlank, (value) => onChange({ title: value }));
+  return (
+    <div className="grid gap-2 rounded-lg border border-border p-2">
+      <div className="flex items-center justify-between"><span className="text-xs font-medium">Selling point {index + 1}</span>
+        <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove selling point ${index + 1}`} onClick={onRemove}><Trash2 /></Button></div>
+      <TextField id={`pp-h${index}t`} label="Title" value={title.text} max={40} onChange={title.change} onFocus={title.focus} onBlur={title.settle} />
+      <TextField id={`pp-h${index}b`} label="Detail" value={item.body} max={90} onChange={(body) => onChange({ body })} />
+    </div>
+  );
+}
+
 export function ProductPageForm({ value, onChange }: { value: StoreLayout["productPage"]; onChange: Patch<StoreLayout["productPage"]> }) {
   const set = (patch: Partial<StoreLayout["productPage"]>) => onChange({ ...value, ...patch });
   return (
     <div className="grid gap-3">
       <p className="text-xs text-muted">Shown on every product page, under delivery, payment and returns.</p>
-      {value.highlights.map((item, index) => {
-        const update = (patch: Partial<typeof item>) => set({ highlights: value.highlights.map((it, i) => (i === index ? { ...it, ...patch } : it)) });
-        return (
-          <div key={index} className="grid gap-2 rounded-lg border border-border p-2">
-            <div className="flex items-center justify-between"><span className="text-xs font-medium">Selling point {index + 1}</span>
-              <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove selling point ${index + 1}`} onClick={() => set({ highlights: value.highlights.filter((_, i) => i !== index) })}><Trash2 /></Button></div>
-            <TextField id={`pp-h${index}t`} label="Title" value={item.title} max={40} onChange={(title) => update({ title })} />
-            <TextField id={`pp-h${index}b`} label="Detail" value={item.body} max={90} onChange={(body) => update({ body })} />
-          </div>
-        );
-      })}
+      {value.highlights.map((item, index) => (
+        <SellingPointRow key={rowKey(item)} item={item} index={index} onChange={(patch) => set({ highlights: editRow(value.highlights, rowKey(item), patch) })} onRemove={() => set({ highlights: value.highlights.filter((_, i) => i !== index) })} />
+      ))}
       {value.highlights.length < 4 ? <Button type="button" size="xs" variant="secondary" className="justify-self-start" onClick={() => set({ highlights: [...value.highlights, { title: "Handpicked quality", body: "Checked before it ships" }] })}><Plus />Add selling point</Button> : null}
       <AreaField id="pp-guarantee" label="Reassurance line" value={value.guarantee} max={160} placeholder="Packed with care and shipped within 24 hours." onChange={(guarantee) => set({ guarantee })} />
       <TextField id="pp-related" label="Related products heading" value={value.relatedTitle} max={80} onChange={(relatedTitle) => set({ relatedTitle })} />

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { MIN_STRIP_PHOTOS, MIN_TILES } from "@/components/storefront/premium-photo-sections";
 import { festiveWords, MIN_STEPS } from "@/components/storefront/premium-story-sections";
 import { Input } from "@/components/ui/input";
@@ -218,9 +218,13 @@ function toLocalInput(iso: string) {
 export function CountdownForm({ id, settings, change }: Pick<PremiumFormProps<"countdown">, "id" | "settings" | "change">) {
   const { style, endsAt, eyebrow, title, ctaLabel } = settings;
   const set = (patch: Partial<typeof settings>) => change(() => patch);
-  const [opened] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
   const festive = style === "festive";
-  const ended = Boolean(endsAt) && Date.parse(endsAt!) <= opened;
+  const ended = Boolean(endsAt) && Date.parse(endsAt!) <= now;
   const seen = festiveWords(settings, false);
   /** The words a new countdown starts with promise a deadline or a limited offer, so the festive style leaves them out. */
   const instead = (typed: string, shown: string) => (!festive || ended || typed === shown ? undefined : !typed ? `Shoppers see “${shown}”.` : shown ? `Shoppers see “${shown}” instead of “${typed}”.` : `Shoppers don’t see “${typed}”. Write your own words here if you want a label.`);

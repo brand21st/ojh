@@ -147,7 +147,7 @@ it("Customize offers live pages in the menu editor", async () => {
 it("publishing right after clearing a menu label keeps the menu", async () => {
   state.current.draft.layout.header.menu = [{ label: "Shop", kind: "url", value: "/shop" }, { label: "Help", kind: "policy", value: "shipping" }];
   state.current.hasUnpublishedChanges = true;
-  idle.mutateAsync.mockReset().mockResolvedValue({ draftUpdatedAt: null });
+  idle.mutateAsync.mockReset().mockImplementation(async (input) => ({ ...state.current, draft: input?.layout ? input : state.current.draft }));
   await customize();
   await click("Header");
   const type = (value: string) => act(async () => {
