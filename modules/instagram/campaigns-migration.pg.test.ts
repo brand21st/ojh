@@ -305,3 +305,64 @@ describe("one campaign send", () => {
     await expect(finish(send, "failed")).rejects.toThrow(/wrong status/);
   });
 });
+
+describe("taking comments", () => {
+  const add = (connection: string, name: string, count: number, over: { kind?: string; attempts?: number; run?: string; made?: string } = {}) =>
+    rows(
+      `insert into instagram_events (dedupe_key, organization_id, connection_id, kind, attempts, run_after, created_at)
+       select $2 || n, c.organization_id, c.id, $4, $5, now() + $6::interval, now() + $7::interval from instagram_connections c, generate_series(1, $3::int) n where c.id = $1`,
+      [connection, name, count, over.kind ?? "comment", over.attempts ?? 0, over.run ?? "-1 minute", over.made ?? "-1 minute"]
+    );
+  const take = async (limit: number, comments = true) =>
+    (await rows<{ dedupe_key: string; attempts: number }>("select * from instagram_claim_events_by_kind($1, $2)", [limit, comments])).map((row) => [row.dedupe_key.replace(/\d+$/, ""), row.attempts]);
+  const names = async (limit: number) => (await take(limit)).map(([name]) => name).sort().join("");
+
+  it("takes turns between accounts and holds what it took for 2 minutes", async () => {
+    const [a, b] = [await connect(ORG, "1"), await connect(OTHER_ORG, "2")];
+    await add(a, "a", 20, { run: "-1 hour" });
+    await add(b, "b", 3);
+    await add(b, "later", 1, { run: "1 minute" });
+    await add(a, "m", 1, { kind: "message" });
+    expect(await names(4)).toBe("aabb");
+    expect(await names(4)).toBe("aaab");
+    expect(await names(50)).toBe("a".repeat(15));
+    expect(await names(50)).toBe("");
+    expect(await take(50, false)).toEqual([["m", 1]]);
+    await db.exec("update instagram_events set run_after = run_after - interval '121 seconds'");
+    expect(await take(50)).toHaveLength(24);
+    expect(await rows("select attempts, count(*)::int as n from instagram_events group by 1 order by 1")).toEqual([{ attempts: 1, n: 2 }, { attempts: 2, n: 23 }]);
+  });
+
+  it("gives each of many busy accounts its turn", async () => {
+    await db.exec("insert into organizations select ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid from generate_series(1, 30) n");
+    for (const [index, { id }] of (await rows<{ id: string }>("select id from organizations where id::text like '00000000%'")).entries()) await add(await connect(id, `9${index}`), `x${index}-`, 60, { run: "-1 hour" });
+    await add(await connect(ORG, "1"), "small", 1);
+    let rounds = 0;
+    // One in three each time. Without turns all 1,800 others would go first.
+    while (rounds < 80 && !(await names(10)).includes("small")) rounds += 1;
+    expect(rounds).toBeLessThan(80);
+  });
+
+  it.each(["comments_after", "send_after"])("leaves out an account that has to wait, except for what is older than 7 days (%s)", async (column) => {
+    const a = await connect(ORG, "1");
+    await add(a, "new", 2);
+    await add(a, "old", 1, { made: "-169 hours" });
+    await db.exec(`update instagram_connections set ${column} = now() + interval '1 hour'`);
+    expect(await names(10)).toBe("old");
+    await db.exec(`update instagram_connections set ${column} = now() - interval '1 second'`);
+    expect(await names(10)).toBe("newnew");
+  });
+
+  it("hands out a comment that was tried 5 times to be closed, and gives up in the end", async () => {
+    const a = await connect(ORG, "1");
+    await add(a, "c", 1, { attempts: 5 });
+    await add(a, "m", 1, { attempts: 5, kind: "message" });
+    for (const attempts of [6, 7, 8, 9, 10]) {
+      expect(await take(10)).toEqual([["c", attempts]]);
+      await db.exec("update instagram_events set run_after = now()");
+    }
+    expect(await take(10)).toEqual([]);
+    expect(await take(10, false)).toEqual([]);
+    expect(await rows("select status from instagram_events")).toEqual([{ status: "failed" }, { status: "failed" }]);
+  });
+});

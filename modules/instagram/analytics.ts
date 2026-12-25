@@ -57,6 +57,8 @@ export type CampaignSummary = Pick<
   status: CampaignStatus;
   /** Comments of the last 7 days that got no DM because no product was left, and the time of the newest. For "No product available". */
   noProducts: { count: number; lastAt: string | null };
+  /** The same for DMs that surely did not go out: Instagram refused them, they waited too long, or they failed again and again. */
+  failed: { count: number; lastAt: string | null };
 };
 
 /**

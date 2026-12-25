@@ -17,6 +17,8 @@ import { unwrap } from "@/modules/instagram/db";
 import { eventKey, type IgEvent } from "@/modules/instagram/webhook";
 
 const ECHO_RETRY_MS = 20_000;
+/** A comment that comes back after so many tries is only closed. See instagram_claim_events_by_kind. */
+const MAX_TRIES = 5;
 
 /** A row this worker holds. It belongs to nobody else until `run_after`, 2 minutes after the claim. */
 export type ClaimedEvent = {
@@ -106,7 +108,7 @@ async function handleEcho(admin: SupabaseClient, conn: Connection, event: Extrac
  * Every step may run twice: a crash can come after the work and before the event is marked done.
  * A customer's message gives the chat that now waits for a reply. "later" and "until" have the event taken again.
  */
-async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent, arrivedAt: Date): Promise<"done" | "later" | { until: Date } | { chatId: string }> {
+async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent, arrivedAt: Date, giveUp: boolean): Promise<"done" | "later" | { until: Date } | { chatId: string }> {
   switch (event.kind) {
     case "message":
     case "postback": {
@@ -123,12 +125,13 @@ async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent, a
       await forget(admin, conn, event.mid);
       return "done";
     case "comment":
-      return handleComment(admin, conn, event, arrivedAt);
+      return handleComment(admin, conn, event, arrivedAt, giveUp);
   }
 }
 
 /**
- * Never throws. A failed event stays claimed and can be taken again after 2 minutes, 5 times in all.
+ * Never throws. A failed event stays claimed and can be taken again after 2 minutes, 5 times in all. A comment then comes
+ * back once more, to save that it failed.
  * Returns the chat in which a customer wrote, for `runDueReply`.
  */
 export async function processClaimedEvent(admin: SupabaseClient, row: ClaimedEvent): Promise<string | null> {
@@ -140,7 +143,7 @@ export async function processClaimedEvent(admin: SupabaseClient, row: ClaimedEve
       return null;
     }
     const event = { ...row.payload, at: new Date(String(row.payload.at)) } as IgEvent;
-    const result = await handle(admin, conn, event, new Date(row.created_at));
+    const result = await handle(admin, conn, event, new Date(row.created_at), row.attempts > MAX_TRIES);
     if (result === "later" || (typeof result === "object" && "until" in result)) {
       // Waiting is not a failure, so it does not use up an attempt.
       await release(admin, row, {

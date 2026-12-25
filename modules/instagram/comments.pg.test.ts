@@ -13,9 +13,10 @@ vi.mock("@/modules/openrouter/platform-config", async (original) => ({ ...(await
 
 import { runDueReply, sendToCustomer } from "@/modules/instagram/reply";
 import { campaignText } from "@/modules/instagram/campaign-text";
+import { archiveCampaign, campaignSchema, endCampaign, pauseCampaign, saveCampaign } from "@/modules/instagram/campaigns";
 import { loadConnection } from "@/modules/instagram/connection";
 import { productsForPost } from "@/modules/instagram/post-products";
-import { processEvent } from "@/modules/instagram/process";
+import { claimEventsByKind, processClaimedEvent, processEvent } from "@/modules/instagram/process";
 import { ORG, OTHER_ORG, addProduct, addSizes, createShopDb, resetShops, scriptedChat } from "@/modules/instagram/reply.testkit";
 import { parseEvents, saveEvents } from "@/modules/instagram/webhook";
 
@@ -138,7 +139,9 @@ const later = (ms: number) => {
 };
 /** What the minute job does with events that are due. */
 async function runDue() {
-  for (const { id } of await rows<{ id: string }>("select id from instagram_events where status in ('new', 'working') and run_after <= now() order by run_after")) await processEvent(admin, id).catch(() => null);
+  for (const comments of [false, true]) {
+    for (const event of await claimEventsByKind(admin, { limit: 50, comments }).catch(() => [])) await processClaimedEvent(admin, event);
+  }
 }
 
 beforeAll(async () => {
@@ -400,6 +403,30 @@ describe("who gets one", () => {
     expect(dms).toHaveLength(1);
   });
 
+  it("sends nothing for a comment that waited when the seller ends the campaign, but does when it ended as planned", async () => {
+    const wait = async (over: Record<string, unknown> = {}) => {
+      const id = await newCampaign(over);
+      dmAnswers.push(RATE_LIMIT);
+      await comment({ ago: 2 * MINUTE });
+      return id;
+    };
+    await endCampaign(real, ORG, await wait());
+    await later(6 * MINUTE);
+    await runDue();
+    expect(await events()).toMatchObject([{ status: "done" }]);
+    expect(dms).toHaveLength(1);
+    expect(await sends()).toEqual([]);
+
+    const planned = await wait();
+    await rows("update instagram_campaigns set ends_at = $2 where id = $1", [planned, new Date(Date.now() - MINUTE).toISOString()]);
+    // Too late: it is over already.
+    await endCampaign(real, ORG, planned);
+    await later(11 * MINUTE);
+    await runDue();
+    expect(dms).toHaveLength(3);
+    expect(await states()).toEqual(["sent"]);
+  });
+
   it("uses no free reply and no credit", async () => {
     await newCampaign({ product_mode: "ai", product_ids: [] });
     await comment();
@@ -462,6 +489,13 @@ describe("after a customer had their data deleted by the guide", () => {
 });
 
 describe("when something goes wrong", () => {
+  const FAULTS = [
+    ["the server stops before a call", { when: "before", dies: true }],
+    ["the server stops after a call", { when: "after", dies: true }],
+    ["one call fails", { when: "before", dies: false }],
+    ["one answer is lost", { when: "after", dies: false }],
+  ] as const;
+
   it("marks a send left half-done by a crash as unknown and never repeats it", async () => {
     await newCampaign({ public_replies: ["Sent!"] });
     dmAnswers.push(async () => void (dead = true));
@@ -661,6 +695,96 @@ describe("when something goes wrong", () => {
     expect(dms).toHaveLength(1);
   });
 
+  describe("after 5 tries", () => {
+    const tries = async (times: number) => {
+      for (let round = 0; round < times; round += 1) {
+        await later(3 * MINUTE);
+        await runDue();
+      }
+    };
+
+    it("saves the comment as failed without a word about the person in the log, and answers their next one", async () => {
+      const id = await newCampaign();
+      await pg.exec("alter table instagram_clicks add constraint broken check (campaign_send_id is null)");
+      await comment({ text: "secret price", from: "5550001112223", username: "secret.name" });
+      await tries(4);
+      expect(await events()).toMatchObject([{ status: "working", attempts: 5 }]);
+      expect(await sends()).toEqual([]);
+      await tries(1);
+      await pg.exec("alter table instagram_clicks drop constraint broken");
+      expect(await sends()).toMatchObject([{ state: "failed", campaign_id: id, person_id: "5550001112223", chat_id: null }]);
+      expect(await events()).toMatchObject([{ status: "done" }]);
+      expect([dms, await claims()]).toEqual([[], []]);
+      expect(logs.join()).toContain("instagram.comment_given_up");
+      expect(logs.join()).not.toMatch(/secret|555000111/);
+      await tries(2);
+      expect(await states()).toEqual(["failed"]);
+      await comment({ from: "5550001112223" });
+      expect(dms).toHaveLength(1);
+      expect(await states()).toEqual(["failed", "sent"]);
+    });
+
+    it("saves nothing for a comment that no campaign answers any more", async () => {
+      const id = await newCampaign();
+      await pg.exec("alter table instagram_clicks add constraint broken check (campaign_send_id is null)");
+      await comment();
+      await tries(4);
+      await pg.exec("alter table instagram_clicks drop constraint broken");
+      await pauseCampaign(real, ORG, id);
+      await tries(1);
+      expect(await sends()).toEqual([]);
+      expect(await events()).toMatchObject([{ status: "done" }]);
+    });
+
+    it("tries to save it again when that fails", async () => {
+      await newCampaign();
+      await comment({ parent: "c0" });
+      await pg.exec("update instagram_events set payload = payload || '{\"parentId\": null}', status = 'working', attempts = 5, run_after = now()");
+      await pg.exec("alter table instagram_campaign_sends add constraint broken check (state <> 'failed')");
+      await tries(2);
+      await pg.exec("alter table instagram_campaign_sends drop constraint broken");
+      expect(await events()).toMatchObject([{ status: "working", attempts: 7 }]);
+      await tries(1);
+      expect(dms).toEqual([]);
+      expect(await states()).toEqual(["failed"]);
+      expect(await events()).toMatchObject([{ status: "done" }]);
+    });
+
+    /** Every database call of the last try, and of what follows, goes wrong once. */
+    it.each(FAULTS)("never calls a DM refused that may have gone out: %s", async (_name, kind) => {
+      const play = async (at: number) => {
+        await reset();
+        await newCampaign({ public_replies: ["Sent!"] });
+        const [id] = await save(payload());
+        await pg.exec("update instagram_events set attempts = 4");
+        fault = { at, ...kind };
+        await processEvent(admin, id).catch(() => null);
+        for (let round = 0; round < 3; round += 1) {
+          dead = false;
+          await tries(1);
+        }
+        dead = false;
+        return calls;
+      };
+      const total = await play(0);
+      const seen = new Set<string>();
+      for (let at = 1; at <= total; at += 1) {
+        await play(at);
+        const where = `call ${at} of ${total}`;
+        expect(dms.length, where).toBeLessThanOrEqual(1);
+        const [state, ...others] = await states();
+        expect(others, where).toEqual([]);
+        // Before the DM nobody knows whether a worker that died had sent it.
+        expect(dms.length ? ["sent", "unknown"] : kind.dies ? ["failed", "unknown"] : ["failed"], where).toContain(state);
+        expect(await claims(), where).toHaveLength(state === "failed" ? 0 : 1);
+        expect((await events())[0], where).toMatchObject({ status: "done" });
+        seen.add(state);
+      }
+      expect(seen).toContain("failed");
+      expect(seen).toContain("sent");
+    }, 120_000);
+  });
+
   it("lets the slower of two workers do nothing", async () => {
     await newCampaign();
     const [id] = await save(payload());
@@ -683,12 +807,6 @@ describe("when something goes wrong", () => {
     expect(await events()).toMatchObject([{ status: "done", attempts: 2 }]);
   });
 
-  const FAULTS = [
-    ["the server stops before a call", { when: "before", dies: true }],
-    ["the server stops after a call", { when: "after", dies: true }],
-    ["one call fails", { when: "before", dies: false }],
-    ["one answer is lost", { when: "after", dies: false }],
-  ] as const;
   /** With the minutes between the rounds. */
   const COURSES = [
     ["at the first try", 0, null, Array(5).fill(3)],
@@ -1049,6 +1167,51 @@ describe("products", () => {
       };
       await comment();
       expect([dms, await sends()]).toEqual([[], []]);
+    });
+
+    describe("while the seller changes the campaign", () => {
+      const edit = (over: Record<string, unknown>) => (id: string) =>
+        saveCampaign(real, ORG, "nobody", campaignSchema.parse({ name: "Onam", posts: ["reel"], words: [], products: { mode: "ai" }, message: "Thank you for asking!", publicReplies: [], startsAt: null, endsAt: null, ...over }), id);
+      const during = (change: (id: string) => Promise<unknown>) => {
+        aiSays = async () => {
+          const [{ id }] = await rows<{ id: string }>("select id from instagram_campaigns");
+          await change(id);
+          return JSON.stringify([saree]);
+        };
+        return comment();
+      };
+
+      it.each([
+        ["pauses it", (id: string) => pauseCampaign(real, ORG, id)],
+        ["ends it", (id: string) => endCampaign(real, ORG, id)],
+        ["archives it", (id: string) => archiveCampaign(real, ORG, id)],
+        ["takes the post out", edit({ posts: ["other"] })],
+        ["chooses words that do not match", edit({ words: ["size"] })],
+      ])("sends nothing when the seller %s", async (_name, change) => {
+        await during(change);
+        expect(aiCalls).toHaveLength(1);
+        expect([dms, await sends(), await claims()]).toEqual([[], [], []]);
+        expect(await events()).toMatchObject([{ status: "done" }]);
+      });
+
+      it("sends the new text and replies", async () => {
+        await during(edit({ message: "New words", publicReplies: ["New reply"] }));
+        expect(dms).toMatchObject([{ text: expect.stringMatching(/^New words\n\nGreen Saree/) }]);
+        expect(publicReplies).toMatchObject([{ text: "New reply" }]);
+      });
+
+      it("sends the products that the seller chose instead", async () => {
+        const mug = await addProduct(pg, "Mug", { price: 250 });
+        await during((id) => edit({ products: { mode: "pick", ids: [mug] } })(id));
+        expect(dms).toHaveLength(1);
+        expect(dms[0].text).toContain("Mug - ₹250");
+        expect(dms[0].text).not.toContain("Saree");
+      });
+
+      it("still answers when the planned end passes meanwhile", async () => {
+        await during((id) => rows("update instagram_campaigns set ends_at = now() where id = $1", [id]));
+        expect(dms).toHaveLength(1);
+      });
     });
   });
 });

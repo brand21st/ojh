@@ -316,6 +316,82 @@ describe("events and replies", () => {
     expect(await count("instagram_campaign_sends", "state = 'sent'")).toBe(10);
   }, 20_000);
 
+  describe("comments of two shops", () => {
+    const IG = { [ORG]: "1784", [OTHER_ORG]: "1785" };
+    let dms: string[];
+    const running = async (org: string, mode: "pick" | "ai" = "pick") => {
+      await rows("update instagram_connections set comments_on = true where organization_id = $1", [org]);
+      const product = await addProduct(pg, "Saree", { org });
+      await rows(
+        `insert into instagram_campaigns (organization_id, connection_id, name, message, post_ids, product_mode, product_ids, launched_at)
+         select $1, id, 'Sarees', 'Here it is', '{post}', $2, $3, now() - interval '30 days' from instagram_connections where organization_id = $1`,
+        [org, mode, mode === "pick" ? [product] : []]
+      );
+    };
+    const waiting = (org: string, comments: number, { ago = MINUTE, due = MINUTE } = {}) =>
+      rows(
+        `insert into instagram_events (dedupe_key, organization_id, connection_id, kind, payload, run_after, created_at)
+         select $1 || n || $4, $1::uuid, c.id, 'comment', $3::jsonb || jsonb_build_object('commentId', $1 || '-' || n || $4, 'from', jsonb_build_object('id', 'p' || n || $4, 'username', 'ravi')), $5, $6
+           from instagram_connections c, generate_series(1, $2::int) n where c.organization_id = $1::uuid`,
+        [org, comments, JSON.stringify({ kind: "comment", igUserId: IG[org], at: at(ago), mediaId: "post", originalMediaId: null, parentId: null, text: "Price?" }), `:${ago}`, at(due), at(ago)]
+      );
+    beforeEach(() => {
+      dms = [];
+      const usual = fetch;
+      vi.stubGlobal("fetch", async (url: string, init: { body?: string }) => {
+        if (!init?.body?.includes('"comment_id"')) return usual(url, init);
+        const account = /\/(\d+)\/messages$/.exec(url)![1];
+        dms.push(account);
+        if (account === "1784") return new Response(JSON.stringify({ error: { code: 613 } }), { status: 400 });
+        return new Response(JSON.stringify({ message_id: `dm-${Math.random()}`, recipient_id: `r${dms.length}` }));
+      });
+    });
+    const shares = async () => Object.fromEntries((await rows<{ org: string; n: number }>("select organization_id as org, count(*)::int as n from instagram_events where kind = 'comment' and status = 'done' group by 1")).map(({ org, n }) => [org, n]));
+
+    it("answers the other shop at once while a busy one has met Instagram's limit", async () => {
+      await running(ORG);
+      await running(OTHER_ORG);
+      await waiting(ORG, 120, { due: 5 * MINUTE });
+      await waiting(OTHER_ORG, 3);
+      await runInstagramSweep(db());
+      expect(await shares()).toEqual({ [OTHER_ORG]: 3 });
+      expect(await count("instagram_campaign_sends", "state = 'sent'")).toBe(3);
+      // Only the first few met the limit. The rest were left alone, and still are in the next minute.
+      const asked = dms.filter((account) => account === "1784").length;
+      expect(asked).toBeLessThanOrEqual(10);
+      expect(await count("instagram_events", "status = 'new' and attempts = 0 and run_after < now()")).toBeGreaterThanOrEqual(110);
+      expect(await runInstagramSweep(db())).toMatchObject({ events: 0 });
+      expect(dms.filter((account) => account === "1784")).toHaveLength(asked);
+    }, 40_000);
+
+    it("answers the other shop at once while the AI cannot choose for a busy one", async () => {
+      await running(ORG, "ai");
+      await running(OTHER_ORG);
+      await rows(
+        "insert into instagram_posts (organization_id, connection_id, media_id, caption, details_at, pick_tried_at) select $1, id, 'post', 'New sarees', now(), now() - interval '5 minutes' from instagram_connections where organization_id = $1",
+        [ORG]
+      );
+      await waiting(ORG, 120, { due: 5 * MINUTE });
+      await waiting(OTHER_ORG, 3);
+      expect(await runInstagramSweep(db())).toMatchObject({ events: 50 });
+      expect(await shares()).toEqual({ [OTHER_ORG]: 3 });
+      expect(dms).toEqual(["1785", "1785", "1785"]);
+    }, 40_000);
+
+    it("ends a comment after 7 days also while its shop has to wait", async () => {
+      await running(ORG);
+      await rows("update instagram_connections set comments_after = now() + interval '1 hour' where organization_id = $1", [ORG]);
+      await waiting(ORG, 1, { ago: 7 * DAY + MINUTE });
+      await waiting(ORG, 1, { ago: 7 * DAY - 5 * MINUTE });
+      // Came in at the last moment and has waited since.
+      await pg.exec("update instagram_events set payload = payload || jsonb_build_object('at', (payload->>'at')::timestamptz - interval '1 second')");
+      expect(await runInstagramSweep(db())).toMatchObject({ events: 1 });
+      expect(await rows("select state, comment_id like '%:' || $1 as old from instagram_campaign_sends", [7 * DAY + MINUTE])).toEqual([{ state: "failed", old: true }]);
+      expect(await rows("select status, attempts from instagram_events where status <> 'done'")).toEqual([{ status: "new", attempts: 0 }]);
+      expect(dms).toEqual([]);
+    });
+  });
+
   it("starts nothing when there is no time left, and does not wait past the total", async () => {
     await savedEvent("m1", "777");
     await says("Hello?", { ago: 2 * MINUTE });

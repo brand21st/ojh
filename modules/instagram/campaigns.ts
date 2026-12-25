@@ -32,7 +32,7 @@ function hasWord(comment: string, word: string) {
 
 /**
  * The campaign that answers a comment: a named post beats "all posts", then matching words beat "any comment",
- * then the latest launch. `comment.at` is when it was made, so one that waited is still answered after the end.
+ * then the latest launch. `comment.at` is when it was made, so one that waited is still answered after a planned end.
  */
 export function pickCampaign(campaigns: Campaign[], comment: { mediaId: string; text: string; at: Date }): Campaign | null {
   const text = plain(comment.text).replace(USERNAME, " ");
@@ -349,14 +349,18 @@ export async function resumeCampaign(admin: SupabaseClient, organizationId: stri
   return status === "paused" ? change(admin, organizationId, campaign, { paused_at: null }) : campaign;
 }
 
-/** Final. The start stays, also when it is still to come: without it, comments made before now would be answered. */
+/**
+ * Final. The start stays, also when it is still to come: without it, comments made before now would be answered. The pause
+ * stops DMs for comments that wait already; after a planned end these are still answered. The status reads "ended" in both cases.
+ */
 export const endCampaign = (admin: SupabaseClient, organizationId: string, id: string): Promise<Campaign> =>
   stop(async () => {
     const campaign = await readCampaign(admin, organizationId, id);
     const status = campaignStatus(campaign, new Date());
     if (status === "archived") throw refuse("This campaign is archived.");
     if (status === "draft") throw refuse(NOT_LAUNCHED);
-    return status === "ended" ? campaign : change(admin, organizationId, campaign, { ends_at: new Date().toISOString() });
+    const now = new Date().toISOString();
+    return status === "ended" ? campaign : change(admin, organizationId, campaign, { ends_at: now, paused_at: campaign.pausedAt ?? now });
   });
 
 /** Stops it and takes it out of the list. Its sends and orders stay counted. */

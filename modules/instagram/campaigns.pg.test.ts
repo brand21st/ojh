@@ -286,6 +286,23 @@ describe("changing the state", () => {
     expect(status(await resumeCampaign(admin, ORG, id))).toBe("active");
     expect(status(await endCampaign(admin, ORG, id))).toBe("ended");
   });
+  it("stops also for comments made before the end when it is ended by hand, not when it ended as planned", async () => {
+    const answers = (campaign: Campaign) => pickCampaign([{ ...campaign, launchedAt: later(-1) }], { mediaId: "reel", text: "price", at: new Date(Date.now() - 60_000) }) !== null;
+    const running = await launched();
+    expect(answers(running)).toBe(true);
+    const ended = await endCampaign(admin, ORG, running.id);
+    expect([status(ended), ended.pausedAt, answers(ended)]).toEqual(["ended", ended.endsAt, false]);
+
+    const paused = await launched();
+    const { pausedAt } = await pauseCampaign(admin, ORG, paused.id);
+    expect(await endCampaign(admin, ORG, paused.id)).toMatchObject({ pausedAt });
+
+    const planned = await launched({ endsAt: later(1) });
+    await set(planned.id, "ends_at = now() - interval '1 second'");
+    const over = await endCampaign(admin, ORG, planned.id);
+    expect([status(over), over.pausedAt, answers(over)]).toEqual(["ended", null, true]);
+  });
+
 
   it("ends a scheduled and a paused campaign", async () => {
     const scheduled = await launched({ startsAt: later(1), endsAt: later(2) });
@@ -342,7 +359,8 @@ describe("changing the state", () => {
     const changed = { code: "CONFLICT", message: "This campaign was changed a moment ago. Load it again." };
     await expect(resumeCampaign(admin, ORG, id)).resolves.toBeTruthy();
     await expect(pauseCampaign(racing(() => endCampaign(admin, ORG, id)), ORG, id)).rejects.toMatchObject({ code: "CONFLICT", message: "This campaign has ended. Create a new one instead." });
-    expect(await row(id)).toMatchObject({ paused_at: null });
+    const { paused_at, ends_at } = await row(id);
+    expect(paused_at).toEqual(ends_at);
     const other = await launched();
     await expect(saveCampaign(racing(() => archiveCampaign(admin, ORG, other.id)), ORG, USER, input({ name: "Late" }), other.id)).rejects.toMatchObject(changed);
     const draft = await save();

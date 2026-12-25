@@ -373,22 +373,64 @@ begin
 end;
 $$;
 
+-- For instagram_claim_events_by_kind. Very many comments can wait, and neither the shops nor the chats may wait for them.
+create index if not exists instagram_events_comments_idx on public.instagram_events (connection_id, run_after, created_at)
+  where kind = 'comment' and status in ('new', 'working');
+create index if not exists instagram_events_rest_idx on public.instagram_events (run_after)
+  where kind <> 'comment' and status in ('new', 'working');
+
 -- As instagram_claim_events, but only comments or only the rest: answering comments is slow, and chats must not wait for it.
+-- Comments: one of each account first, then a second of each, so a busy account does not hold back the others. When there
+-- are more accounts than places, chance decides, so each has its turn. An account that Instagram slowed down is left out,
+-- except for its comments of more than 7 days ago: they only end. A comment that was tried 5 times comes back 5 times more
+-- with 6 or more attempts: not to be answered, only to save how it ended.
 create or replace function public.instagram_claim_events_by_kind(p_limit int, p_comments boolean)
 returns setof public.instagram_events
-language sql
+language plpgsql
 security invoker
 set search_path = public
 as $$
-  with due as (
-    select id
-      from public.instagram_events
-     where status in ('new', 'working') and run_after <= now() and (kind = 'comment') = p_comments
-     order by run_after
-     limit p_limit
-     for update skip locked
-  )
-  select e.* from due cross join lateral public.instagram_claim_events(1, due.id) e order by e.created_at;
+begin
+  if not p_comments then
+    return query
+      with due as (
+        select id
+          from public.instagram_events
+         where kind <> 'comment' and status in ('new', 'working') and run_after <= now()
+         order by run_after
+         limit p_limit
+         for update skip locked
+      )
+      select e.* from due cross join lateral public.instagram_claim_events(1, due.id) e order by e.created_at;
+    return;
+  end if;
+
+  return query
+    with turns as (
+      select w.id, row_number() over (partition by n.id order by w.run_after, w.id) as place
+        from public.instagram_connections n
+       cross join lateral (
+         select e.id, e.run_after
+           from public.instagram_events e
+          where e.connection_id = n.id and e.kind = 'comment' and e.status in ('new', 'working') and e.run_after <= now()
+            and e.created_at < case when greatest(n.comments_after, n.send_after) > now() then now() - interval '7 days' else 'infinity' end
+          order by e.run_after
+          limit p_limit
+          for update skip locked
+       ) w
+    ), due as (
+      select id from turns order by place, random() limit p_limit
+    ), taken as (
+      update public.instagram_events e
+         set status = case when e.attempts >= 10 then 'failed' else 'working' end,
+             attempts = least(e.attempts + 1, 10),
+             run_after = now() + interval '2 minutes'
+        from due
+       where e.id = due.id
+      returning e.*
+    )
+    select * from taken where status = 'working' order by created_at;
+end;
 $$;
 
 -- Posts to ask Instagram about: those of campaigns that run or ended in the last 7 days, and those with a send in the last

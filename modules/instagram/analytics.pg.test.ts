@@ -383,6 +383,20 @@ describe("the campaign list", () => {
     expect((await accountReport(admin, ORG, 7)).campaigns[0].noProducts.count).toBe(2);
   });
 
+  it("says how many DMs were refused in the last 7 days, and when the last time was", async () => {
+    const id = await campaign("Onam");
+    const read = async () => (await campaignList(admin, ORG))[0].failed;
+    await dm(id, "asha", "reel", "18 17:29", { state: "failed" });
+    for (const state of ["sent", "unknown", "sending", "no_products"]) await dm(id, "asha", "reel", "24 11:00", { state });
+    expect(await read()).toEqual({ count: 0, lastAt: null });
+    await dm(id, "asha", "reel", "18 17:31", { state: "failed" });
+    await dm(id, "binu", "photo", "22 10:00", { state: "failed" });
+    const found = await read();
+    expect(found).toEqual({ count: 2, lastAt: expect.any(String) });
+    expect(new Date(found.lastAt!).toISOString()).toBe(at("22 10:00"));
+    expect((await accountReport(admin, ORG, 7)).campaigns[0].failed).toEqual(found);
+  });
+
   it("gives archived campaigns only when asked", async () => {
     const { a, b, c, d } = await scenario();
     const ids = async (options?: { archived?: boolean }) => (await campaignList(admin, ORG, options)).map((row) => row.id);

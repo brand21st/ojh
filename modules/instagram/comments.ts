@@ -35,7 +35,7 @@ export function waitEnd(conn: Connection | null): Date | null {
 // ---------------------------------------------------------------- one comment
 
 /** For a comment that gets nothing and leaves no row. Never says who wrote what. */
-function skip(conn: Connection, reason: "too_old" | "plan" | "no_access" | "switched_off" | "already_messaged", campaign?: Campaign): Handled {
+function skip(conn: Connection, reason: "too_old" | "plan" | "no_access" | "switched_off" | "campaign_changed" | "already_messaged", campaign?: Campaign): Handled {
   logInfo("instagram.comment_not_answered", { organizationId: conn.organizationId, campaignId: campaign?.id, reason });
   return "done";
 }
@@ -176,8 +176,9 @@ async function afterRefusal(admin: SupabaseClient, conn: Connection, token: stri
  * goes out, and a comment that was taken on keeps a row that says how it ended.
  * All calls together end well inside the 2 minutes for which an event is held: at most 20 s for the post, 20 s for the AI,
  * 10 s for the DM and 10 s for the public reply. `arrivedAt` is when the event reached us.
+ * With `giveUp` nothing is sent any more: it only saves how the comment ended.
  */
-export async function handleComment(admin: SupabaseClient, conn: Connection, event: CommentEvent, arrivedAt: Date): Promise<Handled> {
+export async function handleComment(admin: SupabaseClient, conn: Connection, event: CommentEvent, arrivedAt: Date, giveUp = false): Promise<Handled> {
   const { organizationId } = conn;
   // First, so that a send left open is closed even when the campaign has stopped since.
   if (await wasTakenOn(admin, conn, event.commentId)) return "done";
@@ -187,9 +188,18 @@ export async function handleComment(admin: SupabaseClient, conn: Connection, eve
   if (arrivedAt.getTime() > lastMoment) return skip(conn, "too_old");
   if (!isSwitchedOn(conn, conn.id, "commentsOn")) return "done";
   const mediaId = event.originalMediaId ?? event.mediaId;
-  const campaigns = (await readCampaigns(admin, organizationId)).filter(({ connectionId }) => connectionId === conn.id);
-  const campaign = pickCampaign(campaigns, { mediaId, text: event.text, at: event.at });
+  const findCampaign = async () => {
+    const campaigns = (await readCampaigns(admin, organizationId)).filter(({ connectionId }) => connectionId === conn.id);
+    return pickCampaign(campaigns, { mediaId, text: event.text, at: event.at });
+  };
+  let campaign = await findCampaign();
   if (!campaign) return "done";
+  if (giveUp) {
+    // No DM went out: one that may have leaves a row, which was found above.
+    await saveResult(admin, conn, { campaign, event, mediaId, state: "failed" });
+    logError("instagram.comment_given_up", { organizationId, campaignId: campaign.id });
+    return "done";
+  }
   // Only the plan: a pause for credits or for the AI's daily limit is about AI replies, and these DMs are free.
   if ((await getOrganizationEntitlements(admin, organizationId, { strict: true })).coverageEnded) return skip(conn, "plan", campaign);
   if (Date.now() > lastMoment) {
@@ -215,6 +225,11 @@ export async function handleComment(admin: SupabaseClient, conn: Connection, eve
       if (next !== "done") return next;
       throw error;
     }
+    // The AI may have taken a while. What the seller changed or stopped since counts.
+    const before = campaign;
+    campaign = await findCampaign();
+    if (!campaign) return skip(conn, "campaign_changed", before);
+    if (campaign.products.mode === "pick") productIds = campaign.products.ids;
   }
   const products = await buyableProducts(admin, organizationId, productIds);
   if (!products.length) {
@@ -222,7 +237,7 @@ export async function handleComment(admin: SupabaseClient, conn: Connection, eve
     return "done";
   }
 
-  // The AI may have taken a while, and other comments may have met Instagram's limit.
+  // Other comments may have met Instagram's limit since.
   const now = await loadConnection(admin, organizationId);
   if (!isSwitchedOn(now, conn.id, "commentsOn")) return skip(conn, "switched_off", campaign);
   const waitUntil = waitEnd(now);

@@ -95,7 +95,8 @@ as $$
     'tapped', coalesce(p_tapped, 0), 'ordered', coalesce(p_ordered, 0), 'orders', coalesce(p_orders, 0), 'sales', coalesce(p_sales, 0));
 $$;
 
--- noProducts: comments of the last 7 days that got no DM because no product was left.
+-- noProducts: comments of the last 7 days that got no DM because no product was left. failed: those whose DM was refused,
+-- waited too long, or failed again and again.
 create or replace function public.instagram_campaign_json(c public.instagram_campaigns, p_now timestamptz)
 returns jsonb
 language sql
@@ -107,11 +108,12 @@ as $$
     'id', c.id, 'connectionId', c.connection_id, 'name', c.name,
     'posts', case when c.all_posts then '"all"'::jsonb else to_jsonb(c.post_ids) end,
     'launchedAt', c.launched_at, 'startsAt', c.starts_at, 'endsAt', c.ends_at, 'pausedAt', c.paused_at,
-    'archivedAt', c.archived_at, 'createdAt', c.created_at,
-    'noProducts', (
-      select jsonb_build_object('count', count(*), 'lastAt', max(s.created_at))
-        from public.instagram_campaign_sends s
-       where s.organization_id = c.organization_id and s.campaign_id = c.id and s.state = 'no_products' and s.created_at > p_now - interval '7 days'));
+    'archivedAt', c.archived_at, 'createdAt', c.created_at)
+    || (select jsonb_build_object(
+          'noProducts', jsonb_build_object('count', count(*) filter (where s.state = 'no_products'), 'lastAt', max(s.created_at) filter (where s.state = 'no_products')),
+          'failed', jsonb_build_object('count', count(*) filter (where s.state = 'failed'), 'lastAt', max(s.created_at) filter (where s.state = 'failed')))
+          from public.instagram_campaign_sends s
+         where s.organization_id = c.organization_id and s.campaign_id = c.id and s.state in ('no_products', 'failed') and s.created_at > p_now - interval '7 days');
 $$;
 
 -- What a post looks like and Instagram's numbers for it: of each number the newest that is known, which can be from
