@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PlainImage, StoreImage } from "./store-image";
@@ -29,10 +29,17 @@ async function finish(size: number, event = "load") {
   await act(async () => image().dispatchEvent(new Event(event)));
 }
 
-it.each([
+const both: [string, (src: string) => ReactElement][] = [
   ["StoreImage", (src: string) => <StoreImage src={src} alt="" sizes="64px" />],
   ["PlainImage", (src: string) => <PlainImage src={src} />],
-])("%s: is marked loaded only once its picture is there", async (_, element) => {
+];
+it.each(both)("%s: is marked loaded when its picture was there before it, which sends no event", async (_, element) => {
+  width = 40;
+  await act(async () => root.render(element("/one.png")));
+  expect(image().hasAttribute("data-loaded")).toBe(true);
+});
+
+it.each(both)("%s: is marked loaded only once its picture is there", async (_, element) => {
   await act(async () => root.render(element("/one.png")));
   expect(image().hasAttribute("data-loaded")).toBe(false);
   await finish(0, "error");
