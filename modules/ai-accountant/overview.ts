@@ -30,6 +30,8 @@ export async function loadOverview(supabase: SupabaseClient, organizationId: str
   const gst = registered && estimate?.month === today.slice(0, 7) ? estimate : null;
   return {
     period,
+    /** When the last update finished. Null until the first one has, when the books are still empty. */
+    lastSyncedAt: (settings?.last_synced_at as string | null | undefined) ?? null,
     pnl: {
       revenuePaise: pnl.revenuePaise,
       productCostPaise,
@@ -55,3 +57,5 @@ export async function loadOverview(supabase: SupabaseClient, organizationId: str
     },
   };
 }
+
+export type Overview = Awaited<ReturnType<typeof loadOverview>>;

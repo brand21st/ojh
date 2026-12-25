@@ -28,7 +28,7 @@ function books(settings: Row = {}, fail?: (call: { table: string; kind: string }
   };
   return fakeDb(
     {
-      accounting_settings: [{ organization_id: ORG, gst_registered: true, default_rate_bps: null, update_state: gst("2027-01"), ...settings }],
+      accounting_settings: [{ organization_id: ORG, gst_registered: true, default_rate_bps: null, last_synced_at: "2026-12-31T00:40:00Z", update_state: gst("2027-01"), ...settings }],
       accounting_account_totals: [
         total("sales", 0, 1000), total("cogs", 300), total("shipping_expense", 100), total("cod_commission", 20), total("packaging", 30), total("rent", 50),
       ],
@@ -47,6 +47,7 @@ describe("loadOverview", () => {
     const overview = await loadOverview(db.supabase, ORG);
     expect(overview).toEqual({
       period: { from: "2027-01-01", to: "2027-01-31", label: expect.stringContaining("2027") },
+      lastSyncedAt: "2026-12-31T00:40:00Z",
       pnl: {
         revenuePaise: 1000, productCostPaise: 300, postagePaise: 100, codFeesPaise: 20, otherCostPaise: 80, netProfitPaise: 500,
         coverage: { orders: 3, costed: 1 },
@@ -63,6 +64,10 @@ describe("loadOverview", () => {
     });
     expect(db.rpcs.find((call) => call.name === "accounting_cost_coverage")!.args).toEqual({ p_org: ORG, p_from: "2027-01-01", p_to: "2027-01-31" });
     expect(db.rpcs.find((call) => call.name === "accounting_items_todo")!.args).toEqual({ p_org: ORG, p_since: "2026-10-03" });
+  });
+
+  it("says when the books were never updated", async () => {
+    expect((await loadOverview(books({ last_synced_at: null }).supabase, ORG)).lastSyncedAt).toBeNull();
   });
 
   it("does not show a GST estimate from last month", async () => {

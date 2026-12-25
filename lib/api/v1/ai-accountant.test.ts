@@ -43,6 +43,14 @@ vi.mock("@/modules/ai-accountant/items", async (original) => ({
   saveItems,
 }));
 
+const listCodReports = vi.fn(async () => ({ reports: [], reconciliations: [], summary: {} }));
+vi.mock("@/modules/ai-accountant/cod/ingest", async (original) => ({ ...(await original<typeof import("@/modules/ai-accountant/cod/ingest")>()), listCodReports }));
+const codOutstanding = vi.fn(async () => ({ totalPaise: 900 }));
+vi.mock("@/modules/ai-accountant/cod/outstanding", async (original) => ({
+  ...(await original<typeof import("@/modules/ai-accountant/cod/outstanding")>()),
+  codOutstanding,
+}));
+
 const { handleAiAccountantRoutes } = await import("@/lib/api/v1/ai-accountant");
 const { dispatchTenantRoutes } = await import("@/lib/api/v1/dispatch");
 
@@ -95,6 +103,12 @@ describe("AI Accountant routes", () => {
     expect(createExpense).not.toHaveBeenCalled();
     // Asking questions does not change books, so read-only workspaces may still ask.
     await expect(call("POST", "ai-accountant/assistant", { question: "Profit?" })).resolves.toMatchObject({ answer: "ok" });
+  });
+
+  it("sends COD by age with the COD reports", async () => {
+    entitlement = { status: "ACTIVE", current_period_end: future };
+    await expect(call("GET", "ai-accountant/cod")).resolves.toMatchObject({ reports: [], outstanding: { totalPaise: 900 } });
+    expect(codOutstanding).toHaveBeenCalledWith(expect.anything(), "org-1", expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
   });
 
   it("routes writes when active", async () => {

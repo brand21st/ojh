@@ -12,7 +12,7 @@ import {
   Truck,
 } from "lucide-react";
 
-/** Single source for nav, the feature guide and the overview hub. */
+/** Single source for nav and the feature guide. */
 export type FeatureKey = "overview" | "assistant" | "products" | "reports" | "ledger" | "expenses" | "gst" | "cod" | "exports" | "settings";
 
 export type Feature = {
@@ -37,8 +37,8 @@ export const FEATURES: Feature[] = [
     label: "Overview",
     icon: LayoutDashboard,
     group: "Start",
-    summary: "This month at a glance, setup progress and shortcuts to every tool.",
-    actions: ["See revenue, profit, COD and GST for this month", "Finish setup steps", "Sync orders and postage into the books"],
+    summary: "Your profit this month, COD still with India Post and GST to keep aside.",
+    actions: ["See this month's profit, COD and GST", "Work through what is left to do", "Update your books with new orders and postage"],
   },
   {
     key: "assistant",
@@ -135,36 +135,31 @@ export function featureFor(pathname: string | null) {
   return [...FEATURES].reverse().find((f) => (f.key === "overview" ? pathname === f.href : pathname.startsWith(f.href))) ?? FEATURES[0]!;
 }
 
-export const SETUP_STEP_COPY: Record<string, { title: string; why: string; href: string; cta: string }> = {
+export const SETUP_STEP_COPY: Record<string, { title: string; why: string; href: string }> = {
   gst: {
     title: "Confirm GST registration",
     why: "Decides whether sales carry GST and whether you can claim input credit.",
     href: `${BASE}/settings#gst`,
-    cta: "Open settings",
   },
   tax_rates: {
     title: "Give products a GST rate",
     why: "Needed for GST drafts. Set a default rate or a rate per product.",
     href: `${BASE}/products`,
-    cta: "Set rates",
   },
   costs: {
     title: "Add product costs",
-    why: "Without costs, profit is shown as not verified.",
+    why: "Without costs, your profit looks higher than it is.",
     href: `${BASE}/products`,
-    cta: "Add costs",
   },
   sync: {
-    title: "Sync orders and postage into the books",
-    why: "Brings booked shipments, RTOs, COD and PostBus fees into your ledger. Runs daily after the first sync.",
+    title: "Bring orders and postage into your books",
+    why: "Adds booked shipments, returns, COD and PostBus fees. Press Update now on the Overview once; after that it runs every day.",
     href: BASE,
-    cta: "Sync now",
   },
   cod: {
     title: "Clear the COD review queue",
     why: "Short, missing or duplicate India Post remittances need a decision.",
     href: `${BASE}/cod`,
-    cta: "Review COD",
   },
 };
 

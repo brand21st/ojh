@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ArrowRight, RefreshCw } from "lucide-react";
+import { useQueueUpdate } from "@/components/ai-accountant/overview/books-update";
 import { useAccountantStatus, useReadOnly } from "@/components/ai-accountant/shell";
 import { GST_RATES, HelpHint, NativeSelect } from "@/components/ai-accountant/shared";
 import { Button } from "@/components/ui/button";
@@ -91,7 +92,7 @@ function LinkRow({ href, children }: { href: string; children: ReactNode }) {
 export default function AccountingSettingsPage() {
   const workspace = useQuery({ queryKey: ["ai-accountant", "settings"], queryFn: () => api<Workspace>("/api/v1/ai-accountant/settings") });
   if (!workspace.data) return <Card className="p-6 text-sm text-muted">{workspace.error?.message ?? "Loading settings…"}</Card>;
-  // Keyed so the form re-initialises from fresh server data instead of syncing state in an effect.
+  // Keyed so the form re-initialises from fresh server data instead of copying it in an effect.
   return <SettingsForm key={JSON.stringify(workspace.data)} workspace={workspace.data} />;
 }
 
@@ -143,11 +144,7 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
     },
     onError: (error: Error) => toast.error(error.message),
   });
-  const sync = useMutation({
-    mutationFn: () => api<{ queued: boolean }>("/api/v1/ai-accountant/ledger/sync", { method: "POST", body: "{}" }),
-    onSuccess: (data) => (toast.success(data.queued ? "Updating your books. New figures appear in a few minutes." : "An update is already waiting to start."), client.invalidateQueries({ queryKey: ["ai-accountant"] })),
-    onError: (error: Error) => toast.error(error.message),
-  });
+  const update = useQueueUpdate();
 
   return (
     <div className="grid gap-4 lg:grid-cols-[200px_1fr]">
@@ -220,7 +217,7 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
           <LinkRow href="/dashboard/ai-accountant/ledger">Enter opening balances (manual journal entry)</LinkRow>
         </Section>
 
-        <Section id="products" title="Product costs" description="What each product costs you. Profit is verified only with these.">
+        <Section id="products" title="Product costs" description="What each product costs you. Without costs, your profit looks higher than it is.">
           <p className="text-sm text-ink">
             {status ? `${status.counts.activeProducts - status.counts.productsMissingCost} of ${status.counts.activeProducts} products sold in the last 90 days have a cost.` : "—"}
           </p>
@@ -228,8 +225,8 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
           <Toggle
             checked={form.costsAcknowledged}
             onChange={(v) => set({ costsAcknowledged: v })}
-            label="I understand profit stays unverified without costs"
-            description="Hides the setup reminder; profit is still marked not verified."
+            label="I understand my profit is too high while costs are missing"
+            description="Ticks off product costs in the Guide. The Overview still says when costs are missing."
           />
         </Section>
 
@@ -240,10 +237,10 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
             <li>• Expenses and purchases post the moment you save them.</li>
           </ul>
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" variant="secondary" disabled={readOnly || sync.isPending} onClick={() => sync.mutate()}>
-              <RefreshCw className={cn("size-4", sync.isPending && "animate-spin")} /> Sync now
+            <Button type="button" size="sm" variant="secondary" disabled={readOnly || update.isPending} onClick={() => update.mutate({ quiet: false })}>
+              <RefreshCw className={cn("size-4", update.isPending && "animate-spin")} /> Update now
             </Button>
-            <span className="text-xs text-muted">{status?.lastSyncedAt ? `Last synced ${formatDate(status.lastSyncedAt, true)}` : "Never synced"}</span>
+            <span className="text-xs text-muted">{status?.lastSyncedAt ? `Last updated ${formatDate(status.lastSyncedAt, true)}` : status ? "Never updated" : ""}</span>
           </div>
         </Section>
 
