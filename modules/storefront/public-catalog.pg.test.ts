@@ -89,6 +89,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   private sort: string[] = [];
   private innerSort: string[] = [];
   private max = 1000;
+  private innerMax = 1000;
   private params: unknown[] = [];
   private single = false;
   /** Filters, order and limit of the category members read with each category. */
@@ -103,12 +104,17 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
       this.members.where.push(sql(`${member[1] ? "p" : "m"}.${member[2]}`, `$${this.params.length}`));
       return this;
     }
+    if (column === "products.inventory_balances.on_hand") {
+      this.inner.push(`exists (select 1 from public.inventory_balances b where b.product_id = p.id and ${sql("b.on_hand", `$${this.params.length}`)})`);
+      return this;
+    }
     const nested = column.startsWith("products.");
     (nested ? this.inner : this.where).push(sql(nested ? `p.${column.slice(9)}` : `t.${column}`, `$${this.params.length}`));
     return this;
   }
   eq(column: string, value: unknown) { return this.test(column, (name, at) => `${name} = ${at}`, value); }
   in(column: string, values: unknown[]) { return this.test(column, (name, at) => `${name} = any (${at})`, values); }
+  gt(column: string, value: unknown) { return this.test(column, (name, at) => `${name} > ${at}`, value); }
   neq(column: string, value: unknown) { return this.test(column, (name, at) => `${name} <> ${at}`, value); }
   not(column: string) { this.where.push(`t.${column} is not null`); return this; }
   order(column: string, options: { ascending?: boolean; referencedTable?: string } = {}) {
@@ -125,7 +131,8 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     return this;
   }
   limit(count: number, options: { referencedTable?: string } = {}) {
-    if (options.referencedTable) this.members.max = count;
+    if (options.referencedTable === "products") this.innerMax = count;
+    else if (options.referencedTable) this.members.max = count;
     else this.max = Math.min(count, 1000);
     return this;
   }
@@ -137,13 +144,13 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
       select to_jsonb(m) || jsonb_build_object('products', to_jsonb(p) || ${BALANCE}) as row from public.product_category_members m join public.products p on p.id = m.product_id
       where ${this.members.where.join(" and ")} order by ${this.members.sort.join(", ")} limit ${this.members.max}) r))`;
     if (this.table !== "product_groups") return "";
-    return `|| jsonb_build_object('products', (select coalesce(jsonb_agg(to_jsonb(p) || ${BALANCE} order by ${this.innerSort.join(", ")}), '[]') from public.products p
-      where ${["p.group_id = t.id", ...this.inner].join(" and ")}))`;
+    return `|| jsonb_build_object('products', (select coalesce(jsonb_agg(r.row), '[]') from (select to_jsonb(p) || ${BALANCE} as row from public.products p
+      where ${["p.group_id = t.id", ...this.inner].join(" and ")} ${this.innerSort.length ? `order by ${this.innerSort.join(", ")}` : ""} limit ${this.innerMax}) r))`;
   }
   private readsMembers() { return this.table === "product_categories" && this.fields.embeds.length > 0; }
   private memberRead() { return this.fields.embeds[0].fields.embeds[0].fields.names.includes("image_urls") ? "category_photos" : "category_products"; }
   private async run() {
-    const name = this.readsMembers() ? this.memberRead() : this.table;
+    const name = this.readsMembers() ? this.memberRead() : this.table === "product_groups" && !this.fields.names.includes("name") ? "group_stock" : this.table;
     reads.push(name);
     if (failing === name) return { data: null, error: { message: "boom" } };
     const sql = `select to_jsonb(t) ${this.embed()} as row from public.${this.table} t where ${this.where.join(" and ") || "true"}
@@ -673,6 +680,93 @@ describe("a store with groups", () => {
       expect(sections[`tabs:${big}`]).toHaveLength(8);
       expect(sections[`tabs:${small}`]).toHaveLength(3);
       expect(reads).toEqual(["category_products", "products"]);
+    });
+
+    /** One product with this many sizes, all in the category. Sizes of a later product are newer. */
+    async function sized(name: string, categoryId: string, count: number, stock: (size: number) => number = () => 5) {
+      clock += 1;
+      const [{ id }] = await query<{ id: string }>("insert into public.product_groups (organization_id, name, options) values ($1, $2, $3::jsonb) returning id", [
+        ORG, name, JSON.stringify([{ name: "Size", values: Array.from({ length: Math.min(count, 30) }, (_, i) => `${i}`) }, { name: "Fit", values: ["a", "b", "c", "d"] }])]);
+      const sizes = await query<{ id: string; n: number }>(`insert into public.products (organization_id, name, sku, price, weight_grams, created_at, group_id, variant_position, option_values)
+        select $1, $2::text || ' ' || n, $2::text || '-' || n, 100, 100, $3, $4, n, jsonb_build_object('Size', (n / 4)::text, 'Fit', substr('abcd', n % 4 + 1, 1)) from generate_series(0, $5::int - 1) n
+        returning id, variant_position as n`, [ORG, name, new Date(Date.UTC(2026, 0, 1, 0, clock)).toISOString(), id, count]);
+      await query(`insert into public.inventory_balances (organization_id, product_id, on_hand) select $1, u.id, u.stock from unnest($2::uuid[], $3::int[]) u(id, stock)
+        on conflict (product_id) do update set on_hand = excluded.on_hand`, [ORG, sizes.map((size) => size.id), sizes.map((size) => stock(size.n))]);
+      await query("insert into public.product_category_members (product_id, category_id, organization_id) select unnest($1::uuid[]), $2, $3", [sizes.map((size) => size.id), categoryId, ORG]);
+      return sizes.sort((a, b) => a.n - b.n).map((size) => size.id);
+    }
+    const titles = (items: Array<{ name: string; group?: { name: string } }>) => items.map((item) => item.group?.name ?? item.name);
+    const countOf = (name: string) => reads.filter((read) => read === name).length;
+
+    it("fills the tab with clothing in many sizes", async () => {
+      const shirts = await category("Shirts");
+      for (let i = 1; i <= 8; i += 1) await sized(`Shirt ${i}`, shirts, 24);
+      const mugs = await category("Mugs", await make(2, "Mug"));
+      reads = [];
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [shirts, mugs]);
+      expect(titles(sections[`tabs:${shirts}`])).toEqual([8, 7, 6, 5, 4, 3, 2, 1].map((i) => `Shirt ${i}`));
+      expect(sections[`tabs:${mugs}`]).toHaveLength(2);
+      expect(countOf("public_store_catalog_page")).toBe(1);
+    });
+
+    it("shows the other products behind a new one with 100 sizes", async () => {
+      const sale = await category("Sale", await make(7, "Mug"));
+      await sized("Ring", sale, 100);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(titles(sections[`tabs:${sale}`])).toEqual(["Ring", ...[6, 5, 4, 3, 2, 1, 0].map((i) => `Mug ${i}`)]);
+    });
+
+    it("puts older products in stock before new ones with many sizes that are sold out", async () => {
+      const sale = await category("Sale", await make(6, "Mug"));
+      for (let i = 1; i <= 9; i += 1) await sized(`Shirt ${i}`, sale, 30, () => 0);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(titles(sections[`tabs:${sale}`])).toEqual([...[5, 4, 3, 2, 1, 0].map((i) => `Mug ${i}`), "Shirt 9", "Shirt 8"]);
+    });
+
+    it("reads at most 10 such categories again, and the later ones still show what was read", async () => {
+      const shops: string[] = [];
+      for (let c = 0; c < 12; c += 1) {
+        const id = await category(`Shop ${c}`, await make(6, `Mug ${c}`));
+        await sized(`Ring ${c}`, id, 100, (size) => (size ? 0 : 5));
+        shops.push(id);
+      }
+      reads = [];
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, shops);
+      expect(shops.map((id) => sections[`tabs:${id}`].length)).toEqual([...Array(10).fill(7), 1, 1]);
+      expect(countOf("public_store_catalog_page")).toBe(10);
+      expect(reads.length).toBeLessThanOrEqual(15);
+    }, 30000);
+
+    it("counts a product as in stock when only a size outside the category is", async () => {
+      const { S, M, L } = await tee({ S: 0, M: 0, L: 5 });
+      const soldOut = await make(8, "Sold out", 0);
+      const sale = await category("Sale", [S, M, ...soldOut]);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(sections[`tabs:${sale}`][0]).toMatchObject({ id: L, inStock: true });
+      expect(sections[`tabs:${sale}`]).toHaveLength(8);
+
+      await hide(L);
+      const without = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Cups")]);
+      expect(ids(without[`tabs:${sale}`])).toEqual(soldOut.toReversed());
+    });
+
+    it("counts a product as in stock when only a size past the limit is", async () => {
+      const sale = await category("Sale");
+      const sizes = await sized("Ring", sale, 100, () => 0);
+      for (let i = 1; i <= 8; i += 1) await sized(`Shirt ${i}`, sale, 12, () => 0);
+      const last = [...sizes].sort().at(-1)!;
+      await query("update public.inventory_balances set on_hand = 5 where product_id = $1", [last]);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(sections[`tabs:${sale}`][0]).toMatchObject({ id: last, inStock: true, group: { name: "Ring" } });
+      expect(sections[`tabs:${sale}`]).toHaveLength(8);
+    });
+
+    it.each(["public_store_catalog_page", "group_stock"])("still shows products when the %s read fails", async (name) => {
+      const sale = await category("Sale", await make(3, "Mug"));
+      await sized("Ring", sale, 100, () => 0);
+      failing = name;
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(titles(sections[`tabs:${sale}`])).toEqual(name === "group_stock" ? ["Mug 2", "Mug 1", "Mug 0", "Ring"] : ["Ring"]);
     });
 
     it("leaves the rest of the store standing when that read fails", async () => {
