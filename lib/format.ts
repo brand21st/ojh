@@ -28,6 +28,12 @@ export function formatNumber(value: number | string | null | undefined) {
   return new Intl.NumberFormat("en-IN").format(amount);
 }
 
+/** A change against an earlier period, to one decimal: +51.2%, -33.3%, 0%. */
+export function formatPercentChange(change: number) {
+  const rounded = Math.round(change * 10) / 10 || 0;
+  return `${rounded > 0 ? "+" : ""}${formatNumber(rounded)}%`;
+}
+
 export function formatDate(value: string | Date | null | undefined, withTime = false) {
   if (!value) return "—";
   const date = typeof value === "string" ? parseISO(value) : value;
