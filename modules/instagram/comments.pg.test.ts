@@ -13,6 +13,7 @@ vi.mock("@/modules/openrouter/platform-config", async (original) => ({ ...(await
 import { runDueReply, sendToCustomer } from "@/modules/instagram/reply";
 import { campaignText } from "@/modules/instagram/comments";
 import { loadConnection } from "@/modules/instagram/connection";
+import { productsForPost } from "@/modules/instagram/post-products";
 import { processEvent } from "@/modules/instagram/process";
 import { ORG, OTHER_ORG, addProduct, addSizes, createShopDb, resetShops, scriptedChat } from "@/modules/instagram/reply.testkit";
 import { parseEvents, saveEvents } from "@/modules/instagram/webhook";
@@ -648,24 +649,31 @@ describe("when something goes wrong", () => {
     ["one call fails", { when: "before", dies: false }],
     ["one answer is lost", { when: "after", dies: false }],
   ] as const;
-  const COURSES = [["at the first try", 0, false], ["after a rate limit", 1, false], ["after a failed AI pick", 0, true]] as const;
+  /** With the minutes between the rounds. */
+  const COURSES = [
+    ["at the first try", 0, null, Array(5).fill(3)],
+    ["after a rate limit", 1, null, Array(5).fill(3)],
+    ["after a failed call to the AI", 0, "call", Array(9).fill(3)],
+    ["after an AI answer of no use", 0, "answer", [3, 3, 3, 3, 125, 3, 3, 3, 3]],
+  ] as Array<[string, number, "call" | "answer" | null, number[]]>;
   /** Every database call goes wrong once, from the comment to the end of all its waits. The echo of a DM that arrived comes last. */
-  it.each(COURSES.flatMap(([course, limits, ai]) => FAULTS.map(([name, kind]) => [`${course}, ${name}`, kind, limits, ai] as const)))(
+  it.each(COURSES.flatMap(([course, limits, ai, waits]) => FAULTS.map(([name, kind]) => [`${course}, ${name}`, kind, limits, ai, waits] as const)))(
     "never doubles a DM and never loses a comment without a trace: %s",
-    async (_name, kind, limits, ai) => {
-      const rounds = ai ? 9 : 5;
+    async (_name, kind, limits, ai, waits) => {
       const play = async (at: number) => {
         await reset();
         await newCampaign({ public_replies: ["Sent!"], ...(ai ? { product_mode: "ai", product_ids: [] } : {}) });
         dmAnswers.push(...Array(limits).fill(RATE_LIMIT));
-        if (ai) aiSays = () => (aiCalls.length === 1 ? "I cannot say." : JSON.stringify([saree]));
+        mocks.ai.enabled = ai !== "call";
+        if (ai) aiSays = () => (ai === "answer" && aiCalls.length === 1 ? "I cannot say." : JSON.stringify([saree]));
         const [id] = await save(payload());
         fault = { at, ...kind };
         await processEvent(admin, id).catch(() => null);
-        for (let round = 0; round < rounds; round += 1) {
+        for (const minutes of waits) {
           dead = false;
-          await later(3 * MINUTE);
+          await later(minutes * MINUTE);
           await runDue();
+          mocks.ai.enabled = true;
         }
         dead = false;
         return calls;
@@ -680,7 +688,7 @@ describe("when something goes wrong", () => {
         if (kind.dies) expect(arrived.length, where).toBeLessThanOrEqual(1);
         else expect(arrived, where).toHaveLength(1);
         expect(publicReplies.length, where).toBeLessThanOrEqual(1);
-        if (arrived.length) await echo(arrived[0], { at: Date.now() - (rounds * 3 + 1) * MINUTE });
+        if (arrived.length) await echo(arrived[0], { at: Date.now() - (waits.reduce((sum, minutes) => sum + minutes, 1)) * MINUTE });
         expect(await states(), where).toEqual([arrived.length ? "sent" : "unknown"]);
         expect(await messages(), where).toMatchObject(arrived.map(({ text, mid }) => ({ sender: "rule", send_status: "sent", text, ig_message_id: mid })));
         expect(await claims(), where).toHaveLength(1);
@@ -781,13 +789,15 @@ describe("products", () => {
       expect(aiCalls).toHaveLength(failed);
       expect(await sends()).toEqual([]);
       // Longer than 5 attempts would last.
-      aiSays = () => "Sorry, I cannot help.";
+      mocks.ai = { enabled: false, apiKey: "test" };
       for (let round = 0; round < 7; round += 1) {
         await later(11 * MINUTE);
         await runDue();
       }
-      expect(aiCalls).toHaveLength(failed + 7);
+      expect(aiCalls).toHaveLength(failed);
+      expect(logs.filter((line) => line.includes("instagram.post_pick_failed"))).toHaveLength(8);
       expect((await events()).map(({ status, attempts }) => [status, attempts])).toEqual([["new", 0], ["new", 0]]);
+      mocks.ai = { enabled: true, apiKey: "test" };
       aiSays = () => JSON.stringify([saree]);
       await later(11 * MINUTE);
       await runDue();
@@ -799,12 +809,16 @@ describe("products", () => {
     it.each([
       ["the store is closed", "update storefront_settings set published = false", "update storefront_settings set published = true"],
       ["all is sold out", "update inventory_balances set on_hand = 0", "update inventory_balances set on_hand = 5"],
-    ])("does not remember a pick made while %s", async (_name, close, open) => {
+    ])("remembers for one minute only that %s", async (_name, close, open) => {
       await pg.exec(close);
       await comment();
       expect(await states()).toEqual(["no_products"]);
-      expect(await pickRow()).toMatchObject({ picked_product_ids: null, picked_at: null, pick_tried_at: null });
       await pg.exec(open);
+      await comment({ from: "556" });
+      expect(await states()).toEqual(["no_products", "no_products"]);
+      expect(await events()).toMatchObject([{ status: "done" }, { status: "done" }]);
+      expect(aiCalls).toEqual([]);
+      await later(MINUTE + 1000);
       await comment();
       expect(aiCalls).toHaveLength(1);
       expect(dms).toHaveLength(1);
@@ -816,11 +830,11 @@ describe("products", () => {
       expect(await sends()).toEqual([]);
       expect(await events()).toMatchObject([{ status: "new", attempts: 0 }]);
       aiSays = () => '["40000000-0000-4000-8000-0000000000ff"]';
-      await later(11 * MINUTE);
+      await later(2 * HOUR + MINUTE);
       await runDue();
       expect(await sends()).toEqual([]);
       aiSays = () => "```json\n[]\n```";
-      await later(11 * MINUTE);
+      await later(2 * HOUR + MINUTE);
       await runDue();
       expect(await states()).toEqual(["no_products"]);
       expect((await pickRow()).picked_product_ids).toEqual([]);
@@ -846,11 +860,94 @@ describe("products", () => {
       expect(aiCalls).toHaveLength(2);
       expect(dms).toHaveLength(3);
       expect((await pickRow()).picked_product_ids).toEqual([saree]);
-      await later(11 * MINUTE);
+      await later(2 * HOUR + MINUTE);
       aiSays = () => "[]";
       await comment({ from: "558" });
       expect(aiCalls).toHaveLength(3);
       expect((await pickRow()).picked_product_ids).toEqual([]);
+    });
+
+    it("asks again only after 2 hours when the answer was no use, and uses the old pick meanwhile", async () => {
+      aiSays = () => "I cannot say.";
+      await comment();
+      const [event] = await events();
+      expect(event).toMatchObject({ status: "new", attempts: 0 });
+      expect((event.run_after.getTime() - Date.now()) / MINUTE).toBeCloseTo(120, 0);
+      await later(100 * MINUTE);
+      await comment({ from: "556" });
+      expect(aiCalls).toHaveLength(1);
+      expect(((await events())[1].run_after.getTime() - Date.now()) / MINUTE).toBeCloseTo(20, 0);
+      aiSays = () => JSON.stringify([saree]);
+      await later(21 * MINUTE);
+      await runDue();
+      await later(MINUTE);
+      await runDue();
+      expect(aiCalls).toHaveLength(2);
+      expect(dms).toHaveLength(2);
+      await later(DAY + MINUTE);
+      aiSays = () => "I cannot say.";
+      await comment({ from: "557" });
+      await later(100 * MINUTE);
+      await comment({ from: "558" });
+      expect(aiCalls).toHaveLength(3);
+      expect(dms).toHaveLength(4);
+    });
+
+    it("does not use an old answer that nothing fits while the new question runs or after it failed", async () => {
+      aiSays = () => "[]";
+      await comment();
+      await later(DAY + MINUTE);
+      let meanwhile: Promise<unknown> = Promise.resolve();
+      aiSays = async () => {
+        await (meanwhile = comment({ from: "557" }));
+        return "I cannot say.";
+      };
+      await comment({ from: "556" });
+      await meanwhile;
+      await comment({ from: "558" });
+      expect(aiCalls).toHaveLength(2);
+      expect(await states()).toEqual(["no_products"]);
+      expect((await events()).slice(1).map(({ status, attempts }) => [status, attempts])).toEqual(Array(3).fill(["new", 0]));
+      aiSays = () => JSON.stringify([saree]);
+      await later(2 * HOUR + MINUTE);
+      await runDue();
+      await later(MINUTE);
+      await runDue();
+      expect(aiCalls).toHaveLength(3);
+      expect(dms).toHaveLength(3);
+    });
+
+    it.each(["an answer", "nothing to choose from"])("does not ask again when another comment got %s since the post was read", async (found) => {
+      await comment();
+      await pg.exec("update instagram_posts set picked_product_ids = null, picked_at = null");
+      if (found !== "an answer") await pg.exec("update inventory_balances set on_hand = 0");
+      const conn = (await loadConnection(real, ORG))!;
+      let first = true;
+      const slow = {
+        rpc: real.rpc.bind(real),
+        from(table: string) {
+          const query = real.from(table);
+          if (table !== "instagram_posts" || !first) return query;
+          first = false;
+          const select = query.select.bind(query) as (columns: string) => { maybeSingle: () => PromiseLike<unknown> };
+          return {
+            select(columns: string) {
+              const chain = select(columns);
+              const read = chain.maybeSingle.bind(chain);
+              chain.maybeSingle = async () => {
+                const row = await read();
+                await comment({ from: "556" });
+                await pg.exec("update inventory_balances set on_hand = 5");
+                return row;
+              };
+              return chain;
+            },
+          };
+        },
+      } as unknown as SupabaseClient;
+      const asked = aiCalls.length;
+      expect(await productsForPost(slow, conn, "token", "reel")).toHaveProperty("until");
+      expect(aiCalls).toHaveLength(asked + (found === "an answer" ? 1 : 0));
     });
 
     it("takes over from a worker that died while the AI was choosing", async () => {

@@ -20,6 +20,10 @@ const PICK_CALL_MS = 12_000;
 const PICKING_MS = MINUTE_MS;
 /** After a failed pick, nobody asks the AI about this post again for so long. */
 const PICK_AGAIN_MS = 10 * MINUTE_MS;
+/** The same after an answer of no use: it was paid for, and the next one is likely no better. */
+const NO_USE_AGAIN_MS = 2 * 60 * MINUTE_MS;
+/** A store that is closed or sold out can open again soon. */
+const NOTHING_LASTS_MS = MINUTE_MS;
 const LOOK_AGAIN_MS = 20_000;
 const CAPTION_CHARS = 2000;
 /** A search takes 6 words. */
@@ -33,7 +37,10 @@ const PICK_PROMPT = [
   'Answer only with a JSON list of product ids from the list, such as ["id"], or [].',
 ].join("\n");
 
-/** `picked_at`: when the products were picked. `pick_tried_at`: when the last question began that has brought nothing yet. */
+/**
+ * `picked_at`: when the products were picked, or up to a day earlier for a result that lasts less long.
+ * `pick_tried_at`: when the last question began that has brought nothing yet, or up to 2 hours later when the next one must wait longer.
+ */
 type PostRow = { caption: string | null; picked_product_ids: string[] | null; picked_at: string | null; pick_tried_at: string | null };
 
 const wait = (ms: number) => ({ until: new Date(Date.now() + ms) });
@@ -71,10 +78,10 @@ function readPicks(answer: string, offered: string[]): string[] | null {
   return ids.length ? [...new Set(ids)].slice(0, MAX_PICKS) : null;
 }
 
-/** One question to the AI. Null when the shop has nothing to choose from now. Throws when there is no clear answer. */
-async function askForProducts(admin: SupabaseClient, organizationId: string, caption: string): Promise<string[] | null> {
+/** One question to the AI. "nothing" when the shop has nothing to choose from now, "no use" for an unclear answer. Throws when the call fails. */
+async function askForProducts(admin: SupabaseClient, organizationId: string, caption: string): Promise<string[] | "nothing" | "no use"> {
   const products = await candidates(admin, organizationId, caption);
-  if (!products.length) return null;
+  if (!products.length) return "nothing";
   const config = await getPlatformOpenRouterConfig();
   if (!config.enabled || !config.apiKey) throw new Error("The AI is switched off.");
   const models = sidekickModels();
@@ -98,9 +105,8 @@ async function askForProducts(admin: SupabaseClient, organizationId: string, cap
     config.apiKey
   );
   const ids = readPicks(answer.choices?.[0]?.message?.content ?? "", products.map(({ id }) => id));
-  if (!ids) throw new Error("The AI gave no clear answer.");
-  logInfo("instagram.post_products_chosen", { organizationId, offered: products.length, chosen: ids.length, model: answer.model, aiIn: answer.usage?.prompt_tokens, aiOut: answer.usage?.completion_tokens });
-  return ids;
+  logInfo("instagram.post_products_chosen", { organizationId, offered: products.length, chosen: ids?.length ?? null, model: answer.model, aiIn: answer.usage?.prompt_tokens, aiOut: answer.usage?.completion_tokens });
+  return ids ?? "no use";
 }
 
 /** Null when Instagram does not show us this post. */
@@ -148,32 +154,47 @@ async function readPost(admin: SupabaseClient, conn: Connection, token: string, 
 
 /**
  * The products AI chose for this post, or when to look again. The choice depends on the post alone, so one comment asks
- * and the others use the answer for 24 hours. While a question runs or after it failed, an older pick still serves; without
- * one the comment waits. Throws when Instagram or the database does not answer, never because of the AI.
+ * and the others use the answer for 24 hours. While a question runs or after it failed, an older pick still serves
+ * when it has products; without one the comment waits. Throws when Instagram or the database does not answer, never because of the AI.
  */
 export async function productsForPost(admin: SupabaseClient, conn: Connection, token: string, mediaId: string): Promise<string[] | { until: Date }> {
   const post = await readPost(admin, conn, token, mediaId);
   if (!post?.caption?.trim()) return [];
-  const { picked_product_ids: picked, pick_tried_at: triedAt } = post;
-  if (picked && since(post.picked_at) < PICK_LASTS_MS) return picked;
+  const { picked_product_ids: picked, picked_at: pickedAt, pick_tried_at: triedAt } = post;
+  if (picked && since(pickedAt) < PICK_LASTS_MS) return picked;
+  const old = picked?.length ? picked : null;
   const tried = since(triedAt);
-  if (tried < PICKING_MS) return picked ?? wait(LOOK_AGAIN_MS);
-  if (tried < PICK_AGAIN_MS) return picked ?? wait(PICK_AGAIN_MS - tried);
+  // Well in the future is a longer wait, a little is only another server's clock.
+  if (Math.abs(tried) < PICKING_MS) return old ?? wait(LOOK_AGAIN_MS);
+  if (tried < PICK_AGAIN_MS) return old ?? wait(PICK_AGAIN_MS - tried);
 
   const change = (values: Partial<PostRow>) =>
     admin.from("instagram_posts").update(values).eq("organization_id", conn.organizationId).eq("connection_id", conn.id).eq("media_id", mediaId);
   const mine = new Date().toISOString();
-  const claim = change({ pick_tried_at: mine });
-  const won = unwrap<unknown[]>("take a pick", await (triedAt ? claim.eq("pick_tried_at", triedAt) : claim.is("pick_tried_at", null)).select("media_id"));
-  if (!won.length) return picked ?? wait(LOOK_AGAIN_MS);
+  let claim = change({ pick_tried_at: mine });
+  // Both as they were read: another comment may have asked, and even finished, since.
+  claim = triedAt ? claim.eq("pick_tried_at", triedAt) : claim.is("pick_tried_at", null);
+  claim = pickedAt ? claim.eq("picked_at", pickedAt) : claim.is("picked_at", null);
+  const won = unwrap<unknown[]>("take a pick", await claim.select("media_id"));
+  if (!won.length) return old ?? wait(LOOK_AGAIN_MS);
+  const failed = (message: string) => logError("instagram.post_pick_failed", { organizationId: conn.organizationId, connectionId: conn.id, message });
   try {
-    const ids = await askForProducts(admin, conn.organizationId, post.caption);
-    // A store that is closed or sold out now can open in five minutes, so that is not remembered.
-    const result = ids ? { picked_product_ids: ids, picked_at: mine, pick_tried_at: null } : { pick_tried_at: null };
-    unwrap("save a pick", await change(result).eq("pick_tried_at", mine));
-    return ids ?? picked ?? [];
+    const found = await askForProducts(admin, conn.organizationId, post.caption);
+    const save = async (values: Partial<PostRow>) => unwrap("save a pick", await change(values).eq("pick_tried_at", mine));
+    if (found === "no use") {
+      failed("The AI gave no clear answer.");
+      await save({ pick_tried_at: new Date(Date.now() + NO_USE_AGAIN_MS - PICK_AGAIN_MS).toISOString() });
+      return old ?? wait(NO_USE_AGAIN_MS);
+    }
+    if (found === "nothing") {
+      // The old products stay for later. They are not for sale now, so nothing is sent.
+      await save({ picked_product_ids: old ?? [], picked_at: new Date(Date.now() - PICK_LASTS_MS + NOTHING_LASTS_MS).toISOString(), pick_tried_at: null });
+      return old ?? [];
+    }
+    await save({ picked_product_ids: found, picked_at: mine, pick_tried_at: null });
+    return found;
   } catch (error) {
-    logError("instagram.post_pick_failed", { organizationId: conn.organizationId, connectionId: conn.id, message: error instanceof Error ? error.message : "unknown" });
-    return picked ?? wait(PICK_AGAIN_MS);
+    failed(error instanceof Error ? error.message : "unknown");
+    return old ?? wait(PICK_AGAIN_MS);
   }
 }
