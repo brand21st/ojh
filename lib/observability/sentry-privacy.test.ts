@@ -30,6 +30,7 @@ async function optionsOf(load: () => Promise<unknown>): Promise<Options> {
 
 // Not written where it is used: an error carries the source lines around it.
 const DB_PHONE = "LEAK-DBPHONE";
+const INSTAGRAM_PERSON = "1784100000000002";
 
 const CONFIGS = [
   ["server", () => import("@/sentry.server.config")],
@@ -105,6 +106,27 @@ describe.each(CONFIGS)("%s traces", (_name, load) => {
   });
 });
 
+describe.each(CONFIGS)("%s Instagram calls", (_name, load) => {
+  it("hides the number of the customer or comment in the address", async () => {
+    vi.resetModules();
+    const { beforeSend, beforeSendSpan } = await optionsOf(load);
+    const url = "https://graph.instagram.com/v27.0/1784100000000001/replies";
+    const hidden = "https://graph.instagram.com/v27.0/:id/replies";
+    expect(beforeSend?.({ breadcrumbs: [{ category: "fetch", data: { url } }] } as never, {} as never)).toEqual({
+      breadcrumbs: [{ category: "fetch", data: { url: hidden } }],
+    });
+    expect(
+      beforeSendSpan?.({
+        name: `POST ${url}`,
+        attributes: { "url.full": url, "url.path": "/v27.0/1784100000000001/replies", "http.response.status_code": 200 },
+      } as never)
+    ).toEqual({
+      name: `POST ${hidden}`,
+      attributes: { "url.full": hidden, "url.path": "/v27.0/:id/replies", "http.response.status_code": 200 },
+    });
+  });
+});
+
 describe("what the server sends", () => {
   let sent = "";
   const close: Array<() => void> = [];
@@ -137,6 +159,7 @@ describe("what the server sends", () => {
       // Sentry copies the body from "data" listeners, which is how Next.js reads it.
       await new Promise((resolve) => request.on("data", () => undefined).on("end", resolve));
       await (await fetch(`${database}/rest/v1/customers?phone=eq.${DB_PHONE}`)).text();
+      await (await fetch(`${database}/v27.0/${INSTAGRAM_PERSON}?fields=name`)).text();
       Sentry.captureException(new Error("probe-error"));
       response.end("ok");
     });
@@ -178,6 +201,7 @@ describe("what the server sends", () => {
     ["phone in the body", "9876543210"],
     ["page query", "LEAK-QUERY"],
     ["database lookup", DB_PHONE],
+    ["Instagram number of a customer", INSTAGRAM_PERSON],
     ["cookie", "LEAK-COOKIE"],
     ["referring page query", "LEAK-REFERER"],
     ["IP address", "203.0.113.77"],

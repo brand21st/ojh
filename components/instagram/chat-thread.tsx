@@ -216,7 +216,7 @@ function Composer({ chat, locked }: { chat: ChatDetail; locked: string | null })
       <div className="flex items-end gap-2">
         <Textarea
           dir="auto"
-          aria-label={`Reply to ${customerName(chat)}`}
+          aria-label="Your reply"
           aria-describedby="instagram-reply-help"
           rows={2}
           value={text}
@@ -357,13 +357,14 @@ export function ChatThread({
     <section
       ref={thread}
       tabIndex={-1}
-      aria-label={`Chat with ${customerName(chat)}`}
+      // Not aria-label: error reports describe a clicked element and its parents by it, and would carry the name.
+      aria-labelledby="instagram-chat-name"
       className="flex scroll-mt-20 outline-none h-[calc(100svh-9rem)] min-h-[26rem] flex-col lg:h-full lg:min-h-0"
     >
       <header className="flex items-center gap-2 border-b border-border px-3 py-2 lg:px-4 lg:py-3">
         {back}
         <div className="min-w-0">
-          <h2 className="truncate text-sm font-semibold text-ink">{customerName(chat)}</h2>
+          <h2 id="instagram-chat-name" className="truncate text-sm font-semibold text-ink">{customerName(chat)}</h2>
           {chat.name && chat.username ? <p className="truncate text-xs text-muted">@{chat.username}</p> : null}
         </div>
       </header>

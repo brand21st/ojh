@@ -327,3 +327,13 @@ it("does not say that the AI is answering after the 24 hours", async () => {
   expect(host.textContent).not.toContain("AI is answering");
   expect(host.textContent).toContain("answers when the customer writes again");
 });
+
+it("keeps the customer's name out of the labels that error reports copy", async () => {
+  await show();
+  const labels = [...host.querySelectorAll("*")].flatMap((element) => ["aria-label", "title", "alt", "name"].map((key) => element.getAttribute(key) ?? ""));
+  expect(labels).toContain("Your reply");
+  expect(labels.join(" ")).not.toMatch(/asha/i);
+  // The chat is still named for screen readers.
+  const thread = host.querySelector("section[aria-labelledby]")!;
+  expect(host.querySelector(`#${thread.getAttribute("aria-labelledby")}`)?.textContent).toBe("Asha");
+});

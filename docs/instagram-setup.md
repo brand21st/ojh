@@ -85,7 +85,7 @@ The OpenRouter key is set in the PostBus admin settings, not here. The number of
 
 Do not change this order.
 
-The release branch is `release/instagram-on-cd1bf27`: Instagram joined with what was live on 26 December 2026 (`cd1bf27`). **[Developer]** Before step 2, check in Coolify which version is live. If it is a newer one, join that in first and run the tests again, or the release takes other people's work off the site.
+The release branch is `release/instagram-on-32a658e`: Instagram joined with what was live on 26 December 2026 (`32a658e`). **[Developer]** Before step 2, check in Coolify which version is live. If it is a newer one, join that in first and run the tests again, or the release takes other people's work off the site.
 
 1. **[Owner]** **Read and approve the privacy text** (`/privacy`, section 5, and `/instagram-data`) before anything is released. It promises that phone numbers, emails, long numbers and postal addresses are removed before text goes to the AI, so the code that does this must be in the same release. It also says what is kept about people who comment, and for how long.
 2. **[Developer]** **Back up the database.** Check that the backup finished.

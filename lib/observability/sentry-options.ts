@@ -79,11 +79,21 @@ function dropQuery(record: Record<string, unknown> | undefined, keys: string[]) 
   }
 }
 
-/** Removes the query from the addresses that `urlQueryParams` does not cover. */
+/** Calls to Instagram carry the number of a customer or comment in the path: /v27.0/<number>. */
+function hideInstagramIds(record: Record<string, unknown> | undefined) {
+  for (const [key, value] of Object.entries(record ?? {})) {
+    if (record && typeof value === "string") record[key] = value.replace(/(\/v\d+\.\d+\/)\d+/g, "$1:id");
+  }
+}
+
+/** Removes the query from the addresses that `urlQueryParams` does not cover, and Instagram numbers. */
 export function dropUrlQueries<T extends EventWithAddresses>(event: T): T {
   dropQuery(event.request, ["url"]);
   dropQuery(event.contexts?.nextjs, ["request_path"]);
-  for (const breadcrumb of event.breadcrumbs ?? []) dropQuery(breadcrumb.data, ["url", "from", "to"]);
+  for (const breadcrumb of event.breadcrumbs ?? []) {
+    dropQuery(breadcrumb.data, ["url", "from", "to"]);
+    hideInstagramIds(breadcrumb.data);
+  }
   return event;
 }
 
@@ -91,5 +101,7 @@ export function dropUrlQueries<T extends EventWithAddresses>(event: T): T {
 export function dropSpanQueries<T extends { name?: string; attributes?: Record<string, unknown> }>(span: T): T {
   dropQuery(span, ["name"]);
   dropQuery(span.attributes, ["http.target", "http.url", "next.span_name", "sentry.segment.name"]);
+  hideInstagramIds(span);
+  hideInstagramIds(span.attributes);
   return span;
 }
