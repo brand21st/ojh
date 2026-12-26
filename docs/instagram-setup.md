@@ -15,11 +15,11 @@ Never write a secret, token or customer's details in this file.
 
 ### Before you start
 
-1. **[Owner]** Check in the Meta App Dashboard that "Instagram API with Instagram login" is still offered to a new app. If Meta offers only a newer login, stop: the login code must be changed first. **[Assumed]** that it is still offered.
+1. **[Owner]** Use the existing VaChat app (owner's choice, 26 December 2026). Do not create a new app for this code: Meta's guide (updated 11 November 2026) says new apps cannot set up "Instagram API with Instagram login", only the newer Unified login. Apps that already have it keep working, with no end date given. **[Meta]** Moving to Unified login later needs new login, token, address and webhook code, a new App Review, and every seller connects again.
 2. **[Owner]** The Instagram account must be professional (Business or Creator) and public. **[Meta]** for professional.
 3. **[Owner]** Until Meta approves the app, only accounts that you own, manage or add in the dashboard can connect. Other sellers need Advanced Access, which needs App Review and Business Verification. **[Meta]**
 4. **[Owner]** Add the shop's test account in the dashboard under App roles as an **Instagram Tester**. Then open Instagram with that account and accept the invitation: Settings, Apps and websites, Tester invites. Without this the login is refused. **[Assumed]**
-5. **[Owner]** Switch the app to **Live** mode before the tests in part 6. In Development mode Meta may send only test events from the dashboard and none for real messages. **[Assumed]** Live mode asks for the privacy address below, and does not replace App Review.
+5. **[Owner]** The app must be in **Live** mode for the tests in part 6. The VaChat app is already published, and its business is verified. Live mode does not replace App Review.
 
 ### Addresses to enter
 
@@ -31,7 +31,7 @@ Never write a secret, token or customer's details in this file.
 | Webhook callback | `https://www.postbus.in/api/webhooks/instagram` |
 | Deauthorize callback | `https://www.postbus.in/api/instagram/deauthorize` |
 | Data deletion request | `https://www.postbus.in/api/instagram/data-deletion` |
-| Privacy policy | `https://www.postbus.in/privacy` |
+| Privacy policy | Leave VaChat's own address in the app's basic settings: the app is shared with VaChat. How the reviewer sees PostBus's policy (`https://www.postbus.in/privacy`) must be settled before App Review. |
 
 The return address must match letter for letter. If the dashboard adds a slash at the end, remove it. If it cannot be removed, logins will be refused: report it, do not work around it.
 
