@@ -141,6 +141,9 @@ export function resolvePrice(rules: PricingRule[], query: PriceQuery): PricingRu
 export function countryFromE164(phone: string | null | undefined): string {
   const digits = (phone ?? "").replace(/\D/g, "");
   if (digits.startsWith("91") && digits.length === 12) return "IN";
+  // Orders store Indian numbers without +91, and the sender adds it. Checked before
+  // the other prefixes: 9715551234 is an Indian mobile, not a UAE one.
+  if (digits.length === 10 && !(phone ?? "").trim().startsWith("+")) return "IN";
   if (digits.startsWith("971")) return "AE";
   if (digits.startsWith("966")) return "SA";
   if (digits.startsWith("44")) return "GB";
