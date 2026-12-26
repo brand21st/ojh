@@ -3,80 +3,16 @@ import { z } from "zod";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { fetchAll, fetchAllIn } from "@/lib/supabase/fetch-all";
 import { loadBooksContext, type BooksContext } from "@/modules/ai-accountant/books-context";
-import { computeGst, stateCodeFromName } from "@/modules/ai-accountant/gst";
 import { buildGstr1, buildGstr3b, type CreditLedger, type SupplyLine } from "@/modules/ai-accountant/gst-returns";
-import { itemKey, loadOrderLines, type OrderLine } from "@/modules/ai-accountant/items";
+import { loadOrderLines } from "@/modules/ai-accountant/items";
 import { loadOrderEntries, loadPeriodParcels, returnDate, sentParcels } from "@/modules/ai-accountant/ledger/collect";
+import { gstTotal } from "@/modules/ai-accountant/ledger/posting-rules";
 import { paiseFromNumeric } from "@/modules/ai-accountant/money";
+import { loadRates, loadStates, orderGst } from "@/modules/ai-accountant/order-gst";
 import { istDate, monthPeriod } from "@/modules/ai-accountant/period";
 import { accountTotals } from "@/modules/ai-accountant/reports/service";
 
 const GSTIN_RE = /^[0-9]{2}[A-Z0-9]{13}$/;
-
-/** Largest-remainder allocation of a total across weights (integers). */
-export function allocate(totalPaise: number, weights: number[]): number[] {
-  const sum = weights.reduce((a, b) => a + b, 0);
-  if (sum <= 0) return weights.map((_, i) => (i === 0 ? totalPaise : 0));
-  const raw = weights.map((w) => (totalPaise * w) / sum);
-  const out = raw.map(Math.floor);
-  let rest = totalPaise - out.reduce((a, b) => a + b, 0);
-  const order = raw.map((value, index) => ({ index, frac: value - Math.floor(value) })).sort((a, b) => b.frac - a.frac);
-  for (const { index } of order) {
-    if (rest <= 0) break;
-    out[index]! += 1;
-    rest -= 1;
-  }
-  return out;
-}
-
-type RateInfo = { rateBps: number; hsn: string | null };
-
-/** Turns one order into GST supply lines; goods value is scaled to the order total. */
-export function orderSupplyLines(input: {
-  order: { id: string; orderNumber: string; date: string; totalPaise: number; shippingPaise: number; customerGstin: string | null };
-  lines: OrderLine[];
-  rateFor: (line: OrderLine) => RateInfo | null;
-  merchantState: string;
-  placeOfSupply: string | null;
-  inclusive: boolean;
-  isReturn: boolean;
-}): { lines: SupplyLine[]; missing: string | null } {
-  if (!input.placeOfSupply) return { lines: [], missing: "place_of_supply" };
-  const rates = input.lines.map((line) => input.rateFor(line));
-  if (!input.lines.length || rates.some((rate) => !rate)) return { lines: [], missing: "tax_rate" };
-  const goodsPaise = Math.max(0, input.order.totalPaise - input.order.shippingPaise);
-  const shares = allocate(goodsPaise, input.lines.map((line) => line.unitPricePaise * line.quantity));
-  const principal = rates.reduce((best, rate) => (rate!.rateBps > best!.rateBps ? rate : best), rates[0])!;
-  const parts: Array<{ amount: number; rate: RateInfo }> = shares.map((amount, i) => ({ amount, rate: rates[i]! }));
-  // Shipping billed with goods is a composite supply taxed at the principal supply's rate.
-  if (input.order.shippingPaise > 0) parts.push({ amount: input.order.shippingPaise, rate: principal });
-  const out: SupplyLine[] = [];
-  for (const part of parts) {
-    if (part.amount <= 0) continue;
-    const gst = computeGst({
-      amountPaise: part.amount,
-      inclusive: input.inclusive,
-      rateBps: part.rate.rateBps,
-      merchantState: input.merchantState,
-      placeOfSupplyState: input.placeOfSupply,
-    });
-    out.push({
-      orderId: input.order.id,
-      orderNumber: input.order.orderNumber,
-      date: input.order.date,
-      placeOfSupply: input.placeOfSupply,
-      customerGstin: input.order.customerGstin,
-      hsn: part.rate.hsn,
-      rateBps: part.rate.rateBps,
-      taxablePaise: gst.taxablePaise,
-      cgstPaise: gst.cgstPaise,
-      sgstPaise: gst.sgstPaise,
-      igstPaise: gst.igstPaise,
-      isReturn: input.isReturn,
-    });
-  }
-  return { lines: out, missing: null };
-}
 
 function customerGstinFrom(metadata: unknown): string | null {
   const meta = (metadata ?? {}) as Record<string, unknown>;
@@ -86,28 +22,6 @@ function customerGstinFrom(metadata: unknown): string | null {
     if (GSTIN_RE.test(gstin)) return gstin;
   }
   return null;
-}
-
-/** Rate and HSN of an order line: the item's own, then the seller's defaults. Null without a rate. */
-async function loadRates(supabase: SupabaseClient, organizationId: string) {
-  const [items, { data: settings, error }] = await Promise.all([
-    fetchAll<{ item_key: string; hsn_sac: string | null; rate_bps: number | null }>((from, to) =>
-      supabase
-        .from("accounting_items")
-        .select("item_key, hsn_sac, rate_bps")
-        .eq("organization_id", organizationId)
-        .order("item_key")
-        .range(from, to)
-    ),
-    supabase.from("accounting_settings").select("default_rate_bps, default_hsn").eq("organization_id", organizationId).maybeSingle(),
-  ]);
-  if (error) throw new Error(error.message, { cause: error });
-  const byKey = new Map(items.map((row) => [row.item_key, row]));
-  return (line: OrderLine): RateInfo | null => {
-    const item = byKey.get(itemKey(line));
-    const rateBps = item?.rate_bps ?? settings?.default_rate_bps ?? null;
-    return rateBps === null ? null : { rateBps, hsn: item?.hsn_sac ?? settings?.default_hsn ?? null };
-  };
 }
 
 /** Orders with a return in the books in a month. A later parcel change can hide them from the parcel search. */
@@ -141,7 +55,7 @@ async function supplyLinesForMonth(supabase: SupabaseClient, organizationId: str
   );
   const books = await loadOrderEntries(supabase, organizationId, orderIds);
   const inMonth = (date: string) => date >= month.from && date <= month.to;
-  const events: Array<{ orderId: string; date: string; addressId: string | null; isReturn: boolean }> = [];
+  const events: Array<{ orderId: string; date: string; soldOn: string; addressId: string | null; isReturn: boolean }> = [];
   for (const orderId of orderIds) {
     const own = parcels.get(orderId) ?? [];
     const first = sentParcels(own)[0];
@@ -150,8 +64,8 @@ async function supplyLinesForMonth(supabase: SupabaseClient, organizationId: str
     const soldOn = istDate(first.booked_at!);
     const posted = books.get(orderId)?.find((entry) => entry.event === "rto" && !entry.reversed);
     const returnedOn = posted?.date ?? returnDate(own, soldOn);
-    if (inMonth(soldOn)) events.push({ orderId, date: soldOn, addressId, isReturn: false });
-    if (returnedOn && inMonth(returnedOn)) events.push({ orderId, date: returnedOn, addressId, isReturn: true });
+    if (inMonth(soldOn)) events.push({ orderId, date: soldOn, soldOn, addressId, isReturn: false });
+    if (returnedOn && inMonth(returnedOn)) events.push({ orderId, date: returnedOn, soldOn, addressId, isReturn: true });
   }
 
   const eventOrderIds = events.map((event) => event.orderId);
@@ -161,39 +75,41 @@ async function supplyLinesForMonth(supabase: SupabaseClient, organizationId: str
       order_number: string | null;
       total_amount: string | number | null;
       shipping_amount: string | number | null;
+      tax_amount: string | number | null;
       shipping_address_id: string | null;
       metadata: unknown;
     }>(eventOrderIds, (ids, from, to) =>
       supabase
         .from("orders")
-        .select("id, order_number, total_amount, shipping_amount, shipping_address_id, metadata")
+        .select("id, order_number, total_amount, shipping_amount, tax_amount, shipping_address_id, metadata")
         .eq("organization_id", organizationId)
         .in("id", ids)
         .order("id")
         .range(from, to)
     ),
     loadOrderLines(supabase, organizationId, eventOrderIds),
-    loadRates(supabase, organizationId),
+    loadRates(supabase, organizationId, ctx),
   ]);
   const orders = new Map(orderRows.map((row) => [row.id, row]));
-  const addressIds = events
-    .map((event) => event.addressId ?? orders.get(event.orderId)?.shipping_address_id)
-    .filter((id): id is string => Boolean(id));
-  const addresses = await fetchAllIn<{ id: string; state: string | null }>(addressIds, (ids, from, to) =>
-    supabase.from("addresses").select("id, state").eq("organization_id", organizationId).in("id", ids).order("id").range(from, to)
+  const states = await loadStates(
+    supabase,
+    organizationId,
+    events.map((event) => event.addressId ?? orders.get(event.orderId)?.shipping_address_id)
   );
-  const states = new Map(addresses.map((row) => [row.id, stateCodeFromName(row.state)]));
 
   const supplies: SupplyLine[] = [];
   /** Orders left out, by what they lack. */
   const missingOrders = new Map<string, Set<string>>();
+  /** Sales whose GST is not known, so the books hold none. One that also came back in the month changes nothing. */
+  const untaxed = new Set<string>();
   for (const event of events) {
     const order = orders.get(event.orderId);
     const totalPaise = paiseFromNumeric(order?.total_amount);
     // The books have no sale for a free order either.
     if (!order || totalPaise <= 0) continue;
     const addressId = event.addressId ?? order.shipping_address_id;
-    const result = orderSupplyLines({
+    const lines = orderLines.get(event.orderId) ?? [];
+    const result = orderGst(ctx, {
       order: {
         id: event.orderId,
         orderNumber: order.order_number ?? event.orderId,
@@ -202,18 +118,23 @@ async function supplyLinesForMonth(supabase: SupabaseClient, organizationId: str
         shippingPaise: paiseFromNumeric(order.shipping_amount),
         customerGstin: customerGstinFrom(order.metadata),
       },
-      lines: orderLines.get(event.orderId) ?? [],
+      soldOn: event.soldOn,
+      channelTaxPaise: paiseFromNumeric(order.tax_amount),
+      lines,
       rateFor,
-      merchantState: ctx.merchantState ?? "",
       placeOfSupply: addressId ? states.get(addressId) ?? null : null,
-      inclusive: ctx.taxInclusive,
       isReturn: event.isReturn,
     });
-    if (result.missing) missingOrders.set(result.missing, (missingOrders.get(result.missing) ?? new Set()).add(event.orderId));
-    supplies.push(...result.lines);
+    if (result.missing) {
+      missingOrders.set(result.missing, (missingOrders.get(result.missing) ?? new Set()).add(event.orderId));
+      const noRate = !lines.length || lines.some((line) => !rateFor(line));
+      if (event.isReturn) untaxed.delete(event.orderId);
+      else if (noRate && gstTotal(result.gst) === 0) untaxed.add(event.orderId);
+    }
+    supplies.push(...result.supplies);
   }
   const missing: Record<string, number> = Object.fromEntries([...missingOrders].map(([reason, ids]) => [reason, ids.size]));
-  return { supplies, missing };
+  return { supplies, missing, ordersUntaxed: untaxed.size };
 }
 
 async function itcForMonth(supabase: SupabaseClient, organizationId: string, month: { from: string; to: string }): Promise<CreditLedger> {
@@ -237,7 +158,7 @@ export async function computeGstReturn(supabase: SupabaseClient, organizationId:
   if (!ctx.gstRegistered || !ctx.merchantState) {
     return { input, payload: { status: "INCOMPLETE" as const, reason: "gst_registration_required", type: input.type, period: month } };
   }
-  const { supplies, missing } = await supplyLinesForMonth(supabase, organizationId, ctx, month);
+  const { supplies, missing, ordersUntaxed } = await supplyLinesForMonth(supabase, organizationId, ctx, month);
   const gstr1 = buildGstr1(supplies);
   const incompleteCount = Object.values(missing).reduce((a, b) => a + b, 0);
   const body =
@@ -252,6 +173,7 @@ export async function computeGstReturn(supabase: SupabaseClient, organizationId:
       status: incompleteCount ? ("NEEDS_REVIEW" as const) : ("DRAFT" as const),
       missing,
       incompleteCount,
+      ordersUntaxed,
       generatedAt: new Date().toISOString(),
       disclaimer: "Draft prepared from PostBus data. Review with your tax advisor before filing on the GST portal.",
       ...body,

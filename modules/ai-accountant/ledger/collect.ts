@@ -3,29 +3,29 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { logError } from "@/lib/logger";
 import { fetchAll, fetchAllIn } from "@/lib/supabase/fetch-all";
 import type { BooksContext } from "@/modules/ai-accountant/books-context";
-import { stateCodeFromName } from "@/modules/ai-accountant/gst";
-import { loadCostBook, loadOrderLines, orderCogsPaise } from "@/modules/ai-accountant/items";
+import { loadCostBook, loadOrderLines, orderCogsPaise, type OrderLine } from "@/modules/ai-accountant/items";
 import {
   codRemittanceEntry,
   cogsEntry,
   cogsFixEntry,
-  inclusiveGst,
+  gstTotal,
   orderSaleEntry,
   platformPaymentEntry,
   returnFromPosted,
   shipmentChargeEntry,
-  splitTax,
-  ZERO_GST,
+  taxFixEntry,
   type GstComponent,
   type GstSplit,
   type PostingEntry,
   type PostingLine,
 } from "@/modules/ai-accountant/ledger/posting-rules";
 import { paiseFromNumeric } from "@/modules/ai-accountant/money";
+import { chargesGst, loadRates, loadStates, orderGst, type RateFor } from "@/modules/ai-accountant/order-gst";
 import { istDate, istDayEndExclusiveUtc, istDayStartUtc } from "@/modules/ai-accountant/period";
 
 export const NOT_DISPATCHED = new Set(["DRAFT", "VALIDATING", "QUEUED", "BOOKING", "FAILED", "CANCELLED", "RECOVERY_REQUIRED"]);
 const COST_EVENT = /^cogs(?:_fix_(\d+))?$/;
+const TAX_EVENT = /^tax_fix_(\d+)$/;
 
 type Numeric = string | number | null;
 type Period = { from: string; to: string };
@@ -56,19 +56,45 @@ function entryList(organizationId: string) {
   };
 }
 
-/** Output GST for an order. Uses the channel's tax when present, else the default rate. */
-export function orderGst(
-  ctx: BooksContext,
-  order: { totalPaise: number; shippingPaise: number; taxPaise: number },
-  placeOfSupply: string | null
-): GstSplit {
-  if (!ctx.gstRegistered) return ZERO_GST;
-  if (order.taxPaise > 0) return splitTax(order.taxPaise, ctx.merchantState, placeOfSupply);
-  if (ctx.defaultRateBps > 0 && ctx.taxInclusive) {
-    return inclusiveGst(Math.max(0, order.totalPaise - order.shippingPaise), ctx.defaultRateBps, ctx.merchantState, placeOfSupply)
-      .gst;
-  }
-  return ZERO_GST;
+type OrderAmounts = {
+  id: string;
+  order_number: string | null;
+  total_amount: Numeric;
+  shipping_amount: Numeric;
+  tax_amount: Numeric;
+  shipping_address_id: string | null;
+};
+
+function loadOrderAmounts(supabase: SupabaseClient, organizationId: string, orderIds: string[]) {
+  return fetchAllIn<OrderAmounts>(orderIds, (ids, from, to) =>
+    supabase
+      .from("orders")
+      .select("id, order_number, total_amount, shipping_amount, tax_amount, shipping_address_id")
+      .eq("organization_id", organizationId)
+      .in("id", ids)
+      .order("id")
+      .range(from, to)
+  );
+}
+
+/** Output GST of a sale, by the same rules as the GST drafts. */
+function saleGst(ctx: BooksContext, rateFor: RateFor, order: OrderAmounts, lines: OrderLine[], soldOn: string, placeOfSupply: string | null) {
+  return orderGst(ctx, {
+    order: {
+      id: order.id,
+      orderNumber: order.order_number ?? order.id,
+      date: soldOn,
+      totalPaise: paiseFromNumeric(order.total_amount),
+      shippingPaise: paiseFromNumeric(order.shipping_amount),
+      customerGstin: null,
+    },
+    soldOn,
+    channelTaxPaise: paiseFromNumeric(order.tax_amount),
+    lines,
+    rateFor,
+    placeOfSupply,
+    isReturn: false,
+  }).gst;
 }
 
 type BookEntry = { id: string; event: string; date: string; reversed: boolean };
@@ -170,35 +196,19 @@ async function collectSales(supabase: SupabaseClient, organizationId: string, ct
   );
   const dispatched = shipments.filter((row) => !NOT_DISPATCHED.has(row.status));
   const orderIds = dispatched.map((row) => row.order_id);
-  const [orderRows, itemLines, costBook, books] = await Promise.all([
-    fetchAllIn<{
-      id: string;
-      order_number: string | null;
-      total_amount: Numeric;
-      shipping_amount: Numeric;
-      tax_amount: Numeric;
-      shipping_address_id: string | null;
-    }>(orderIds, (ids, from, to) =>
-      supabase
-        .from("orders")
-        .select("id, order_number, total_amount, shipping_amount, tax_amount, shipping_address_id")
-        .eq("organization_id", organizationId)
-        .in("id", ids)
-        .order("id")
-        .range(from, to)
-    ),
+  const [orderRows, itemLines, costBook, books, rateFor] = await Promise.all([
+    loadOrderAmounts(supabase, organizationId, orderIds),
     loadOrderLines(supabase, organizationId, orderIds),
     loadCostBook(supabase, organizationId),
     loadOrderEntries(supabase, organizationId, orderIds),
+    loadRates(supabase, organizationId, ctx),
   ]);
   const orders = new Map(orderRows.map((row) => [row.id, row]));
-  const addressIds = dispatched
-    .map((row) => row.shipping_address_id ?? orders.get(row.order_id)?.shipping_address_id)
-    .filter((id): id is string => Boolean(id));
-  const addresses = await fetchAllIn<{ id: string; state: string | null }>(addressIds, (ids, from, to) =>
-    supabase.from("addresses").select("id, state").eq("organization_id", organizationId).in("id", ids).order("id").range(from, to)
+  const states = await loadStates(
+    supabase,
+    organizationId,
+    dispatched.map((row) => row.shipping_address_id ?? orders.get(row.order_id)?.shipping_address_id)
   );
-  const states = new Map(addresses.map((row) => [row.id, stateCodeFromName(row.state)]));
 
   const list = entryList(organizationId);
   const seenOrders = new Set<string>();
@@ -225,11 +235,7 @@ async function collectSales(supabase: SupabaseClient, organizationId: string, ct
         totalPaise,
         shippingPaise,
         codPaise: String(shipment.payment_mode).toUpperCase() === "COD" ? paiseFromNumeric(shipment.cod_amount) : 0,
-        gst: orderGst(
-          ctx,
-          { totalPaise, shippingPaise, taxPaise: paiseFromNumeric(order.tax_amount) },
-          addressId ? states.get(addressId) ?? null : null
-        ),
+        gst: saleGst(ctx, rateFor, order, itemLines.get(order.id) ?? [], date, addressId ? states.get(addressId) ?? null : null),
       });
       const posted = books.get(order.id) ?? [];
       const postedSale = posted.find((entry) => entry.event === "sale");
@@ -418,63 +424,89 @@ export async function loadPeriodParcels(supabase: SupabaseClient, organizationId
   return { bookedIds: new Set(booked.map((row) => row.order_id)), orderIds, parcels };
 }
 
+/** Number of the next correction after the ones already posted. */
+function nextFix(event: RegExp, entries: BookEntry[]) {
+  return Math.max(0, ...entries.map((entry) => Number(event.exec(entry.event)?.[1] ?? 0))) + 1;
+}
+
 /**
- * Returns that came back or last changed in the period, and cost corrections for orders booked in it.
- * Both are worked out from what is posted, so call this after the period's sales are in. Throws when
- * a read fails.
+ * Returns that came back or last changed in the period, and corrections of the cost and of missing
+ * GST for orders booked in it. All are worked out from what is posted, so call this after the
+ * period's sales are in. Throws when a read fails.
  */
-export async function collectCorrections(supabase: SupabaseClient, organizationId: string, period: Period): Promise<Collected> {
+export async function collectCorrections(supabase: SupabaseClient, organizationId: string, ctx: BooksContext, period: Period): Promise<Collected> {
   const { bookedIds, orderIds, parcels } = await loadPeriodParcels(supabase, organizationId, period);
   const books = await loadOrderEntries(supabase, organizationId, orderIds);
 
-  const returns: Array<{ orderId: string; saleId: string; costs: BookEntry[]; date: string }> = [];
-  const costed: Array<{ orderId: string; costs: BookEntry[]; date: string }> = [];
+  type Posted = { orderId: string; sale: BookEntry; costs: BookEntry[]; taxes: BookEntry[] };
+  const returns: Array<Posted & { date: string }> = [];
+  const costed: Array<Posted & { date: string }> = [];
+  /** Orders that may still need GST. One that is coming back needs it first, so that both months are right. */
+  const taxable: Posted[] = [];
   for (const orderId of orderIds) {
     const posted = books.get(orderId) ?? [];
     const sale = posted.find((entry) => entry.event === "sale");
     // Not in the books, taken out by hand, or already returned.
     if (!sale || sale.reversed || posted.some((entry) => entry.event === "rto")) continue;
     const costs = posted.filter((entry) => COST_EVENT.test(entry.event));
+    const taxes = posted.filter((entry) => TAX_EVENT.test(entry.event));
+    const order = { orderId, sale, costs, taxes };
     const date = returnDate(parcels.get(orderId) ?? [], sale.date);
-    if (date) {
-      // It may be earlier than the period, when the scan reached us late. A later one waits for its own period.
-      if (date <= period.to) returns.push({ orderId, saleId: sale.id, costs, date });
-      continue;
-    }
+    // It may be earlier than the period, when the scan reached us late. A later one waits for its own period.
+    const returning = date !== null && date <= period.to;
+    if (returning) returns.push({ ...order, date });
+    // Tax the seller reversed by hand stays out.
+    if ((returning || bookedIds.has(orderId)) && chargesGst(ctx, sale.date) && !taxes.some((entry) => entry.reversed)) taxable.push(order);
+    if (date) continue;
     const cogs = costs.find((entry) => entry.event === "cogs");
     // A cost the seller reversed by hand stays out.
-    if (cogs && bookedIds.has(orderId) && !costs.some((entry) => entry.reversed)) costed.push({ orderId, costs, date: cogs.date });
+    if (cogs && bookedIds.has(orderId) && !costs.some((entry) => entry.reversed)) costed.push({ ...order, date: cogs.date });
   }
 
-  const changing = [...returns, ...costed];
-  const [postedLines, itemLines, costBook, orderRows] = await Promise.all([
-    loadPostedLines(supabase, organizationId, [
-      ...returns.map((order) => order.saleId),
-      ...changing.flatMap((order) => order.costs.map((entry) => entry.id)),
-    ]),
-    loadOrderLines(supabase, organizationId, costed.map((order) => order.orderId)),
+  const [itemLines, costBook, orderRows, rateFor] = await Promise.all([
+    loadOrderLines(supabase, organizationId, [...costed, ...taxable].map((order) => order.orderId)),
     loadCostBook(supabase, organizationId),
-    fetchAllIn<{ id: string; order_number: string | null }>(
-      changing.map((order) => order.orderId),
-      (ids, from, to) =>
-        supabase.from("orders").select("id, order_number").eq("organization_id", organizationId).in("id", ids).order("id").range(from, to)
-    ),
+    loadOrderAmounts(supabase, organizationId, [...returns, ...costed, ...taxable].map((order) => order.orderId)),
+    loadRates(supabase, organizationId, ctx),
   ]);
-  const orderNumbers = new Map(orderRows.map((row) => [row.id, row.order_number]));
+  const orders = new Map(orderRows.map((row) => [row.id, row]));
+  const orderNumber = (orderId: string) => orders.get(orderId)?.order_number ?? orderId;
+  const addressOf = (orderId: string) => sentParcels(parcels.get(orderId) ?? [])[0]?.shipping_address_id ?? orders.get(orderId)?.shipping_address_id;
+  const states = await loadStates(supabase, organizationId, taxable.map((order) => addressOf(order.orderId)));
+  const untaxed = taxable.flatMap((posted) => {
+    const order = orders.get(posted.orderId);
+    if (!order) return [];
+    const gst = saleGst(ctx, rateFor, order, itemLines.get(posted.orderId) ?? [], posted.sale.date, states.get(addressOf(posted.orderId) ?? "") ?? null);
+    return gstTotal(gst) > 0 ? [{ ...posted, gst }] : [];
+  });
+
+  const postedLines = await loadPostedLines(supabase, organizationId, [
+    ...new Set([
+      ...[...returns, ...untaxed].flatMap((order) => [order.sale.id, ...order.taxes.map((entry) => entry.id)]),
+      ...[...returns, ...costed].flatMap((order) => order.costs.map((entry) => entry.id)),
+    ]),
+  ]);
+  const linesOf = (entries: BookEntry[]) => entries.filter((entry) => !entry.reversed).flatMap((entry) => postedLines.get(entry.id) ?? []);
   const costInBooks = (costs: BookEntry[]) =>
-    costs
-      .filter((entry) => !entry.reversed)
-      .flatMap((entry) => postedLines.get(entry.id) ?? [])
+    linesOf(costs)
       .filter((line) => line.accountKey === "cogs")
       .reduce((sum, line) => sum + line.debitPaise - line.creditPaise, 0);
 
   const list = entryList(organizationId);
-  for (const { orderId, saleId, costs, date } of returns) {
+  const addedTax = new Map<string, PostingLine[]>();
+  for (const { orderId, sale, taxes, gst } of untaxed) {
     list.add(() => {
-      const orderNumber = orderNumbers.get(orderId) ?? orderId;
-      const entry = returnFromPosted({ orderId, orderNumber, lines: postedLines.get(saleId) ?? [] }, date);
+      const fix = taxFixEntry({ orderId, orderNumber: orderNumber(orderId), entryDate: sale.date, lines: linesOf([sale, ...taxes]), gst, fixNumber: nextFix(TAX_EVENT, taxes) });
+      if (fix) addedTax.set(orderId, fix.lines);
+      return fix ? [fix] : [];
+    });
+  }
+  for (const { orderId, sale, costs, taxes, date } of returns) {
+    list.add(() => {
+      const lines = [...linesOf([sale, ...taxes]), ...(addedTax.get(orderId) ?? [])];
+      const entry = returnFromPosted({ orderId, orderNumber: orderNumber(orderId), lines }, date);
       const cogsPaise = costInBooks(costs);
-      return cogsPaise ? [cogsEntry({ orderId, orderNumber, entryDate: date, cogsPaise, returned: true }), entry] : [entry];
+      return cogsPaise ? [cogsEntry({ orderId, orderNumber: orderNumber(orderId), entryDate: date, cogsPaise, returned: true }), entry] : [entry];
     });
   }
   for (const { orderId, costs, date } of costed) {
@@ -483,11 +515,11 @@ export async function collectCorrections(supabase: SupabaseClient, organizationI
     list.add(() => {
       const fix = cogsFixEntry({
         orderId,
-        orderNumber: orderNumbers.get(orderId) ?? orderId,
+        orderNumber: orderNumber(orderId),
         entryDate: date,
         postedPaise: costInBooks(costs),
         expectedPaise,
-        fixNumber: Math.max(...costs.map((entry) => Number(COST_EVENT.exec(entry.event)?.[1] ?? 0))) + 1,
+        fixNumber: nextFix(COST_EVENT, costs),
       });
       return fix ? [fix] : [];
     });

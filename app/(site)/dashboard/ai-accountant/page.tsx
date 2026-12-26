@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
 import { AnswerCards } from "@/components/ai-accountant/overview/answer-cards";
+import { GstQuestion } from "@/components/ai-accountant/overview/gst-question";
 import { UpdateBar, useBooksUpdate, type UpdatePhase } from "@/components/ai-accountant/overview/books-update";
 import { ProfitBreakdown } from "@/components/ai-accountant/overview/profit-breakdown";
 import { TodoList } from "@/components/ai-accountant/overview/todo-list";
@@ -55,6 +56,7 @@ export default function AiAccountantOverviewPage() {
   const overview = useQuery({ queryKey: ["ai-accountant", "overview"], queryFn: () => api<Overview>("/api/v1/ai-accountant") });
   const { data, isError } = overview;
   const update = useBooksUpdate({ from: data?.lastSyncedAt, failed: isError });
+  const unanswered = (update.status ?? data)?.gst.answered === false;
   const month = data?.period.from ?? istToday();
 
   function body() {
@@ -78,7 +80,7 @@ export default function AiAccountantOverviewPage() {
     if (!data.lastSyncedAt) {
       return (
         <>
-          <FirstUpdate phase={update.phase} />
+          {unanswered ? <GstQuestion hasFigures={false} canEdit={update.canEdit} /> : <FirstUpdate phase={update.phase} />}
           <TodoList overview={data} update={update} />
         </>
       );
@@ -90,6 +92,7 @@ export default function AiAccountantOverviewPage() {
             These figures could not be refreshed. You are seeing the last ones that loaded.
           </LoadFailed>
         ) : null}
+        {unanswered ? <GstQuestion hasFigures canEdit={update.canEdit} /> : null}
         <AnswerCards overview={data} gstin={update.status?.gst.gstin} canEdit={update.canEdit} />
         <TodoList overview={data} update={update} />
         <ProfitBreakdown month={monthName(month)} pnl={data.pnl} codWaiting={data.cod.parcels > 0} />

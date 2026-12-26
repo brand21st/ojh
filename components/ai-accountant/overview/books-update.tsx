@@ -19,8 +19,11 @@ const SLOW_MS = 30 * 60_000;
 /** Workspaces whose first update was asked for since the page was loaded. */
 const firstUpdateAsked = new Set<string>();
 
-/** `waiting`: asked for three minutes ago and still not started. `never`: no figures and no update on its way. */
-export type UpdatePhase = "loading" | "never" | "updating" | "slow" | "waiting" | "failed" | "done";
+/**
+ * `waiting`: asked for three minutes ago and still not started. `never`: no figures and no update on
+ * its way. `unanswered`: nothing runs before the seller has said if GST applies.
+ */
+export type UpdatePhase = "loading" | "unanswered" | "never" | "updating" | "slow" | "waiting" | "failed" | "done";
 
 /** The figures on the page: when they were updated (null for never, undefined while loading). */
 type Figures = { from: string | null | undefined; failed: boolean };
@@ -28,14 +31,17 @@ type Figures = { from: string | null | undefined; failed: boolean };
 export const isUpdating = (status: AccountantStatus) => status.update.state === "queued" || status.update.state === "running";
 const signatureOf = (status: AccountantStatus) => JSON.stringify([status.update, status.lastSyncedAt]);
 
+type Asked = { queued: boolean; unanswered?: true };
+
 /** Asks for an update. `onQueued` runs before the button is free again. */
 export function useQueueUpdate(onQueued?: () => Promise<unknown>) {
   const client = useQueryClient();
   // `quiet` is for the update the page asks for by itself.
-  return useMutation<{ queued: boolean }, Error, { quiet: boolean }>({
-    mutationFn: () => api<{ queued: boolean }>("/api/v1/ai-accountant/ledger/sync", { method: "POST", body: "{}" }),
-    onSuccess: async ({ queued }, { quiet }) => {
-      if (!quiet) toast.success(queued ? "Updating your books. New figures appear in a few minutes." : "An update is already waiting to start.");
+  return useMutation<Asked, Error, { quiet: boolean }>({
+    mutationFn: () => api<Asked>("/api/v1/ai-accountant/ledger/sync", { method: "POST", body: "{}" }),
+    onSuccess: async ({ queued, unanswered }, { quiet }) => {
+      if (unanswered) toast.warning("First say if your business is registered for GST. Then your books update.");
+      else if (!quiet) toast.success(queued ? "Updating your books. New figures appear in a few minutes." : "An update is already waiting to start.");
       await (onQueued ? onQueued() : client.invalidateQueries({ queryKey: ["ai-accountant"] }));
     },
     onError: (error) => toast.error(error.message),
@@ -85,7 +91,7 @@ export function useBooksUpdate(figures: Figures) {
 
   const organizationId = me.data?.organization?.id;
   const neverUpdated = status?.lastSyncedAt === null && !figures.from;
-  const asksFirst = Boolean(neverUpdated && status.update.state === "idle" && canEdit && organizationId && !firstUpdateAsked.has(organizationId));
+  const asksFirst = Boolean(neverUpdated && status.gst.answered && status.update.state === "idle" && canEdit && organizationId && !firstUpdateAsked.has(organizationId));
   const { mutate } = queue;
   useEffect(() => {
     if (!asksFirst || firstUpdateAsked.has(organizationId!)) return;
@@ -94,6 +100,7 @@ export function useBooksUpdate(figures: Figures) {
   }, [asksFirst, organizationId, mutate]);
 
   function phaseNow(): UpdatePhase {
+    if (status && !status.gst.answered) return "unanswered";
     if (queue.isPending || asksFirst) return "updating";
     if (!status) return query.isError && figures.from !== undefined ? (figures.from ? "done" : "never") : "loading";
     if (isUpdating(status)) {
@@ -126,6 +133,8 @@ function updateLine({ phase, from, status }: BooksUpdate) {
   switch (phase) {
     case "loading":
       return "";
+    case "unanswered":
+      return from ? `${figuresFrom.trim()} They are not updating until you answer the GST question.` : "";
     case "never":
       return "Your books have not been updated yet.";
     case "updating":
@@ -152,7 +161,7 @@ export function UpdateBar({ update }: { update: BooksUpdate }) {
       <p role="status" aria-live="polite" className={cn("text-sm", warn ? "text-amber-700 dark:text-amber-300" : "text-muted")}>
         {updateLine(update)}
       </p>
-      {canEdit ? (
+      {canEdit && phase !== "unanswered" ? (
         <Button size="sm" variant="secondary" className="h-10" disabled={busy} onClick={ask}>
           <RefreshCw className={cn("size-4", phase === "updating" && "motion-safe:animate-spin")} />
           {warn || phase === "waiting" ? "Try again" : "Update now"}

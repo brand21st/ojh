@@ -30,6 +30,10 @@ export type Feature = {
 
 const BASE = "/dashboard/ai-accountant";
 
+/** Products & costs with only the products that miss one of the two. */
+export const MISSING_COSTS_HREF = `${BASE}/products?missing=cost`;
+export const MISSING_RATES_HREF = `${BASE}/products?missing=rate`;
+
 export const FEATURES: Feature[] = [
   {
     key: "overview",
@@ -144,12 +148,12 @@ export const SETUP_STEP_COPY: Record<string, { title: string; why: string; href:
   tax_rates: {
     title: "Give products a GST rate",
     why: "Needed for GST drafts. Set a default rate or a rate per product.",
-    href: `${BASE}/products`,
+    href: MISSING_RATES_HREF,
   },
   costs: {
     title: "Add product costs",
     why: "Without costs, your profit looks higher than it is.",
-    href: `${BASE}/products`,
+    href: MISSING_COSTS_HREF,
   },
   sync: {
     title: "Bring orders and postage into your books",

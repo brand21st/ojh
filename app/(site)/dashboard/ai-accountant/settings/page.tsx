@@ -5,9 +5,10 @@ import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ArrowRight, RefreshCw } from "lucide-react";
+import { MISSING_COSTS_HREF, MISSING_RATES_HREF } from "@/components/ai-accountant/features";
 import { useQueueUpdate } from "@/components/ai-accountant/overview/books-update";
 import { useAccountantStatus, useReadOnly } from "@/components/ai-accountant/shell";
-import { GST_RATES, HelpHint, NativeSelect } from "@/components/ai-accountant/shared";
+import { GST_RATES, HelpHint, NativeSelect, istToday } from "@/components/ai-accountant/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -100,7 +101,9 @@ function initialForm(workspace: Workspace) {
   const s = workspace.settings;
   const r = workspace.registration;
   return {
-    gstRegistered: Boolean(s?.gst_registered),
+    /** Null until the seller has answered. */
+    gstRegistered: s?.gst_registered ?? null,
+    gstRegisteredFrom: istToday(),
     gstin: r?.gstin ?? "",
     legalName: r?.legal_name ?? "",
     taxInclusive: s?.tax_inclusive ?? true,
@@ -119,6 +122,8 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
   const initial = initialForm(workspace);
   const [form, setForm] = useState(initial);
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+  // Their earlier sales had no GST, so it matters since when it is charged.
+  const newlyRegistered = initial.gstRegistered === false && form.gstRegistered === true;
   const gstinValid = !form.gstRegistered || /^[0-9]{2}[A-Z0-9]{13}$/.test(form.gstin);
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
 
@@ -127,7 +132,8 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
       api("/api/v1/ai-accountant/settings", {
         method: "PATCH",
         body: JSON.stringify({
-          gstRegistered: form.gstRegistered,
+          gstRegistered: form.gstRegistered ?? undefined,
+          gstRegisteredFrom: newlyRegistered ? form.gstRegisteredFrom : undefined,
           gstin: form.gstRegistered ? form.gstin : undefined,
           legalName: form.legalName || undefined,
           taxInclusive: form.taxInclusive,
@@ -158,17 +164,30 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
 
       <fieldset disabled={readOnly} className="min-w-0 space-y-4 pb-20">
         <Section id="gst" title="Business & GST" description="Decides whether your sales carry GST and whether you can claim input tax credit on purchases.">
-          <Toggle
-            checked={form.gstRegistered}
-            onChange={(v) => set({ gstRegistered: v })}
-            label="My business is registered for GST"
-            description="Unregistered businesses post sales without GST and cannot claim input credit."
-          />
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-ink">Is your business registered for GST?</legend>
+            <div className="flex gap-2">
+              {([true, false] as const).map((answer) => (
+                <label key={String(answer)} className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-border px-4 text-sm text-ink hover:bg-surface-soft/50">
+                  <input type="radio" name="gst-registered" className="size-4 accent-[var(--brand)]" checked={form.gstRegistered === answer} onChange={() => set({ gstRegistered: answer })} />
+                  {answer ? "Yes" : "No"}
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-muted">
+              {form.gstRegistered === null ? "Your books are not updated until this is answered. " : ""}Without registration, sales are recorded without GST and you cannot claim input credit.
+            </p>
+          </fieldset>
           {form.gstRegistered ? (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field id="gstin" label="GSTIN" hint={!gstinValid ? "Enter the 15-character GSTIN." : "Your state is read from the first two digits."}>
                 <Input id="gstin" value={form.gstin} maxLength={15} aria-invalid={!gstinValid} onChange={(e) => set({ gstin: e.target.value.toUpperCase().trim() })} />
               </Field>
+              {newlyRegistered ? (
+                <Field id="gst-from" label="Charging GST from" hint="Sales before this date stay without GST.">
+                  <Input id="gst-from" type="date" value={form.gstRegisteredFrom} onChange={(e) => set({ gstRegisteredFrom: e.target.value })} />
+                </Field>
+              ) : null}
               <Field id="legal" label="Legal name">
                 <Input id="legal" value={form.legalName} maxLength={160} onChange={(e) => set({ legalName: e.target.value })} />
               </Field>
@@ -193,7 +212,7 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
               <Input id="hsn" value={form.defaultHsn} maxLength={8} inputMode="numeric" onChange={(e) => set({ defaultHsn: e.target.value.replace(/\D/g, "") })} />
             </Field>
           </div>
-          <LinkRow href="/dashboard/ai-accountant/products">
+          <LinkRow href={MISSING_RATES_HREF}>
             Per-product HSN and rates
             {status?.counts.productsMissingRate ? <span className="ml-2 text-xs text-amber-700 dark:text-amber-300">{status.counts.productsMissingRate} missing</span> : null}
           </LinkRow>
@@ -221,7 +240,7 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
           <p className="text-sm text-ink">
             {status ? `${status.counts.activeProducts - status.counts.productsMissingCost} of ${status.counts.activeProducts} products sold in the last 90 days have a cost.` : "—"}
           </p>
-          <LinkRow href="/dashboard/ai-accountant/products">Add product costs</LinkRow>
+          <LinkRow href={MISSING_COSTS_HREF}>Add product costs</LinkRow>
           <Toggle
             checked={form.costsAcknowledged}
             onChange={(v) => set({ costsAcknowledged: v })}
@@ -237,10 +256,10 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
             <li>• Expenses and purchases post the moment you save them.</li>
           </ul>
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" variant="secondary" disabled={readOnly || update.isPending} onClick={() => update.mutate({ quiet: false })}>
+            <Button type="button" size="sm" variant="secondary" disabled={readOnly || update.isPending || status?.gst.answered === false} onClick={() => update.mutate({ quiet: false })}>
               <RefreshCw className={cn("size-4", update.isPending && "animate-spin")} /> Update now
             </Button>
-            <span className="text-xs text-muted">{status?.lastSyncedAt ? `Last updated ${formatDate(status.lastSyncedAt, true)}` : status ? "Never updated" : ""}</span>
+            <span className="text-xs text-muted">{status?.gst.answered === false ? "Answer the GST question above and save it first. " : ""}{status?.lastSyncedAt ? `Last updated ${formatDate(status.lastSyncedAt, true)}` : status ? "Never updated" : ""}</span>
           </div>
         </Section>
 
@@ -285,7 +304,7 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
             <Button size="sm" variant="ghost" onClick={() => setForm(initial)}>
               Discard
             </Button>
-            <Button size="sm" disabled={readOnly || save.isPending || !gstinValid} onClick={() => save.mutate()}>
+            <Button size="sm" disabled={readOnly || save.isPending || !gstinValid || (newlyRegistered && !form.gstRegisteredFrom)} onClick={() => save.mutate()}>
               Save settings
             </Button>
           </div>

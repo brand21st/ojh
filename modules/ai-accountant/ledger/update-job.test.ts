@@ -23,7 +23,7 @@ const ago = (ms: number) => new Date(NOW - ms).toISOString();
 const jobRow = (id: string, extra: Row = {}): Row => ({
   id, organization_id: ORG, job_type: "accounting-rebuild", status: "RUNNING", attempt_count: 0, locked_at: ago(0), created_at: ago(0), updated_at: ago(0), progress: {}, ...extra,
 });
-const settingsRow = (extra: Row = {}): Row => ({ organization_id: ORG, books_start_date: null, last_synced_at: OLD, update_state: {}, ...extra });
+const settingsRow = (extra: Row = {}): Row => ({ organization_id: ORG, gst_registered: false, books_start_date: null, last_synced_at: OLD, update_state: {}, ...extra });
 
 let clock = NOW;
 let errorLog: ReturnType<typeof vi.spyOn>;
@@ -39,7 +39,7 @@ beforeEach(() => {
     clock += monthMs;
     return { posted: 10, skipped: 1, failed: 1, bySource: {} };
   });
-  computeGstReturn.mockReset().mockResolvedValue({ payload: { type: "GSTR3B", status: "NEEDS_REVIEW", missing: { tax_rate: 3, place_of_supply: 1 }, incompleteCount: 4, totalCashPaise: 4200 } });
+  computeGstReturn.mockReset().mockResolvedValue({ payload: { type: "GSTR3B", status: "NEEDS_REVIEW", missing: { tax_rate: 3, place_of_supply: 1 }, incompleteCount: 4, ordersUntaxed: 2, totalCashPaise: 4200 } });
   errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -64,7 +64,7 @@ describe("runLedgerUpdate", () => {
     expect(months()).toEqual([[ORG, "2026-10-15", "2026-10-31"], [ORG, "2026-11-01", "2026-11-30"], [ORG, "2026-12-01", TODAY]]);
     expect(w.settings()).toMatchObject({
       last_synced_at: ago(0),
-      update_state: { state: "idle", startedAt: ago(0), through: "2026-12", posted: 30, failed: 3, gst: { month: "2026-12", payablePaise: 4200, ordersMissingRate: 3, ordersLeftOut: 4 } },
+      update_state: { state: "idle", startedAt: ago(0), through: "2026-12", posted: 30, failed: 3, gst: { month: "2026-12", payablePaise: 4200, ordersMissingRate: 3, ordersLeftOut: 4, ordersUntaxed: 2 } },
     });
     expect(computeGstReturn).toHaveBeenCalledWith(w.supabase, ORG, { type: "GSTR3B", month: 12, year: 2026 });
   });
@@ -99,7 +99,7 @@ describe("runLedgerUpdate", () => {
   });
 
   it("a failure keeps the old updated time", async () => {
-    const gst = { month: "2026-11", payablePaise: 7, ordersMissingRate: 0, ordersLeftOut: 2 };
+    const gst = { month: "2026-11", payablePaise: 7, ordersMissingRate: 0, ordersLeftOut: 2, ordersUntaxed: 0 };
     const w = workspace([jobRow("a", { progress: { from: "2026-11-01", to: TODAY } })], { settings: { update_state: { state: "idle", gst } } });
     syncLedger.mockRejectedValueOnce(new Error("relation orders: Asha 98470 failed"));
     await expect(w.run("a")).rejects.toMatchObject({ message: "relation orders: Asha 98470 failed", code: "TEMPORARY_PROVIDER_FAILURE" });
@@ -393,6 +393,59 @@ describe("a job claimed again by another run", () => {
   });
 });
 
+describe("while the seller has not said if GST applies", () => {
+  const GSTIN: Row = { organization_id: ORG, gstin: "32ABCDE1234F1Z5", effective_from: "2026-01-01" };
+  const unanswered: Array<[string, Row, Row[]]> = [
+    ["no answer", { gst_registered: null }, []],
+    ["registered without a GSTIN", { gst_registered: true }, [{ ...GSTIN, organization_id: OTHER }]],
+    ["a GSTIN but no answer", { gst_registered: null }, [GSTIN]],
+  ];
+  const progress = { from: "2026-12-01", to: TODAY };
+
+  it.each(unanswered)("a waiting job ends without posting and is not an update: %s", async (_name, answer, registrations) => {
+    const w = workspace([jobRow("a", { progress })], { settings: { ...answer, update_state: { state: "queued", queuedAt: ago(MINUTE) } } });
+    w.tables.gst_registrations = registrations;
+    expect(await w.run("a")).toEqual({ next: null, outcome: "finished" });
+    expect(syncLedger).not.toHaveBeenCalled();
+    expect(computeGstReturn).not.toHaveBeenCalled();
+    expect(w.settings()).toMatchObject({ last_synced_at: OLD, update_state: { state: "idle" } });
+    expect(w.withStatus("QUEUED")).toEqual([]);
+  });
+
+  it.each(unanswered)("nothing is queued: %s", async (_name, answer, registrations) => {
+    const w = workspace([], { settings: answer });
+    w.tables.gst_registrations = registrations;
+    expect(await queueLedgerUpdate(w.supabase, ORG)).toEqual({ queued: false, unanswered: true });
+    await saveItems(w.supabase, ORG, { items: [{ itemKey: "s:tee", title: "Tee", unitCostPaise: 5000 }], appliesFrom: "start" }, "user-1");
+    await saveAccountingSettings(w.supabase, ORG, { taxInclusive: false });
+    w.tables.organization_entitlements = [{ id: "ent", organization_id: ORG, addon_slug: "ai-accountant", status: "ACTIVE", current_period_end: new Date(NOW + HOUR).toISOString() }];
+    expect(await enqueueDueLedgerSyncJobs(w.supabase, new Date(NOW))).toEqual({ queued: 0 });
+    expect(w.tables.background_jobs).toEqual([]);
+    expect(w.settings().update_state).toEqual({});
+  });
+
+  it("nothing is queued for a workspace without settings", async () => {
+    const db = fakeDb({ organization_entitlements: [{ id: "ent", organization_id: ORG, addon_slug: "ai-accountant", status: "ACTIVE", current_period_end: new Date(NOW + HOUR).toISOString() }] });
+    expect(await enqueueDueLedgerSyncJobs(db.supabase, new Date(NOW))).toEqual({ queued: 0 });
+    expect(await queueLedgerUpdate(db.supabase, ORG)).toEqual({ queued: false, unanswered: true });
+  });
+
+  it("the first answer starts the update, No or Yes with a GSTIN", async () => {
+    for (const answer of [{ gstRegistered: false }, { gstRegistered: true, gstin: "32ABCDE1234F1Z5" }]) {
+      const w = workspace([], { settings: { gst_registered: null } });
+      await saveAccountingSettings(w.supabase, ORG, answer);
+      expect(w.withStatus("QUEUED")).toMatchObject([{ progress: { from: "2026-04-01", to: TODAY } }]);
+      expect(w.settings().update_state).toMatchObject({ state: "queued" });
+    }
+  });
+
+  it("a failed read is a failed update, not an unanswered one", async () => {
+    const w = workspace([jobRow("a", { progress })], { fail: ({ table }) => table === "gst_registrations" });
+    await expect(w.run("a")).rejects.toThrow("database is down");
+    expect(w.settings().update_state).toMatchObject({ state: "failed" });
+  });
+});
+
 describe("queueLedgerUpdate", () => {
   it("pressing update twice queues one job", async () => {
     const w = workspace([]);
@@ -500,7 +553,7 @@ describe("enqueueDueLedgerSyncJobs", () => {
   const queuedFrom = (db: ReturnType<typeof fakeDb>) => db.tables.background_jobs!.filter((row) => row.status === "QUEUED").map((row) => (row.progress as Row).from);
 
   it("the first ever update covers the financial year", async () => {
-    const db = due([]);
+    const db = due([settingsRow({ last_synced_at: null })]);
     expect(await enqueue(db)).toEqual({ queued: 1 });
     expect(queuedFrom(db)).toEqual(["2026-04-01"]);
     const started = due([settingsRow({ last_synced_at: null, books_start_date: "2026-09-10" })]);
@@ -568,7 +621,7 @@ describe("parseUpdateState", () => {
     expect(parseUpdateState({ state: "failed", startedAt: 5, through: "2026-11", posted: 3, failed: -1, gst: { month: 1 }, note: "x" })).toEqual({
       state: "failed", through: "2026-11", posted: 3,
     });
-    const gst = { month: "2026-12", payablePaise: 1, ordersMissingRate: 0, ordersLeftOut: 5 };
+    const gst = { month: "2026-12", payablePaise: 1, ordersMissingRate: 0, ordersLeftOut: 5, ordersUntaxed: 1 };
     expect(parseUpdateState({ state: "idle", gst })).toEqual({ state: "idle", gst });
     expect(parseUpdateState({ state: "idle", gst: null })).toEqual({ state: "idle", gst: null });
   });
@@ -579,8 +632,8 @@ describe("parseUpdateState", () => {
     expect(parseUpdateState({ state: "queued", queuedAt: "soon", failedAt: 5 })).toEqual({ state: "queued" });
   });
 
-  it("reads an estimate saved before left-out orders were counted", () => {
+  it("reads an estimate saved before left-out and untaxed orders were counted", () => {
     const gst = { month: "2026-12", payablePaise: 1, ordersMissingRate: 3 };
-    expect(parseUpdateState({ state: "idle", gst }).gst).toEqual({ ...gst, ordersLeftOut: 3 });
+    expect(parseUpdateState({ state: "idle", gst }).gst).toEqual({ ...gst, ordersLeftOut: 3, ordersUntaxed: 3 });
   });
 });

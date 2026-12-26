@@ -28,7 +28,9 @@ create table if not exists public.accounting_item_costs (
 );
 
 alter table public.accounting_settings
-  add column if not exists update_state jsonb not null default '{}'::jsonb;
+  add column if not exists update_state jsonb not null default '{}'::jsonb,
+  -- Sales before this day carry no GST. Null: every sale does.
+  add column if not exists gst_registered_from date;
 
 -- Every posted entry and line is checked by entry_id alone (accounting_assert_entry_balanced).
 -- Without this index each check reads the lines of all workspaces.

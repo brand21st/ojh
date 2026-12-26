@@ -2,6 +2,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logError, logInfo } from "@/lib/logger";
 import { fetchAll } from "@/lib/supabase/fetch-all";
+import { loadGstAnswered } from "@/modules/ai-accountant/books-context";
 import { addDays, fiscalYearPeriod, isIsoDate, istDate, monthPeriod } from "@/modules/ai-accountant/period";
 import { createBackgroundJob } from "@/modules/jobs/service";
 
@@ -14,7 +15,15 @@ export const STEP_ASIDE_MS = 60_000;
 const WAITING = ["PENDING", "QUEUED", "RETRYING"];
 const UNFINISHED = [...WAITING, "RUNNING"];
 
-type GstEstimate = { month: string; payablePaise: number; ordersMissingRate: number; /** Every order left out, whatever it lacks. */ ordersLeftOut: number };
+type GstEstimate = {
+  month: string;
+  payablePaise: number;
+  ordersMissingRate: number;
+  /** Every order left out, whatever it lacks. */
+  ordersLeftOut: number;
+  /** Sales of the month whose GST is not in the books, because it is not known. */
+  ordersUntaxed: number;
+};
 
 /** Shown to the seller only. Owners can write this column, so nothing is ever decided from it. */
 export type UpdateState = {
@@ -61,11 +70,17 @@ export function parseUpdateState(raw: unknown): UpdateState {
   if (isMonth(through)) parsed.through = through;
   if (isCount(posted)) parsed.posted = posted;
   if (isCount(failed)) parsed.failed = failed;
-  const { month, payablePaise, ordersMissingRate, ordersLeftOut } = asRecord(gst);
+  const { month, payablePaise, ordersMissingRate, ordersLeftOut, ordersUntaxed } = asRecord(gst);
   if (gst === null) parsed.gst = null;
   else if (isMonth(month) && isCount(payablePaise) && isCount(ordersMissingRate)) {
     // States saved before every left-out order was counted have only the missing rates.
-    parsed.gst = { month, payablePaise, ordersMissingRate, ordersLeftOut: isCount(ordersLeftOut) ? ordersLeftOut : ordersMissingRate };
+    parsed.gst = {
+      month,
+      payablePaise,
+      ordersMissingRate,
+      ordersLeftOut: isCount(ordersLeftOut) ? ordersLeftOut : ordersMissingRate,
+      ordersUntaxed: isCount(ordersUntaxed) ? ordersUntaxed : ordersMissingRate,
+    };
   }
   return parsed;
 }
@@ -198,6 +213,7 @@ async function estimateGst(supabase: SupabaseClient, organizationId: string, tod
     payablePaise: payload.totalCashPaise,
     ordersMissingRate: payload.missing.tax_rate ?? 0,
     ordersLeftOut: payload.incompleteCount,
+    ordersUntaxed: payload.ordersUntaxed,
   };
 }
 
@@ -241,6 +257,11 @@ export async function runLedgerUpdate(
         if (!(await claim.stepAside())) return lost();
         await showSteppedAside(supabase, organizationId, now());
         return { next: null, outcome: "stepped_aside" };
+      }
+      if (!(await loadGstAnswered(supabase, organizationId))) {
+        // Queued before the question was asked. The answer queues a new one.
+        await saveUpdateState(supabase, organizationId, { state: "idle" });
+        return { next: null, outcome: "finished" };
       }
       if (progress.from > to) break;
       await saveUpdateState(supabase, organizationId, shown("running"));
@@ -351,13 +372,14 @@ function waitingSince(shown: UpdateState, waiting: WaitingJob[]) {
 /**
  * Queues an update from `from`, or from the start of the books. Not queued when a waiting job
  * already covers it; one held back until later is let go now. A running job does not count: it
- * may be past the month a new cost affects.
+ * may be past the month a new cost affects. Nothing is queued before the seller has said if GST applies.
  */
 export async function queueLedgerUpdate(
   supabase: SupabaseClient,
   organizationId: string,
   input: { from?: string; userId?: string } = {}
-): Promise<{ queued: boolean }> {
+): Promise<{ queued: boolean; unanswered?: true }> {
+  if (!(await loadGstAnswered(supabase, organizationId))) return { queued: false, unanswered: true };
   const today = istDate();
   const settings = await loadSettings(supabase, organizationId);
   const from = input.from ?? booksStart(settings?.books_start_date, today);

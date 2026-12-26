@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { MISSING_COSTS_HREF, MISSING_RATES_HREF } from "@/components/ai-accountant/features";
 import type { BooksUpdate } from "@/components/ai-accountant/overview/books-update";
 import { TextLink, countOf } from "@/components/ai-accountant/shared";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,7 @@ import type { Overview } from "@/modules/ai-accountant/overview";
 
 const BASE = "/dashboard/ai-accountant";
 
-/** What makes the figures wrong or incomplete, biggest effect first. Shows nothing when nothing is left. */
+/** What makes the figures wrong or incomplete, biggest effect first. Shows nothing when nothing is left. The GST question has its own card. */
 export function TodoList({ overview, update }: { overview: Overview; update: BooksUpdate }) {
   const { gst, cod, todo } = overview;
   const items: Array<{ text: string; action: ReactNode }> = [];
@@ -23,16 +24,14 @@ export function TodoList({ overview, update }: { overview: Overview; update: Boo
       ),
     });
   }
-  if (gst.registered === null) add("Tell us if you have a GSTIN", "Open settings", `${BASE}/settings#gst`);
-  else if (gst.registered && update.status?.gst.gstin === null) add("Add your GSTIN", "Open settings", `${BASE}/settings#gst`);
   if (todo.itemsMissingCost) {
-    add(`Add costs for ${countOf(todo.itemsMissingCost, "product")} (covers ${countOf(todo.ordersCovered, "order")})`, "Add costs", `${BASE}/products`);
+    add(`Add costs for ${countOf(todo.itemsMissingCost, "product")} (covers ${countOf(todo.ordersCovered, "order")})`, "Add costs", MISSING_COSTS_HREF);
   }
   if (cod.needsReview) {
     add(`${countOf(cod.needsReview, "COD payment is", "COD payments are")} short or ${cod.needsReview === 1 ? "doesn’t" : "don’t"} match`, "Review", `${BASE}/cod`);
   }
   // Rates only matter to a seller who is registered.
-  if (gst.registered && todo.itemsMissingRate) add(`Add a GST rate for ${countOf(todo.itemsMissingRate, "product")}`, "Add rates", `${BASE}/products`);
+  if (gst.registered && todo.itemsMissingRate) add(`Add a GST rate for ${countOf(todo.itemsMissingRate, "product")}`, "Add rates", MISSING_RATES_HREF);
 
   if (!items.length) return null;
   return (

@@ -21,6 +21,11 @@ const POST = "/api/v1/ai-accountant/ledger/sync";
 const STATUS = "/api/v1/ai-accountant/status";
 const OVERVIEW = "/api/v1/ai-accountant";
 
+const SETTINGS = "/api/v1/ai-accountant/settings";
+const COSTS_LINK = "/dashboard/ai-accountant/products?missing=cost";
+const RATES_LINK = "/dashboard/ai-accountant/products?missing=rate";
+const GST: Overview["gst"] = { registered: true, answered: true, payablePaise: 1_865_000, ordersMissingRate: 0, ordersLeftOut: 0, ordersUntaxed: 0 };
+
 type Pnl = Overview["pnl"];
 const pnl = (extra: Partial<Pnl> = {}): Pnl => ({
   revenuePaise: 41_200_055, productCostPaise: 19_000_010, postagePaise: 9_800_000, codFeesPaise: 1_000_005, otherCostPaise: 2_979_040, netProfitPaise: 8_421_000,
@@ -39,6 +44,7 @@ let status: AccountantStatus;
 let trend: Record<string, unknown>;
 let me: { user: { id: string }; organization: { id: string }; role: string; permissions?: string[] };
 let queued: boolean | Error;
+let answering: Error | null;
 let failing: Set<string>;
 let client: QueryClient;
 let host: HTMLDivElement;
@@ -91,20 +97,21 @@ beforeEach(() => {
   toast.error.mockReset();
   me = { user: { id: "user-1" }, organization: { id: `org-${++orgs}` }, role: "OWNER" };
   queued = true;
+  answering = null;
   failing = new Set();
   overview = {
     period: { from: "2026-12-01", to: "2026-12-31", label: "Dec 2026" },
     lastSyncedAt: UPDATED,
     pnl: pnl(),
     cod: { ...outstanding([19_000_000, 0, 0]), needsReview: 0 },
-    gst: { registered: true, payablePaise: 1_865_000, ordersMissingRate: 0, ordersLeftOut: 0 },
+    gst: { ...GST },
     todo: { itemsMissingCost: 0, ordersCovered: 0, itemsMissingRate: 0 },
   };
   status = {
     accessMode: "FULL",
     addon: { status: "ACTIVE", currentPeriodEnd: null },
     quota: { included: 0, used: 0, remaining: 0 },
-    gst: { registered: true, gstin: "32ABCDE1234F1Z5" },
+    gst: { registered: true, answered: true, gstin: "32ABCDE1234F1Z5", needsItemRates: true },
     lastSyncedAt: UPDATED,
     update: { state: "idle" },
     counts: { activeProducts: 9, productsMissingRate: 0, productsMissingCost: 0, codToReview: 0 },
@@ -126,6 +133,12 @@ beforeEach(() => {
     if (base === STATUS) return structuredClone(status);
     if (base === OVERVIEW) return structuredClone(overview);
     if (base === "/api/v1/ai-accountant/reports/pnl") return trend;
+    if (base === SETTINGS) {
+      if (answering instanceof Error) throw answering;
+      status = { ...status, gst: { ...status.gst, registered: false, answered: true }, update: { state: "queued" } };
+      overview = { ...overview, gst: { ...overview.gst, registered: false, answered: true, payablePaise: null } };
+      return {};
+    }
     if (base === POST) {
       if (queued instanceof Error) throw queued;
       if (queued) status = { ...status, update: { state: "queued" } };
@@ -154,7 +167,7 @@ describe("the three answers", () => {
     expect(text(profit)).toContain("₹84,210.00");
     expect(text(profit)).toContain("Costs missing for 412 of 1,203 orders");
     expect(text(profit)).toContain("Your real profit is lower.");
-    expect(link("Add costs", profit)).toBe("/dashboard/ai-accountant/products");
+    expect(link("Add costs", profit)).toBe(COSTS_LINK);
   });
 
   it("says when every order has a cost", async () => {
@@ -181,6 +194,22 @@ describe("the three answers", () => {
     await open();
     expect(card("Profit so far")).toContain("Costs missing for 1 of 5 orders");
     expect(card("Profit so far")).not.toContain("COD fees");
+  });
+
+  it("says when profit may be too high because orders have no GST rate", async () => {
+    overview.gst = { ...GST, ordersUntaxed: 38 };
+    await open();
+    expect(card("Profit so far")).toContain("Your profit may be too high because 38 orders have no GST rate.");
+    expect(card("Profit so far")).not.toContain("COD fees");
+    expect(card("Profit so far")).not.toContain("Every order has a product cost");
+    expect(link("Set GST rates", region("Profit so far")!)).toBe(RATES_LINK);
+
+    overview.pnl = pnl({ ...LOSS, coverage: { orders: 5, costed: 4 }, completeness: "INCOMPLETE" });
+    await act(async () => client.invalidateQueries());
+    await settle(10);
+    const both = card("Loss so far");
+    expect(both).toContain("Your loss may be bigger because 38 orders have no GST rate.");
+    expect(both.indexOf("Costs missing")).toBeLessThan(both.indexOf("GST rate"));
   });
 
   it("names a loss and gives it a minus sign", async () => {
@@ -210,7 +239,7 @@ describe("the three answers", () => {
 
   it("never shows a GST amount before registration is known", async () => {
     // Even if the server sent one.
-    overview.gst = { registered: null, payablePaise: 1_865_000, ordersMissingRate: 0, ordersLeftOut: 0 };
+    overview.gst = { ...GST, registered: null, answered: false };
     await open();
     const gst = region("Keep aside for GST")!;
     expect(text(gst)).not.toContain("₹");
@@ -218,11 +247,11 @@ describe("the three answers", () => {
   });
 
   it("shows no GST amount when not registered, or before it is worked out", async () => {
-    overview.gst = { registered: false, payablePaise: null, ordersMissingRate: 0, ordersLeftOut: 0 };
+    overview.gst = { ...GST, registered: false, payablePaise: null };
     await open();
     expect(card("Keep aside for GST")).toContain("Not registered for GST");
     expect(card("Keep aside for GST")).not.toContain("₹");
-    overview.gst = { registered: true, payablePaise: null, ordersMissingRate: 0, ordersLeftOut: 0 };
+    overview.gst = { ...GST, payablePaise: null };
     await act(async () => client.invalidateQueries());
     await settle(10);
     expect(card("Keep aside for GST")).toContain("Worked out in the next update");
@@ -230,17 +259,20 @@ describe("the three answers", () => {
   });
 
   it("says why orders are left out of the GST amount", async () => {
-    overview.gst = { registered: true, payablePaise: 1_865_000, ordersMissingRate: 12, ordersLeftOut: 15 };
+    overview.gst = { ...GST, ordersMissingRate: 12, ordersLeftOut: 15 };
     await open();
     const gst = () => region("Keep aside for GST")!;
     expect(text(gst())).toContain("₹18,650.00");
     expect(text(gst())).toContain("15 orders are left out of this estimate");
-    expect(link("Set GST rates", gst())).toBe("/dashboard/ai-accountant/products");
-    overview.gst = { registered: true, payablePaise: 1_865_000, ordersMissingRate: 0, ordersLeftOut: 3 };
+    expect(text(gst())).toContain("12 orders have no GST rate.");
+    expect(text(gst())).toContain("3 orders have no delivery state we recognise.");
+    expect(link("Set GST rates", gst())).toBe(RATES_LINK);
+    overview.gst = { ...GST, ordersLeftOut: 3 };
     await act(async () => client.invalidateQueries());
     await settle(10);
     expect(text(gst())).toContain("3 orders are left out of this estimate");
-    expect(text(gst())).toContain("The delivery state is not recognised.");
+    expect(text(gst())).toContain("3 orders have no delivery state we recognise.");
+    expect(text(gst())).not.toContain("GST rate");
     expect(gst().querySelector("a")).toBeNull();
   });
 });
@@ -531,10 +563,80 @@ describe("the first visit", () => {
   });
 });
 
+describe("before the seller has said if GST applies", () => {
+  const QUESTION = "Is your business registered for GST?";
+  const unanswered = (registered: true | null = null) => {
+    overview.gst = { ...GST, registered, answered: false, payablePaise: null };
+    status.gst = { registered, answered: false, gstin: null, needsItemRates: false };
+  };
+
+  it("the first visit leads with the question, and No starts the update", async () => {
+    neverUpdated();
+    unanswered();
+    await open();
+    expect(region(QUESTION)).not.toBeNull();
+    expect(text()).not.toContain("₹0");
+    expect(text()).not.toContain("Bringing in your orders");
+    expect(button("Update now")).toBeUndefined();
+    expect(link("Yes", region(QUESTION)!)).toBe("/dashboard/ai-accountant/settings#gst");
+    const before = api.mock.calls.length;
+    await settle(120_000);
+    expect(api.mock.calls.length).toBe(before);
+    expect(calls(POST)).toBe(0);
+
+    await click("No");
+    expect(api.mock.calls.find(([path]) => path === SETTINGS)![1]).toEqual({ method: "PATCH", body: JSON.stringify({ gstRegistered: false }) });
+    expect(region(QUESTION)).toBeNull();
+    expect(text()).toContain("Bringing in your orders");
+    // The save has started it already.
+    expect(calls(POST)).toBe(0);
+    finish();
+    await settle(5_000);
+    await settle(10);
+    expect(card("Profit so far")).toContain("₹84,210.01");
+  });
+
+  it.each([null, true] as const)("old books show the question above figures that stand still (registered: %s)", async (registered) => {
+    unanswered(registered);
+    // A job from before the question still waits.
+    status.update = { state: "queued", queuedAt: NOW };
+    await open();
+    expect(text().indexOf(QUESTION)).toBeLessThan(text().indexOf("Profit so far"));
+    expect(card("Profit so far")).toContain("₹84,210.00");
+    expect(line()).toMatch(/^Figures are from 25 Dec 2026.* They are not updating until you answer the GST question\.$/);
+    expect(button("Update now")).toBeUndefined();
+    const before = api.mock.calls.length;
+    await settle(120_000);
+    expect(api.mock.calls.length).toBe(before);
+  });
+
+  it("says when No could not be saved", async () => {
+    unanswered();
+    answering = new Error("Server is busy.");
+    await open();
+    await click("No");
+    expect(toast.error).toHaveBeenCalledWith("Server is busy.");
+    expect(region(QUESTION)).not.toBeNull();
+    expect(button("No")!.disabled).toBe(false);
+  });
+
+  it.each([
+    ["a viewer", "VIEWER", "FULL"],
+    ["a read-only add-on", "OWNER", "READ_ONLY"],
+  ] as const)("%s sees text without buttons", async (_who, role, mode) => {
+    neverUpdated();
+    unanswered();
+    me.role = role;
+    await open(<OverviewPage />, mode);
+    expect(text(region(QUESTION)!)).toContain("Your books start after this is answered");
+    expect(region(QUESTION)!.querySelector("a, button")).toBeNull();
+    expect(button("Update now")).toBeUndefined();
+  });
+});
+
 describe("the to-do list", () => {
   const everything = () => {
     status.update = { state: "failed" };
-    overview.gst = { registered: null, payablePaise: null, ordersMissingRate: 0, ordersLeftOut: 0 };
     overview.todo = { itemsMissingCost: 6, ordersCovered: 398, itemsMissingRate: 4 };
     overview.cod.needsReview = 9;
   };
@@ -550,10 +652,12 @@ describe("the to-do list", () => {
     await open();
     expect(items()).toEqual([
       "Update your books: the last update failedTry again",
-      "Tell us if you have a GSTINOpen settings",
       "Add costs for 6 products (covers 398 orders)Add costs",
       "9 COD payments are short or don’t matchReview",
+      "Add a GST rate for 4 productsAdd rates",
     ]);
+    expect(link("Add costs", region("To do")!)).toBe(COSTS_LINK);
+    expect(link("Add rates", region("To do")!)).toBe(RATES_LINK);
   });
 
   it("asks for GST rates once registered", async () => {
@@ -576,7 +680,6 @@ describe("the to-do list", () => {
     expect(button("Update now")).toBeUndefined();
     expect(button("Try again")).toBeUndefined();
     expect(link("Upload payment report")).toBeNull();
-    expect(link("Tell us if you have a GSTIN")).toBeNull();
   });
 });
 

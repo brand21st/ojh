@@ -19,7 +19,8 @@ export type AccountantStatus = {
   accessMode: AccessMode;
   addon: { status: string; currentPeriodEnd: string | null };
   quota: { included: number; used: number; remaining: number };
-  gst: { registered: boolean | null; gstin: string | null };
+  /** `answered`: said No, or Yes with a GSTIN. No update runs before that. */
+  gst: { registered: boolean | null; answered: boolean; gstin: string | null; needsItemRates: boolean };
   lastSyncedAt: string | null;
   update: UpdateState;
   counts: { activeProducts: number; productsMissingRate: number; productsMissingCost: number; codToReview: number };
@@ -38,11 +39,11 @@ const CHECK_EVERY_MS = 5000;
 /**
  * Shared status (badges, quota, setup). Any ["ai-accountant"] invalidation refreshes it. With
  * `follow` it is checked while an update is queued or running, or as long as `keepChecking` is
- * set, but never in a hidden tab.
+ * set, but never in a hidden tab and not before GST is answered, when nothing runs.
  */
 export function useAccountantStatus(follow?: { keepChecking: boolean }) {
   const checking = (status?: AccountantStatus) =>
-    Boolean(follow && (follow.keepChecking || status?.update.state === "queued" || status?.update.state === "running"));
+    Boolean(follow && status?.gst.answered !== false && (follow.keepChecking || status?.update.state === "queued" || status?.update.state === "running"));
   return useQuery({
     queryKey: ["ai-accountant", "status"],
     queryFn: () => api<AccountantStatus>("/api/v1/ai-accountant/status"),

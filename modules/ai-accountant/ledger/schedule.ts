@@ -3,6 +3,7 @@ import { logError } from "@/lib/logger";
 import { fetchAll, fetchAllIn } from "@/lib/supabase/fetch-all";
 import { AI_ACCOUNTANT_SLUG } from "@/modules/addons/constants";
 import { accessModeForAddonStatus } from "@/modules/addons/entitlements";
+import { gstAnswered } from "@/modules/ai-accountant/books-context";
 import { booksStart, createUpdateJob, UPDATE_JOB_TYPE } from "@/modules/ai-accountant/ledger/update-job";
 import { addDays, istDate } from "@/modules/ai-accountant/period";
 
@@ -22,7 +23,7 @@ function dailyStart(books: { last_synced_at: string | null; books_start_date: st
 
 /**
  * Queues one update per org with a live AI Accountant add-on whose books were not updated in
- * 20 hours. After a failed update it waits 20 hours.
+ * 20 hours. After a failed update it waits 20 hours. An org that has not said if GST applies has none.
  */
 export async function enqueueDueLedgerSyncJobs(supabase: SupabaseClient, now = new Date()) {
   const entitlements = await fetchAll<{ organization_id: string; status: string; current_period_end: string | null }>((from, to) =>
@@ -42,18 +43,23 @@ export async function enqueueDueLedgerSyncJobs(supabase: SupabaseClient, now = n
   const recently = new Date(now.getTime() - RESYNC_AFTER_MS).toISOString();
   const jobs = () => supabase.from("background_jobs").select("organization_id, status").eq("job_type", UPDATE_JOB_TYPE);
   type JobRow = { organization_id: string; status: string };
-  const [settings, active] = await Promise.all([
-    fetchAllIn<{ organization_id: string; last_synced_at: string | null; books_start_date: string | null }>(live, (ids, from, to) =>
-      supabase.from("accounting_settings").select("organization_id, last_synced_at, books_start_date").in("organization_id", ids).order("organization_id").range(from, to)
+  const [settings, registrations, active] = await Promise.all([
+    fetchAllIn<{ organization_id: string; gst_registered: boolean | null; last_synced_at: string | null; books_start_date: string | null }>(live, (ids, from, to) =>
+      supabase.from("accounting_settings").select("organization_id, gst_registered, last_synced_at, books_start_date").in("organization_id", ids).order("organization_id").range(from, to)
+    ),
+    fetchAllIn<{ organization_id: string; gstin: string | null }>(live, (ids, from, to) =>
+      supabase.from("gst_registrations").select("organization_id, gstin").in("organization_id", ids).order("id").range(from, to)
     ),
     fetchAllIn<JobRow>(live, (ids, from, to) =>
       jobs().in("status", ["PENDING", "QUEUED", "RUNNING", "RETRYING"]).in("organization_id", ids).order("id").range(from, to)
     ),
   ]);
   const books = new Map(settings.map((row) => [row.organization_id, row]));
+  const withGstin = new Map(registrations.map((row) => [row.organization_id, row.gstin]));
   const busy = new Set(active.map((row) => row.organization_id));
   const due = [...new Set(live)].filter((organizationId) => {
     const last = books.get(organizationId)?.last_synced_at;
+    if (!gstAnswered(books.get(organizationId), withGstin.get(organizationId))) return false;
     return !busy.has(organizationId) && !(last && now.getTime() - new Date(last).getTime() < RESYNC_AFTER_MS);
   });
   // A failed job's last change is its failure.

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { codFeeNote } from "@/modules/ai-accountant/cod/fee-note";
 import { COD_NEEDS_REVIEW, codOutstanding, countReconciliations } from "@/modules/ai-accountant/cod/outstanding";
+import { untaxedNote } from "@/modules/ai-accountant/gst-note";
 import { itemsMissingRate, loadItemsTodo } from "@/modules/ai-accountant/items";
 import { parseUpdateState } from "@/modules/ai-accountant/ledger/update-job";
 import { istDate, monthPeriod } from "@/modules/ai-accountant/period";
@@ -12,7 +13,7 @@ export async function loadOverview(supabase: SupabaseClient, organizationId: str
   const today = istDate();
   const [year, month] = today.split("-").map(Number);
   const period = monthPeriod(year!, month!);
-  const [{ settings }, { pnl }, outstanding, needsReview, todo] = await Promise.all([
+  const [{ settings, setup }, { pnl }, outstanding, needsReview, todo] = await Promise.all([
     loadAccountingWorkspace(supabase, organizationId),
     loadProfit(supabase, organizationId, period),
     codOutstanding(supabase, organizationId, today),
@@ -28,7 +29,7 @@ export async function loadOverview(supabase: SupabaseClient, organizationId: str
   const registered: boolean | null = settings?.gst_registered ?? null;
   // Worked out by the last update, so it may be from an earlier month.
   const estimate = parseUpdateState(settings?.update_state).gst;
-  const gst = registered && estimate?.month === today.slice(0, 7) ? estimate : null;
+  const gst = registered && setup.gstReady && estimate?.month === today.slice(0, 7) ? estimate : null;
   return {
     period,
     /** When the last update finished. Null until the first one has, when the books are still empty. */
@@ -42,14 +43,21 @@ export async function loadOverview(supabase: SupabaseClient, organizationId: str
       netProfitPaise: pnl.netProfitPaise,
       coverage: pnl.coverage,
       completeness: pnl.completeness,
-      notes: outstanding.parcels ? [...pnl.notes, codFeeNote(pnl.netProfitPaise)] : pnl.notes,
+      notes: [
+        ...pnl.notes,
+        ...(gst?.ordersUntaxed ? [untaxedNote(pnl.netProfitPaise, gst.ordersUntaxed)] : []),
+        ...(outstanding.parcels ? [codFeeNote(pnl.netProfitPaise)] : []),
+      ],
     },
     cod: { ...outstanding, needsReview },
     gst: {
       registered,
+      /** False until the seller said No, or Yes with a GSTIN. The books are not updated before that. */
+      answered: setup.gstReady,
       payablePaise: gst?.payablePaise ?? null,
       ordersMissingRate: gst?.ordersMissingRate ?? 0,
       ordersLeftOut: gst?.ordersLeftOut ?? 0,
+      ordersUntaxed: gst?.ordersUntaxed ?? 0,
     },
     todo: {
       itemsMissingCost: todo.missingCost,

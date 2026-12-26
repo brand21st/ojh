@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { stateCodeFromName } from "@/modules/ai-accountant/gst";
 import { buildGstr1, buildGstr3b, setOff, type SupplyLine } from "@/modules/ai-accountant/gst-returns";
-import { allocate, orderSupplyLines } from "@/modules/ai-accountant/gst-service";
+import { allocate, orderSupplyLines } from "@/modules/ai-accountant/order-gst";
 
 const base: Omit<SupplyLine, "orderId" | "orderNumber"> = {
   date: "2026-10-05",

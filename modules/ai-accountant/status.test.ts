@@ -35,6 +35,16 @@ describe("loadAccountantStatus", () => {
     expect(await counts({ gst_registered: false })).toMatchObject({ productsMissingRate: 0 });
   });
 
+  it("says whether GST is answered and whether products need their own rate", async () => {
+    const gst = async (settings: Row, gstin?: string) =>
+      (await loadAccountantStatus(fakeDb({ accounting_settings: [{ organization_id: "org-1", ...settings }], gst_registrations: gstin ? [{ organization_id: "org-1", gstin }] : [], accounting_items_todo: [todo] }).supabase, "org-1")).gst;
+    expect(await gst({})).toEqual({ registered: null, answered: false, gstin: null, needsItemRates: false });
+    expect(await gst({ gst_registered: false })).toMatchObject({ answered: true, needsItemRates: false });
+    expect(await gst({ gst_registered: true })).toMatchObject({ answered: false });
+    expect(await gst({ gst_registered: true }, "32ABCDE1234F1Z5")).toMatchObject({ answered: true, needsItemRates: true });
+    expect(await gst({ gst_registered: true, default_rate_bps: 0 }, "32ABCDE1234F1Z5")).toMatchObject({ needsItemRates: false });
+  });
+
   it("throws when a read fails", async () => {
     for (const table of ["accounting_settings", "accounting_items_todo", "cod_reconciliations"]) {
       await expect(loadAccountantStatus(fakeDb({ accounting_items_todo: [todo] }, { fail: (call) => call.table === table }).supabase, "org-1"), table).rejects.toThrow();

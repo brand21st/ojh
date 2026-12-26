@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClipboardPaste, PackageOpen, Search } from "lucide-react";
 import { ChangedCostDialog, count, DiscardDialog, PasteDialog, ReplaceCostsDialog } from "@/components/ai-accountant/item-cost-dialogs";
@@ -133,15 +134,30 @@ const ItemRow = memo(function ItemRow({ item, edit, restored, hasVariants, readO
   );
 });
 
-/** Everything sold in the last 90 days with its cost, GST rate and HSN. `owner` is whose edits to show. */
-export function ItemCostTable({ owner, items, readOnly }: { owner: string; items: SoldItem[]; readOnly: boolean }) {
+/** Everything sold in the last 90 days with its cost, GST rate and HSN. `owner` is whose edits to show, `needsRates` whether a product without a rate has no GST. */
+export function ItemCostTable({ owner, items, needsRates, readOnly }: { owner: string; items: SoldItem[]; needsRates: boolean; readOnly: boolean }) {
   const client = useQueryClient();
   const table = useRef<HTMLTableSectionElement>(null);
   const { edits, saving, failure, appliesFrom } = useItemCosts(owner);
   const missing = useMemo(() => items.filter((item) => item.unitCostPaise === null).length, [items]);
-  const [onlyMissing, setOnlyMissing] = useState(missing > 0);
-  // It switches itself off when nothing is missing, but only the seller switches it on again.
+  const missingRate = useMemo(() => items.filter((item) => item.rateBps === null).length, [items]);
+  // A link opens the page with its own filter on, also when it is followed on this page.
+  const linked = useSearchParams()?.get("missing") ?? null;
+  const [opened, setOpened] = useState(linked);
+  const [onlyMissing, setOnlyMissing] = useState(missing > 0 && linked !== "rate");
+  const [onlyNoRate, setOnlyNoRate] = useState(linked === "rate");
+  if (opened !== linked) {
+    setOpened(linked);
+    if (linked) {
+      setOnlyMissing(linked !== "rate");
+      setOnlyNoRate(linked === "rate");
+    }
+  }
+  // A filter switches itself off when nothing is missing, but only the seller switches it on again.
   if (onlyMissing && !missing) setOnlyMissing(false);
+  if (onlyNoRate && !missingRate) setOnlyNoRate(false);
+  const noRate = onlyNoRate && needsRates;
+  const filtering = onlyMissing || noRate;
   const [restored, setRestored] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [pasting, setPasting] = useState(false);
@@ -159,7 +175,7 @@ export function ItemCostTable({ owner, items, readOnly }: { owner: string; items
   const query = search.trim().toLowerCase();
   const visible = rows.filter(
     (item) =>
-      (!onlyMissing || item.unitCostPaise === null || edits[item.itemKey] || restored === item.itemKey) &&
+      (!filtering || (onlyMissing && item.unitCostPaise === null) || (noRate && item.rateBps === null) || edits[item.itemKey] || restored === item.itemKey) &&
       (!query || [item.title, item.variant, item.sku].some((text) => text?.toLowerCase().includes(query)))
   );
 
@@ -246,6 +262,12 @@ export function ItemCostTable({ owner, items, readOnly }: { owner: string; items
           <input type="checkbox" aria-label="Missing cost" className="size-4 accent-brand" checked={onlyMissing} disabled={!missing} onChange={(event) => setOnlyMissing(event.target.checked)} />
           Missing cost <span className="tabular-nums text-muted">{missing}</span>
         </label>
+        {needsRates ? (
+          <label className="flex items-center gap-2 text-sm text-ink">
+            <input type="checkbox" aria-label="Missing GST rate" className="size-4 accent-brand" checked={onlyNoRate} disabled={!missingRate} onChange={(event) => setOnlyNoRate(event.target.checked)} />
+            Missing GST rate <span className="tabular-nums text-muted">{missingRate}</span>
+          </label>
+        ) : null}
         <Button size="sm" variant="secondary" className="md:ml-auto" disabled={readOnly} onClick={() => setPasting(true)}>
           <ClipboardPaste /> Paste from Excel
         </Button>
@@ -285,7 +307,7 @@ export function ItemCostTable({ owner, items, readOnly }: { owner: string; items
         </div>
       ) : (
         <p className="rounded-xl border border-border px-4 py-10 text-center text-sm text-muted">
-          No product matches “{search.trim()}”{onlyMissing ? " among those with costs missing" : ""}.
+          No product matches “{search.trim()}”{noRate ? (onlyMissing ? " among those with a cost or GST rate missing" : " among those with no GST rate") : onlyMissing ? " among those with costs missing" : ""}.
         </p>
       )}
 

@@ -15,6 +15,7 @@ function shop(parcels = 2) {
       id: `s${i + 1}`, organization_id: ORG, order_id: `o${i + 1}`, cod_amount: "100.00", status: "DELIVERED", payment_mode: "COD", barcode: article(i + 1), tracking_number: null,
     })),
     journal_entries: [],
+    accounting_settings: [{ organization_id: ORG, gst_registered: false, update_state: {} }],
   };
   const control = {
     fail: "" as string | ((call: string) => boolean),

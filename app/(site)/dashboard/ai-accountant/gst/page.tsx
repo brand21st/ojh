@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { MISSING_RATES_HREF } from "@/components/ai-accountant/features";
 import { useReadOnly } from "@/components/ai-accountant/shell";
 import { ExportButtons, HelpHint, Money, NativeSelect, Notes, TableShell, istToday, td, th } from "@/components/ai-accountant/shared";
 import { StatusBadge } from "@/components/dashboard/status-badge";
@@ -112,6 +113,11 @@ export default function GstPage() {
                 </span>
               </div>
               <Notes notes={Object.entries(draft.missing ?? {}).map(([key, count]) => `${count} ${MISSING_LABELS[key] ?? key}.`)} />
+              {draft.missing?.tax_rate ? (
+                <Link href={MISSING_RATES_HREF} className="text-sm font-medium text-brand hover:underline">
+                  Set GST rates
+                </Link>
+              ) : null}
               <TableShell>
                 <thead>
                   <tr>
@@ -159,7 +165,7 @@ export default function GstPage() {
           <CardTitle>GST rates and HSN</CardTitle>
           <CardDescription>
             Set them for each product in{" "}
-            <Link href="/dashboard/ai-accountant/products" className="font-medium text-brand hover:underline">
+            <Link href={MISSING_RATES_HREF} className="font-medium text-brand hover:underline">
               Products &amp; costs
             </Link>
             . Products without a rate use the default from{" "}

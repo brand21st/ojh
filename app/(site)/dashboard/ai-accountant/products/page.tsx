@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ITEMS_KEY, loadItems, ownerOf } from "@/components/ai-accountant/item-cost-store";
 import { ItemCostTable } from "@/components/ai-accountant/item-cost-table";
 import { HelpHint, Toolbar } from "@/components/ai-accountant/shared";
-import { useReadOnly } from "@/components/ai-accountant/shell";
+import { useAccountantStatus, useReadOnly } from "@/components/ai-accountant/shell";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMe } from "@/lib/hooks/use-me";
@@ -13,6 +13,7 @@ import { meCan } from "@/lib/permissions/me";
 export default function ProductCostsPage() {
   const lapsed = useReadOnly();
   const me = useMe();
+  const needsRates = useAccountantStatus().data?.gst.needsItemRates ?? false;
   const list = useQuery({ queryKey: ITEMS_KEY, queryFn: loadItems });
   const owner = ownerOf(me.data);
   const canEdit = meCan(me.data, "accounting.write");
@@ -27,7 +28,7 @@ export default function ProductCostsPage() {
       {list.data && owner ? (
         <>
           {!canEdit && !lapsed ? <p className="text-sm text-ink">You can see costs but not change them. Ask the owner or an admin of this workspace for edit access.</p> : null}
-          <ItemCostTable key={owner} owner={owner} items={list.data.items} readOnly={lapsed || !canEdit} />
+          <ItemCostTable key={owner} owner={owner} items={list.data.items} needsRates={needsRates} readOnly={lapsed || !canEdit} />
         </>
       ) : error ? (
         <div role="alert" className="space-y-3 rounded-xl border border-border p-6 text-center text-sm text-ink">

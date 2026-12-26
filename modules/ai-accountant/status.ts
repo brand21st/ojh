@@ -57,7 +57,13 @@ export async function loadAccountantStatus(supabase: SupabaseClient, organizatio
       currentPeriodEnd: entitlement?.current_period_end ?? null,
     },
     quota,
-    gst: { registered: settings?.gst_registered ?? null, gstin: workspace.registration?.gstin ?? null },
+    gst: {
+      registered: (settings?.gst_registered as boolean | null | undefined) ?? null,
+      answered: workspace.setup.gstReady,
+      gstin: (workspace.registration?.gstin as string | undefined) ?? null,
+      /** Whether products without a GST rate of their own have none. */
+      needsItemRates: Boolean(settings?.gst_registered) && settings?.default_rate_bps == null,
+    },
     lastSyncedAt: settings?.last_synced_at ?? null,
     update: parseUpdateState(settings?.update_state),
     counts: {

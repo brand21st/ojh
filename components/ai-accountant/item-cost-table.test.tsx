@@ -14,6 +14,8 @@ const api = vi.fn();
 vi.mock("@/lib/hooks/use-api", async (original) => ({ ...(await original<object>()), api: (...args: unknown[]) => api(...args) }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
+const navigation = vi.hoisted(() => ({ query: "" }));
+vi.mock("next/navigation", async (original) => ({ ...(await original<object>()), useSearchParams: () => new URLSearchParams(navigation.query) }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth: { signOut: async () => ({ error: null }) } }) }));
 
 const item = (key: string, title: string, extra: Partial<SoldItem> = {}): SoldItem => ({
@@ -31,6 +33,7 @@ let server: SoldItem[];
 let saves: Save[];
 /** Who the server says is signed in. */
 let me: { user: { id: string }; organization: { id: string }; role: string; permissions?: string[] };
+let gst: { needsItemRates: boolean };
 let onSave: (save: Save, call: number) => void;
 let client: QueryClient;
 let host: HTMLDivElement;
@@ -90,12 +93,15 @@ beforeEach(() => {
   toast.error.mockReset();
   toast.warning.mockReset();
   clearItemCosts();
+  navigation.query = "";
+  gst = { needsItemRates: true };
   me = { user: { id: "user-1" }, organization: { id: "org-1" }, role: "OWNER" };
   saves = [];
   onSave = () => undefined;
   api.mockReset();
   api.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path === "/api/v1/me") return me;
+    if (path === "/api/v1/ai-accountant/status") return { gst, update: { state: "idle" } };
     expect(path).toBe("/api/v1/ai-accountant/items");
     if (!init?.method) return { organizationId: me.organization.id, items: server.map((row) => ({ ...row })), missingCost: 0, missingRate: 0 };
     const { expectedOrganizationId, ...save } = JSON.parse(String(init.body)) as Save;
@@ -357,6 +363,53 @@ describe("finding rows", () => {
   });
 });
 
+describe("the GST rate filter", () => {
+  const rateFilter = () => box("Missing GST rate") as unknown as HTMLInputElement | null;
+  const RATED = item("v:9", "Rated", { rateBps: 0 });
+
+  it("shows products without a rate, with their number, and keeps edited rows in view", async () => {
+    await open([TEE_XL, MUG, RATED]);
+    expect(rateFilter()!.checked).toBe(false);
+    expect(rateFilter()!.closest("label")!.textContent).toBe("Missing GST rate 1");
+    await showAll();
+    await act(async () => rateFilter()!.click());
+    expect(costs()).toEqual(["TEE, XL"]);
+    await type(box("GST rate for TEE, XL"), "5");
+    await leave();
+    expect(costs()).toEqual(["TEE, XL"]);
+    await click("Save changes");
+    expect(rateFilter()!.checked).toBe(false);
+    expect(rateFilter()!.disabled).toBe(true);
+    expect(costs()).toHaveLength(3);
+  });
+
+  it("with both filters on, shows whatever misses either", async () => {
+    await open([TEE_XL, MUG, RATED]);
+    await act(async () => rateFilter()!.click());
+    expect(costs()).toEqual(["TEE, XL", "Rated"]);
+  });
+
+  it("a link opens the page with its own filter on", async () => {
+    navigation.query = "missing=rate";
+    await open([TEE_XL, MUG, RATED]);
+    expect([rateFilter()!.checked, missingFilter().checked]).toEqual([true, false]);
+    expect(costs()).toEqual(["TEE, XL"]);
+    // Another link followed on the page itself.
+    navigation.query = "missing=cost";
+    await open([TEE_XL, MUG, RATED]);
+    expect([rateFilter()!.checked, missingFilter().checked]).toEqual([false, true]);
+    expect(costs()).toEqual(["Rated"]);
+  });
+
+  it("is only for registered sellers without a default rate", async () => {
+    gst = { needsItemRates: false };
+    navigation.query = "missing=rate";
+    await open([TEE_XL, MUG]);
+    expect(rateFilter()).toBeNull();
+    expect(costs()).toHaveLength(2);
+  });
+});
+
 describe("keeping edits", () => {
   it("a background refetch does not overwrite them, even when the product is gone", async () => {
     await open([TEE_M, CAP]);
@@ -389,7 +442,7 @@ describe("keeping edits", () => {
     let draws = 0;
     const watched = { ...CAP, get orders() { draws += 1; return 3; } };
     const items = [TEE_M, watched];
-    await act(async () => root.render(<QueryClientProvider client={client}><ItemCostTable owner="user-1:org-1" items={items} readOnly={false} /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><ItemCostTable owner="user-1:org-1" items={items} needsRates={false} readOnly={false} /></QueryClientProvider>));
     const before = draws;
     expect(before).toBeGreaterThan(0);
     await type(cost("Tee, M"), "7");
@@ -400,7 +453,7 @@ describe("keeping edits", () => {
 
 describe("states", () => {
   it("a lapsed add-on can only look", async () => {
-    await act(async () => root.render(<QueryClientProvider client={client}><ItemCostTable owner="user-1:org-1" items={[TEE_M, TEE_L, MUG]} readOnly /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><ItemCostTable owner="user-1:org-1" items={[TEE_M, TEE_L, MUG]} needsRates={false} readOnly /></QueryClientProvider>));
     await showAll();
     const inputs = [...costs().map(cost), box("GST rate for Mug"), box("HSN for Mug")];
     expect(inputs).toHaveLength(5);

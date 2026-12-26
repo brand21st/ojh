@@ -1,12 +1,13 @@
 import { useId, type ReactNode } from "react";
+import { MISSING_COSTS_HREF, MISSING_RATES_HREF } from "@/components/ai-accountant/features";
 import { gstHint } from "@/components/ai-accountant/gst-hint";
 import { Amount, TextLink, countOf } from "@/components/ai-accountant/shared";
 import { Card } from "@/components/ui/card";
 import { formatNumber, formatPaise } from "@/lib/format";
 import { codFeeNote } from "@/modules/ai-accountant/cod/fee-note";
+import { untaxedNote } from "@/modules/ai-accountant/gst-note";
 import type { Overview } from "@/modules/ai-accountant/overview";
 
-const PRODUCTS = "/dashboard/ai-accountant/products";
 const SETTINGS = "/dashboard/ai-accountant/settings#gst";
 const COD = "/dashboard/ai-accountant/cod";
 
@@ -32,7 +33,9 @@ function Warning({ children }: { children: ReactNode }) {
 
 const codLinkText = (canEdit: boolean) => (canEdit ? "Upload payment report" : "See COD");
 
-function ProfitCard({ pnl, codWaiting, canEdit }: { pnl: Overview["pnl"]; codWaiting: boolean; canEdit: boolean }) {
+const ratesLinkText = (canEdit: boolean) => (canEdit ? "Set GST rates" : "See products");
+
+function ProfitCard({ pnl, ordersUntaxed, codWaiting, canEdit }: { pnl: Overview["pnl"]; ordersUntaxed: number; codWaiting: boolean; canEdit: boolean }) {
   const loss = pnl.netProfitPaise < 0;
   const { orders, costed } = pnl.coverage;
   return (
@@ -43,9 +46,16 @@ function ProfitCard({ pnl, codWaiting, canEdit }: { pnl: Overview["pnl"]; codWai
             Costs missing for {formatNumber(orders - costed)} of {formatNumber(orders)} orders
           </Warning>
           <p>{loss ? "Your real loss is bigger." : "Your real profit is lower."}</p>
-          <TextLink href={PRODUCTS}>{canEdit ? "Add costs" : "See products"}</TextLink>
+          <TextLink href={MISSING_COSTS_HREF}>{canEdit ? "Add costs" : "See products"}</TextLink>
         </>
-      ) : codWaiting ? (
+      ) : null}
+      {ordersUntaxed ? (
+        <>
+          <Warning>{untaxedNote(pnl.netProfitPaise, ordersUntaxed)}</Warning>
+          <TextLink href={MISSING_RATES_HREF}>{ratesLinkText(canEdit)}</TextLink>
+        </>
+      ) : null}
+      {costed < orders || ordersUntaxed ? null : codWaiting ? (
         <>
           <p>{codFeeNote(pnl.netProfitPaise)}</p>
           <TextLink href={COD}>{codLinkText(canEdit)}</TextLink>
@@ -87,17 +97,18 @@ function GstCard({ gst, gstin, canEdit }: { gst: Overview["gst"]; gstin: string 
       </AnswerCard>
     );
   }
+  // An order that lacks both is counted here only.
+  const noState = gst.ordersLeftOut - gst.ordersMissingRate;
   return (
     <AnswerCard title={title} paise={gst.payablePaise}>
       {gst.ordersLeftOut ? <Warning>{hint}</Warning> : <p>{hint}</p>}
       {gst.ordersMissingRate ? (
         <>
           <p>{countOf(gst.ordersMissingRate, "order has", "orders have")} no GST rate.</p>
-          <TextLink href={PRODUCTS}>{canEdit ? "Set GST rates" : "See products"}</TextLink>
+          <TextLink href={MISSING_RATES_HREF}>{ratesLinkText(canEdit)}</TextLink>
         </>
-      ) : gst.ordersLeftOut ? (
-        <p>The delivery state is not recognised.</p>
       ) : null}
+      {noState > 0 ? <p>{countOf(noState, "order has", "orders have")} no delivery state we recognise.</p> : null}
     </AnswerCard>
   );
 }
@@ -106,7 +117,7 @@ function GstCard({ gst, gstin, canEdit }: { gst: Overview["gst"]; gstin: string 
 export function AnswerCards({ overview, gstin, canEdit }: { overview: Overview; gstin: string | null | undefined; canEdit: boolean }) {
   return (
     <div className="grid gap-3 md:grid-cols-3">
-      <ProfitCard pnl={overview.pnl} codWaiting={overview.cod.parcels > 0} canEdit={canEdit} />
+      <ProfitCard pnl={overview.pnl} ordersUntaxed={overview.gst.ordersUntaxed} codWaiting={overview.cod.parcels > 0} canEdit={canEdit} />
       <CodCard cod={overview.cod} canEdit={canEdit} />
       <GstCard gst={overview.gst} gstin={gstin} canEdit={canEdit} />
     </div>

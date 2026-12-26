@@ -146,9 +146,56 @@ export function orderSaleEntry(input: OrderSaleInput): PostingEntry {
   });
 }
 
+/** Net credit of an account over some lines. */
+function creditOf(lines: PostingLine[], accountKey: string) {
+  return lines.filter((line) => line.accountKey === accountKey).reduce((sum, line) => sum + line.creditPaise - line.debitPaise, 0);
+}
+
+export type TaxFixInput = {
+  orderId: string;
+  orderNumber: string;
+  /** The day of the sale, so the tax lands in its month. */
+  entryDate: string;
+  /** The posted sale with earlier corrections. */
+  lines: PostingLine[];
+  gst: GstSplit;
+  fixNumber: number;
+};
+
 /**
- * RTO: reverses the sale exactly as it was posted, with its tax (credit note).
- * Sales and shipping income go to sales returns.
+ * Takes GST out of a sale that was posted without it, so that the books end as if the sale had been
+ * posted with it. Null when the order has GST already: that is never worked out again.
+ */
+export function taxFixEntry(input: TaxFixInput): PostingEntry | null {
+  const outputPaise = input.lines.filter((line) => line.accountKey.startsWith("gst_output_")).reduce((sum, line) => sum + line.creditPaise - line.debitPaise, 0);
+  const taxPaise = gstTotal(input.gst);
+  if (outputPaise !== 0 || taxPaise === 0) return null;
+  const salesPaise = Math.min(taxPaise, creditOf(input.lines, "sales"));
+  if (taxPaise - salesPaise > creditOf(input.lines, "shipping_income")) throw new Error(`Order ${input.orderNumber} tax exceeds its total.`);
+  return assertBalanced({
+    sourceType: "order",
+    sourceId: input.orderId,
+    sourceEvent: `tax_fix_${input.fixNumber}`,
+    entryDate: input.entryDate,
+    memo: `GST added ${input.orderNumber}`,
+    lines: [dr("sales", salesPaise), dr("shipping_income", taxPaise - salesPaise), ...gstLines("gst_output", input.gst, "C")],
+  });
+}
+
+/** One line per account and GST part, with what is left of its debits and credits. */
+function netLines(lines: PostingLine[]): PostingLine[] {
+  const net = new Map<string, PostingLine>();
+  for (const line of lines) {
+    const key = `${line.accountKey}|${line.gstComponent ?? ""}`;
+    const paise = (net.get(key)?.debitPaise ?? 0) - (net.get(key)?.creditPaise ?? 0) + line.debitPaise - line.creditPaise;
+    net.set(key, { ...line, ...net.get(key), debitPaise: Math.max(0, paise), creditPaise: Math.max(0, -paise) });
+  }
+  return [...net.values()];
+}
+
+/**
+ * RTO: reverses the sale exactly as it was posted, with its tax and any tax added later (credit
+ * note). Sales and shipping income go to sales returns.
  */
 export function returnFromPosted(sale: { orderId: string; orderNumber: string; lines: PostingLine[] }, entryDate: string): PostingEntry {
   return assertBalanced({
@@ -157,10 +204,12 @@ export function returnFromPosted(sale: { orderId: string; orderNumber: string; l
     sourceEvent: "rto",
     entryDate,
     memo: `RTO ${sale.orderNumber}`,
-    lines: reversalLines(sale.lines).map((line) => ({
-      ...line,
-      accountKey: line.accountKey === "sales" || line.accountKey === "shipping_income" ? "sales_returns" : line.accountKey,
-    })),
+    lines: netLines(
+      reversalLines(sale.lines).map((line) => ({
+        ...line,
+        accountKey: line.accountKey === "sales" || line.accountKey === "shipping_income" ? "sales_returns" : line.accountKey,
+      }))
+    ),
   });
 }
 

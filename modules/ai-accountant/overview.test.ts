@@ -19,7 +19,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const gst = (month: string) => ({ state: "idle", gst: { month, payablePaise: 1865000, ordersMissingRate: 12, ordersLeftOut: 15 } });
+const gst = (month: string) => ({ state: "idle", gst: { month, payablePaise: 1865000, ordersMissingRate: 12, ordersLeftOut: 15, ordersUntaxed: 9 } });
 
 function books(settings: Row = {}, fail?: (call: { table: string; kind: string }) => boolean) {
   const total = (key: string, debit: number, credit = 0): Row => {
@@ -35,6 +35,7 @@ function books(settings: Row = {}, fail?: (call: { table: string; kind: string }
       accounting_cost_coverage: [{ orders: 3, costed: 1 }],
       accounting_cod_outstanding: [{ bucket: "30+", parcels: 2, amount_paise: 900 }],
       accounting_items_todo: [{ items: 9, items_missing_cost: 6, orders_missing_cost: 398, items_missing_rate: 4 }],
+      gst_registrations: [{ organization_id: ORG, gstin: "32ABCDE1234F1Z5", state_code: "32" }],
       cod_reconciliations: ["NEEDS_REVIEW", "UNMATCHED", "RECONCILED", "WRITTEN_OFF"].map((status) => ({ organization_id: ORG, status })),
     },
     { fail }
@@ -54,6 +55,7 @@ describe("loadOverview", () => {
         completeness: "INCOMPLETE",
         notes: [
           "Product costs are missing for 2 of 3 orders, so your real profit is lower.",
+          "Your profit may be too high because 9 orders have no GST rate.",
           "COD fees are not all counted yet, so your real profit may be a little lower.",
         ],
       },
@@ -62,7 +64,7 @@ describe("loadOverview", () => {
         buckets: [{ bucket: "0-15", parcels: 0, amountPaise: 0 }, { bucket: "16-30", parcels: 0, amountPaise: 0 }, { bucket: "30+", parcels: 2, amountPaise: 900 }],
         needsReview: 2,
       },
-      gst: { registered: true, payablePaise: 1865000, ordersMissingRate: 12, ordersLeftOut: 15 },
+      gst: { registered: true, answered: true, payablePaise: 1865000, ordersMissingRate: 12, ordersLeftOut: 15, ordersUntaxed: 9 },
       todo: { itemsMissingCost: 6, ordersCovered: 398, itemsMissingRate: 4 },
     });
     expect(db.rpcs.find((call) => call.name === "accounting_cost_coverage")!.args).toEqual({ p_org: ORG, p_from: "2027-01-01", p_to: "2027-01-31" });
@@ -76,7 +78,7 @@ describe("loadOverview", () => {
   it("warns about COD fees only while COD waits for a payment report", async () => {
     const db = books();
     db.tables.accounting_cod_outstanding = [];
-    expect((await loadOverview(db.supabase, ORG)).pnl.notes).toEqual([expect.stringContaining("Product costs")]);
+    expect((await loadOverview(db.supabase, ORG)).pnl.notes).toEqual([expect.stringContaining("Product costs"), expect.stringContaining("GST rate")]);
     const loss = books();
     loss.tables.accounting_account_totals = loss.tables.accounting_account_totals!.filter((row) => row.system_key !== "sales");
     expect((await loadOverview(loss.supabase, ORG)).pnl.notes).toContain("COD fees are not all counted yet, so your real loss may be a little bigger.");
@@ -84,12 +86,18 @@ describe("loadOverview", () => {
 
   it("does not show a GST estimate from last month", async () => {
     const { gst: shown } = await loadOverview(books({ update_state: gst("2026-12") }).supabase, ORG);
-    expect(shown).toEqual({ registered: true, payablePaise: null, ordersMissingRate: 0, ordersLeftOut: 0 });
+    expect(shown).toEqual({ registered: true, answered: true, payablePaise: null, ordersMissingRate: 0, ordersLeftOut: 0, ordersUntaxed: 0 });
   });
 
   it.each([false, null])("shows no GST amount when registration is %s", async (registered) => {
     const { gst: shown } = await loadOverview(books({ gst_registered: registered }).supabase, ORG);
-    expect(shown).toEqual({ registered, payablePaise: null, ordersMissingRate: 0, ordersLeftOut: 0 });
+    expect(shown).toEqual({ registered, answered: registered === false, payablePaise: null, ordersMissingRate: 0, ordersLeftOut: 0, ordersUntaxed: 0 });
+  });
+
+  it("a Yes without a GSTIN is not an answer yet", async () => {
+    const db = books();
+    db.tables.gst_registrations = [];
+    expect((await loadOverview(db.supabase, ORG)).gst).toMatchObject({ registered: true, answered: false, payablePaise: null });
   });
 
   it("asks for no item rates when unregistered or a default rate is set", async () => {
@@ -138,7 +146,7 @@ describe("assistant tools", () => {
   };
 
   it("get_books_status returns the overview with its warnings", async () => {
-    expect(await ask(books(), "get_books_status")).toMatchObject({ pnl: { completeness: "INCOMPLETE", notes: [expect.any(String), expect.stringContaining("COD fees")] }, cod: { over30Paise: 900 } });
+    expect(await ask(books(), "get_books_status")).toMatchObject({ pnl: { completeness: "INCOMPLETE", notes: [expect.any(String), expect.stringContaining("GST rate"), expect.stringContaining("COD fees")] }, cod: { over30Paise: 900 } });
   });
 
   it("list_top_expenses adds up every expense and finds the largest of all", async () => {

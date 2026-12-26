@@ -136,7 +136,7 @@ export async function postEntries(
 
 /**
  * Brings the books up to date for a date range: sales, postage, product costs, COD remittances and
- * PostBus payments, then returns and cost corrections worked out from what was really posted.
+ * PostBus payments, then returns and corrections of cost and missing GST worked out from what was really posted.
  * Safe to repeat: each source posts at most once. Throws when a read or a whole batch fails.
  */
 export async function syncLedger(
@@ -167,7 +167,7 @@ export async function syncLedger(
   // No product cost without its sale.
   await post(await collectEntries(supabase, organizationId, ctx, range), (entry) => entry.sourceEvent === "cogs");
   // The return goes last: once it is in the books the order is never looked at again, so its stock must be back first.
-  await post(await collectCorrections(supabase, organizationId, range), (entry) => entry.sourceEvent === "rto");
+  await post(await collectCorrections(supabase, organizationId, ctx, range), (entry) => entry.sourceEvent === "rto");
   return total;
 }
 

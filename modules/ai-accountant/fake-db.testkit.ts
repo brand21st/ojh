@@ -13,6 +13,7 @@ const PRIMARY_KEYS: Record<string, string[]> = {
   accounting_item_costs: ["organization_id", "item_key", "effective_from"],
   accounting_settings: ["organization_id"],
   ledger_accounts: ["organization_id", "code"],
+  gst_registrations: ["organization_id", "gstin", "effective_from"],
   gst_return_drafts: ["organization_id", "return_type", "period_month", "period_year"],
 };
 
