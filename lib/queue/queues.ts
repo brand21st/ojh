@@ -51,6 +51,8 @@ export type JobPayload = {
   userId?: string;
   attempt?: number;
   queueWaitMs?: number;
+  /** accounting-rebuild from the database runner only: `locked_at` exactly as claimed. Proves the job is still this run's. */
+  lockedAt?: string;
 };
 
 const defaultJobOptions: JobsOptions = {

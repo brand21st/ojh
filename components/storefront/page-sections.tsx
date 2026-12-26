@@ -12,7 +12,7 @@ import s from "./marketplace.module.css";
 /** Turns a merchant's link into an address for this host, or "" when it leads nowhere. */
 type LinkFor = (href: string) => string;
 
-export function ContactDetailsSection({ section, facts }: { section: LayoutSection<"contact_details">; facts: StoreFacts | null }) {
+export function ContactDetailsSection({ section, facts }: { section: LayoutSection<"contact_details">; facts: Pick<StoreFacts, "contact"> | null }) {
   const { title, body, showWhatsapp, showPhone, showEmail, showAddress } = section.settings;
   if (!facts) return null;
   const { whatsapp, phone, email, addressLines } = facts.contact;

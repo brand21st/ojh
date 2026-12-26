@@ -30,6 +30,7 @@ const GROUPS = [
     items: [
       { href: "/developers/integrations", label: "Integration guides" },
       { href: "/developers/build-with-ai", label: "Build with AI" },
+      { href: "/developers/mcp", label: "MCP server" },
       { href: "/developers/changelog", label: "Changelog" },
     ],
   },

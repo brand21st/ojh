@@ -58,6 +58,11 @@ export default function DevelopersPage() {
           title="Build with AI"
           body="Add the PostBus skill file to your AI tool and describe what you want to build."
         />
+        <CardLink
+          href="/developers/mcp"
+          title="MCP server"
+          body="Connect ChatGPT or Claude and ask about your orders, parcels and rates. View-only."
+        />
       </div>
 
       <DocsSection title="Base URL">

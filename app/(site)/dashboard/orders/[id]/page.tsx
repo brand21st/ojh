@@ -34,6 +34,7 @@ import { savedOrderCodBreakdown } from "@/modules/orders/extra-cod";
 import { PlanLock } from "@/components/billing/plan-lock";
 import { InvoiceActions } from "@/components/invoices/invoice-actions";
 import { EditShippingAddressDialog } from "@/components/orders/edit-shipping-address-dialog";
+import { PinWarningNote, usePinWarnings } from "@/components/orders/pin-warning";
 import { AddressReviewPanel } from "@/components/orders/address-review-panel";
 import { api, bookingConflictDetails, isUnknownBookingConflict } from "@/lib/hooks/use-api";
 import { isIndiaPostBookingInFlight } from "@/modules/india-post/booking-status";
@@ -137,6 +138,8 @@ export default function OrderDetailPage() {
       return rows.some((row) => isIndiaPostBookingInFlight(row.status)) ? 3_000 : false;
     },
   });
+
+  const pinWarnings = usePinWarnings(order.data ? [order.data] : []);
 
   const confirmShopify = useMutation({
     mutationFn: (paymentType: "PREPAID" | "COD") =>
@@ -508,6 +511,7 @@ export default function OrderDetailPage() {
           </CardHeader>
           <CardContent className="p-4 pt-0 text-sm text-muted">
             {addressLine(record.shippingAddress)}
+            <PinWarningNote message={pinWarnings.get(record.id)} className="mt-2" />
             <AddressReviewPanel
               orderId={record.id}
               address={record.shippingAddress}

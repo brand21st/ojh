@@ -1000,12 +1000,15 @@ async function handleAccounts(
   }
   if (method === "POST" && action === "reset-usage") {
     const live = await getLiveSubscription(supabase, orgId);
-    if (live?.current_period_start) {
+    if (live) {
+      // The row being counted now: on a yearly plan that is this month, not the start of the year.
+      const { data, error } = await supabase.rpc("ensure_billing_period", { p_org: orgId });
+      const current = (Array.isArray(data) ? data[0] : data) as { id: string } | null;
+      if (error || !current) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error?.message || "Could not reset usage.");
       await supabase
         .from("billing_usage")
         .update({ orders_used: 0, alert_80_sent_at: null, alert_90_sent_at: null, alert_100_sent_at: null })
-        .eq("organization_id", orgId)
-        .eq("period_start", live.current_period_start.slice(0, 10));
+        .eq("id", current.id);
     }
     await writeBillingAudit(supabase, {
       actorId: ctx.userId,

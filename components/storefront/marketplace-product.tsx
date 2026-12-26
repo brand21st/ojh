@@ -199,7 +199,7 @@ export function MarketplaceProduct({
     <>
       <nav className={s.crumbs} aria-label="Breadcrumb">
         <ol>
-          <li><a href={workspace ? storeHref(`/store/${workspace}`) : "#"} onClick={(e) => { e.preventDefault(); onBack(); }}>Shop</a></li>
+          <li><a data-opens-here="" href={workspace ? storeHref(`/store/${workspace}`) : "#"} onClick={(e) => { e.preventDefault(); onBack(); }}>Shop</a></li>
           {category ? <li>{workspace ? <a href={storeHref(`/store/${workspace}/category/${category.slug}`)}>{category.name}</a> : category.name}</li> : null}
           <li aria-current="page">{name}</li>
         </ol>
@@ -250,7 +250,7 @@ export function MarketplaceProduct({
                   <span className={s.buyThumb}><StoreImage src={item.imageUrls[0]} alt="" sizes="44px" /></span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{item.name}</span>
-                    <span className="text-xs text-zinc-600">{formatStorePrice(item.price)}{(cartQuantity?.(item.id) ?? 0) > 0 ? " · in your cart" : ""}</span>
+                    <span className={`${s.buyPrice} text-xs text-zinc-600`}>{formatStorePrice(item.price)}{(cartQuantity?.(item.id) ?? 0) > 0 ? " · in your cart" : ""}</span>
                   </span>
                   <button type="button" className={s.textButton} onClick={(e) => { e.preventDefault(); onOpenProduct(item); }}>View</button>
                 </label>

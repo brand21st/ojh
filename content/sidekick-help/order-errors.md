@@ -2,7 +2,7 @@
 
 > DRAFT — needs PostBus team review
 
-When a booking fails, the **Orders** row shows a label such as **Booking failed**, **Address error**, **Weight missing** or **Booking stalled**. Click it to see each problem, its exact code, and one button that fits: **Set parcel**, **Fix address**, **Fix address and book**, **Retry booking**, **Force book** or **Open order**.
+When a booking fails, the **Orders** row shows a label such as **Booking failed**, **Weight missing** or **Booking stalled**. Click it to see each problem, its exact code, and one button that fits: **Set parcel**, **Force retry**, **Force book** or **Open order**. **Force retry** sends the booking again straight away, without waiting for the automatic retry. PostBus does not check the address first; India Post decides.
 
 ## Errors you must fix
 
@@ -10,9 +10,9 @@ Booking again will not help until you fix the cause. VALIDATION_ERROR and INVALI
 
 | Code | What it means | Fix |
 |---|---|---|
-| INVALID_PINCODE | India Post has no office for this pincode. The message reads "NNNNNN is not a valid postal PIN code". | **Fix address**, correct the 6-digit pincode, book again. PostBus cannot guess the right pincode. |
-| INVALID_ADDRESS | Address lines, city or state were rejected (for example, a line that is too short or too long). | **Fix address**. The **Fix address and book** button corrects the address lines and books again when **Automation → AI address check** is on; otherwise it opens the address for you to edit. |
-| INVALID_WEIGHT / INVALID_DIMENSIONS | Weight or length, breadth, height missing or not accepted. | **Set parcel**, enter weight and size, then **Retry booking**. |
+| INVALID_PINCODE | India Post has no office for this pincode. The message reads "NNNNNN is not a valid postal PIN code". | **Open order → Edit address**, correct the 6-digit pincode, then **Force retry**. PostBus cannot guess the right pincode. |
+| INVALID_ADDRESS | Address lines, city or state were rejected (for example, a line that is too short or too long). | **Open order → Edit address**, correct it, then **Force retry**. |
+| INVALID_WEIGHT / INVALID_DIMENSIONS | Weight or length, breadth, height missing or not accepted. | **Set parcel**, enter weight and size, then **Force retry**. |
 | INDIA_POST_VALIDATION | India Post rejected the article. The message says why (often address, pincode, weight or size). | Fix what the message names, then book again. |
 | MISSING_MANDATORY_FIELD | A required order field is empty. | **Open order**, fill it in, book again. |
 | INVALID_BARCODE | No barcode range is set for the service, the range is used up, or the range is the India Post test range. | **Integrations → India Post → Barcode range**: add the new series India Post allotted you. For COD, add a new EZ series. |
@@ -24,7 +24,7 @@ Booking again will not help until you fix the cause. VALIDATION_ERROR and INVALI
 
 ## Temporary errors (retried automatically)
 
-Network and India Post outages are retried on their own over roughly the next hour. Codes include PRE_POST_TRANSIENT, ECONNRESET, ECONNREFUSED, ENOTFOUND, EAI_AGAIN, RATE_LIMITED, HTTP_429 and TEMPORARY_PROVIDER_FAILURE. You can also click **Retry booking**.
+Network and India Post outages are retried on their own over roughly the next hour. Codes include PRE_POST_TRANSIENT, ECONNRESET, ECONNREFUSED, ENOTFOUND, EAI_AGAIN, RATE_LIMITED, HTTP_429 and TEMPORARY_PROVIDER_FAILURE. You can also click **Force retry**.
 
 ## Outcome unknown ("Needs recovery" / "Booking stalled")
 

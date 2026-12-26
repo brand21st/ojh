@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/format";
 import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
+import type { UpdateState } from "@/modules/ai-accountant/ledger/update-job";
 
 type AccessMode = "FULL" | "READ_ONLY" | "NONE";
 
@@ -18,8 +19,11 @@ export type AccountantStatus = {
   accessMode: AccessMode;
   addon: { status: string; currentPeriodEnd: string | null };
   quota: { included: number; used: number; remaining: number };
-  gst: { registered: boolean | null; gstin: string | null };
+  /** `answered`: said No, or Yes with a GSTIN. No update runs before that. */
+  gst: { registered: boolean | null; answered: boolean; gstin: string | null; needsItemRates: boolean; chargedFrom: string | null };
+  booksFrom: string;
   lastSyncedAt: string | null;
+  update: UpdateState;
   counts: { activeProducts: number; productsMissingRate: number; productsMissingCost: number; codToReview: number };
   setup: { steps: Array<{ key: string; done: boolean }>; done: number; total: number };
 };
@@ -31,12 +35,22 @@ export function useReadOnly() {
   return useContext(AccessContext) !== "FULL";
 }
 
-/** Shared status (badges, quota, setup). Any ["ai-accountant"] invalidation refreshes it. */
-export function useAccountantStatus() {
+const CHECK_EVERY_MS = 5000;
+
+/**
+ * Shared status (badges, quota, setup). Any ["ai-accountant"] invalidation refreshes it. With
+ * `follow` it is checked while an update is queued or running, or as long as `keepChecking` is
+ * set, but never in a hidden tab and not before GST is answered, when nothing runs.
+ */
+export function useAccountantStatus(follow?: { keepChecking: boolean }) {
+  const checking = (status?: AccountantStatus) =>
+    Boolean(follow && status?.gst.answered !== false && (follow.keepChecking || status?.update.state === "queued" || status?.update.state === "running"));
   return useQuery({
     queryKey: ["ai-accountant", "status"],
     queryFn: () => api<AccountantStatus>("/api/v1/ai-accountant/status"),
     staleTime: 30_000,
+    refetchInterval: (query) => (checking(query.state.data) ? CHECK_EVERY_MS : false),
+    refetchOnWindowFocus: (query) => (checking(query.state.data) ? "always" : false),
   });
 }
 
@@ -57,11 +71,8 @@ function Chip({ children, tone = "neutral" }: { children: ReactNode; tone?: "neu
 
 function badgeFor(key: string, status?: AccountantStatus): string | null {
   if (!status) return null;
-  if (key === "overview" && status.setup.done < status.setup.total) return `${status.setup.done}/${status.setup.total}`;
   if (key === "cod" && status.counts.codToReview) return String(status.counts.codToReview);
-  if (key === "gst" && status.counts.productsMissingRate && !status.setup.steps.find((s) => s.key === "tax_rates")?.done) {
-    return String(status.counts.productsMissingRate);
-  }
+  if (key === "products") return String(status.counts.productsMissingCost || status.counts.productsMissingRate || "") || null;
   if (key === "assistant" && status.quota.included) return `${status.quota.remaining}`;
   return null;
 }
@@ -155,14 +166,14 @@ export function AccountantShell({ accessMode, children }: { accessMode: AccessMo
                 {status.quota.remaining}/{status.quota.included} AI questions left
               </Chip>
             ) : null}
-            <Button size="xs" variant="secondary" onClick={() => setGuideOpen(true)}>
+            <Button size="xs" variant="secondary" className="h-10 sm:h-8" onClick={() => setGuideOpen(true)}>
               <BookOpen className="size-3.5" /> Guide
             </Button>
             <Link
               href="/dashboard/ai-accountant/settings"
               aria-label="AI Accountant settings"
               title="Settings"
-              className="flex size-8 items-center justify-center rounded-[var(--radius-input)] border border-border bg-card text-muted hover:text-ink"
+              className="flex size-10 items-center justify-center rounded-[var(--radius-input)] sm:size-8 border border-border bg-card text-muted hover:text-ink"
             >
               <Settings2 className="size-4" />
             </Link>
@@ -192,7 +203,7 @@ export function AccountantShell({ accessMode, children }: { accessMode: AccessMo
                     aria-current={active ? "page" : undefined}
                     title={item.summary}
                     className={cn(
-                      "flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors",
+                      "flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors sm:min-h-0",
                       active ? "bg-surface-soft font-medium text-ink" : "text-muted hover:bg-surface-soft/60 hover:text-ink"
                     )}
                   >

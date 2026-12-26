@@ -31,13 +31,14 @@ export async function attachReceipt(
   const bytes = new Uint8Array(await file.arrayBuffer());
   const type = sniffReceiptType(bytes);
   if (!type) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Upload a PDF, JPG, PNG or WebP receipt.");
-  const { data: existing } = await supabase
+  const { data: existing, error: readError } = await supabase
     .from(target.table)
     .select("id")
     .eq("organization_id", organizationId)
     .eq("id", target.id)
     .is("deleted_at", null)
     .maybeSingle();
+  if (readError) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not read this record. Please try again.");
   if (!existing) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Record not found.");
   const path = `${organizationId}/receipts/${target.table}/${target.id}.${RECEIPT_TYPES[type]}`;
   const { error } = await supabase.storage.from(AI_ACCOUNTANT_BUCKET).upload(path, bytes, { upsert: true, contentType: type });

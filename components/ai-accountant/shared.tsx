@@ -1,13 +1,14 @@
 "use client";
 
 import { useId, useMemo, useState, type ReactNode, type SelectHTMLAttributes } from "react";
+import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Download, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { formatPaise } from "@/lib/format";
+import { formatNumber, formatPaise } from "@/lib/format";
 import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 
@@ -119,7 +120,45 @@ export function Kpi({ label, value, hint, tone }: { label: string; value: ReactN
 
 export function Money({ paise, className }: { paise: number | null | undefined; className?: string }) {
   const negative = typeof paise === "number" && paise < 0;
-  return <span className={cn("tabular-nums", negative && "text-rose-600", className)}>{formatPaise(paise ?? 0)}</span>;
+  // `|| 0` also turns -0 into 0, which would show as "-₹0.00".
+  return <span className={cn("tabular-nums", negative && "text-rose-600", className)}>{formatPaise(paise || 0)}</span>;
+}
+
+/** An amount whose minus sign is also read out loud. Zero never has one, not even -0. */
+export function Amount({ paise, className }: { paise: number; className?: string }) {
+  if (paise >= 0) return <span className={className}>{formatPaise(paise || 0)}</span>;
+  const amount = formatPaise(-paise);
+  return (
+    <span className={className}>
+      <span aria-hidden>−{amount}</span>
+      <span className="sr-only">minus {amount}</span>
+    </span>
+  );
+}
+
+/** "1 order", "1,203 orders". */
+export function countOf(count: number, one: string, many = `${one}s`) {
+  return `${formatNumber(count)} ${count === 1 ? one : many}`;
+}
+
+export function TextLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <Link href={href} className="inline-flex min-h-10 items-center text-sm font-medium text-brand hover:underline">
+      {children}
+    </Link>
+  );
+}
+
+/** Says that something could not be loaded, with a way to try again. */
+export function LoadFailed({ children, busy, onRetry }: { children: ReactNode; busy: boolean; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm text-ink">
+      <p>{children}</p>
+      <Button size="sm" variant="secondary" className="h-10" disabled={busy} onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  );
 }
 
 export function rupeesToPaiseInput(value: string): number | null {

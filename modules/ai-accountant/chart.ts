@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export type AccountType = "ASSET" | "LIABILITY" | "EQUITY" | "REVENUE" | "EXPENSE";
 
@@ -29,6 +30,7 @@ export const DEFAULT_CHART: readonly SystemAccount[] = [
   { key: "cogs", code: "5000", name: "Cost of goods sold", type: "EXPENSE" },
   { key: "shipping_expense", code: "5100", name: "India Post shipping", type: "EXPENSE" },
   { key: "cod_commission", code: "5110", name: "India Post COD commission", type: "EXPENSE" },
+  { key: "cod_shortfall", code: "5120", name: "COD not paid by India Post", type: "EXPENSE" },
   { key: "platform_fees", code: "5200", name: "PostBus subscription and add-ons", type: "EXPENSE" },
   { key: "ai_credits", code: "5210", name: "PostBus AI credits", type: "EXPENSE" },
   { key: "packaging", code: "5300", name: "Packaging", type: "EXPENSE" },
@@ -101,10 +103,14 @@ export async function ensureChartOfAccounts(supabase: SupabaseClient, organizati
 
 export async function listAccounts(supabase: SupabaseClient, organizationId: string) {
   await ensureChartOfAccounts(supabase, organizationId);
-  const { data } = await supabase
-    .from("ledger_accounts")
-    .select("id, code, name, type, system_key, is_system")
-    .eq("organization_id", organizationId)
-    .order("code");
-  return data ?? [];
+  type Account = { id: string; code: string; name: string; type: string; system_key: string | null; is_system: boolean };
+  // The code is unique in a workspace.
+  return fetchAll<Account>((from, to) =>
+    supabase
+      .from("ledger_accounts")
+      .select("id, code, name, type, system_key, is_system")
+      .eq("organization_id", organizationId)
+      .order("code")
+      .range(from, to)
+  );
 }

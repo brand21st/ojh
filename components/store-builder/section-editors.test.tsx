@@ -165,7 +165,7 @@ describe("Hero banner", () => {
 
   it("on home, the hero is as before, without an image field", async () => {
     await edit("hero");
-    expect(styles()).toEqual(["covers", "intro", "split", "statement", "profile"]);
+    expect(styles()).toEqual(["covers", "intro", "split", "statement", "profile", "moving", "duo"]);
     expect(host.querySelector("input[type=file]")).toBeNull();
     expect(host.textContent).toContain("Manage covers");
   });
@@ -356,18 +356,26 @@ it.each([
 });
 
 describe("Testimonials", () => {
-  it("on a page, starts without reviews, and a new one has no made-up words and can't be saved as it is", async () => {
+  it("on a page, starts without reviews, and a new one has no made-up words and is kept while half-written", async () => {
     await edit("testimonials", undefined, "page");
     expect(settings<"testimonials">().items).toEqual([]);
     await click("Add review");
     expect(settings<"testimonials">().items).toEqual([{ name: "", quote: "", rating: 5, location: "" }]);
-    expect(makeSection("testimonials", "saved", settings<"testimonials">()).settings.items).toEqual([]);
+    expect(makeSection("testimonials", "saved", settings<"testimonials">()).settings.items).toEqual([{ name: "", quote: "", rating: 5, location: "" }]);
   });
 
-  it("on home, a new review is as before", async () => {
+  it("on home, a new review is blank too", async () => {
     await edit("testimonials");
     await click("Add review");
-    expect(settings<"testimonials">().items).toEqual([{ name: "Customer", quote: "Lovely quality and quick delivery!", rating: 5, location: "" }]);
+    expect(settings<"testimonials">().items).toEqual([{ name: "", quote: "", rating: 5, location: "" }]);
+  });
+
+  it("says why shoppers can't see the sample review, until it is replaced", async () => {
+    const hidden = "This is sample text, so shoppers can't see it. Replace it with a real review.";
+    await edit("testimonials", { items: [{ name: "Asha", quote: "Good lamps", rating: 4, location: "" }, { name: "Customer", quote: "Lovely quality and quick delivery!", rating: 5, location: "" }] });
+    expect(host.textContent!.split(hidden)).toHaveLength(2);
+    await act(async () => change({ items: [{ name: "Customer", quote: "Lovely lamps", rating: 5, location: "" }] }));
+    expect(host.textContent).not.toContain(hidden);
   });
 });
 

@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
+import { autopayEnabled } from "@/modules/billing/autopay-state";
+import type { PlanEnding } from "@/modules/billing/plan-ending";
 import { PLAN_FEATURE_OPTIONS } from "@/modules/billing/plan-features";
 import {
   getLiveSubscription,
@@ -8,7 +10,7 @@ import {
   type SubscriptionRow,
 } from "@/modules/billing/subscriptions";
 import { trialIsLive } from "@/modules/billing/trial-policy";
-import { subscriptionCoverageEnded } from "@/modules/billing/usage";
+import { planEndingFor, subscriptionCoverageEnded } from "@/modules/billing/usage";
 
 export const FEATURE = {
   shopify: "Shopify order sync",
@@ -219,6 +221,7 @@ export type PlanEntitlements = {
   trialEnd: string | null;
   trialCohort: string | null;
   coverageEnded: boolean;
+  planEnding: PlanEnding | null;
 };
 
 async function loadEntitlementSubscription(supabase: SupabaseClient, organizationId: string, options: { strict?: boolean }) {
@@ -262,6 +265,7 @@ export async function getOrganizationEntitlements(
     trialEnd: live?.trial_end ?? live?.current_period_end ?? null,
     trialCohort: live?.trial_cohort ?? null,
     coverageEnded,
+    planEnding: planEndingFor(live, { monthlyOffered: autopayEnabled() }),
   };
 }
 

@@ -3,7 +3,14 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { orIlike } from "@/lib/api/filters";
-import { makeSection, normalizeStoreLayout, type StoreLayout } from "@/modules/storefront/layout/schema";
+import { logError } from "@/lib/logger";
+import { mapProductImageUrls } from "@/modules/products/images";
+import type { PageContent } from "@/modules/storefront/pages/content";
+import { DEFAULT_FOOTER_CONFIG } from "@/modules/storefront/footer";
+import { AUTO_PRODUCTS } from "@/modules/storefront/layout/premium";
+import { makeSection, normalizeStoreLayout, type LayoutSection, type StoreLayout } from "@/modules/storefront/layout/schema";
+import { buildStorefrontPreview } from "@/modules/storefront/preview";
+import type { ProductRecord } from "@/types/api";
 import {
   getPublicProduct,
   getPublicProductBySlug,
@@ -428,6 +435,166 @@ describe("a store with groups", () => {
     expect(probe.reads).toEqual(["product_category_members", "products"]);
   });
 
+  it("reads products for a profile home's Categories tab without taking them from its sections", async () => {
+    const mugs = await category("Mugs", [await product({ name: "Mug" })]);
+    const cups: string[] = [];
+    for (let i = 0; i < 10; i += 1) cups.push(await product({ name: `Cup ${i}` }));
+    const more = await category("Cups", cups);
+    const sections = (style: "profile" | "split") => normalizeStoreLayout({ sections: [makeSection("hero", "hero", { style }), makeSection("collection", "col", { categoryId: more, limit: 12 }), makeSection("profile_tabs", "tabs"), makeSection("catalog", "catalog")] }) as StoreLayout;
+    const profile = await loadLayoutSectionProducts(client, ORG, sections("profile"), [mugs, more]);
+    expect(profile[`tabs:${mugs}`].map((item) => item.name)).toEqual(["Mug"]);
+    expect(profile[`tabs:${more}`]).toHaveLength(8);
+    expect(profile.col).toHaveLength(10);
+    probe.reads = [];
+    const other = await loadLayoutSectionProducts(client, ORG, sections("split"), [mugs, more]);
+    expect(Object.keys(other)).toEqual(["col"]);
+    expect(probe.reads).toEqual(["product_category_members", "products"]);
+  });
+
+  describe("the Categories tab of a profile home", () => {
+    const profile = normalizeStoreLayout({ sections: [makeSection("hero", "hero", { style: "profile" }), makeSection("profile_tabs", "tabs"), makeSection("catalog", "catalog")] }) as StoreLayout;
+    const make = async (count: number, name: string, stock = 5) => {
+      const made: string[] = [];
+      for (let i = 0; i < count; i += 1) made.push(await product({ name: `${name} ${i}`, stock }));
+      return made;
+    };
+
+    it("shows what is live, however many removed and hidden products the category has", async () => {
+      const live = await make(6, "Live");
+      const gone = await make(60, "Gone");
+      await query("update public.products set active = false where id = any ($1)", [gone.slice(0, 30)]);
+      await query("update public.products set store_visible = false where id = any ($1)", [gone.slice(30)]);
+      const sale = await category("Sale", [...gone, ...live]);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(ids(sections[`tabs:${sale}`])).toEqual(live.toReversed());
+    });
+
+    it("shows products in stock before newer ones that are sold out", async () => {
+      const inStock = await make(6, "In stock");
+      const soldOut = await make(8, "Sold out", 0);
+      const sale = await category("Sale", [...soldOut, ...inStock]);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(ids(sections[`tabs:${sale}`])).toEqual([...inStock.toReversed(), ...soldOut.toReversed().slice(0, 2)]);
+    });
+
+    it("shows a product with sizes once, in stock when one size is", async () => {
+      const mug = await product({ name: "Mug", stock: 0 });
+      const { S, M, L } = await tee({ S: 0, M: 5, L: 0 });
+      const sale = await category("Sale", [mug, S, M, L]);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(ids(sections[`tabs:${sale}`])).toEqual([M, mug]);
+    });
+
+    it("fills every category of a large store with one read", async () => {
+      const big = await category("Big");
+      await query(`with made as (
+          insert into public.products (organization_id, name, sku, price, weight_grams)
+          select $1, 'Ring ' || n, 'R-' || n, 100, 100 from generate_series(1, 640) n returning id
+        ) insert into public.product_category_members (product_id, category_id, organization_id) select id, $2, $1 from made`, [ORG, big]);
+      await tee();
+      const small = await category("Small", await make(3, "Mug"));
+      probe.reads = [];
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [big, small]);
+      expect(sections[`tabs:${big}`]).toHaveLength(8);
+      expect(sections[`tabs:${small}`]).toHaveLength(3);
+      expect(probe.reads).toEqual(["category_products", "products"]);
+    });
+
+    /** One product with this many sizes, all in the category. Sizes of a later product are newer. */
+    async function sized(name: string, categoryId: string, count: number, stock: (size: number) => number = () => 5) {
+      clock += 1;
+      const [{ id }] = await query<{ id: string }>("insert into public.product_groups (organization_id, name, options) values ($1, $2, $3::jsonb) returning id", [
+        ORG, name, JSON.stringify([{ name: "Size", values: Array.from({ length: Math.min(count, 30) }, (_, i) => `${i}`) }, { name: "Fit", values: ["a", "b", "c", "d"] }])]);
+      const sizes = await query<{ id: string; n: number }>(`insert into public.products (organization_id, name, sku, price, weight_grams, created_at, group_id, variant_position, option_values)
+        select $1, $2::text || ' ' || n, $2::text || '-' || n, 100, 100, $3, $4, n, jsonb_build_object('Size', (n / 4)::text, 'Fit', substr('abcd', n % 4 + 1, 1)) from generate_series(0, $5::int - 1) n
+        returning id, variant_position as n`, [ORG, name, new Date(Date.UTC(2026, 0, 1, 0, clock)).toISOString(), id, count]);
+      await query(`insert into public.inventory_balances (organization_id, product_id, on_hand) select $1, u.id, u.stock from unnest($2::uuid[], $3::int[]) u(id, stock)
+        on conflict (product_id) do update set on_hand = excluded.on_hand`, [ORG, sizes.map((size) => size.id), sizes.map((size) => stock(size.n))]);
+      await query("insert into public.product_category_members (product_id, category_id, organization_id) select unnest($1::uuid[]), $2, $3", [sizes.map((size) => size.id), categoryId, ORG]);
+      return sizes.sort((a, b) => a.n - b.n).map((size) => size.id);
+    }
+    const titles = (items: Array<{ name: string; group?: { name: string } }>) => items.map((item) => item.group?.name ?? item.name);
+    const countOf = (name: string) => probe.reads.filter((read) => read === name).length;
+
+    it("fills the tab with clothing in many sizes", async () => {
+      const shirts = await category("Shirts");
+      for (let i = 1; i <= 8; i += 1) await sized(`Shirt ${i}`, shirts, 24);
+      const mugs = await category("Mugs", await make(2, "Mug"));
+      probe.reads = [];
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [shirts, mugs]);
+      expect(titles(sections[`tabs:${shirts}`])).toEqual([8, 7, 6, 5, 4, 3, 2, 1].map((i) => `Shirt ${i}`));
+      expect(sections[`tabs:${mugs}`]).toHaveLength(2);
+      expect(countOf("public_store_catalog_page")).toBe(1);
+    });
+
+    it("shows the other products behind a new one with 100 sizes", async () => {
+      const sale = await category("Sale", await make(7, "Mug"));
+      await sized("Ring", sale, 100);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(titles(sections[`tabs:${sale}`])).toEqual(["Ring", ...[6, 5, 4, 3, 2, 1, 0].map((i) => `Mug ${i}`)]);
+    });
+
+    it("puts older products in stock before new ones with many sizes that are sold out", async () => {
+      const sale = await category("Sale", await make(6, "Mug"));
+      for (let i = 1; i <= 9; i += 1) await sized(`Shirt ${i}`, sale, 30, () => 0);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(titles(sections[`tabs:${sale}`])).toEqual([...[5, 4, 3, 2, 1, 0].map((i) => `Mug ${i}`), "Shirt 9", "Shirt 8"]);
+    });
+
+    it("reads at most 10 such categories again, and the later ones still show what was read", async () => {
+      const shops: string[] = [];
+      for (let c = 0; c < 12; c += 1) {
+        const id = await category(`Shop ${c}`, await make(6, `Mug ${c}`));
+        await sized(`Ring ${c}`, id, 100, (size) => (size ? 0 : 5));
+        shops.push(id);
+      }
+      probe.reads = [];
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, shops);
+      expect(shops.map((id) => sections[`tabs:${id}`].length)).toEqual([...Array(10).fill(7), 1, 1]);
+      expect(countOf("public_store_catalog_page")).toBe(10);
+      expect(probe.reads.length).toBeLessThanOrEqual(15);
+    }, 30000);
+
+    it("counts a product as in stock when only a size outside the category is", async () => {
+      const { S, M, L } = await tee({ S: 0, M: 0, L: 5 });
+      const soldOut = await make(8, "Sold out", 0);
+      const sale = await category("Sale", [S, M, ...soldOut]);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(sections[`tabs:${sale}`][0]).toMatchObject({ id: L, inStock: true });
+      expect(sections[`tabs:${sale}`]).toHaveLength(8);
+
+      await hide(L);
+      const without = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Cups")]);
+      expect(ids(without[`tabs:${sale}`])).toEqual(soldOut.toReversed());
+    });
+
+    it("counts a product as in stock when only a size past the limit is", async () => {
+      const sale = await category("Sale");
+      const sizes = await sized("Ring", sale, 100, () => 0);
+      for (let i = 1; i <= 8; i += 1) await sized(`Shirt ${i}`, sale, 12, () => 0);
+      const last = [...sizes].sort().at(-1)!;
+      await query("update public.inventory_balances set on_hand = 5 where product_id = $1", [last]);
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(sections[`tabs:${sale}`][0]).toMatchObject({ id: last, inStock: true, group: { name: "Ring" } });
+      expect(sections[`tabs:${sale}`]).toHaveLength(8);
+    });
+
+    it.each(["public_store_catalog_page", "group_stock"])("still shows products when the %s read fails", async (name) => {
+      const sale = await category("Sale", await make(3, "Mug"));
+      await sized("Ring", sale, 100, () => 0);
+      probe.failing = name;
+      const sections = await loadLayoutSectionProducts(client, ORG, profile, [sale, await category("Mugs")]);
+      expect(titles(sections[`tabs:${sale}`])).toEqual(name === "group_stock" ? ["Mug 2", "Mug 1", "Mug 0", "Ring"] : ["Ring"]);
+    });
+
+    it("leaves the rest of the store standing when that read fails", async () => {
+      const mugs = await category("Mugs", await make(1, "Mug"));
+      probe.failing = "category_products";
+      const cups = await category("Cups");
+      expect(await loadLayoutSectionProducts(client, ORG, profile, [mugs, cups])).toEqual({ [`tabs:${mugs}`]: [], [`tabs:${cups}`]: [] });
+    });
+  });
+
   it("keeps a sold-out size pinned to a video, and says another size is in stock", async () => {
     const S = await product({ name: "Tee S", stock: 0 });
     const M = await product({ name: "Tee M" });
@@ -458,5 +625,155 @@ describe("a store with groups", () => {
     ]);
     await hide(S);
     expect((await products()).map((entry) => entry.url.split("/products/")[1])).toEqual(["slug-tee-m", "slug-mug"]);
+  });
+});
+
+describe("products and photos for the premium sections", () => {
+  const PHOTO = ["org/a.jpg"];
+  const deactivate = (id: string) => query("update public.products set active = false where id = $1", [id]);
+  const pageOf = (sections: LayoutSection[]) => ({
+    kind: "custom" as const, slug: "sale", content: { title: "Sale", sections, seoTitle: "", seoDescription: "", showInFooter: false, noindex: false } satisfies PageContent,
+  });
+
+  /** Every product of the store, newest first, as the dashboard holds them. */
+  async function records(): Promise<ProductRecord[]> {
+    const rows = await query<Row & { id: string; category_ids: string[] }>(`
+      select p.*, b.on_hand, g.name as group_name, g.options as group_options,
+        array(select m.category_id::text from public.product_category_members m where m.product_id = p.id) as category_ids
+      from public.products p left join public.inventory_balances b on b.product_id = p.id left join public.product_groups g on g.id = p.group_id
+      where p.organization_id = $1 order by p.created_at desc, p.id`, [ORG]);
+    return rows.map((row) => ({
+      id: row.id, name: String(row.name), sku: String(row.sku), price: Number(row.price), weightGrams: 200, active: row.active as boolean, storeVisible: row.store_visible as boolean,
+      prepaidEnabled: true, codEnabled: true, codAdvancePercent: 0, onHand: Number(row.on_hand), reserved: 0, imageUrls: mapProductImageUrls(row.image_urls).imageUrls,
+      optionValues: row.option_values as Record<string, string>, variantPosition: Number(row.variant_position), categoryIds: row.category_ids,
+      group: row.group_id ? { id: String(row.group_id), name: String(row.group_name), options: row.group_options as Array<{ name: string; values: string[] }> } : undefined,
+    }));
+  }
+
+  /** What both sides show for the same store and design, after checking that they agree. */
+  async function both(sections: LayoutSection[], options: { featured?: string[]; page?: boolean } = {}) {
+    const layout = normalizeStoreLayout({ sections })!;
+    const page = options.page ? pageOf(sections) : null;
+    state.settings.publishedLayout = options.page ? null : layout;
+    state.settings.featuredProductIds = options.featured ?? [];
+    const live = await loadPublicStorefront(client, { kind: "path", workspace: "demo" }, page);
+    const preview = buildStorefrontPreview({
+      settings: { storeName: "Demo", logoUrl: null, accentColor: "#E11D48", seoTitle: null, seoDescription: null, featuredProductIds: options.featured ?? [], slides: [], workspace: "demo", footer: DEFAULT_FOOTER_CONFIG },
+      products: await records(),
+      categories: live.categories.map(({ id, name, slug, imageUrl }) => ({ id, name, slug, imageUrl, active: true })),
+      bundles: [],
+      drafts: { layout: options.page ? null : layout, page },
+    });
+    const shape = (store: { sectionProducts?: typeof preview.sectionProducts; categories: typeof preview.categories }) => ({
+      products: Object.fromEntries(Object.entries(store.sectionProducts ?? {}).map(([key, items]) => [key, items.map(({ id, imageUrls, inStock }) => ({ id, imageUrls, inStock }))])),
+      photos: Object.fromEntries(store.categories.map((item) => [item.id, "photoUrl" in item ? item.photoUrl : "none"])),
+    });
+    expect(shape(preview)).toEqual(shape(live));
+    return {
+      products: Object.fromEntries(Object.entries(shape(live).products).map(([key, items]) => [key, items.map((item) => item.id)])),
+      photos: shape(live).photos,
+    };
+  }
+  const strip = () => makeSection("photo_strip", "strip");
+
+  it("automatic products are the pictured ones among the 12 newest cards", async () => {
+    const old = await product({ name: "Old", photos: PHOTO });
+    const made: string[] = [];
+    for (let i = 0; i < 11; i += 1) made.push(await product({ name: `P${i}`, photos: i % 2 ? [] : PHOTO }));
+    const { S, M, L } = await tee({ S: 0, M: 5, L: 5 });
+    const hidden = await product({ name: "Hidden", photos: PHOTO });
+    await hide(hidden);
+    await deactivate(await product({ name: "Inactive", photos: PHOTO }));
+    await product({ org: OTHER_ORG, name: "Theirs", photos: PHOTO });
+    const auto = (await both([strip()])).products[AUTO_PRODUCTS];
+    // The group is one card, shown by its first size in stock with the photo of another size.
+    expect(auto).toEqual([M, made[10], made[8], made[6], made[4], made[2], made[0]]);
+    expect(auto).not.toContain(old);
+    expect([S, L].some((id) => auto.includes(id))).toBe(false);
+  });
+
+  it("stops at 10 automatic products", async () => {
+    for (let i = 0; i < 12; i += 1) await product({ name: `P${i}`, photos: PHOTO });
+    expect((await both([strip()])).products[AUTO_PRODUCTS]).toHaveLength(10);
+  });
+
+  it("a page gets them too, from the cards already loaded", async () => {
+    const mug = await product({ name: "Mug", photos: PHOTO });
+    expect((await both([strip()], { page: true })).products).toEqual({ [AUTO_PRODUCTS]: [mug] });
+    const catalogReads = () => probe.reads.filter((name) => name === "public_store_catalog_page" || name === "products");
+    probe.reads = [];
+    await loadPublicStorefront(client, { kind: "path", workspace: "demo" }, pageOf([strip()]));
+    const withStrip = catalogReads();
+    probe.reads = [];
+    await loadPublicStorefront(client, { kind: "path", workspace: "demo" }, pageOf([]));
+    expect(withStrip).toEqual(catalogReads());
+  });
+
+  it("featured products fill themselves only when none of the picks can be shown", async () => {
+    const mug = await product({ name: "Mug", photos: PHOTO });
+    const gone = await product({ name: "Gone", photos: PHOTO });
+    await hide(gone);
+    const fill = (productIds: string[] = []) => [makeSection("featured_products", "picks", { autoFill: true, productIds })];
+    expect((await both(fill(), { featured: [mug] })).products).toEqual({});
+    expect((await both(fill(), { featured: [gone] })).products).toEqual({ [AUTO_PRODUCTS]: [mug] });
+    // A page looks at its own list, not the store-wide one.
+    expect((await both(fill([mug]), { page: true })).products).toEqual({ picks: [mug] });
+    expect((await both(fill([gone]), { page: true, featured: [mug] })).products).toEqual({ picks: [], [AUTO_PRODUCTS]: [mug] });
+    expect((await both([makeSection("featured_products", "picks")])).products).toEqual({});
+  });
+
+  it("gives spotlight and look sections their own products, without the ones shoppers can't see", async () => {
+    const { S, M } = await tee({ S: 0, M: 5, L: 5 });
+    const mug = await product({ name: "Mug" });
+    const hidden = await product({ name: "Hidden" });
+    await hide(hidden);
+    const inactive = await product({ name: "Inactive" });
+    await deactivate(inactive);
+    const theirs = await product({ org: OTHER_ORG, name: "Theirs" });
+    const look = (...ids: Array<string | null>) => makeSection("shop_look", "look", { points: ids.map((productId, i) => ({ id: `${i}`, x: 10, y: 10, productId })) });
+    const spot = (id: string, productId: string) => makeSection("product_spotlight", id, { productId });
+    for (const page of [false, true]) {
+      const { products } = await both([spot("one", S), spot("two", hidden), { ...spot("off", mug), visible: false }, look(M, null, inactive, S, M, theirs)], { page });
+      // The chosen size stays, even sold out. The one that is gone asks for the automatic products: those with a photo. A point finds its own product by id.
+      expect(products).toEqual({ one: [S], two: [], look: [M, S], auto: [M] });
+    }
+  });
+
+  it("a category without an image gets a photo of its newest visible product that has one", async () => {
+    const [older, newer, bare] = [await product({ name: "Older", photos: ["org/older.jpg"] }), await product({ name: "Newer", photos: ["org/newer.jpg", "org/second.jpg"] }), await product({ name: "Bare" })];
+    const hidden = await product({ name: "Hidden", photos: ["org/hidden.jpg"] });
+    await hide(hidden);
+    const inactive = await product({ name: "Inactive", photos: ["org/inactive.jpg"] });
+    await deactivate(inactive);
+    const theirs = await product({ org: OTHER_ORG, name: "Theirs", photos: ["org/theirs.jpg"] });
+    const all = [older, newer, bare, hidden, inactive];
+    const [lamps, pictured, plain] = [await category("Lamps", [...all, theirs]), await category("Pictured", all), await category("Plain", [bare, hidden])];
+    await query("update public.product_categories set image_path = 'https://cdn.example/own.jpg' where id = $1", [pictured]);
+    // More products than one read returns, all newer than those with photos.
+    await query(`with made as (insert into public.products (organization_id, name, sku, price, weight_grams) select $1, 'Bulk ' || n, 'B-' || n, 100, 100 from generate_series(1, 1100) n returning id)
+      insert into public.product_category_members (product_id, category_id, organization_id) select id, $2, $1 from made`, [ORG, lamps]);
+    const { photos } = await both([]);
+    expect(photos).toEqual({ [lamps]: expect.stringContaining("org/newer.jpg"), [pictured]: "none", [plain]: "none" });
+    probe.reads = [];
+    await loadPublicStorefront(client, { kind: "path", workspace: "demo" });
+    expect(probe.reads.filter((name) => name === "category_photos")).toHaveLength(1);
+  });
+
+  it("asks for no category photos when every category has an image, or there are none", async () => {
+    await loadPublicStorefront(client, { kind: "path", workspace: "demo" });
+    await query("update public.product_categories set image_path = 'https://cdn.example/own.jpg' where id = $1", [await category("Lamps", [await product({ name: "Lamp", photos: PHOTO })])]);
+    await loadPublicStorefront(client, { kind: "path", workspace: "demo" });
+    expect(probe.reads).not.toContain("category_photos");
+  });
+
+  it("logs a failed read of category photos and loads the store without them", async () => {
+    const lamp = await product({ name: "Lamp", photos: PHOTO });
+    await category("Lamps", [lamp]);
+    probe.failing = "category_photos";
+    const store = await loadPublicStorefront(client, { kind: "path", workspace: "demo" });
+    expect(ids(store.products.items)).toEqual([lamp]);
+    expect(store.categories).toEqual([expect.objectContaining({ name: "Lamps" })]);
+    expect(store.categories[0]).not.toHaveProperty("photoUrl");
+    expect(logError).toHaveBeenCalledWith("storefront.categories.photos_failed", { organizationId: ORG, message: "boom" });
   });
 });

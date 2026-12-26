@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logError } from "@/lib/logger";
+import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { isMerchantWebhookModeOpen } from "@/modules/merchant-api/flags";
 import { buildPostBusTrackingUrl } from "@/modules/tracking-pages/host";
 import { createBackgroundJob } from "@/modules/jobs/service";
@@ -10,6 +11,19 @@ export function publicEventId() {
   return `evt_${randomUUID()}`;
 }
 
+type WebhookResourceType = "order" | "shipment" | "webhook_endpoint";
+
+function resourceTable(resourceType: WebhookResourceType, mode: "live" | "test") {
+  if (resourceType === "webhook_endpoint") return "webhook_endpoints";
+  if (mode === "test") return "merchant_sandbox_objects";
+  return resourceType === "order" ? "orders" : "shipments";
+}
+
+/**
+ * `supabase` may be a signed-in user's client. Users cannot insert into webhook_events (that would
+ * let a browser forge events), so the row is written with the service client. The record is first
+ * read through the caller's own client: a user who cannot see it in this workspace writes nothing.
+ */
 export async function recordWebhookEvent(
   supabase: SupabaseClient,
   input: {
@@ -17,8 +31,8 @@ export async function recordWebhookEvent(
     /** Test events come from the sandbox and only reach test endpoints. */
     mode?: "live" | "test";
     type: MerchantWebhookEvent | "webhook.test";
-    resourceType: string;
-    resourceId?: string | null;
+    resourceType: WebhookResourceType;
+    resourceId: string;
     dedupeKey: string;
     data: WebhookEventData;
   }
@@ -29,12 +43,24 @@ export async function recordWebhookEvent(
   const createdAt = new Date().toISOString();
   const payload = buildWebhookEnvelope({ id, type: input.type, createdAt, data: input.data, mode });
   try {
-    const { error } = await supabase.from("webhook_events").insert({
+    const { data: owned, error: ownedError } = await supabase
+      .from(resourceTable(input.resourceType, mode))
+      .select("id")
+      .eq("id", input.resourceId)
+      .eq("organization_id", input.organizationId)
+      .maybeSingle();
+    if (ownedError) throw new Error(ownedError.message);
+    if (!owned) {
+      logError("webhook.outbox_record_not_in_workspace", { type: input.type, resourceId: input.resourceId });
+      return { recorded: false as const };
+    }
+    const writer = hasAdminClient() ? createAdminClient() : supabase;
+    const { error } = await writer.from("webhook_events").insert({
       id: id.slice(4),
       organization_id: input.organizationId,
       event_type: input.type,
       resource_type: input.resourceType,
-      resource_id: input.resourceId ?? null,
+      resource_id: input.resourceId,
       dedupe_key: input.dedupeKey,
       payload,
       status: "PENDING",
@@ -45,7 +71,7 @@ export async function recordWebhookEvent(
       return { recorded: false as const };
     }
     try {
-      await createBackgroundJob(supabase, {
+      await createBackgroundJob(writer, {
         organizationId: input.organizationId,
         jobType: "webhook-processing",
         entityType: "webhook_event",

@@ -157,7 +157,7 @@ function emptySeriesPoint(key: string, label: string): AnalyticsSeriesPoint {
   };
 }
 
-function sourceLabel(source: string) {
+export function sourceLabel(source: string) {
   return SOURCE_LABELS[source] ?? source;
 }
 

@@ -6,7 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 type Row = Record<string, unknown>;
 type Columns = Map<string, Set<string>>;
-type Selection = { names: string[]; embeds: Array<{ table: string; fields: Selection }> };
+type Selection = { names: string[]; embeds: Array<{ table: string; inner: boolean; fields: Selection }> };
 /** What the client was asked for, and the table or function that should fail. */
 export type CatalogProbe = { reads: string[]; failing: string | null };
 
@@ -29,8 +29,8 @@ function parseSelect(columns: Columns, table: string, text: string): Selection {
   }
   const selection: Selection = { names: [], embeds: [] };
   for (const item of parts) {
-    const embed = /^(\w+)(?:!\w+)?\((.*)\)$/.exec(item);
-    if (embed) selection.embeds.push({ table: embed[1], fields: parseSelect(columns, embed[1], embed[2]) });
+    const embed = /^(\w+)((?:!\w+)*)\((.*)\)$/.exec(item);
+    if (embed) selection.embeds.push({ table: embed[1], inner: embed[2].split("!").includes("inner"), fields: parseSelect(columns, embed[1], embed[3]) });
     else if (columns.get(table)?.has(item)) selection.names.push(item);
     else throw new Error(`column ${table}.${item} does not exist`);
   }
@@ -54,37 +54,83 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   private sort: string[] = [];
   private innerSort: string[] = [];
   private max = 1000;
+  private innerMax = 1000;
   private params: unknown[] = [];
   private single = false;
+  /** Filters, order and limit of the category members read with each category. */
+  private members = { where: ["m.category_id = t.id"], sort: [] as string[], max: 1000 };
   private fields: Selection = { names: [], embeds: [] };
   constructor(private db: PGlite, private columns: Columns, private probe: CatalogProbe, private table: string) {}
   select(text: string) { this.fields = parseSelect(this.columns, this.table, text); return this; }
+  /** PostgREST leaves a row out for what is nested in it only with !inner. Without it, the filter only empties the nested part. */
+  private mustBeInner(...tables: string[]) {
+    let fields = this.fields;
+    let embed: Selection["embeds"][number] | undefined;
+    for (const table of tables) {
+      embed = fields.embeds.find((one) => one.table === table);
+      if (!embed) throw new Error(`${tables.join(".")} is not selected, so it cannot be filtered on`);
+      fields = embed.fields;
+    }
+    if (!embed?.inner) throw new Error(`${tables.join(".")} needs !inner for its filter to leave rows out`);
+  }
   private test(column: string, sql: (name: string, value: string) => string, value: unknown) {
     this.params.push(value);
+    const member = /^product_category_members\.(products\.)?(\w+)$/.exec(column);
+    if (member) {
+      if (member[1]) this.mustBeInner("product_category_members", "products");
+      this.members.where.push(sql(`${member[1] ? "p" : "m"}.${member[2]}`, `$${this.params.length}`));
+      return this;
+    }
+    if (column === "products.inventory_balances.on_hand") {
+      this.mustBeInner("products", "inventory_balances");
+      this.inner.push(`exists (select 1 from public.inventory_balances b where b.product_id = p.id and ${sql("b.on_hand", `$${this.params.length}`)})`);
+      return this;
+    }
     const nested = column.startsWith("products.");
     (nested ? this.inner : this.where).push(sql(nested ? `p.${column.slice(9)}` : `t.${column}`, `$${this.params.length}`));
     return this;
   }
   eq(column: string, value: unknown) { return this.test(column, (name, at) => `${name} = ${at}`, value); }
   in(column: string, values: unknown[]) { return this.test(column, (name, at) => `${name} = any (${at})`, values); }
+  gt(column: string, value: unknown) { return this.test(column, (name, at) => `${name} > ${at}`, value); }
+  neq(column: string, value: unknown) { return this.test(column, (name, at) => `${name} <> ${at}`, value); }
   not(column: string) { this.where.push(`t.${column} is not null`); return this; }
   order(column: string, options: { ascending?: boolean; referencedTable?: string } = {}) {
+    if (options.referencedTable === "product_category_members") {
+      const related = /^products\((\w+)\)$/.exec(column);
+      // PostgREST sorts on the embedded rows, which hold only the selected columns.
+      const embedded = this.fields.embeds.find((embed) => embed.table === options.referencedTable)?.fields.embeds.find((embed) => embed.table === "products");
+      if (related && !embedded?.fields.names.includes(related[1])) throw new Error(`column products.${related[1]} is not selected, so it cannot be sorted on`);
+      this.members.sort.push(`${related ? `p.${related[1]}` : `m.${column}`} ${options.ascending === false ? "desc" : "asc"}`);
+      return this;
+    }
     const by = `${options.referencedTable ? "p" : "t"}.${column} ${options.ascending === false ? "desc" : "asc"}`;
     (options.referencedTable ? this.innerSort : this.sort).push(by);
     return this;
   }
-  limit(count: number) { this.max = Math.min(count, 1000); return this; }
+  limit(count: number, options: { referencedTable?: string } = {}) {
+    if (options.referencedTable === "products") this.innerMax = count;
+    else if (options.referencedTable) this.members.max = count;
+    else this.max = Math.min(count, 1000);
+    return this;
+  }
   maybeSingle() { this.single = true; return this; }
   private embed() {
     if (this.table === "products") return `|| ${BALANCE.replace("p.id", "t.id")} || jsonb_build_object('product_groups', (select to_jsonb(g) from public.product_groups g where g.id = t.group_id))`;
     if (this.table === "product_category_members") return "|| jsonb_build_object('products', (select to_jsonb(p) from public.products p where p.id = t.product_id))";
+    if (this.readsMembers()) return `|| jsonb_build_object('product_category_members', (select coalesce(jsonb_agg(r.row), '[]') from (
+      select to_jsonb(m) || jsonb_build_object('products', to_jsonb(p) || ${BALANCE}) as row from public.product_category_members m join public.products p on p.id = m.product_id
+      where ${this.members.where.join(" and ")} order by ${this.members.sort.join(", ")} limit ${this.members.max}) r))`;
     if (this.table !== "product_groups") return "";
-    return `|| jsonb_build_object('products', (select coalesce(jsonb_agg(to_jsonb(p) || ${BALANCE} order by ${this.innerSort.join(", ")}), '[]') from public.products p
-      where ${["p.group_id = t.id", ...this.inner].join(" and ")}))`;
+    return `|| jsonb_build_object('products', (select coalesce(jsonb_agg(r.row), '[]') from (select to_jsonb(p) || ${BALANCE} as row from public.products p
+      where ${["p.group_id = t.id", ...this.inner].join(" and ")} ${this.innerSort.length ? `order by ${this.innerSort.join(", ")}` : ""} limit ${this.innerMax}) r))`;
   }
+  private readsMembers() { return this.table === "product_categories" && this.fields.embeds.length > 0; }
+  private memberRead() { return this.fields.embeds[0].fields.embeds[0].fields.names.includes("image_urls") ? "category_photos" : "category_products"; }
   private async run() {
-    this.probe.reads.push(this.table);
-    if (this.probe.failing === this.table) return { data: null, error: { message: "boom" } };
+    const name = this.readsMembers() ? this.memberRead() : this.table === "product_groups" && !this.fields.names.includes("name") ? "group_stock" : this.table;
+    this.probe.reads.push(name);
+    if (this.probe.failing === name) return { data: null, error: { message: "boom" } };
     const sql = `select to_jsonb(t) ${this.embed()} as row from public.${this.table} t where ${this.where.join(" and ") || "true"}
       ${this.sort.length ? `order by ${this.sort.join(", ")}` : ""} limit ${this.max}`;
     const rows = (await this.db.query<{ row: Row }>(sql, this.params)).rows.map(({ row }) => pick(row, this.fields));

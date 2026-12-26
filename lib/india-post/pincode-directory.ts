@@ -112,6 +112,21 @@ async function fetchDirectoryJson(url: string, fetchImpl: typeof fetch) {
   }
 }
 
+/**
+ * What the directory says about one PIN: the states it is in, no states when the directory answered
+ * that it has no such PIN, or null when it did not answer, which says nothing about the PIN.
+ */
+export async function lookupPincodeStates(pincode: string, fetchImpl: typeof fetch = fetch) {
+  const json = await fetchDirectoryJson(`${DIRECTORY_URL}${pincode}`, fetchImpl);
+  const offices = indiaPostDirectoryOfficesFromResponse(json);
+  if (offices.length) {
+    const states = [...new Set(offices.map((office) => office.state).filter(Boolean))];
+    return states.length ? states : null;
+  }
+  const message = Array.isArray(json) ? text((json[0] as { Message?: unknown } | undefined)?.Message) : "";
+  return /no records found/i.test(message) ? [] : null;
+}
+
 /** Like lookupIndiaPostPincodeDirectory, but also says whether any directory answered. */
 export async function lookupPincodeWithAvailability(rawPincode: string, fetchImpl: typeof fetch = fetch) {
   let answered = false;

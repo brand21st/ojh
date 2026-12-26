@@ -95,6 +95,22 @@ describe("statements", () => {
     expect(pnl.completeness).toBe("INCOMPLETE");
   });
 
+  it("one costed order out of three is not complete", () => {
+    expect(buildProfitAndLoss(totals(book), { orders: 3, costed: 1 })).toMatchObject({ completeness: "INCOMPLETE", coverage: { orders: 3, costed: 1 } });
+    expect(buildProfitAndLoss(totals(book), { orders: 3, costed: 3 })).toMatchObject({ completeness: "ACTUAL", notes: [] });
+  });
+
+  it("the note names the missing count", () => {
+    expect(buildProfitAndLoss(totals(book), { orders: 1203, costed: 791 }).notes).toEqual([
+      "Product costs are missing for 412 of 1203 orders, so your real profit is lower.",
+    ]);
+  });
+
+  it("is never complete when coverage is unknown, even with product costs posted", () => {
+    const rows = totals(book).map((row) => (row.system_key === "cogs" ? { ...row, debit_paise: 500 } : row));
+    expect(buildProfitAndLoss(rows).completeness).toBe("INCOMPLETE");
+  });
+
   it("balance sheet balances with profit inside equity", () => {
     const bs = buildBalanceSheet(totals(book));
     expect(bs.balanced).toBe(true);

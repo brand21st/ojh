@@ -12,7 +12,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { PrebookingReviewDialog } from "@/components/orders/prebooking-review-dialog";
 import { api } from "@/lib/hooks/use-api";
 import type { BulkBookingResult } from "@/types/api";
 
@@ -54,7 +53,6 @@ export function BulkIndiaPostBooking({
   iconOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [reviewOpen, setReviewOpen] = useState(false);
   const [result, setResult] = useState<BulkBookingResult | null>(null);
 
   const summary = useQuery({
@@ -124,10 +122,10 @@ export function BulkIndiaPostBooking({
         type="button"
         variant="secondary"
         size={iconOnly ? "icon-xs" : size}
-        disabled={selectedIds.length === 0}
+        disabled={selectedIds.length === 0 || queue.isPending}
         title="Bulk book"
         aria-label="Bulk book"
-        onClick={() => setReviewOpen(true)}
+        onClick={() => queue.mutate(selectedIds)}
       >
         <Truck className="size-4" />
         {iconOnly ? null : "Bulk book"}
@@ -137,15 +135,6 @@ export function BulkIndiaPostBooking({
           Excel
         </Button>
       )}
-      <PrebookingReviewDialog
-        open={reviewOpen}
-        onOpenChange={setReviewOpen}
-        orderIds={selectedIds}
-        onBookReady={(ids) => {
-          queue.mutate(ids);
-          setReviewOpen(false);
-        }}
-      />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
           <DialogHeader>

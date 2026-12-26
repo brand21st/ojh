@@ -1,18 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent, type Ref } from "react";
 import dynamic from "next/dynamic";
 import { MarketplaceHome, EMPTY_FILTERS, type CatalogFilters } from "./marketplace-home";
 import { MarketplaceProduct } from "./marketplace-product";
 import marketStyles from "./marketplace.module.css";
+import { MotionContext, useMotionLevel, type StoreMotionHandle } from "./store-motion";
+import { loadParts, partsOf, StoreArrivals, StoreParts } from "./store-parts";
 import { contrastText, onAccent } from "@/modules/storefront/config";
+import { darkStore, tileText } from "@/modules/storefront/layout/contrast";
 import { bundleCartLine, cartRequest, ungroupBundle } from "@/modules/storefront/cart";
 import { isMissingProduct, mergeRefreshedCart, readCart, writeCart } from "@/modules/storefront/cart-storage";
 import type { OptionsFailure } from "@/components/storefront/variant-picker";
 import { clearPendingOrder, provesNoOrder, readPendingOrder, savePendingOrder } from "@/modules/storefront/pending-order";
 import { commerceEvent, emitStoreEvent } from "@/modules/storefront/tracking-events";
 import { StoreTracking } from "./store-tracking";
-import { usePreviewEditing } from "./preview-mark";
+import { usePreviewEditing, usePreviewSelected } from "./preview-mark";
+import { loadViewed, profileOf, saveViewed, storyItems, isAboveTabs, tabOfHash, tabOfSection, tabOfUrl, TAB_ROW_TOP, writeTab, type ProfileTab, type ProfileView } from "./profile";
+import type { ProductViewerProps } from "./product-viewer";
 import { StoreBaseProvider, useStoreHref } from "./store-base";
 import { CouponBanner } from "./coupon-field";
 import { useStoreCoupon } from "./coupon-storage";
@@ -24,7 +29,7 @@ import { StoreOrderSuccess, type StoreOrderReceipt } from "@/components/storefro
 import type { OnlinePaymentHandle } from "@/components/storefront/online-payment";
 import { StoreHome } from "@/components/storefront/store-home";
 import { StoreSkeleton } from "@/components/storefront/store-skeleton";
-import type { CartLine, StorePayload, StoreProduct, StoreProductDetail, StoreVariant, StoreBundle } from "@/components/storefront/store-types";
+import type { CartLine, StoreCategory, StorePayload, StoreProduct, StoreProductDetail, StoreVariant, StoreBundle } from "@/components/storefront/store-types";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/hooks/use-api";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
@@ -40,6 +45,25 @@ import { trendingProducts } from "@/modules/storefront/trending";
 type StoreRef = { workspace?: string; publicId?: string; token?: string };
 const CartSheet = dynamic(() => import("./cart-sheet").then((m) => m.CartSheet));
 const ProductDetailSheet = dynamic(() => import("./product-detail-sheet").then((m) => m.ProductDetailSheet));
+
+/** Loaded when a shopper opens the first story or photo. */
+const loadViewer = () => import("./product-viewer").then((module) => module.default);
+/** A story that takes longer opens the category instead. */
+const STORY_WAIT_MS = 8000;
+const STORY_READ = 48;
+
+/** Runs once React has put a newly opened tab on the page. Without a target it only follows a row that is stuck to the header. */
+function scrollInTab(target?: string) {
+  requestAnimationFrame(() => {
+    const row = document.getElementById(TAB_ROW_TOP);
+    const element = target ? document.getElementById(target) : null;
+    if (element && element !== row) {
+      element.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
+    } else if (row && (element === row || row.getBoundingClientRect().top < (row.nextElementSibling?.getBoundingClientRect().top ?? 0) - 1)) {
+      row.scrollIntoView({ behavior: "instant", block: "start" });
+    }
+  });
+}
 
 function cartKey(workspace: string) {
   return `postbus-store-cart:${workspace}`;
@@ -60,6 +84,29 @@ function saveCart(key: string, lines: CartLine[]) {
   } catch {
     // storage unavailable
   }
+}
+
+/** An id kept in this browser tab, made on first use. Where storage is blocked the caller has to remember it. */
+function tabId(key: string) {
+  try {
+    const saved = window.sessionStorage.getItem(key);
+    if (saved) return saved;
+  } catch {
+    // storage unavailable
+  }
+  const id = crypto.randomUUID();
+  try {
+    window.sessionStorage.setItem(key, id);
+  } catch {
+    // storage unavailable
+  }
+  return id;
+}
+
+/** A new product list. A profile keeps its other rows and its product count, because they stay on the page beside it. */
+function withProducts(store: StorePayload, products: StorePayload["products"]): StorePayload {
+  if (!profileOf(store)) return { ...store, products };
+  return { ...store, productTotal: store.productTotal ?? store.products.total, products: { ...store.products, ...products } };
 }
 
 function loadPendingOrder(key: string) {
@@ -93,17 +140,33 @@ function catalogParams(ref: StoreRef, page: number, pageSize: number, query: str
   return params;
 }
 
+/**
+ * The state for a step of this store's own. It keeps Next's marks: a step without them is told to the router, which
+ * writes that address back a moment later, over the category or filter that was added to it since.
+ */
+function stepState(): Record<string, unknown> {
+  const state: Record<string, unknown> = { ...window.history.state };
+  for (const own of ["storefrontProduct", "storefrontView", "storefrontScroll"]) delete state[own];
+  return state;
+}
+
 type StoreAppProps = StoreRef & {
   initialStore?: StorePayload | null;
   initialProduct?: StoreProductDetail | null;
   initialCategoryId?: string;
+  /** The tab a profile's address asks for (askedTab), so the server's HTML already shows it. */
+  initialTab?: ProfileTab;
   preview?: StorePayload | null;
   /** `""` on the merchant's own subdomain, `/store/{slug}` on the PostBus host. Unset in previews. */
   basePath?: string;
+  /** Lets the editor's preview replay the motion. */
+  motionRef?: Ref<StoreMotionHandle>;
 };
 
+type DarkStore = ReturnType<typeof darkStore>;
+
 /** Store Builder tokens as data attributes (variants) and CSS variables; classic stores keep accent/secondary/font only. */
-function storeThemeAttributes(store: StorePayload) {
+function storeThemeAttributes(store: StorePayload, dark: DarkStore) {
   const tokens = store.layout?.tokens;
   if (!tokens) return { "data-font": store.theme?.font ?? "geist" };
   return {
@@ -115,24 +178,29 @@ function storeThemeAttributes(store: StorePayload) {
     "data-density": tokens.density,
     "data-theme": store.layout?.themeId,
     "data-mobile-nav": tokens.mobileNav ? "true" : undefined,
+    "data-surface": dark ? "dark" : undefined,
+    "data-scale": store.marketplace && tokens.scale === "display" ? "display" : undefined,
   };
 }
 
-function storeThemeVars(store: StorePayload) {
+function storeThemeVars(store: StorePayload, dark: DarkStore) {
   const tokens = store.layout?.tokens;
   const accent = tokens?.accent ?? store.accentColor;
+  const accentText = contrastText(accent);
   return {
     "--accent": accent,
-    "--accent-text": contrastText(accent),
+    "--accent-text": accentText,
+    ...(tileText(accent) === accentText ? {} : { "--tile-text": tileText(accent) }),
     "--secondary": tokens?.secondary ?? store.theme?.secondaryColor,
     ...(tokens ? { "--page": tokens.background, "--ink": tokens.ink } : {}),
+    ...dark,
   };
 }
 
 export function StoreApp({ basePath, ...props }: StoreAppProps) {
   return (
     <StoreBaseProvider workspace={props.workspace ?? ""} basePath={props.preview ? undefined : basePath}>
-      <StoreAppInner {...props} />
+      <StoreParts canWait={!props.preview}><StoreAppInner {...props} /></StoreParts>
     </StoreBaseProvider>
   );
 }
@@ -144,7 +212,9 @@ function StoreAppInner({
   initialStore,
   initialProduct,
   initialCategoryId = "all",
+  initialTab,
   preview,
+  motionRef,
 }: Omit<StoreAppProps, "basePath">) {
   const storeHref = useStoreHref();
   const isPreview = Boolean(preview);
@@ -177,16 +247,60 @@ function StoreAppInner({
   // Only a section on the page can be selected, so Edit goes back to it. The cart stays as it is.
   const editing = usePreviewEditing();
   const [wasEditing, setWasEditing] = useState(editing);
+  /** Set for a home page that looks like a social profile. */
+  const profile = useMemo(() => profileOf(preview ?? loadedStore), [loadedStore, preview]);
+  const tabs = profile?.tabs ?? null;
+  const layout = (preview ?? loadedStore)?.layout ?? null;
+  const wholeStore = initialCategoryId === "all";
+  const [tab, setTab] = useState<ProfileTab>(initialTab ?? (wholeStore ? "home" : "shop"));
+  const [view, setView] = useState<ProfileView | null>(null);
+  const [Viewer, setViewer] = useState<ComponentType<ProductViewerProps> | null>(null);
+  const [viewed, setViewed] = useState<ReadonlySet<string>>(() => new Set());
+  const [storyLoading, setStoryLoading] = useState<string | null>(null);
+  const storyRequest = useRef<AbortController | null>(null);
+  const cancelStory = useCallback(() => {
+    storyRequest.current?.abort();
+    storyRequest.current = null;
+    setStoryLoading(null);
+  }, []);
+  const [arriving, setArriving] = useState(true);
+  // What the address handling below compares with. It runs outside of React's rendering.
+  const shownNow = useRef({ tabs, layout, tab, view });
+  useEffect(() => {
+    shownNow.current = { tabs, layout, tab, view };
+  }, [layout, tab, tabs, view]);
+  const leavingView = useRef(false);
+  /** The page itself goes back, which can end after the shopper has tapped the next story. */
+  const goingBack = useRef(false);
+  const showTabNow = useCallback((next: ProfileTab) => {
+    shownNow.current.tab = next;
+    setTab(next);
+  }, []);
+  const showView = useCallback((next: ProfileView | null) => {
+    shownNow.current.view = next;
+    setView(next);
+  }, []);
   if (editing !== wasEditing) {
     setWasEditing(editing);
     if (editing) {
       setProduct(null);
       setSheet(null);
+      setView(null);
+      setTab("home");
       setCheckoutStep("details");
       setQuery("");
       setCategoryId("all");
       setFilters(EMPTY_FILTERS);
     }
+  }
+  // A section picked in the editor's list can be in another tab.
+  const selected = usePreviewSelected();
+  const holder = tabs && selected ? tabOfSection(layout, selected) : null;
+  const held = holder && `${selected} in ${holder}`;
+  const [wasHeld, setWasHeld] = useState<string | null>(null);
+  if (held !== wasHeld) {
+    setWasHeld(held);
+    if (holder) setTab(holder);
   }
   const requestSequence = useRef(0);
   const submissionIdRef = useRef<string | null>(null);
@@ -217,11 +331,11 @@ function StoreAppInner({
         const parsed = saved ? (JSON.parse(saved) as StoreOrderReceipt) : null;
         if (parsed?.onlinePayment?.orderId && parsed.onlinePayment.token) setOrderReceipt(parsed);
       } catch {
-        sessionStorage.removeItem(receiptKey);
+        dismissReceipt();
       }
     }, 0);
     return () => window.clearTimeout(task);
-  }, [isPreview, receiptKey]);
+  }, [dismissReceipt, isPreview, receiptKey]);
   // Coupon chosen by the shopper (typed or from a ?discount= magic link), remembered per store.
   const storeCoupon = useStoreCoupon(workspaceKey);
   useInstagramClick(workspaceKey);
@@ -244,20 +358,44 @@ function StoreAppInner({
         requestAnimationFrame(() => window.scrollTo(0, y));
       }
       onProductPath.current = nextOnProduct;
+      const now = shownNow.current;
+      const onView = Boolean(window.history.state?.storefrontView);
+      if (now.view && !onView) showView(null);
+      // A story or quick view is not kept for a reload or for Forward, so its step is passed over.
+      if (!now.view && onView && !leavingView.current) {
+        leavingView.current = true;
+        window.history.back();
+      } else if (!onView) leavingView.current = false;
+      if (now.tabs && !nextOnProduct) {
+        const nextTab = tabOfUrl(new URL(window.location.href), now.layout, now.tabs, initialCategoryId === "all");
+        if (nextTab !== now.tab) {
+          showTabNow(nextTab);
+          const y: unknown = window.history.state?.storefrontScroll;
+          if (typeof y === "number") requestAnimationFrame(() => window.scrollTo(0, y));
+          else if (window.location.hash) scrollInTab(window.location.hash.slice(1));
+        }
+      }
       setUrlReady(true);
     };
+    const onPopState = () => {
+      if (!goingBack.current) cancelStory();
+      goingBack.current = false;
+      read();
+    };
     read();
-    window.addEventListener("popstate", read);
-    return () => window.removeEventListener("popstate", read);
-  }, [initialCategoryId, isPreview]);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [cancelStory, initialCategoryId, isPreview, showTabNow, showView]);
+  const tabbed = Boolean(tabs);
   useEffect(() => {
     if (!urlReady || isPreview || onPage || product) return;
     const url = new URL(window.location.href);
     for (const [key, value] of Object.entries({ q: query, category: categoryId === "all" ? "" : categoryId, sort: filters.sort === "newest" ? "" : filters.sort, priceMin: filters.priceMin, priceMax: filters.priceMax, inStock: filters.inStock ? "true" : "" })) {
       if (value) url.searchParams.set(key, value); else url.searchParams.delete(key);
     }
+    if (tabbed) writeTab(url, tab, wholeStore);
     window.history.replaceState(window.history.state, "", url);
-  }, [categoryId, filters, isPreview, onPage, product, query, urlReady]);
+  }, [categoryId, filters, isPreview, onPage, product, query, tab, tabbed, urlReady, wholeStore]);
 
   const loadStore = useCallback(async () => {
     if (isPreview) return;
@@ -267,11 +405,16 @@ function StoreAppInner({
     if (publicId) params.set("code", publicId);
     if (token) params.set("token", token);
     try {
-      setLoadedStore(await api<StorePayload>(`/api/v1/public/store?${params}`));
+      const loaded = await api<StorePayload>(`/api/v1/public/store?${params}`);
+      // Its tabs are known only now. Read the one in the address before the address is written again.
+      const loadedTabs = profileOf(loaded)?.tabs;
+      if (loadedTabs && !window.location.pathname.includes("/products/")) showTabNow(tabOfUrl(new URL(window.location.href), loaded.layout, loadedTabs, wholeStore));
+      await loadParts(partsOf(loaded));
+      setLoadedStore(loaded);
     } catch {
       setLoadError(true);
     }
-  }, [isPreview, publicId, token, workspace]);
+  }, [isPreview, publicId, showTabNow, token, wholeStore, workspace]);
 
   useEffect(() => {
     if (preview || initialStore) return;
@@ -356,14 +499,21 @@ function StoreAppInner({
   }, [cart, cartReady, cartStorageKey, isPreview]);
 
   useEffect(() => {
-    const modalOpen = Boolean(sheet || product);
+    const modalOpen = Boolean(sheet || product || view);
     if (!modalOpen) return;
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = previous;
     };
-  }, [product, sheet]);
+  }, [product, sheet, view]);
+
+  useEffect(() => {
+    if (isPreview) return;
+    const task = window.setTimeout(() => setViewed(new Set(loadViewed(workspaceKey))), 0);
+    return () => window.clearTimeout(task);
+  }, [isPreview, workspaceKey]);
+  useEffect(() => () => storyRequest.current?.abort(), []);
 
   const store = useMemo(() => {
     const current = preview ?? loadedStore;
@@ -409,7 +559,7 @@ function StoreAppInner({
           `/api/v1/public/store/products?${catalogParams(apiRef, 1, 24, query, categoryId, filters)}`, { signal: controller.signal }
         );
         if (sequence === requestSequence.current) {
-          setLoadedStore((current) => (current ? { ...current, products } : current));
+          setLoadedStore((current) => (current ? withProducts(current, products) : current));
         }
       } catch {
         // Preserve the last usable catalog during transient network failures.
@@ -421,6 +571,7 @@ function StoreAppInner({
   }, [apiRef, categoryId, filters, isPreview, onPage, query, urlReady]);
 
   const seenCovers = useRef(new Set<string>());
+  const visitId = useRef<string | null>(null);
 
   function trackEvent(
     eventType: "PRODUCT_VIEW" | "PRODUCT_CLICK" | "ADD_TO_CART" | "CART_OPENED" | "CHECKOUT_STARTED" | "PURCHASE" | "COVER_IMPRESSION" | "COVER_CLICK",
@@ -432,24 +583,27 @@ function StoreAppInner({
       emitStoreEvent(workspaceKey, commerceEvent(names[eventType], { value: details?.value, items: item ? [{ item_id: item.id, item_name: item.name, price: item.price, quantity: details?.quantity ?? 1 }] : cart.map((line) => ({ item_id: line.product.id, item_name: line.product.name, price: line.product.price, quantity: line.quantity })) }));
     }
     if (isPreview) return;
-    const sessionKey = `postbus-store-session:${workspaceKey}`;
-    const sessionId = sessionStorage.getItem(sessionKey) || crypto.randomUUID();
-    sessionStorage.setItem(sessionKey, sessionId);
-    void fetch("/api/v1/public/store/events", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      keepalive: true,
-      body: JSON.stringify({
-        workspace: apiRef.workspace,
-        code: apiRef.publicId,
-        token: apiRef.token,
-        sessionId,
-        eventType,
-        device: window.matchMedia("(max-width: 767px)").matches ? "mobile" : "desktop",
-        productId: item?.id,
-        ...details,
-      }),
-    }).catch(() => undefined);
+    // Counting a visit must never stop a sale.
+    try {
+      visitId.current ??= tabId(`postbus-store-session:${workspaceKey}`);
+      void fetch("/api/v1/public/store/events", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        keepalive: true,
+        body: JSON.stringify({
+          workspace: apiRef.workspace,
+          code: apiRef.publicId,
+          token: apiRef.token,
+          sessionId: visitId.current,
+          eventType,
+          device: window.matchMedia("(max-width: 767px)").matches ? "mobile" : "desktop",
+          productId: item?.id,
+          ...details,
+        }),
+      }).catch(() => undefined);
+    } catch {
+      // not counted
+    }
   }
 
   function closeProduct() {
@@ -460,6 +614,7 @@ function StoreAppInner({
     if (pushedProduct.current) {
       pushedProduct.current = false;
       onProductPath.current = false;
+      goingBack.current = true;
       window.history.back();
     } else if (window.location.pathname.includes("/products/")) {
       onProductPath.current = false;
@@ -468,7 +623,8 @@ function StoreAppInner({
     requestAnimationFrame(() => window.scrollTo(0, y));
   }
 
-  function openProduct(next: StoreProduct) {
+  /** `counted` when this opening was already recorded. */
+  function openProduct(next: StoreProduct, { counted = false } = {}) {
     // The same card again, say from the cart: keep the size already chosen.
     if (next.group && product?.group?.id === next.group.id) return;
     if (!isPreview && !product) {
@@ -479,9 +635,14 @@ function StoreAppInner({
         browseTitle.current = document.title;
       }
     }
+    cancelStory();
+    setArriving(false);
     setOptionsFailed(null);
     setProduct(next);
     showAddress(next);
+    // A product without an address of its own.
+    if (view && shownNow.current.view) closeView();
+    if (counted) return;
     trackEvent("PRODUCT_CLICK", undefined, next);
     trackEvent("PRODUCT_VIEW", undefined, next);
   }
@@ -491,13 +652,153 @@ function StoreAppInner({
     if (!isPreview && store) document.title = `${next.name} · ${store.storeName} · PostBus`;
     if (!isPreview && next.slug && !window.location.pathname.endsWith(`/products/${next.slug}`)) {
       const url = storeHref(`/store/${workspaceKey}/products/${next.slug}`);
-      if (product || window.location.pathname.includes("/products/")) window.history.replaceState({ storefrontProduct: next.slug }, "", url);
+      if (view) {
+        // The product takes the viewer's step, so Back returns to the photo or category behind it.
+        window.history.replaceState({ storefrontProduct: next.slug }, "", url);
+        pushedProduct.current = true;
+        showView(null);
+      } else if (product || window.location.pathname.includes("/products/")) window.history.replaceState({ storefrontProduct: next.slug }, "", url);
       else {
         window.history.pushState({ storefrontProduct: next.slug }, "", url);
         pushedProduct.current = true;
       }
       onProductPath.current = true;
     }
+  }
+
+  /**
+   * Opens a tab and gives it a step in the browser's history. `at` is what to scroll to there. `fresh` when the list in
+   * it is about to change. From a product or the viewer it takes over their step.
+   */
+  function showTab(next: ProfileTab, { at, fresh = false }: { at?: string; fresh?: boolean } = {}) {
+    cancelStory();
+    if (isPreview) {
+      setProduct(null);
+      setView(null);
+      setTab(next);
+      scrollInTab(at);
+      return;
+    }
+    const now = shownNow.current;
+    const onProduct = window.location.pathname.includes("/products/");
+    if (onProduct && product && next === now.tab && !fresh) {
+      closeProduct();
+      return;
+    }
+    const url = new URL(onProduct ? browseUrl.current ?? storeHref(`/store/${workspaceKey}`) : window.location.href, window.location.href);
+    url.hash = "";
+    writeTab(url, next, wholeStore);
+    if (onProduct || now.view) {
+      window.history.replaceState(stepState(), "", url);
+      if (onProduct && browseTitle.current) document.title = browseTitle.current;
+      pushedProduct.current = false;
+      onProductPath.current = false;
+    } else if (next !== now.tab) {
+      // Back returns to where the shopper was in this tab.
+      window.history.replaceState({ ...window.history.state, storefrontScroll: window.scrollY }, "");
+      window.history.pushState(stepState(), "", url);
+    }
+    setProduct(null);
+    showView(null);
+    showTabNow(next);
+    scrollInTab(at);
+  }
+
+  /** A category's products, on the page where the whole list is. */
+  function seeCategory(id: string) {
+    if (tabs) showTab("shop", { at: "all-products", fresh: true });
+    else {
+      cancelStory();
+      if (shownNow.current.view && !isPreview) window.history.replaceState(stepState(), "", window.location.href);
+      showView(null);
+      scrollInTab("all-products");
+    }
+    setQuery("");
+    setFilters((current) => ({ ...EMPTY_FILTERS, sort: current.sort }));
+    setCategoryId(id);
+  }
+
+  function openView(next: ProfileView, viewer: ComponentType<ProductViewerProps>, from: HTMLElement) {
+    // Some browsers don't focus a link that is tapped, and closing returns to what has the focus.
+    from.focus({ preventScroll: true });
+    setViewer(() => viewer);
+    if (!isPreview) window.history.pushState({ ...stepState(), storefrontView: true }, "");
+    showView(next);
+  }
+
+  function closeView() {
+    showView(null);
+    if (isPreview || !window.history.state?.storefrontView) return;
+    goingBack.current = true;
+    window.history.back();
+  }
+
+  async function openStory(category: StoreCategory, from: HTMLElement) {
+    if (storyLoading === category.id) return;
+    cancelStory();
+    const request = new AbortController();
+    storyRequest.current = request;
+    setStoryLoading(category.id);
+    let timer = 0;
+    let items: StoreProduct[] = [];
+    let viewer: ComponentType<ProductViewerProps> | null = null;
+    try {
+      const products = preview
+        ? preview.products.items.filter((item) => item.categoryIds?.includes(category.id))
+        : api<StorePayload["products"]>(`/api/v1/public/store/products?${catalogParams(apiRef, 1, STORY_READ, "", category.id)}`, { signal: request.signal }).then((list) => list.items);
+      const late = new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new Error("late")), STORY_WAIT_MS); });
+      const [found, loaded] = await Promise.race([Promise.all([products, loadViewer()]), late]);
+      items = storyItems(found);
+      viewer = loaded;
+    } catch {
+      // The category page shows the same products.
+    } finally {
+      window.clearTimeout(timer);
+    }
+    // The shopper went on to something else.
+    if (storyRequest.current !== request) return;
+    cancelStory();
+    if (!viewer || !items.length) {
+      seeCategory(category.id);
+      return;
+    }
+    const seen = new Set(viewed).add(category.id);
+    setViewed(seen);
+    if (!isPreview) saveViewed(workspaceKey, seen);
+    openView({ kind: "story", category, items, index: 0 }, viewer, from);
+  }
+
+  async function openQuickView(items: StoreProduct[], index: number, from: HTMLElement) {
+    cancelStory();
+    const request = new AbortController();
+    storyRequest.current = request;
+    const viewer = await loadViewer().catch(() => null);
+    if (storyRequest.current !== request) return;
+    storyRequest.current = null;
+    if (!viewer) {
+      openProduct(items[index]);
+      return;
+    }
+    openView({ kind: "quick", items, index }, viewer, from);
+    trackEvent("PRODUCT_CLICK", undefined, items[index]);
+    trackEvent("PRODUCT_VIEW", undefined, items[index]);
+  }
+
+  /** Links to a part of this page open the tab it is in. */
+  function onLinkClick(event: MouseEvent) {
+    if (!tabs || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href*='#']") : null;
+    if (!anchor || anchor.target === "_blank") return;
+    const url = new URL(anchor.href, window.location.href);
+    const home = new URL(storeHref(`/store/${workspaceKey}`), window.location.href);
+    const here = anchor.getAttribute("href")!.startsWith("#") || url.pathname === window.location.pathname || ((isPreview || product) && url.pathname === home.pathname);
+    const inStore = here && url.origin === window.location.origin;
+    // What is on every tab is still not there while a product is open.
+    const holder = !inStore ? null : tabOfHash(layout, url.hash) ?? (product && isAboveTabs(layout, url.hash) ? tab : null);
+    if (!holder) return;
+    event.preventDefault();
+    if (tabOfHash(layout, url.hash) === "shop") setCategoryId("all");
+    showTab(holder, { at: decodeURIComponent(url.hash.slice(1)), fresh: true });
   }
 
   function chooseVariant(variant: StoreVariant) {
@@ -523,6 +824,7 @@ function StoreAppInner({
   }
 
   function openCart() {
+    cancelStory();
     setSheet("cart");
     trackEvent("CART_OPENED", { value: cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0) });
     void refreshCart(cart);
@@ -559,12 +861,8 @@ function StoreAppInner({
 
   function submissionId() {
     if (submissionIdRef.current) return submissionIdRef.current;
-    const key = `postbus-store-submit:${workspaceKey}`;
-    const saved = sessionStorage.getItem(key);
-    const next = saved || crypto.randomUUID();
-    sessionStorage.setItem(key, next);
-    submissionIdRef.current = next;
-    return next;
+    submissionIdRef.current = tabId(`postbus-store-submit:${workspaceKey}`);
+    return submissionIdRef.current;
   }
 
   /** The next order is a new one: it gets its own id, so the server does not answer with the earlier order. */
@@ -611,7 +909,7 @@ function StoreAppInner({
       if (sequence !== requestSequence.current) return;
       setLoadedStore((current) =>
         current
-          ? { ...current, products: { ...products, items: [...current.products.items, ...products.items] } }
+          ? withProducts(current, { ...products, items: [...current.products.items, ...products.items] })
           : current
       );
     } catch {
@@ -620,6 +918,16 @@ function StoreAppInner({
       setSearching(false);
     }
   }
+
+  const root = useRef<HTMLDivElement>(null);
+  const motion = (store?.marketplace && store.layout?.motion) || "off";
+  const shownMotion = useMotionLevel(motion);
+  const shownSections = store?.page ? store.page.content.sections : store?.layout?.sections ?? [];
+  const contentKey = product ? `product:${product.group?.id ?? product.id}` : `${store?.page?.slug ?? "home"}:${shownSections.filter((section) => section.visible).map((section) => section.id).join()}`;
+  // What comes next may need more than this page: in an editor anything, for a shopper the store behind an opened product.
+  useEffect(() => {
+    void loadParts(isPreview ? undefined : store ? partsOf(store) : []);
+  }, [isPreview, store]);
 
   if (loadError) {
     return (
@@ -648,10 +956,14 @@ function StoreAppInner({
     );
   }
 
+  // Stays through the order screen, so that nothing arrives a second time after it.
+  const arrivals = motion === "off" ? null : <StoreArrivals root={root} level={motion} contentKey={contentKey} handle={motionRef} />;
+
   if (orderReceipt) {
-    return <><StoreOrderSuccess receipt={orderReceipt} onContinue={dismissReceipt} payment={{ apiRef, storeName: store.storeName, accent: store.accentColor }} />{store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}</>;
+    return <>{arrivals}<StoreOrderSuccess receipt={orderReceipt} onContinue={dismissReceipt} payment={{ apiRef, storeName: store.storeName, accent: store.accentColor }} />{store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}</>;
   }
 
+  const dark = darkStore(store);
   const count = cart.reduce((sum, line) => sum + line.quantity, 0);
   const total = cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0);
   const recommendations = pickStoreRecommendations(
@@ -673,17 +985,40 @@ function StoreAppInner({
       ? { code: store.promo.code, label: store.promo.label, description: store.promo.description }
       : null;
 
+  const quantityOf = (id: string) => cart.find((line) => line.product.id === id)?.quantity ?? 0;
+  const productTotal = store.productTotal ?? (preview ?? (wholeStore ? store : null))?.products.total ?? null;
+
   return (
-    <div className={store.marketplace ? marketStyles.store : undefined} {...storeThemeAttributes(store)} style={store.marketplace ? { ...storeThemeVars(store), paddingBottom: product ? 0 : count ? 80 : 0 } as CSSProperties : undefined}>
+    <>
+    {arrivals}
+    <MotionContext value={shownMotion}>
+    <div ref={root} onClickCapture={tabs ? onLinkClick : undefined} className={store.marketplace ? marketStyles.store : undefined} data-motion={shownMotion === "off" ? undefined : shownMotion} {...storeThemeAttributes(store, dark)} style={store.marketplace ? { ...storeThemeVars(store, dark), paddingBottom: product ? 0 : count ? 80 : 0 } as CSSProperties : undefined}>
       {storeCoupon.notice?.tone === "error" ? (
         <div role="alert" className="flex items-center justify-center gap-2 bg-zinc-900 px-4 py-2 text-center text-xs text-white sm:text-sm">
           <span>{storeCoupon.notice.text}</span>
           <button type="button" className="underline underline-offset-2" onClick={storeCoupon.dismissNotice}>Dismiss</button>
         </div>
       ) : bannerCoupon && !promoDismissed && !product ? (
-        <CouponBanner {...bannerCoupon} accentColor={store.accentColor} onDismiss={() => setPromoDismissed(true)} />
+        <CouponBanner {...bannerCoupon} accentColor={store.accentColor} textColor={dark ? contrastText(store.accentColor) : undefined} onDismiss={() => setPromoDismissed(true)} />
       ) : null}
-      {store.marketplace ? <MarketplaceHome store={store} cart={cart} query={query} categoryId={categoryId} searching={searching} filters={filters} onFilters={setFilters} onSearch={isPreview ? (event) => event.preventDefault() : undefined} onQueryChange={(value) => { setQuery(value); if (product && !onPage) { pushedProduct.current = false; onProductPath.current = false; setProduct(null); } }} onCategoryChange={setCategoryId} onOpenCart={openCart} onOpenProduct={openProduct} onAdd={addToCart} onDecrease={decrease} onLoadMore={() => void loadMore()} onBundle={addBundle} onHome={closeProduct} onCoverEvent={(type, slideId) => {
+      {store.marketplace ? <MarketplaceHome store={store} cart={cart} query={query} categoryId={categoryId} searching={searching} filters={filters} onFilters={setFilters} onSearch={isPreview ? (event) => event.preventDefault() : undefined} profile={profile && {
+        tabs, tab, productTotal, arriving, viewed, loading: storyLoading,
+        onTab: (next, at) => {
+          // Shop is the whole list. A category is left by opening it again.
+          if (next === "shop") setCategoryId("all");
+          showTab(next, { at, fresh: next === "shop" && categoryId !== "all" });
+        },
+        onCategory: seeCategory,
+        onHome: () => {
+          showTab("home", { fresh: true });
+          setQuery("");
+          setFilters(EMPTY_FILTERS);
+          setCategoryId("all");
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        },
+        onStory: (category, from) => void openStory(category, from),
+        onQuickView: (items, index, from) => void openQuickView(items, index, from),
+      }} onQueryChange={(value) => { cancelStory(); setQuery(value); if (tabs && value.trim()) { showTab("shop", { at: TAB_ROW_TOP, fresh: true }); return; } if (product && !onPage) { pushedProduct.current = false; onProductPath.current = false; setProduct(null); } }} onCategoryChange={setCategoryId} onOpenCart={openCart} onOpenProduct={openProduct} onAdd={addToCart} onDecrease={decrease} onLoadMore={() => void loadMore()} onBundle={addBundle} onHome={closeProduct} onCoverEvent={(type, slideId) => {
           if (type === "COVER_IMPRESSION") {
             if (seenCovers.current.has(slideId)) return;
             seenCovers.current.add(slideId);
@@ -712,7 +1047,7 @@ function StoreAppInner({
       />}
 
       {count > 0 && !sheet && !product ? (
-        <div className="fixed inset-x-0 bottom-0 z-40 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 lg:inset-x-auto lg:bottom-5 lg:right-6 lg:w-[22rem] lg:px-0 lg:pb-0">
+        <div className={marketStyles.light}><div className="fixed inset-x-0 bottom-0 z-40 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 lg:inset-x-auto lg:bottom-5 lg:right-6 lg:w-[22rem] lg:px-0 lg:pb-0">
           <button
             type="button"
             className="mx-auto flex h-12 w-full max-w-xl items-center gap-2 rounded-2xl bg-white px-2 text-left shadow-[0_12px_40px_rgba(0,0,0,0.22)] ring-1 ring-zinc-200 transition active:scale-[0.99] sm:h-14 sm:gap-3 sm:px-3 lg:mx-0 lg:max-w-none"
@@ -729,7 +1064,7 @@ function StoreAppInner({
               Cart
             </span>
           </button>
-        </div>
+        </div></div>
       ) : null}
 
       {product && !store.marketplace ? (
@@ -749,8 +1084,17 @@ function StoreAppInner({
         />
       ) : null}
 
+      {view && Viewer ? (
+        <Viewer view={view} quantity={quantityOf} onAdd={addToCart} onDecrease={decrease}
+          productHref={(item) => (item.slug ? storeHref(`/store/${workspaceKey}/products/${item.slug}`) : undefined)}
+          onDetails={(item) => openProduct(item, { counted: view.kind === "quick" && item.id === view.items[view.index].id })}
+          categoryHref={view.kind === "story" ? storeHref(`/store/${workspaceKey}/category/${view.category.slug}`) : ""}
+          onSeeAll={() => { if (view.kind === "story") seeCategory(view.category.id); }}
+          onClose={closeView} />
+      ) : null}
+
       {sheet ? (
-        <CartSheet
+        <div className={marketStyles.light}><CartSheet
           onUngroup={(id) => setCart((current) => ungroupBundle(current, id))}
           cart={cart}
           accent={store.accentColor}
@@ -886,9 +1230,11 @@ function StoreAppInner({
           onAdd={addToCart}
           onDecrease={decrease}
           onRemove={remove}
-        />
+        /></div>
       ) : null}
       {store.marketplace ? <StoreTracking workspace={workspaceKey} config={store.tracking} preview={isPreview} /> : null}
     </div>
+    </MotionContext>
+    </>
   );
 }

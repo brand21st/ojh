@@ -1,20 +1,25 @@
 "use client";
 
-import { useEffect, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { ArrowUpRight, House, LayoutGrid, Mail, MessageCircle, Play, Quote, ShieldCheck, ShoppingBag, Star, Store } from "lucide-react";
+import { completeTestimonials } from "@/modules/storefront/layout/premium";
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import type { LayoutSection } from "@/modules/storefront/layout/schema";
+import { openHere } from "./marketplace-tile";
 import { usePreviewEditing } from "./preview-mark";
+import { PauseButton, useLoop } from "./store-motion";
 import s from "./marketplace.module.css";
 
 /** Store Builder sections that only need their own settings (no cart or catalog state). */
 
-/** Where an action leads: something on this page, or the store home when shown on a website page. */
-export type ActionTarget = { onClick: () => void; href?: undefined } | { href: string; onClick?: undefined };
+/** Where an action leads: something on this page, or the store home when shown on a website page. `open` shows what is at the address without leaving. */
+export type ActionTarget = { onClick: () => void; href?: undefined } | { href: string; open?: () => void; onClick?: undefined };
 
 /** A button for an action on this page, a link for one that opens another. */
-export function Action({ to, ...props }: { to: ActionTarget } & Pick<ComponentProps<"button">, "className" | "children" | "aria-label">) {
-  return to.href === undefined ? <button type="button" onClick={to.onClick} {...props} /> : <a href={to.href} {...props} />;
+export function Action({ to, ...props }: { to: ActionTarget } & Pick<ComponentProps<"button">, "className" | "children" | "aria-label" | "tabIndex"> & { [data: `data-${string}`]: string | undefined }) {
+  if (to.href === undefined) return <button type="button" onClick={to.onClick} {...props} />;
+  const external = /^https?:\/\//i.test(to.href) ? { target: "_blank", rel: "noopener noreferrer" } : {};
+  return <a href={to.href} data-opens-here={to.open && ""} onClick={to.open && openHere(to.open)} {...external} {...props} />;
 }
 
 /** Reports an image that can't be shown. One that failed before React took over sends no event, so it is checked too. */
@@ -57,7 +62,8 @@ export function PromoBannerSection({ section, storeHref }: { section: LayoutSect
 }
 
 export function TestimonialsSection({ section }: { section: LayoutSection<"testimonials"> }) {
-  const { title, items } = section.settings;
+  const { title } = section.settings;
+  const items = completeTestimonials(section.settings.items);
   if (!items.length) return null;
   return (
     <section id={`section-${section.id}`} className={s.section} aria-labelledby={`reviews-${section.id}`}>
@@ -176,13 +182,21 @@ export function AnnouncementBar({ text, href, storeHref, marquee = false }: { te
   const external = /^https?:\/\//i.test(target) ? { target: "_blank", rel: "noopener noreferrer" } : {};
   const content = target ? <a href={target} {...external}>{text}</a> : <span>{text}</span>;
   if (!marquee) return <div className={s.announcement} role="region" aria-label="Announcement">{content}</div>;
+  return <MovingAnnouncement text={text}>{content}</MovingAnnouncement>;
+}
+
+/** Moves in every store that chose the scrolling style, whatever its Motion setting. */
+function MovingAnnouncement({ text, children }: { text: string; children: ReactNode }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const { moving, paused, toggle, available } = useLoop(bar, "gentle");
   // The visible copy is read once; the repeats are decorative so screen readers don't hear a loop.
   return (
-    <div className={`${s.announcement} ${s.marquee}`} role="region" aria-label="Announcement">
-      <span className="sr-only">{content}</span>
+    <div ref={bar} className={`${s.announcement} ${s.marquee}`} role="region" aria-label="Announcement" data-still={(available && !moving) || undefined}>
+      <span className="sr-only">{children}</span>
       <div className={s.marqueeTrack} aria-hidden>
         {Array.from({ length: 8 }, (_, i) => <span key={i}>{text}</span>)}
       </div>
+      {available ? <PauseButton paused={paused} onToggle={toggle} label="announcement" /> : null}
     </div>
   );
 }
@@ -206,50 +220,41 @@ export function HeroSplit({ title, subtitle, ctaLabel, imageUrl, onImageFail, ct
   );
 }
 
-/** Social-profile header: round logo, name, counts, a short bio and two buttons. */
-export function HeroProfile({ name, logoUrl, stats, headline, bio, ctaLabel, onCta, contactHref, onContact }: {
-  name: string; logoUrl: string | null; stats: Array<{ value: number; label: string }>; headline: string; bio: string;
-  ctaLabel: string; onCta: () => void; contactHref: string | null; onContact: () => void;
-}) {
-  return (
-    <section className={s.profile} aria-labelledby="hero-title">
-      <span className={s.profileAvatar}>
-        {logoUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element -- store logo already optimized at upload.
-          <img src={logoUrl} alt="" fetchPriority="high" />
-        ) : <span aria-hidden>{name.trim().charAt(0).toUpperCase()}</span>}
-      </span>
-      <div className={s.profileHead}>
-        <h1 id="hero-title">{name}</h1>
-        {stats.length ? <dl className={s.profileStats}>{stats.map((stat) => <div key={stat.label}><dt>{stat.label}</dt><dd>{stat.value.toLocaleString("en-IN")}</dd></div>)}</dl> : null}
-      </div>
-      <div className={s.profileBio}>
-        {headline ? <p className={s.profileHeadline}>{headline}</p> : null}
-        {bio ? <p>{bio}</p> : null}
-        <div className={s.profileActions}>
-          <button type="button" className={s.primary} onClick={onCta}>{ctaLabel}</button>
-          {contactHref ? (
-            <a className={s.profileIcon} href={contactHref} target="_blank" rel="noopener noreferrer" aria-label={`Message ${name} on WhatsApp`}><MessageCircle size={17} aria-hidden /></a>
-          ) : (
-            <button type="button" className={s.profileIcon} onClick={onContact} aria-label={`Contact ${name}`}><Mail size={17} aria-hidden /></button>
-          )}
-        </div>
-      </div>
-    </section>
-  );
+/** The part of the page the shopper is looking at, for a tab row that only jumps to it. */
+function partInView() {
+  const line = window.innerHeight * 0.4;
+  const reaches = (selector: string) => {
+    const box = document.querySelector(selector)?.getBoundingClientRect();
+    return Boolean(box && box.height > 0 && box.top <= line && box.bottom > line);
+  };
+  if (window.scrollY < 80) return "Home";
+  if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2 || reaches("footer")) return "Contact";
+  return reaches("#all-products") ? "Shop" : reaches("[data-category-grid]") ? "Categories" : "Home";
 }
 
-/** Profile-style tab row. Home is the current tab; the others jump to parts of the page. */
+/** Profile-style tab row. Its tabs jump to parts of the page, and the one in view is marked. */
 export function ProfileTabs({ onHome, onShop, onCategories, onContact }: { onHome: () => void; onShop: () => void; onCategories?: () => void; onContact: () => void }) {
-  const tabs: Array<{ label: string; icon: ReactNode; onClick: () => void; current?: boolean }> = [
-    { label: "Home", icon: <House size={17} aria-hidden />, onClick: onHome, current: true },
+  const [current, setCurrent] = useState("Home");
+  useEffect(() => {
+    const update = () => setCurrent(partInView());
+    // After a reload the page can start partway down.
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+  const tabs: Array<{ label: string; icon: ReactNode; onClick: () => void }> = [
+    { label: "Home", icon: <House size={17} aria-hidden />, onClick: onHome },
     { label: "Shop", icon: <Store size={17} aria-hidden />, onClick: onShop },
     ...(onCategories ? [{ label: "Categories", icon: <LayoutGrid size={17} aria-hidden />, onClick: onCategories }] : []),
     { label: "Contact", icon: <Mail size={17} aria-hidden />, onClick: onContact },
   ];
   return (
     <nav className={s.profileTabs} aria-label="Store sections" style={{ "--tab-count": tabs.length } as CSSProperties}>
-      {tabs.map((tab) => <button key={tab.label} type="button" aria-current={tab.current ? "page" : undefined} onClick={tab.onClick}>{tab.icon}<span>{tab.label}</span></button>)}
+      {tabs.map((tab) => <button key={tab.label} type="button" aria-current={tab.label === current ? "page" : undefined} onClick={tab.onClick}>{tab.icon}<span>{tab.label}</span></button>)}
     </nav>
   );
 }
@@ -271,8 +276,7 @@ export function HeroStatement({ title, subtitle, ctaLabel, imageUrl, onImageFail
   );
 }
 
-function remaining(endsAt: string | null, now: number) {
-  const ms = endsAt ? new Date(endsAt).getTime() - now : 0;
+export function remaining(ms: number) {
   const total = Math.max(0, Math.floor(ms / 1000));
   return { done: total === 0, days: Math.floor(total / 86_400), hours: Math.floor((total % 86_400) / 3600), mins: Math.floor((total % 3600) / 60), secs: total % 60 };
 }
@@ -286,7 +290,7 @@ export function CountdownSection({ section, storeHref }: { section: LayoutSectio
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  const left = remaining(endsAt, now ?? 0);
+  const left = remaining(endsAt ? new Date(endsAt).getTime() - (now ?? 0) : 0);
   if (!endsAt || (now !== null && left.done)) return null;
   const href = ctaHref ? storeHref(ctaHref) : "";
   const cells: Array<[string, number]> = [["Days", left.days], ["Hours", left.hours], ["Mins", left.mins], ["Secs", left.secs]];

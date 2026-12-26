@@ -29,7 +29,7 @@ import {
   orderNumber,
   pipelineStages,
 } from "@/lib/dashboard/records";
-import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
+import { formatCurrency, formatDate, formatNumber, formatPercentChange } from "@/lib/format";
 import { api, bookingConflictDetails, isUnknownBookingConflict, toSearchParams } from "@/lib/hooks/use-api";
 import { useMe } from "@/lib/hooks/use-me";
 import type { DashboardKpis, DashboardPipeline, OrderRecord, Paginated } from "@/types/api";
@@ -269,8 +269,7 @@ export default function DashboardPage() {
                     ) : (
                       <ArrowDownRight className="size-4 text-error" />
                     )}
-                    {change >= 0 ? "+" : ""}
-                    {change}% vs previous period
+                    {formatPercentChange(change)} vs previous period
                   </p>
                 )}
               </CardContent>

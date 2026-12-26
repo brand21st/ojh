@@ -138,5 +138,6 @@ describe("tools and prompt", () => {
     const prompt = systemPrompt("2026-10-26", 4);
     expect(prompt).toContain("FY 2026-27");
     expect(prompt).toMatch(/never estimate, invent/);
+    expect(prompt).toContain("COD outstanding means not matched to an uploaded India Post payment report; it may already be in the bank.");
   });
 });

@@ -18,20 +18,28 @@ import {
   type LayoutSection,
   type LayoutTokens,
   type MenuLink,
+  type SectionType,
   type StoreLayout,
 } from "@/modules/storefront/layout/schema";
+import { isSampleReview } from "@/modules/storefront/layout/premium";
+import { sectionDescription, type SectionContext } from "@/modules/storefront/layout/section-picks";
 import { videoEmbed } from "@/modules/storefront/layout/video";
 import { STORE_POLICY_SLUGS, STORE_POLICY_TITLES } from "@/modules/storefront/footer";
 import { pagePath, pageSlugFromHref, type StorePageLink } from "@/modules/storefront/pages/content";
-import { ContactDetailsForm, FaqForm, ImageTextForm, PhotoField, STORE_LINK_HINT, StoreLinkField, type UploadImage } from "./page-section-editors";
+import { ContactDetailsForm, FaqForm, ImageTextForm, PhotoField, STORE_LINK_HINT, StoreLinkField, SwitchRow, type UploadImage } from "./page-section-editors";
+import { ShopLookForm } from "./look-editor";
 import { ACCENT_PRESETS, AreaField, Choice, Field, HEX_COLOR, TextField, selectClass, useHeldText } from "./parts";
+import { BeforeAfterForm, CountdownForm, HeroPhotosForm, PhotoStripForm, ProductSpotlightForm, ScrollingWordsForm, StoryStepsForm, TileMosaicForm } from "./premium-section-editors";
 import { ProductPicker, type PickedProduct } from "./product-picker";
-import { sectionDescription, type SectionContext } from "./section-list";
+import { editRow, rowKey } from "./row-identity";
 import styles from "./store-builder.module.css";
 
 export type EditorCategory = { id: string; name: string };
 
 type Patch<T> = (next: T) => void;
+
+/** Sections whose settings are easy to press on a phone. On a page all are. */
+const LARGE_TARGETS: SectionType[] = ["hero", "featured_products", "countdown", "contact_details", "faq", "image_text", "photo_strip", "scrolling_words", "product_spotlight", "before_after", "shop_look", "tile_mosaic", "story_steps"];
 
 export function SectionSettingsForm({
   section,
@@ -63,15 +71,18 @@ export function SectionSettingsForm({
   const meta = SECTION_LABELS[section.type];
   const settings = section.settings as Record<string, unknown>;
   const set = (patch: Record<string, unknown>) => onSettings((current) => ({ ...current, ...patch }) as LayoutSection["settings"]);
+  const change = (edit: (current: never) => object) => onSettings((current) => ({ ...current, ...edit(current as never) }) as LayoutSection["settings"]);
+  const premium = { id: key, uploadKey, change, onUploadImage };
   const onPage = context === "page";
   const titleField = (fallback: string) => (
     <TextField id={`${key}-title`} label="Heading" value={String(settings.title ?? "")} max={SECTION_TEXT_LIMITS.heading} placeholder={fallback} onChange={(title) => set({ title })} hint="Leave empty to hide the heading." />
   );
 
-  const displayField = (
+  const displayField = (more: Array<{ value: string; label: string }> = []) => (
     <Choice id={`${key}-display`} label="Show as" value={String(settings.display ?? "rail")} onChange={(display) => set({ display })} options={[
       { value: "rail", label: "One swipeable row" },
       { value: "grid", label: "Grid (up to 6 products)" },
+      ...more,
     ]} />
   );
 
@@ -82,20 +93,24 @@ export function SectionSettingsForm({
       break;
     case "hero": {
       const s = section.settings as LayoutSection<"hero">["settings"];
+      const ownPhotos = !onPage && (s.style === "moving" || s.style === "duo");
+      const styles = [
+        { value: "covers" as const, label: "Covers (falls back to intro)" },
+        { value: "intro" as const, label: "Branded intro with product photos" },
+        { value: "split" as const, label: "Split: photo and text side by side" },
+        { value: "statement" as const, label: "Statement: giant headline with photo" },
+        { value: "profile" as const, label: "Profile: round logo, counts and bio, like Instagram" },
+        { value: "moving" as const, label: "Moving photos: large photos that change" },
+        { value: "duo" as const, label: "Two photos beside the text" },
+      ].filter(({ value }) => !onPage || value === "intro" || value === "split" || value === "statement");
       body = (
         <>
-          <Choice id={`${key}-style`} label="Style" value={onPage && (s.style === "covers" || s.style === "profile") ? "intro" : s.style} onChange={(style) => set({ style })} options={[
-            { value: "covers" as const, label: "Covers (falls back to intro)" },
-            { value: "intro", label: "Branded intro with product photos" },
-            { value: "split", label: "Split: photo and text side by side" },
-            { value: "statement", label: "Statement: giant headline with photo" },
-            { value: "profile", label: "Profile: round logo, counts and bio, like Instagram" },
-          ].filter((option) => !onPage || (option.value !== "covers" && option.value !== "profile"))} />
+          <Choice id={`${key}-style`} label="Style" value={styles.some(({ value }) => value === s.style) ? s.style : "intro"} onChange={(style) => set({ style })} options={styles} />
           {onPage ? (
             <PhotoField key={section.id} id={`${key}-photo`} uploadKey={uploadKey} hint="Without a photo, shoppers see your product photos." url={s.imageUrl} alt="Banner photo" onUploadImage={onUploadImage} onChange={(imageUrl) => set({ imageUrl })} />
-          ) : <p className="text-xs text-muted">Covers come from Cover Studio and keep their own schedule. <Link className="text-brand underline" href="/dashboard/store-builder/marketing?tab=covers">Manage covers</Link></p>}
-          <TextField id={`${key}-ht`} label="Intro headline" value={s.title} max={SECTION_TEXT_LIMITS.heading} placeholder={onPage ? "Your page title" : "Your store name"} onChange={(title) => set({ title })} />
-          <AreaField id={`${key}-hs`} label="Intro text" value={s.subtitle} max={SECTION_TEXT_LIMITS.heroText} placeholder="Your SEO description" onChange={(subtitle) => set({ subtitle })} />
+          ) : ownPhotos ? <HeroPhotosForm {...premium} settings={s} /> : <p className="text-xs text-muted">Covers come from Cover Studio and keep their own schedule. <Link className="text-brand underline" href="/dashboard/store-builder/marketing?tab=covers">Manage covers</Link></p>}
+          <TextField id={`${key}-ht`} label={ownPhotos ? "Headline" : "Intro headline"} value={s.title} max={SECTION_TEXT_LIMITS.heading} placeholder={onPage ? "Your page title" : "Your store name"} onChange={(title) => set({ title })} />
+          <AreaField id={`${key}-hs`} label={ownPhotos ? "Text" : "Intro text"} value={s.subtitle} max={SECTION_TEXT_LIMITS.heroText} placeholder="Your SEO description" onChange={(subtitle) => set({ subtitle })} />
           <TextField id={`${key}-hc`} label="Button label" value={s.ctaLabel} max={SECTION_TEXT_LIMITS.buttonLabel} placeholder="Shop all products" onChange={(ctaLabel) => set({ ctaLabel })} />
         </>
       );
@@ -152,11 +167,11 @@ export function SectionSettingsForm({
       break;
     }
     case "featured_products": {
-      const { productIds } = (section as LayoutSection<"featured_products">).settings;
+      const { productIds, autoFill } = (section as LayoutSection<"featured_products">).settings;
       body = (
         <>
           {titleField("Featured picks")}
-          {displayField}
+          {displayField([{ value: "tall", label: "Tall cards to swipe" }])}
           {onPage ? (
             <>
               <p className="text-xs text-muted">Only this page uses this list. Your home page has its own.</p>
@@ -164,6 +179,7 @@ export function SectionSettingsForm({
               {productIds.length >= MAX_PAGE_FEATURED ? <p role="status" className="text-xs text-muted">A page can show up to {MAX_PAGE_FEATURED} products. Remove one to add another.</p> : null}
             </>
           ) : <ProductPicker id={`${key}-picker`} label="Featured products (first 10 shown)" ids={featuredIds} max={24} known={featuredKnown} onChange={onFeatured} highlightFirst={10} />}
+          <SwitchRow label="Show my newest products when I haven't picked any" checked={autoFill} onChange={(value) => set({ autoFill: value })} />
         </>
       );
       break;
@@ -240,7 +256,7 @@ export function SectionSettingsForm({
       body = <>{titleField("You may also like")}<p className="text-xs text-muted">Uses the upsell and cross-sell products you link on each product in Inventory.</p></>;
       break;
     case "best_sellers":
-      body = <>{titleField("Best sellers")}{displayField}<p className="text-xs text-muted">Filled automatically from your orders.</p></>;
+      body = <>{titleField("Best sellers")}{displayField()}<p className="text-xs text-muted">Filled automatically from your orders.</p></>;
       break;
     case "testimonials": {
       const s = section.settings as LayoutSection<"testimonials">["settings"];
@@ -253,6 +269,7 @@ export function SectionSettingsForm({
               <div key={index} className="grid gap-2 rounded-lg border border-border p-2">
                 <div className="flex items-center justify-between"><span className="text-xs font-medium">Review {index + 1}</span>
                   <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove review ${index + 1}`} onClick={() => set({ items: s.items.filter((_, i) => i !== index) })}><Trash2 /></Button></div>
+                {isSampleReview(item) ? <p className="text-xs text-amber-700 dark:text-amber-300">This is sample text, so shoppers can&apos;t see it. Replace it with a real review.</p> : null}
                 <TextField id={`${key}-tn${index}`} label="Customer name" value={item.name} max={60} onChange={(name) => update({ name })} />
                 <TextField id={`${key}-tl${index}`} label="City (optional)" value={item.location} max={60} onChange={(location) => update({ location })} />
                 <AreaField id={`${key}-tq${index}`} label="Review" value={item.quote} max={400} onChange={(quote) => update({ quote })} />
@@ -266,7 +283,7 @@ export function SectionSettingsForm({
               </div>
             );
           })}
-          {s.items.length < 12 ? <Button type="button" size="xs" variant="secondary" onClick={() => set({ items: [...s.items, { ...(onPage ? { name: "", quote: "" } : { name: "Customer", quote: "Lovely quality and quick delivery!" }), rating: 5, location: "" }] })}><Plus />Add review</Button> : null}
+          {s.items.length < 12 ? <Button type="button" size="xs" variant="secondary" onClick={() => set({ items: [...s.items, { name: "", quote: "", rating: 5, location: "" }] })}><Plus />Add review</Button> : null}
           <p className="text-xs text-muted">Only publish genuine reviews from your customers.</p>
         </>
       );
@@ -282,24 +299,9 @@ export function SectionSettingsForm({
       );
       break;
     }
-    case "countdown": {
-      const s = section.settings as LayoutSection<"countdown">["settings"];
-      const local = s.endsAt ? toLocalInput(s.endsAt) : "";
-      body = (
-        <>
-          <TextField id={`${key}-ce`} label="Small label" value={s.eyebrow} max={40} placeholder="Limited drop" onChange={(eyebrow) => set({ eyebrow })} />
-          <TextField id={`${key}-ct`} label="Heading" value={s.title} max={80} onChange={(title) => set({ title })} />
-          <Field id={`${key}-cend`} label="Ends at" hint="The section hides itself when the timer reaches zero.">
-            <Input id={`${key}-cend`} type="datetime-local" className="mt-1 min-w-0" value={local} onChange={(event) => set({ endsAt: event.target.value ? new Date(event.target.value).toISOString() : null })} />
-          </Field>
-          <AreaField id={`${key}-cb`} label="Text" value={s.body} max={160} placeholder="Reserve the pieces before they disappear." onChange={(text) => set({ body: text })} />
-          <TextField id={`${key}-cl`} label="Button label" value={s.ctaLabel} max={30} onChange={(ctaLabel) => set({ ctaLabel })} />
-          <StoreLinkField id={`${key}-ch`} label="Button link" value={s.ctaHref} placeholder="#all-products" onChange={(ctaHref) => set({ ctaHref })} />
-          {!s.endsAt ? <p className="text-xs text-amber-700 dark:text-amber-300">Set an end time to show this section.</p> : null}
-        </>
-      );
+    case "countdown":
+      body = <CountdownForm {...premium} settings={(section as LayoutSection<"countdown">).settings} />;
       break;
-    }
     case "contact_details":
       body = <ContactDetailsForm id={key} settings={(section as LayoutSection<"contact_details">).settings} set={set} />;
       break;
@@ -309,29 +311,42 @@ export function SectionSettingsForm({
     case "image_text":
       body = <ImageTextForm key={section.id} id={key} uploadKey={uploadKey} settings={(section as LayoutSection<"image_text">).settings} set={set} onUploadImage={onUploadImage} />;
       break;
+    case "photo_strip":
+      body = <PhotoStripForm {...premium} settings={(section as LayoutSection<"photo_strip">).settings} />;
+      break;
+    case "scrolling_words":
+      body = <ScrollingWordsForm {...premium} settings={(section as LayoutSection<"scrolling_words">).settings} />;
+      break;
+    case "product_spotlight":
+      body = <ProductSpotlightForm {...premium} settings={(section as LayoutSection<"product_spotlight">).settings} />;
+      break;
+    case "before_after":
+      body = <BeforeAfterForm {...premium} settings={(section as LayoutSection<"before_after">).settings} />;
+      break;
+    case "shop_look":
+      body = <ShopLookForm {...premium} settings={(section as LayoutSection<"shop_look">).settings} />;
+      break;
+    case "tile_mosaic":
+      body = <TileMosaicForm {...premium} settings={(section as LayoutSection<"tile_mosaic">).settings} />;
+      break;
+    case "story_steps":
+      body = <StoryStepsForm {...premium} settings={(section as LayoutSection<"story_steps">).settings} />;
+      break;
     case "catalog":
       body = <>{titleField("All products")}<p className="text-xs text-muted">Always shown so shoppers can search, filter and browse everything.</p></>;
       break;
   }
 
-  const largeTargets = onPage || section.type === "contact_details" || section.type === "faq" || section.type === "image_text";
+  const largeTargets = onPage || LARGE_TARGETS.includes(section.type);
   return (
     <div className={cn("grid gap-3", largeTargets && styles.touch)}>
       <div>
         <p className="text-sm font-semibold">{meta.label}</p>
-        <p className="text-xs text-muted">{sectionDescription(section.type, context)}</p>
+        <p className="text-xs text-muted">{sectionDescription(section.type, context, section)}</p>
       </div>
       {body}
     </div>
   );
-}
-
-/** ISO → value for <input type="datetime-local"> in the merchant's timezone. */
-function toLocalInput(iso: string) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 const FONT_LABELS: Record<(typeof STORE_FONTS)[number], string> = {
@@ -339,22 +354,23 @@ const FONT_LABELS: Record<(typeof STORE_FONTS)[number], string> = {
 };
 
 function ColorField({ id, label, value, onChange, presets }: { id: string; label: string; value: string; onChange: (value: string) => void; presets?: string[] }) {
-  const valid = HEX_COLOR.test(value);
+  const hex = useHeldText(value, (text) => HEX_COLOR.test(text), onChange);
+  const valid = HEX_COLOR.test(hex.text);
   return (
     <div className="min-w-0">
       <Label htmlFor={`${id}-hex`}>{label}</Label>
       {presets ? (
         <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label={`${label} presets`}>
-          {presets.map((hex) => (
-            <button key={hex} type="button" aria-label={`Use ${hex}`} aria-pressed={value.toLowerCase() === hex.toLowerCase()} title={hex} onClick={() => onChange(hex)}
-              className={cn("size-7 rounded-full border border-black/10 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand", value.toLowerCase() === hex.toLowerCase() && "ring-2 ring-offset-2 ring-offset-card")}
-              style={{ backgroundColor: hex, ["--tw-ring-color" as string]: hex }} />
+          {presets.map((preset) => (
+            <button key={preset} type="button" aria-label={`Use ${preset}`} aria-pressed={value.toLowerCase() === preset.toLowerCase()} title={preset} onClick={() => hex.change(preset)}
+              className={cn("size-7 rounded-full border border-black/10 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand", value.toLowerCase() === preset.toLowerCase() && "ring-2 ring-offset-2 ring-offset-card")}
+              style={{ backgroundColor: preset, ["--tw-ring-color" as string]: preset }} />
           ))}
         </div>
       ) : null}
       <div className="mt-2 flex min-w-0 items-center gap-2">
-        <Input id={id} aria-label={`Pick ${label.toLowerCase()}`} type="color" className="shrink-0 cursor-pointer" value={valid ? value : "#000000"} onChange={(event) => onChange(event.target.value)} />
-        <Input id={`${id}-hex`} className="min-w-0 font-mono uppercase" maxLength={7} value={value} aria-invalid={!valid || undefined} onChange={(event) => onChange(event.target.value.startsWith("#") ? event.target.value : `#${event.target.value}`)} />
+        <Input id={id} aria-label={`Pick ${label.toLowerCase()}`} type="color" className="shrink-0 cursor-pointer" value={value} onChange={(event) => hex.change(event.target.value)} />
+        <Input id={`${id}-hex`} className="min-w-0 font-mono uppercase" maxLength={7} value={hex.text} aria-invalid={!valid || undefined} onChange={(event) => hex.change(event.target.value.startsWith("#") ? event.target.value : `#${event.target.value}`)} />
       </div>
       {!valid ? <p className="mt-1 text-xs text-red-600">Use a hex colour like #E11D48.</p> : null}
     </div>
@@ -506,7 +522,7 @@ export function HeaderForm({ header, sections, categories, pages, onChange }: { 
         {header.announcement.enabled ? (
           <>
             <TextField id="hdr-ann-text" label="Message" value={header.announcement.text} max={120} placeholder="Free shipping on prepaid orders above ₹999" onChange={(text) => set({ announcement: { ...header.announcement, text } })} />
-            <TextField id="hdr-ann-href" label="Link (optional)" value={header.announcement.href} max={300} placeholder="#all-products" onChange={(href) => set({ announcement: { ...header.announcement, href } })} />
+            <StoreLinkField id="hdr-ann-href" label="Link (optional)" value={header.announcement.href} placeholder="#all-products" onChange={(href) => set({ announcement: { ...header.announcement, href } })} />
             <Choice id="hdr-ann-style" label="Style" value={header.announcement.style} onChange={(style) => set({ announcement: { ...header.announcement, style } })} options={[{ value: "static", label: "Static" }, { value: "marquee", label: "Scrolling ticker" }]} />
           </>
         ) : null}
@@ -530,22 +546,29 @@ export function HeaderForm({ header, sections, categories, pages, onChange }: { 
   );
 }
 
+type SellingPoint = StoreLayout["productPage"]["highlights"][number];
+
+function SellingPointRow({ item, index, onChange, onRemove }: { item: SellingPoint; index: number; onChange: (patch: Partial<SellingPoint>) => void; onRemove: () => void }) {
+  /** One without a title would take all of them out of the saved draft. */
+  const title = useHeldText(item.title, notBlank, (value) => onChange({ title: value }));
+  return (
+    <div className="grid gap-2 rounded-lg border border-border p-2">
+      <div className="flex items-center justify-between"><span className="text-xs font-medium">Selling point {index + 1}</span>
+        <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove selling point ${index + 1}`} onClick={onRemove}><Trash2 /></Button></div>
+      <TextField id={`pp-h${index}t`} label="Title" value={title.text} max={40} onChange={title.change} onFocus={title.focus} onBlur={title.settle} />
+      <TextField id={`pp-h${index}b`} label="Detail" value={item.body} max={90} onChange={(body) => onChange({ body })} />
+    </div>
+  );
+}
+
 export function ProductPageForm({ value, onChange }: { value: StoreLayout["productPage"]; onChange: Patch<StoreLayout["productPage"]> }) {
   const set = (patch: Partial<StoreLayout["productPage"]>) => onChange({ ...value, ...patch });
   return (
     <div className="grid gap-3">
       <p className="text-xs text-muted">Shown on every product page, under delivery, payment and returns.</p>
-      {value.highlights.map((item, index) => {
-        const update = (patch: Partial<typeof item>) => set({ highlights: value.highlights.map((it, i) => (i === index ? { ...it, ...patch } : it)) });
-        return (
-          <div key={index} className="grid gap-2 rounded-lg border border-border p-2">
-            <div className="flex items-center justify-between"><span className="text-xs font-medium">Selling point {index + 1}</span>
-              <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove selling point ${index + 1}`} onClick={() => set({ highlights: value.highlights.filter((_, i) => i !== index) })}><Trash2 /></Button></div>
-            <TextField id={`pp-h${index}t`} label="Title" value={item.title} max={40} onChange={(title) => update({ title })} />
-            <TextField id={`pp-h${index}b`} label="Detail" value={item.body} max={90} onChange={(body) => update({ body })} />
-          </div>
-        );
-      })}
+      {value.highlights.map((item, index) => (
+        <SellingPointRow key={rowKey(item)} item={item} index={index} onChange={(patch) => set({ highlights: editRow(value.highlights, rowKey(item), patch) })} onRemove={() => set({ highlights: value.highlights.filter((_, i) => i !== index) })} />
+      ))}
       {value.highlights.length < 4 ? <Button type="button" size="xs" variant="secondary" className="justify-self-start" onClick={() => set({ highlights: [...value.highlights, { title: "Handpicked quality", body: "Checked before it ships" }] })}><Plus />Add selling point</Button> : null}
       <AreaField id="pp-guarantee" label="Reassurance line" value={value.guarantee} max={160} placeholder="Packed with care and shipped within 24 hours." onChange={(guarantee) => set({ guarantee })} />
       <TextField id="pp-related" label="Related products heading" value={value.relatedTitle} max={80} onChange={(relatedTitle) => set({ relatedTitle })} />

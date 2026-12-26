@@ -39,7 +39,7 @@ vi.mock("@/lib/hooks/use-notifications", () => ({ useNotifications: () => ({ ite
 vi.mock("@/components/dashboard/command-search", () => ({ CommandSearch: () => null }));
 vi.mock("@/components/dashboard/service-toggle", () => ({ ServiceToggle: () => null }));
 vi.mock("@/components/sidekick/sidekick-launcher", () => ({ SidekickLauncher: () => null }));
-vi.mock("@/components/dashboard/theme-toggle", () => ({ ThemeToggle: () => null }));
+vi.mock("@/components/dashboard/theme-toggle", () => ({ ThemeToggle: () => null, ThemeMenuItem: () => null }));
 vi.mock("@/components/ui/dropdown-menu", () => {
   const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {

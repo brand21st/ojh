@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import { getAddonCatalogRow } from "@/modules/addons/catalog";
 import { AI_ACCOUNTANT_SLUG } from "@/modules/addons/constants";
 import { getAddonEntitlement } from "@/modules/addons/entitlements";
@@ -30,6 +31,7 @@ export function systemPrompt(today: string, fiscalStartMonth: number) {
     "Answer only from tool results. Call tools to get figures; never estimate, invent or extrapolate totals, GST payable, profit or savings.",
     "Amounts in tool results are integer paise unless a field says rupees; show money as ₹ with Indian digit grouping (e.g. ₹1,23,456.78).",
     "If a result has completeness INCOMPLETE or a status of NEEDS_REVIEW, say the figure is not verified and name what is missing.",
+    "COD outstanding means not matched to an uploaded India Post payment report; it may already be in the bank.",
     "GST figures are drafts, not filed returns. Do not give legal or tax-filing advice; suggest confirming with a chartered accountant for filing decisions.",
     "If the question is not about this merchant's books, say you can only help with their PostBus accounts.",
     "Be concise: a direct answer first, then up to five short bullet points.",
@@ -64,26 +66,35 @@ export async function remainingAssistantQuota(supabase: SupabaseClient, organiza
     getAddonCatalogRow(supabase, AI_ACCOUNTANT_SLUG),
   ]);
   const included = Number(catalog?.included_assistant_questions ?? 0);
-  const { data } = await supabase
-    .from("addon_usage_events")
-    .select("quantity")
-    .eq("organization_id", organizationId)
-    .eq("addon_slug", AI_ACCOUNTANT_SLUG)
-    .eq("metric", METRIC)
-    .gte("created_at", entitlement?.current_period_start ?? new Date(0).toISOString());
-  const used = (data ?? []).reduce((sum, row) => sum + Number(row.quantity ?? 0), 0);
+  const events = await fetchAll<{ quantity: number | null }>((from, to) =>
+    supabase
+      .from("addon_usage_events")
+      .select("quantity")
+      .eq("organization_id", organizationId)
+      .eq("addon_slug", AI_ACCOUNTANT_SLUG)
+      .eq("metric", METRIC)
+      .gte("created_at", entitlement?.current_period_start ?? new Date(0).toISOString())
+      .order("id")
+      .range(from, to)
+  );
+  const used = events.reduce((sum, row) => sum + Number(row.quantity ?? 0), 0);
   return { included, used, remaining: Math.max(0, included - used) };
 }
 
+function assertRead(error: { message: string } | null) {
+  if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not load your conversation. Please try again.");
+}
+
 async function threadHistory(supabase: SupabaseClient, organizationId: string, threadId: string): Promise<ChatMessage[]> {
-  const { data: thread } = await supabase
+  const { data: thread, error: threadError } = await supabase
     .from("ai_accountant_threads")
     .select("id")
     .eq("organization_id", organizationId)
     .eq("id", threadId)
     .maybeSingle();
+  assertRead(threadError);
   if (!thread) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Conversation not found.");
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("ai_accountant_messages")
     .select("role, content")
     .eq("organization_id", organizationId)
@@ -91,6 +102,7 @@ async function threadHistory(supabase: SupabaseClient, organizationId: string, t
     .in("role", ["user", "assistant"])
     .order("created_at", { ascending: false })
     .limit(HISTORY_MESSAGES);
+  assertRead(error);
   return (data ?? [])
     .reverse()
     .map((row) => ({ role: row.role as "user" | "assistant", content: String((row.content as { text?: string })?.text ?? "") }))
@@ -108,12 +120,14 @@ export async function askAiAccountant(
     throw new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "The accounting assistant is not configured.");
   }
   const history = body.threadId ? await threadHistory(supabase, organizationId, body.threadId) : [];
-  const quota = await consumeQuestion(supabase, organizationId);
-  const { data: settings } = await supabase
+  // Read before the question is counted, so a failure here does not cost one.
+  const { data: settings, error: settingsError } = await supabase
     .from("accounting_settings")
     .select("fiscal_year_start_month")
     .eq("organization_id", organizationId)
     .maybeSingle();
+  if (settingsError) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not load your accounting settings. Please try again.");
+  const quota = await consumeQuestion(supabase, organizationId);
 
   const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt(istDate(), Number(settings?.fiscal_year_start_month ?? 4)) },
@@ -133,7 +147,7 @@ export async function askAiAccountant(
       maxRounds: MAX_TOOL_ROUNDS,
     });
   } catch (error) {
-    await supabase.from("addon_usage_events").delete().eq("id", quota.usageId);
+    await supabase.from("addon_usage_events").delete().eq("organization_id", organizationId).eq("id", quota.usageId);
     logError("ai_accountant.assistant_failed", { organizationId, message: error instanceof Error ? error.message : "unknown" });
     throw new AppError(ERROR_CODES.PROVIDER_ERROR, "The accounting assistant is temporarily unavailable. Your question was not counted.");
   }
@@ -148,7 +162,7 @@ export async function askAiAccountant(
       .single();
     threadId = (data?.id as string | undefined) ?? null;
   } else {
-    await supabase.from("ai_accountant_threads").update({ updated_at: new Date().toISOString() }).eq("id", threadId);
+    await supabase.from("ai_accountant_threads").update({ updated_at: new Date().toISOString() }).eq("organization_id", organizationId).eq("id", threadId);
   }
   if (threadId) {
     await supabase.from("ai_accountant_messages").insert([
@@ -174,24 +188,26 @@ export async function askAiAccountant(
 }
 
 export async function listThreads(supabase: SupabaseClient, organizationId: string) {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("ai_accountant_threads")
     .select("id, title, created_at, updated_at")
     .eq("organization_id", organizationId)
     .order("updated_at", { ascending: false })
     .limit(50);
+  assertRead(error);
   return { threads: data ?? [] };
 }
 
 export async function getThread(supabase: SupabaseClient, organizationId: string, threadId: string) {
-  const { data: thread } = await supabase
+  const { data: thread, error: threadError } = await supabase
     .from("ai_accountant_threads")
     .select("id, title, created_at")
     .eq("organization_id", organizationId)
     .eq("id", threadId)
     .maybeSingle();
+  assertRead(threadError);
   if (!thread) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Conversation not found.");
-  const { data: messages } = await supabase
+  const { data: messages, error: messagesError } = await supabase
     .from("ai_accountant_messages")
     .select("id, role, content, tool_calls, created_at")
     .eq("organization_id", organizationId)
@@ -199,5 +215,6 @@ export async function getThread(supabase: SupabaseClient, organizationId: string
     .in("role", ["user", "assistant"])
     .order("created_at", { ascending: true })
     .limit(200);
+  assertRead(messagesError);
   return { thread, messages: messages ?? [] };
 }

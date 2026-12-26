@@ -62,7 +62,11 @@ beforeEach(() => {
   sent = [];
   routes = { "/unread": () => ({ data: { unread: 0 } }), [`/threads/${THREAD}`]: () => threadData() };
   localStorage.setItem("postbus.sidekick.open", "1");
+  localStorage.removeItem("postbus.sidekick.layout");
+  for (const part of ["panel", "bar"]) localStorage.removeItem(`postbus.sidekick.position.${part}`);
   sessionStorage.clear();
+  // Less motion: the panel closes at once.
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
   host = document.createElement("div");
   document.body.append(host);
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
@@ -209,5 +213,212 @@ describe("SidekickPanel", () => {
     expect(sessionStorage.getItem(KEY)).toBeNull();
     expect(host.textContent).not.toContain("Could not load this chat.");
     expect(host.querySelector('[aria-label="Suggested questions"]')).toBeTruthy();
+  });
+});
+
+describe("floating bar", () => {
+  const panel = () => host.querySelector("#postbus-sidekick");
+  const bar = () => host.querySelector<HTMLButtonElement>("[data-sidekick-bar]");
+  const press = (init: KeyboardEventInit) =>
+    act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true })));
+
+  it("shows the bar while closed, and the panel instead of it once opened", async () => {
+    localStorage.setItem("postbus.sidekick.open", "0");
+    await open();
+    expect(panel()).toBeNull();
+    await act(async () => bar()!.click());
+    await settle();
+    expect(panel()).toBeTruthy();
+    expect(bar()).toBeNull();
+    expect(document.activeElement).toBe(box());
+    await click("Close Sidekick");
+    expect(panel()).toBeNull();
+    expect(bar()).toBeTruthy();
+  });
+
+  it("opens and closes with Ctrl or Cmd and slash", async () => {
+    localStorage.setItem("postbus.sidekick.open", "0");
+    await open();
+    await press({ key: "/" });
+    expect(panel()).toBeNull();
+    await press({ key: "/", ctrlKey: true });
+    expect(panel()).toBeTruthy();
+    await press({ key: "/", metaKey: true });
+    expect(panel()).toBeNull();
+  });
+
+  it("shrinks away before it closes, unless less motion is wanted", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    await open();
+    await act(async () => button("Close Sidekick").click());
+    expect(panel()).toBeTruthy();
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 200))));
+    expect(panel()).toBeNull();
+  });
+
+  it("keeps the draft when closed and opened again", async () => {
+    await open();
+    await type(PROBLEM);
+    await click("Close Sidekick");
+    await act(async () => bar()!.click());
+    expect(box().value).toBe(PROBLEM);
+  });
+
+  it("keeps thinking while closed, then says the answer is ready until it is opened", async () => {
+    await open();
+    await type(PROBLEM);
+    let finish = () => {};
+    const original = fetch;
+    vi.stubGlobal("fetch", vi.fn((path: string, init?: RequestInit) => {
+      if (!path.endsWith("/ask")) return original(path, init);
+      return new Promise((resolve) => {
+        finish = () => resolve(Response.json({ success: true, message: "", errors: [], data: { threadId: THREAD, answer: "All good now.", actions: [], tools: [] } }));
+      });
+    }));
+    await click("Send");
+    await click("Close Sidekick");
+    expect(bar()!.textContent).toContain("Thinking");
+    await act(async () => finish());
+    await settle();
+    expect(bar()!.textContent).toContain("Answer ready");
+    await act(async () => bar()!.click());
+    await settle();
+    expect(host.textContent).toContain("All good now.");
+    await click("Close Sidekick");
+    expect(bar()!.textContent).toContain("Ask Sidekick");
+  });
+
+  it("says so when a question fails while closed", async () => {
+    await open();
+    await type(PROBLEM);
+    let finish = () => {};
+    const original = fetch;
+    vi.stubGlobal("fetch", vi.fn((path: string, init?: RequestInit) => {
+      if (!path.endsWith("/ask")) return original(path, init);
+      return new Promise((resolve) => {
+        finish = () => resolve(Response.json({ success: false, message: "Down.", data: null, errors: [{ code: "PROVIDER_ERROR" }] }, { status: 422 }));
+      });
+    }));
+    await click("Send");
+    await click("Close Sidekick");
+    await act(async () => finish());
+    await settle();
+    expect(bar()!.textContent).toContain("Could not answer");
+  });
+
+  it("moves to the side and remembers it", async () => {
+    await open();
+    expect(panel()!.getAttribute("data-layout")).toBe("center");
+    await click("Move to side");
+    expect(panel()!.getAttribute("data-layout")).toBe("side");
+    await act(async () => root.unmount());
+    await open();
+    expect(panel()!.getAttribute("data-layout")).toBe("side");
+    await click("Move to center");
+    expect(panel()!.getAttribute("data-layout")).toBe("center");
+  });
+});
+
+describe("moving Sidekick", () => {
+  const panel = () => host.querySelector<HTMLElement>("#postbus-sidekick")!;
+  const bar = () => host.querySelector<HTMLButtonElement>("[data-sidekick-bar]");
+  const barBox = () => bar()!.closest<HTMLElement>("[data-sidekick-bar-box]")!;
+  const pointer = (target: EventTarget, type: string, clientX: number, clientY: number) =>
+    act(async () => void target.dispatchEvent(new PointerEvent(type, { clientX, clientY, button: 0, pointerId: 1, bubbles: true, cancelable: true })));
+  const drag = async (target: EventTarget, dx: number, dy: number) => {
+    await pointer(target, "pointerdown", 300, 300);
+    await pointer(window, "pointermove", 300 + dx, 300 + dy);
+    // Held still before letting go, so it does not glide on.
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    await pointer(window, "pointerup", 300 + dx, 300 + dy);
+  };
+  const size = (left: number, top: number, width: number, height: number) => {
+    const values: Record<string, number> = { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height };
+    for (const [name, value] of Object.entries(values)) vi.spyOn(HTMLElement.prototype, name as "offsetLeft", "get").mockReturnValue(value);
+  };
+
+  beforeEach(() => size(200, 200, 400, 300));
+  afterEach(() => vi.restoreAllMocks());
+
+  it("moves by its header and remembers the place", async () => {
+    await open();
+    await drag(panel().querySelector("header")!, 60, -40);
+    expect(panel().style.translate).toBe("60px -40px");
+    await act(async () => root.unmount());
+    await open();
+    expect(panel().style.translate).toBe("60px -40px");
+  });
+
+  it("stays inside the window", async () => {
+    await open();
+    await drag(panel().querySelector("header")!, -5000, -5000);
+    expect(panel().style.translate).toBe("-188px -188px");
+  });
+
+  it("lands near where it is let go, however fast it was thrown", async () => {
+    await open();
+    const header = panel().querySelector("header")!;
+    await pointer(header, "pointerdown", 300, 300);
+    await pointer(window, "pointermove", 400, 300);
+    await pointer(window, "pointerup", 400, 300);
+    const x = parseFloat(panel().style.translate);
+    expect(x).toBeGreaterThanOrEqual(100);
+    expect(x).toBeLessThanOrEqual(164);
+  });
+
+  it("does not move on a phone, where it fills the screen", async () => {
+    await open();
+    vi.stubGlobal("innerWidth", 390);
+    await drag(panel().querySelector("header")!, 60, 40);
+    expect(panel().style.translate).toBe("0px 0px");
+  });
+
+  it("ignores a tiny movement and drags that start on a button or in the chat", async () => {
+    await open();
+    await drag(panel().querySelector("header")!, 2, 1);
+    await drag(host.querySelector('[aria-label="New chat"]')!, 60, 40);
+    await drag(box(), 60, 40);
+    expect(panel().style.translate).toBe("0px 0px");
+  });
+
+  it("moves with the arrow keys and goes back with Home", async () => {
+    await open();
+    const handle = host.querySelector<HTMLElement>('[aria-label="Move Sidekick"]')!;
+    const key = (name: string) => act(async () => void handle.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
+    await key("ArrowLeft");
+    await key("ArrowUp");
+    expect(panel().style.translate).toBe("-24px -24px");
+    await key("Home");
+    expect(panel().style.translate).toBe("0px 0px");
+  });
+
+  it("goes back to its place when the layout button is used", async () => {
+    await open();
+    await drag(panel().querySelector("header")!, 60, 40);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await click("Move to side");
+    expect(panel().style.translate).toBe("0px 0px");
+  });
+
+  it("drags the bar without opening the chat, and still opens on a click", async () => {
+    localStorage.setItem("postbus.sidekick.open", "0");
+    await open();
+    await drag(bar()!, 50, -50);
+    await act(async () => bar()!.click());
+    expect(host.querySelector("#postbus-sidekick")).toBeNull();
+    expect(barBox().style.translate).toBe("50px -50px");
+    await act(async () => bar()!.click());
+    expect(panel()).toBeTruthy();
+  });
+
+  it("hides the bar with its small close button until Sidekick is opened again", async () => {
+    localStorage.setItem("postbus.sidekick.open", "0");
+    await open();
+    await click("Hide Sidekick bar");
+    expect(bar()).toBeNull();
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "/", ctrlKey: true, bubbles: true, cancelable: true })));
+    expect(panel()).toBeTruthy();
+    await click("Close Sidekick");
+    expect(bar()).toBeTruthy();
   });
 });

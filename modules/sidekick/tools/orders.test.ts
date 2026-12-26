@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantContext } from "@/lib/api/context";
 import { runTool } from "@/modules/agent-core/tools";
 import type { Permission } from "@/types/domain";
@@ -9,7 +9,7 @@ vi.mock("@/modules/orders/service", () => ({ listOrders: mocks.listOrders, getOr
 vi.mock("@/modules/sidekick/tools/order-resolver", () => ({ resolveOrder: mocks.resolveOrder }));
 
 import type { SidekickCtx } from "@/modules/sidekick/context";
-import { NO_SCANS_NOTE, ORDER_TOOLS, OUTSIDE_POSTBUS_NOTE, UNCONFIRMED_NOTE } from "@/modules/sidekick/tools/orders";
+import { NO_SCANS_NOTE, ORDER_TOOLS, OUTSIDE_POSTBUS_NOTE, UNCONFIRMED_NOTE, WAITING_NOTE } from "@/modules/sidekick/tools/orders";
 
 const ORG = "11111111-1111-4111-8111-111111111111";
 const ORDER = "22222222-2222-4222-8222-222222222222";
@@ -17,7 +17,7 @@ const PRIVATE = /Asha|9999999999|secret street|a@b\.in/;
 
 type Call = { table: string; method: string; args: unknown[] };
 
-function fakeSupabase(results: Record<string, { data: unknown; count?: number }> = {}) {
+function fakeSupabase(results: Record<string, { data: unknown; count?: number | null; error?: unknown }> = {}) {
   const calls: Call[] = [];
   const from = (table: string) => {
     const result = { data: [], error: null, count: 0, ...results[table] };
@@ -131,6 +131,34 @@ describe("list_orders", () => {
     }
     expect(mocks.listOrders).not.toHaveBeenCalled();
     expect(db.calls).toHaveLength(0);
+  });
+});
+
+describe("get_waiting_orders", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("counts Ready orders for all dates and for the dashboard's last 30 days", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-24T19:00:00.000Z"), toFake: ["Date"] }); // 25 Dec, 00:30 IST
+    const db = fakeSupabase({ orders: { data: null, count: 36 } });
+    const out = await run("get_waiting_orders", makeCtx(db.client), {});
+    expect(out).toEqual({ total: 36, last30Days: 36, note: WAITING_NOTE, link: "/dashboard/orders" });
+    const args = (method: string) => db.calls.filter((c) => c.method === method).map((c) => c.args);
+    expect(args("select")).toEqual([["id", { count: "exact", head: true }], ["id", { count: "exact", head: true }]]);
+    expect(args("eq")).toEqual([["organization_id", ORG], ["status", "READY"], ["organization_id", ORG], ["status", "READY"]]);
+    // The same window the dashboard page sends: 30 days ending today.
+    expect(args("gte")).toEqual([["created_at", "2026-11-26T00:00:00.000Z"]]);
+    expect(args("lte")).toEqual([["created_at", "2026-12-25T23:59:59.999Z"]]);
+  });
+
+  it("reports a failed count instead of zero", async () => {
+    const db = fakeSupabase({ orders: { data: null, count: null, error: { message: "boom" } } });
+    expect(await run("get_waiting_orders", makeCtx(db.client), {})).toHaveProperty("toolError");
+  });
+
+  it("refuses without orders.read", async () => {
+    const db = fakeSupabase();
+    expect(await run("get_waiting_orders", makeCtx(db.client, ["shipments.read"]), {})).toHaveProperty("error");
+    expect(db.calls).toEqual([]);
   });
 });
 

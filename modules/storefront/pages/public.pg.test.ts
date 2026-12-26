@@ -65,8 +65,10 @@ class Query implements PromiseLike<unknown> {
   private columns = "*";
   constructor(private table: string) {}
   select(columns: string, options: { count?: string } = {}) { this.columns = columns; this.count = Boolean(options.count); reads.push({ table: this.table, columns }); return this; }
-  private test(column: string, operator: string, value: unknown) { this.where.push(`t.${column} ${operator.replace("?", `$${this.params.push(value)}`)}`); return this; }
+  /** Rows read inside other rows are null here (see fieldSql), so their filters, order and limit have nothing to act on. */
+  private test(column: string, operator: string, value: unknown) { if (!column.includes(".")) this.where.push(`t.${column} ${operator.replace("?", `$${this.params.push(value)}`)}`); return this; }
   eq(column: string, value: unknown) { return this.test(column, "= ?", value); }
+  neq(column: string, value: unknown) { return this.test(column, "<> ?", value); }
   gt(column: string, value: unknown) { return this.test(column, "> ?", value); }
   in(column: string, values: unknown[]) { return this.test(column, "= any (?)", values); }
   not(column: string, operator: string, value: unknown) {
@@ -74,8 +76,8 @@ class Query implements PromiseLike<unknown> {
     this.where.push(`t.${column} is not null`);
     return this;
   }
-  order(column: string, options: { ascending?: boolean } = {}) { this.sort.push(`t.${column} ${options.ascending === false ? "desc" : "asc"}`); return this; }
-  limit(count: number) { this.max = count; return this; }
+  order(column: string, options: { ascending?: boolean; referencedTable?: string } = {}) { if (!options.referencedTable) this.sort.push(`t.${column} ${options.ascending === false ? "desc" : "asc"}`); return this; }
+  limit(count: number, options: { referencedTable?: string } = {}) { if (!options.referencedTable) this.max = count; return this; }
   maybeSingle() { this.single = true; return this; }
   private async run() {
     if (failing === this.table) return { data: null, error: { message: "boom" }, count: null };

@@ -139,3 +139,12 @@
   border-color: color-mix(in srgb, var(--brand) 45%, var(--border));
   background: color-mix(in srgb, var(--brand) 4%, var(--card));
 }
+.option:has(:disabled) { cursor: not-allowed; }
+.option:has(:disabled):hover { border-color: var(--border); }
+
+/* Current and new colours and fonts, side by side. */
+.lookChange { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.lookChange > div { min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.lookChange dt { font-size: 12px; font-weight: 500; }
+.lookChange dd { display: grid; gap: 6px; margin-top: 6px; font-size: 12px; line-height: 1.35; color: var(--muted); }
+.lookChange .swatch { width: 22px; height: 22px; }

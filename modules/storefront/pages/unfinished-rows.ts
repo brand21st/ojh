@@ -1,12 +1,13 @@
 import { SECTION_SETTINGS, type LayoutSection, type SectionType } from "../layout/schema";
-import type { PageContent } from "./content";
 
 /**
- * Videos, reviews and badges that can't be stored yet because a required field is blank. The schema leaves
- * them out, so one that is already stored would be lost while it is being retyped. Client-safe: no server imports.
+ * Videos, reviews and badges with a required field still blank. Sending one would lose the stored version while
+ * it is being retyped: the schema drops the video or badge, and the store hides the review. Client-safe: no server imports.
  */
 
 type Row = object;
+/** A page's content, or the layout of the home page. */
+type WithSections = { sections: LayoutSection[] };
 type List = { key: "videos" | "items"; one: string; many: string };
 const LISTS: Partial<Record<SectionType, List>> = {
   video_shopping: { key: "videos", one: "video", many: "videos" },
@@ -20,7 +21,12 @@ const rowsOf = (section: LayoutSection): Row[] => {
 };
 const isFinished = (section: LayoutSection, row: Row) => {
   const { key } = LISTS[section.type]!;
-  return (SECTION_SETTINGS[section.type].parse({ [key]: [row] }) as Record<string, unknown[]>)[key].length > 0;
+  const [stored] = (SECTION_SETTINGS[section.type].parse({ [key]: [row] }) as Record<string, object[]>)[key];
+  if (!stored) return false;
+  // The schema keeps half-written reviews.
+  if (section.type !== "testimonials") return true;
+  const { name, quote } = stored as { name: string; quote: string };
+  return Boolean(name && quote);
 };
 
 export const hasUnfinishedRow = (section: LayoutSection) => rowsOf(section).some((row) => !isFinished(section, row));
@@ -44,11 +50,11 @@ export class RowHistory {
   }
 
   /** Every row in here came from the server. */
-  opened(content: PageContent) {
+  opened(content: WithSections) {
     for (const row of content.sections.flatMap(rowsOf)) this.lives.set(row, { stored: row });
   }
 
-  edited(before: PageContent, after: PageContent) {
+  edited(before: WithSections, after: WithSections) {
     for (const section of after.sections) {
       const previous = before.sections.find((item) => item.id === section.id);
       if (!previous || previous === section) continue;
@@ -62,7 +68,7 @@ export class RowHistory {
   }
 
   /** The content to send. An unfinished row goes as the version the server holds, or is left out when there is none. */
-  toStore(content: PageContent): { content: PageContent; rows: StoredRows } {
+  toStore<T extends WithSections>(content: T): { content: T; rows: StoredRows } {
     const rows: StoredRows = [];
     const sections = content.sections.map((section) => {
       const list = LISTS[section.type];
@@ -84,7 +90,7 @@ export class RowHistory {
   }
 
   /** What to tell the merchant while editing, and after leaving. Null when every row is finished. */
-  unfinished(content: PageContent): Unfinished | null {
+  unfinished(content: WithSections): Unfinished | null {
     const groups = new Map<string, { list: List; isNew: boolean; count: number }>();
     for (const section of content.sections) {
       for (const row of rowsOf(section)) {

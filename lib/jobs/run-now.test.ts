@@ -77,6 +77,14 @@ describe("runQueuedJobsNow", () => {
     expect(processJob).toHaveBeenCalledOnce();
   });
 
+  it("passes an accounting job's claim on exactly as the database returned it", async () => {
+    const accounting = { ...queuedBooking, job_type: "accounting-rebuild", entity_type: null, entity_id: null };
+    maybeSingle.mockResolvedValueOnce({ data: { ...accounting, locked_at: "2026-12-25T06:30:00.123456+00:00" }, error: null });
+    const { runQueuedJobsNow } = await import("@/lib/jobs/drain");
+    await runQueuedJobsNow([accounting]);
+    expect(processJob).toHaveBeenCalledWith("accounting-rebuild", expect.objectContaining({ lockedAt: "2026-12-25T06:30:00.123456+00:00" }));
+  });
+
   it("fails the booking request when the service role client is missing", async () => {
     hasAdminClient.mockReturnValue(false);
     const { runQueuedJobsNow, startQueuedBookingJobs } = await import("@/lib/jobs/drain");

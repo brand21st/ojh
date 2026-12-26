@@ -123,6 +123,7 @@ export async function handleSessionRoutes(
         trialEnd: entitlements?.trialEnd ?? null,
         trialCohort: entitlements?.trialCohort ?? null,
         coverageEnded: Boolean(entitlements?.coverageEnded),
+        planEnding: entitlements?.planEnding ?? null,
       },
       merchantApi: {
         enabled: isMerchantApiOpenForOrg(organization?.id),

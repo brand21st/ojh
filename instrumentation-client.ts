@@ -4,10 +4,12 @@
 
 import * as Sentry from "@sentry/nextjs";
 import {
-  DATA_COLLECTION,
   dropExtensionErrors,
+  dropSpanQueries,
+  dropUrlQueries,
   isLocalBrowser,
   isShopifyEmbeddedPath,
+  SENTRY_DATA_COLLECTION,
   TRACES_SAMPLE_RATE,
 } from "@/lib/observability/sentry-options";
 
@@ -18,7 +20,7 @@ const isShopifyEmbedded = typeof window !== "undefined" && isShopifyEmbeddedPath
 Sentry.init({
   dsn: "https://477292c3c3bac25e635eba09818cdb2d@o4512222663737344.ingest.us.sentry.io/4512222669897728",
   enabled: typeof window !== "undefined" && !isLocalBrowser(window.location.hostname, process.env.NODE_ENV),
-  beforeSend: dropExtensionErrors,
+  beforeSend: (event) => dropExtensionErrors(dropUrlQueries(event)),
 
   // Add optional integrations for additional features
   integrations: isShopifyEmbedded ? [] : [Sentry.replayIntegration()],
@@ -33,7 +35,8 @@ Sentry.init({
   // Define how likely Replay events are sampled when an error occurs.
   replaysOnErrorSampleRate: isShopifyEmbedded ? 0 : 1.0,
 
-  dataCollection: DATA_COLLECTION,
+  dataCollection: SENTRY_DATA_COLLECTION,
+  beforeSendSpan: dropSpanQueries,
 });
 
 export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;

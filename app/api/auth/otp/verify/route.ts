@@ -2,6 +2,8 @@ import { NextRequest } from "next/server";
 import { fail, ok } from "@/lib/api/response";
 import { otpVerifySchema, signupFromProfile } from "@/lib/auth/otp/schema";
 import { verifyWhatsappOtp } from "@/lib/auth/otp/server";
+import { takeAppSession } from "@/lib/auth/session/app-session";
+import { isMobileAppRequest } from "@/lib/supabase/app-token";
 
 function clientIp(request: NextRequest) {
   const forwarded = request.headers.get("x-forwarded-for");
@@ -22,6 +24,9 @@ export async function POST(request: NextRequest) {
       ip: clientIp(request),
       userAgent: request.headers.get("user-agent") ?? "",
     });
+    if (result.status === "authenticated" && isMobileAppRequest(request.headers)) {
+      return ok({ ...result, session: await takeAppSession() }, "Signed in.");
+    }
     return ok(result, result.status === "authenticated" ? "Signed in." : "Add your business details.");
   } catch (error) {
     return fail(error);

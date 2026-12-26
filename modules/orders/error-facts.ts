@@ -1,7 +1,7 @@
 import { GETTER_TIMEOUT_MESSAGE, READ_ONLY_CODE_GETTER } from "@/lib/jobs/retry";
 import { indiaPostUnknownPincodeCopy, isIndiaPostUnknownPincodeMessage } from "@/modules/india-post/error-text";
 
-export type ErrorFactKind = "provider" | "order" | "payment" | "invoice" | "shipment" | "address" | "parcel";
+export type ErrorFactKind = "provider" | "order" | "payment" | "invoice" | "shipment" | "parcel";
 
 export type ErrorFact = {
   kind: ErrorFactKind;
@@ -10,7 +10,7 @@ export type ErrorFact = {
   code?: string;
 };
 
-const PRIORITY: ErrorFactKind[] = ["provider", "order", "payment", "invoice", "shipment", "address", "parcel"];
+const PRIORITY: ErrorFactKind[] = ["provider", "order", "payment", "invoice", "shipment", "parcel"];
 
 const STATUS_LABEL: Record<ErrorFactKind, string> = {
   provider: "Booking failed",
@@ -18,7 +18,6 @@ const STATUS_LABEL: Record<ErrorFactKind, string> = {
   payment: "Payment error",
   invoice: "Invoice error",
   shipment: "Shipment failed",
-  address: "Address error",
   parcel: "Parcel details missing",
 };
 
@@ -28,12 +27,11 @@ export const ERROR_KIND_LABEL: Record<ErrorFactKind, string> = {
   payment: "Payment",
   invoice: "Invoice",
   shipment: "Shipment",
-  address: "Address",
   parcel: "Parcel",
 };
 
 /** Kinds the orders list can read from the row itself. Invoice facts only come from the server. */
-const ROW_KINDS = new Set<ErrorFactKind>(["provider", "order", "payment", "shipment", "address", "parcel"]);
+const ROW_KINDS = new Set<ErrorFactKind>(["provider", "order", "payment", "shipment", "parcel"]);
 
 type FactSource = {
   status?: string | null;
@@ -64,10 +62,6 @@ type FactSource = {
     error_message?: string | null;
     errorMessage?: string | null;
   } | null;
-  shippingAddress?: {
-    address_validation_status?: string | null;
-    address_validation_errors?: Array<{ message?: string } | string> | null;
-  } | null;
 };
 
 const ACCEPTED = new Set([
@@ -85,19 +79,17 @@ function text(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** Written by the address check PostBus no longer runs. India Post never saw these bookings. */
+const OLD_ADDRESS_CHECK =
+  /PIN verification is temporarily unavailable|^(?:Address Review Required|Invalid Shipping Details|Shipping address (?:has not been validated|validation is incomplete|cannot be booked))/i;
+const OLD_ADDRESS_CHECK_COPY = "An earlier address check stopped this booking. That check is removed. Force retry to book.";
+
 /** The getter TypeError is a Node crash. Merchants see the booking action instead. */
 export function merchantProviderError(message?: string | null) {
   const value = text(message);
   if (READ_ONLY_CODE_GETTER.test(value)) return GETTER_TIMEOUT_MESSAGE;
+  if (OLD_ADDRESS_CHECK.test(value)) return OLD_ADDRESS_CHECK_COPY;
   return indiaPostUnknownPincodeCopy(value);
-}
-
-function messages(errors: unknown) {
-  if (!Array.isArray(errors)) return [];
-  return errors
-    .map((issue) => (typeof issue === "string" ? issue : text((issue as { message?: unknown } | null)?.message)))
-    .map((message) => message.trim())
-    .filter(Boolean);
 }
 
 export function collectErrorFacts(input: FactSource): ErrorFact[] {
@@ -137,20 +129,6 @@ export function collectErrorFacts(input: FactSource): ErrorFact[] {
 
   if (shipmentStatus === "FAILED" && !provider) {
     facts.push({ kind: "shipment", message: "Shipment booking failed without a provider message." });
-  }
-
-  const address = input.shippingAddress;
-  const addressStatus = text(address?.address_validation_status).toUpperCase();
-  if (addressStatus === "INVALID" || addressStatus === "NEEDS_REVIEW" || addressStatus === "VALIDATION_UNAVAILABLE") {
-    const stored = messages(address?.address_validation_errors);
-    facts.push({
-      kind: "address",
-      message:
-        stored.join(" ") ||
-        (addressStatus === "VALIDATION_UNAVAILABLE"
-          ? "India Post could not verify this address."
-          : "The shipping address failed validation."),
-    });
   }
 
   const length = Number(shipment?.lengthCm ?? shipment?.length_cm ?? 0);
@@ -262,19 +240,7 @@ export function resolveDisplayError(order: FactSource, server?: ServerErrorStatu
   return { status: rules.status, summary: rules.summary, source: "rules", kind: rules.kind, facts };
 }
 
-export type ErrorQuickAction = "force" | "retry" | "parcel" | "review" | "autocorrect" | "open";
-
-const MANUAL_PIN = /INVALID_PINCODE|not found by india post|pin code was not found|does not belong to the selected state|not serviceable|must be exactly six|pincodes?\s+\d{6}\s+not found|is not a valid postal PIN/i;
-
-/** Address lines and a city that disagrees with a valid PIN can be corrected here. A bad PIN cannot. */
-export function addressCorrectionMode(error: { facts: ErrorFact[] }): "auto" | "pin" | null {
-  const relevant = error.facts.filter(
-    (fact) => fact.kind === "address" || (fact.kind === "provider" && providerErrorTopic(fact) === "address")
-  );
-  if (!relevant.length) return null;
-  const blob = relevant.map((fact) => `${fact.code ?? ""} ${fact.message}`).join("\n");
-  return MANUAL_PIN.test(blob) ? "pin" : "auto";
-}
+export type ErrorQuickAction = "force" | "retry" | "parcel" | "open";
 
 /** What a provider (booking) failure is about, read from its exact code and message. */
 export type ProviderErrorTopic = "parcel" | "address" | "transient" | "other";
@@ -307,47 +273,26 @@ export function providerErrorTopic(fact: Pick<ErrorFact, "code" | "message">): P
 }
 
 /**
- * One button per error, chosen by what will actually fix it.
- * A booking that failed on the parcel is retried straight away once the row's parcel is complete.
+ * One button per error. Anything that was not sent to India Post can be force retried;
+ * a booking India Post may already hold needs Force book, which checks tracking first.
  */
 export function errorQuickAction(error: DisplayErrorStatus, unknownBooking: boolean): ErrorQuickAction {
   if (unknownBooking) return "force";
-  const parcelMissing = error.facts.some((fact) => fact.kind === "parcel");
-  const addressIssue = error.facts.some((fact) => fact.kind === "address");
-  const provider = error.facts.find((fact) => fact.kind === "provider");
-  if (provider) {
-    const topic = providerErrorTopic(provider);
-    if (topic === "parcel") return parcelMissing ? "parcel" : "retry";
-    if (topic === "address") return addressCorrectionMode(error) === "pin" ? "review" : "autocorrect";
-    if (parcelMissing) return "parcel";
-    if (addressIssue) return addressCorrectionMode(error) === "pin" ? "review" : "autocorrect";
-    return topic === "transient" ? "retry" : "open";
-  }
-  switch (error.kind) {
-    case "parcel":
-      return "parcel";
-    case "shipment":
-      return parcelMissing ? "parcel" : "retry";
-    case "address":
-      return addressCorrectionMode(error) === "pin" ? "review" : "autocorrect";
-    default:
-      return "open";
-  }
+  if (error.kind !== "provider" && error.kind !== "shipment" && error.kind !== "parcel") return "open";
+  return error.facts.some((fact) => fact.kind === "parcel") ? "parcel" : "retry";
 }
 
-/** A short line explaining why the suggested action fits, when the error is out of date. */
+/** A short line explaining why the suggested action fits. */
 export function errorActionHint(error: DisplayErrorStatus, action: ErrorQuickAction) {
   const provider = error.facts.find((fact) => fact.kind === "provider");
-  if (action === "retry" && provider && providerErrorTopic(provider) === "parcel") {
-    return "Parcel updated after this error. Retry to book.";
-  }
-  if (action === "autocorrect") {
-    return "Address lines are corrected, then the booking is sent again.";
-  }
+  if (action !== "retry" || !provider || provider.message === OLD_ADDRESS_CHECK_COPY) return null;
+  const topic = providerErrorTopic(provider);
+  if (topic === "parcel") return "Parcel updated after this error. Retry to book.";
+  if (topic === "address") return "Correct the address in the order first, then retry.";
   return null;
 }
 
 /** Red for failures, amber for details the merchant can fill in. */
 export function errorTone(kind: ErrorFactKind): "failure" | "action" {
-  return kind === "address" || kind === "parcel" ? "action" : "failure";
+  return kind === "parcel" ? "action" : "failure";
 }

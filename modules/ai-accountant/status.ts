@@ -1,6 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getAddonEntitlement } from "@/modules/addons/entitlements";
 import { remainingAssistantQuota } from "@/modules/ai-accountant/assistant/run";
+import { COD_NEEDS_REVIEW, countReconciliations } from "@/modules/ai-accountant/cod/outstanding";
+import { itemsMissingRate, loadItemsTodo } from "@/modules/ai-accountant/items";
+import { booksStart, parseUpdateState } from "@/modules/ai-accountant/ledger/update-job";
+import { istDate } from "@/modules/ai-accountant/period";
 import { loadAccountingWorkspace } from "@/modules/ai-accountant/settings";
 
 export type SetupStepKey = "gst" | "tax_rates" | "costs" | "sync" | "cod";
@@ -30,32 +34,22 @@ export function setupSteps(input: {
  * assistant quota, setup progress and counts of things that need attention.
  */
 export async function loadAccountantStatus(supabase: SupabaseClient, organizationId: string) {
-  const [workspace, entitlement, quota, products, profiles, costs, cod] = await Promise.all([
+  const [workspace, entitlement, quota, todo, codToReview] = await Promise.all([
     loadAccountingWorkspace(supabase, organizationId),
     getAddonEntitlement(supabase, organizationId),
     remainingAssistantQuota(supabase, organizationId),
-    supabase.from("products").select("id").eq("organization_id", organizationId).eq("active", true).limit(5000),
-    supabase.from("product_tax_profiles").select("product_id").eq("organization_id", organizationId).limit(20000),
-    supabase.from("product_costs").select("product_id").eq("organization_id", organizationId).limit(20000),
-    supabase
-      .from("cod_reconciliations")
-      .select("id", { count: "exact", head: true })
-      .eq("organization_id", organizationId)
-      .in("status", ["NEEDS_REVIEW", "UNMATCHED"]),
+    loadItemsTodo(supabase, organizationId, istDate()),
+    countReconciliations(supabase, organizationId, COD_NEEDS_REVIEW),
   ]);
-  const active = (products.data ?? []).map((row) => row.id as string);
-  const withRate = new Set((profiles.data ?? []).map((row) => row.product_id as string));
-  const withCost = new Set((costs.data ?? []).map((row) => row.product_id as string));
-  const productsMissingRate = active.filter((id) => !withRate.has(id)).length;
-  const productsMissingCost = active.filter((id) => !withCost.has(id)).length;
   const settings = workspace.settings;
+  const productsMissingRate = itemsMissingRate(settings, todo);
   const steps = setupSteps({
     gstReady: workspace.setup.gstReady,
     productsMissingRate,
     hasDefaultRate: settings?.default_rate_bps != null,
     costsReady: workspace.setup.costsReady,
     lastSyncedAt: settings?.last_synced_at ?? null,
-    codToReview: cod.count ?? 0,
+    codToReview,
   });
   return {
     addon: {
@@ -63,13 +57,25 @@ export async function loadAccountantStatus(supabase: SupabaseClient, organizatio
       currentPeriodEnd: entitlement?.current_period_end ?? null,
     },
     quota,
-    gst: { registered: settings?.gst_registered ?? null, gstin: workspace.registration?.gstin ?? null },
+    gst: {
+      registered: (settings?.gst_registered as boolean | null | undefined) ?? null,
+      answered: workspace.setup.gstReady,
+      gstin: (workspace.registration?.gstin as string | undefined) ?? null,
+      /** Whether products without a GST rate of their own have none. */
+      needsItemRates: Boolean(settings?.gst_registered) && settings?.default_rate_bps == null,
+      /** Sales before this day carry no GST. Null: every sale does. */
+      chargedFrom: (settings?.gst_registered_from as string | null | undefined) ?? null,
+    },
+    /** First day of the books. */
+    booksFrom: booksStart(settings?.books_start_date, istDate()),
     lastSyncedAt: settings?.last_synced_at ?? null,
+    update: parseUpdateState(settings?.update_state),
     counts: {
-      activeProducts: active.length,
+      /** Products sold in the last 90 days, as are the two counts below. */
+      activeProducts: todo.items,
       productsMissingRate,
-      productsMissingCost,
-      codToReview: cod.count ?? 0,
+      productsMissingCost: todo.missingCost,
+      codToReview,
     },
     setup: { steps, done: steps.filter((step) => step.done).length, total: steps.length },
   };

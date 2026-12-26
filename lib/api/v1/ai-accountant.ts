@@ -9,6 +9,7 @@ import { handleCodRoutes } from "@/lib/api/v1/ai-accountant/cod";
 import { handleExpenseRoutes } from "@/lib/api/v1/ai-accountant/expenses";
 import { handleExportRoutes } from "@/lib/api/v1/ai-accountant/exports";
 import { handleGstRoutes } from "@/lib/api/v1/ai-accountant/gst";
+import { handleItemRoutes } from "@/lib/api/v1/ai-accountant/items";
 import type { AccountantRoute } from "@/lib/api/v1/ai-accountant/shared";
 import { assertAddonEntitlement } from "@/modules/addons/entitlements";
 
@@ -40,6 +41,7 @@ export async function handleAiAccountantRoutes(
   const result =
     (await handleBooksRoutes(route)) ??
     (await handleExpenseRoutes(route)) ??
+    (await handleItemRoutes(route)) ??
     (await handleGstRoutes(route)) ??
     (await handleCodRoutes(route)) ??
     (await handleExportRoutes(route)) ??

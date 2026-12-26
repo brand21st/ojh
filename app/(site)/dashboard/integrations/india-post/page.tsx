@@ -191,7 +191,8 @@ export default function IndiaPostPage() {
     };
   }, []);
 
-  const [appliedConfig, setAppliedConfig] = useState(config);
+  // Starts empty, not with the query data: settings already in the cache must still fill the form.
+  const [appliedConfig, setAppliedConfig] = useState<typeof config>(undefined);
   if (config && config !== appliedConfig) {
     setAppliedConfig(config);
     const legacyContract = String(config.contractId ?? config.contract_id ?? "");

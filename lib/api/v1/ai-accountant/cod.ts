@@ -1,6 +1,8 @@
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { formFile, jsonBody, uuidParam, type AccountantRoute } from "@/lib/api/v1/ai-accountant/shared";
 import { columnMapSchema, ingestCodReport, listCodReports, previewCodReport, resolveReconciliation } from "@/modules/ai-accountant/cod/ingest";
+import { codOutstanding } from "@/modules/ai-accountant/cod/outstanding";
+import { istDate } from "@/modules/ai-accountant/period";
 
 function columnMapFrom(form: FormData) {
   const raw = form.get("columnMap");
@@ -15,7 +17,11 @@ function columnMapFrom(form: FormData) {
 /** COD remittance report upload, preview, review queue and manual resolution. */
 export async function handleCodRoutes({ request, admin, ctx, key, slugs }: AccountantRoute) {
   const org = ctx.organizationId;
-  if (key === "GET ai-accountant/cod") return listCodReports(admin, org, request.nextUrl.searchParams.get("status"));
+  if (key === "GET ai-accountant/cod") {
+    const status = request.nextUrl.searchParams.get("status");
+    const [list, outstanding] = await Promise.all([listCodReports(admin, org, status ? [status] : undefined), codOutstanding(admin, org, istDate())]);
+    return { ...list, outstanding };
+  }
   if (key === "POST ai-accountant/cod/preview") {
     const { file, form } = await formFile(request);
     return previewCodReport(file, columnMapFrom(form));

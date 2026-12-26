@@ -3,7 +3,6 @@ import { AppError } from "@/lib/api/errors";
 import {
   AUTOMATION_DEFAULTS,
   getAutomationSettings,
-  isAiAddressCheckEnabled,
   isAutoShopifySyncEnabled,
   isAutoWatiEventEnabled,
   mapAutomationSettings,
@@ -151,28 +150,5 @@ describe("automation settings", () => {
     await expect(isAutoWatiEventEnabled(off as never, "org-1", "processing")).resolves.toBe(false);
     await expect(isAutoWatiEventEnabled(on as never, "org-1", "in_transit")).resolves.toBe(true);
     await expect(isAutoWatiEventEnabled(on as never, "org-1", "shipment_delayed")).resolves.toBe(false);
-  });
-
-  it("reads AI address check as off unless the column is explicitly true", async () => {
-    const missing = automationClient({ existing: null });
-    const off = automationClient({
-      existing: { ...row, auto_ai_address_check: false },
-    });
-    const on = automationClient({
-      existing: { ...row, auto_ai_address_check: true },
-    });
-    const failed = {
-      from: () => ({
-        select: () => ({
-          eq: () => ({
-            maybeSingle: async () => ({ data: null, error: { message: "missing column" } }),
-          }),
-        }),
-      }),
-    };
-    await expect(isAiAddressCheckEnabled(missing as never, "org-1")).resolves.toBe(false);
-    await expect(isAiAddressCheckEnabled(off as never, "org-1")).resolves.toBe(false);
-    await expect(isAiAddressCheckEnabled(on as never, "org-1")).resolves.toBe(true);
-    await expect(isAiAddressCheckEnabled(failed as never, "org-1")).resolves.toBe(false);
   });
 });

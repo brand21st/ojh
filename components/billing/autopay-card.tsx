@@ -33,6 +33,7 @@ export function AutopayCard({ autopay }: { autopay: AutopayInfo }) {
     onSuccess: () => {
       toast.success("Monthly payments stopped. Your plan stays active until the current period ends.");
       client.invalidateQueries({ queryKey: ["billing"] });
+      client.invalidateQueries({ queryKey: ["me"] });
     },
     onError: (error: Error) => toast.error(error.message),
   });

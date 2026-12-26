@@ -64,4 +64,18 @@ describe("classifyAuthSession", () => {
     ).toBe("AUTH_TRANSIENT_FAILURE");
     expect(shouldRedirectToLogin("AUTH_TRANSIENT_FAILURE")).toBe(false);
   });
+
+  it("treats the library's no-session answer as signed out, even when a cookie is left over", () => {
+    const error = { name: "AuthSessionMissingError", status: 400, code: undefined };
+    const withCookie = classifyAuthSession({ user: null, error, hasAuthCookie: true });
+    expect(withCookie).toBe("AUTH_SESSION_INVALID");
+    expect(shouldRedirectToLogin(withCookie)).toBe(true);
+    expect(classifyAuthSession({ user: null, error, hasAuthCookie: false })).toBe("AUTH_SESSION_MISSING");
+  });
+
+  it("keeps the session when another request won the refresh", () => {
+    expect(
+      classifyAuthSession({ user: null, error: { name: "AuthRefreshDiscardedError", status: 409 }, hasAuthCookie: true })
+    ).toBe("AUTH_TRANSIENT_FAILURE");
+  });
 });

@@ -16,5 +16,5 @@ it.each([
 ])("never sends request bodies or local variables to Sentry (%s)", async (_name, load) => {
   await load();
   expect(init).toHaveBeenCalledOnce();
-  expect(init.mock.calls[0][0].dataCollection).toEqual({ httpBodies: [], stackFrameVariables: false });
+  expect(init.mock.calls[0][0].dataCollection).toMatchObject({ httpBodies: [], stackFrameVariables: false });
 });

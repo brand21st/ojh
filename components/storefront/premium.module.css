@@ -1,0 +1,275 @@
+/* The premium sections. Only stores that show one download this (store-parts.tsx).
+   Longhands for animations: the build does not rename a keyframe it finds in a shorthand with variables. */
+
+/* ---------- Photo sections (premium-photo-sections.tsx) ---------- */
+.photos { --gut: clamp(16px, 4cqi, 56px); --corner: 14px; }
+[data-radius="sharp"] .photos { --corner: 2px; }
+[data-radius="pill"] .photos { --corner: 22px; }
+/* To the edges of the screen, out of the page's column. */
+.wide { margin-inline: calc(50% - 50cqw); }
+
+/* The heading font on what is not a heading. */
+.wordRow, .tileLabel { font-weight: 700; }
+[data-heading-font="inter"] :is(.wordRow, .tileLabel) { font-family: var(--font-store-inter), sans-serif; }
+[data-heading-font="manrope"] :is(.wordRow, .tileLabel) { font-family: var(--font-store-manrope), sans-serif; }
+[data-heading-font="poppins"] :is(.wordRow, .tileLabel) { font-family: var(--font-store-poppins), sans-serif; }
+[data-heading-font="playfair"] :is(.wordRow, .tileLabel) { font-family: var(--font-store-playfair), serif; }
+[data-heading-font="dm-serif"] :is(.wordRow, .tileLabel) { font-family: var(--font-store-dm-serif), serif; }
+.photos .heroTitle { font-weight: 700; }
+:is([data-heading-font="inter"], [data-heading-font="poppins"]) .photos :is(.heroTitle, .wordRow) { font-weight: 800; }
+[data-heading-font="playfair"] :is(.photos .heroTitle, .wordRow, .tileLabel) { font-weight: 500; }
+/* As the other headings of a dark page, see marketplace.module.css. */
+[data-heading-font="playfair"][data-scale="display"][data-surface="dark"] :is(.photos .heroTitle, .wordRow, .tileLabel) { font-weight: 400; }
+[data-heading-font="dm-serif"] :is(.photos .heroTitle, .wordRow, .tileLabel) { font-weight: 400; }
+.photos :is(.heroTitle, .heroTitle *, .tileLabel) { letter-spacing: -.02em !important; }
+.photos :is(.wordRow, .wordRow *) { letter-spacing: -.03em !important; }
+
+/* Heroes. --widest is the width of the title's widest word in em, so that it fits without being broken. Below 24px a word breaks instead. */
+.heroCopy { display: grid; gap: 18px; justify-items: start; min-width: 0; }
+/* Narrow, so that a short title takes two lines and leaves the photo free. */
+.heroTitle { max-width: min(100%, max(var(--measure, 6em), var(--widest) * 1em)); font-size: max(24px, min(var(--size), calc(var(--room) / var(--widest)))); line-height: 1.06; overflow-wrap: anywhere; text-wrap: balance; }
+.heroCopy > p { line-height: 1.6; text-wrap: pretty; }
+.photos .heroButton { min-height: 48px; padding-inline: 24px; font-size: 14.5px; }
+.photos[data-blank] { background: var(--accent); color: var(--tile-text, var(--accent-text)); }
+.photos[data-blank] .heroButton { background: var(--tile-text, var(--accent-text)); color: var(--accent); }
+.photos[data-blank] .heroButton:hover { background: color-mix(in srgb, var(--tile-text, var(--accent-text)) 88%, var(--accent)); }
+
+/* Every word rises from behind an edge, all within 1.2 s. */
+.word { display: inline-block; max-width: 100%; }
+.word > span { display: inline-block; max-width: 100%; }
+@media screen and (prefers-reduced-motion: no-preference) {
+  [data-motion] .word { clip-path: inset(-.25em -.2em -.2em); }
+  [data-motion] .word > span { animation-name: lift; animation-duration: .8s; animation-timing-function: var(--ease); animation-delay: calc(var(--at) * 70ms); animation-fill-mode: backwards; }
+}
+@keyframes lift { from { transform: translateY(135%); } }
+
+.moving { --size: clamp(46px, 10.5cqi, 168px); --room: calc(100cqi - 2 * var(--gut)); position: relative; display: flex; align-items: flex-end; min-height: max(min(560px, 120cqi), min(82svh, 112cqi)); overflow: hidden; background: #111; color: #fff; }
+nav + .moving { margin-top: 8px; }
+.moving:has([data-long]) { --measure: 11em; --size: clamp(34px, 6.6cqi, 104px); }
+.slide, .track { overflow-anchor: none; }
+.slide { position: absolute; inset: 0; opacity: 0; }
+.slide[data-state] { opacity: 1; }
+.slide[data-state="on"] { z-index: 1; }
+[data-motion] .slide[data-state="on"] { transition: opacity 1.4s; }
+[data-motion] .slide[data-drift] img { animation-duration: 9s; animation-timing-function: linear; animation-fill-mode: both; animation-play-state: paused; }
+[data-motion][data-motion="lively"] .slide[data-drift] img { animation-duration: 6.4s; }
+[data-motion] .slide[data-state][data-drift] img { animation-name: driftOut; }
+[data-motion][data-motion="lively"] .slide[data-state][data-drift="in"] img { animation-name: driftIn; }
+[data-motion] .moving[data-moving] .slide img { animation-play-state: running; }
+@keyframes driftOut { from { transform: scale(1); } to { transform: scale(1.14) translate(-1.5%, -1.5%); } }
+@keyframes driftIn { from { transform: scale(1.16) translateX(2%); } to { transform: scale(1.02); } }
+
+/* The shade follows the copy up, however long it is, so that white text can be read on a white photo. */
+.moving > .heroCopy { position: relative; z-index: 2; width: 100%; padding: var(--gut); }
+.moving:not([data-blank]) > .heroCopy::before { content: ""; position: absolute; z-index: -1; inset: -160px 0 0; background: linear-gradient(0deg, rgb(0 0 0 / .8), rgb(0 0 0 / .47) calc(100% - 160px), transparent); pointer-events: none; }
+/* Under the pause button. */
+.moving:not([data-blank])::after { content: ""; position: absolute; z-index: 1; inset: auto 0 0; height: 120px; background: linear-gradient(0deg, rgb(0 0 0 / .6), transparent); pointer-events: none; }
+.moving > .heroCopy > p { max-width: 42ch; font-size: clamp(15px, 1.5cqi, 19px); line-height: 1.5; }
+.heroControls { position: absolute; z-index: 3; right: var(--gut); bottom: calc(var(--gut) + 8px); display: flex; align-items: center; gap: 4px; }
+.dots { display: flex; gap: 6px; }
+.dots i { width: 34px; height: 3px; overflow: hidden; border-radius: 3px; background: rgb(255 255 255 / .35); }
+.dots i[data-on]::after { content: ""; display: block; height: 100%; background: #fff; transform-origin: 0 50%; animation-name: fill; animation-duration: 5s; animation-timing-function: linear; animation-fill-mode: both; animation-play-state: paused; }
+.moving[data-moving] .dots i::after { animation-play-state: running; }
+@keyframes fill { from { transform: scaleX(0); } }
+/* Below the button on phones, where they would not fit beside it. */
+@container storefront (max-width: 599px) {
+  .moving[data-many] > .heroCopy { padding-bottom: calc(var(--gut) + 36px); }
+  .heroControls { bottom: 8px; }
+  .dots i { width: 20px; }
+  /* What can be tapped stays out of the column that the floating WhatsApp button passes over: 16px from its side, 54px wide. */
+  body:has(a[data-position]) .heroCopy > div { max-width: calc(100% - 62px); }
+  body:has(a[data-position="right"]) .heroControls { right: auto; left: var(--gut); }
+  body:has(a[data-position="left"]) .heroCopy > div { justify-self: end; }
+}
+
+/* --column is the width of the page (.inner in marketplace.module.css) between its margins: 12px each on phones, else at most 28px. */
+.duo, .spotlight { --measure: 100%; --column: calc(100cqi - 24px); --room: var(--column); }
+.duo { --size: clamp(46px, 8.4cqi, 132px); display: grid; gap: 28px; padding-block: clamp(24px, 4cqi, 56px); }
+.duo:has([data-long]) { --size: clamp(34px, 5.4cqi, 84px); }
+.duo .heroCopy { gap: 20px; align-content: center; }
+.duo:not([data-blank]) .heroCopy > p { max-width: 38ch; color: var(--muted); }
+.duoLarge, .duoSmall { position: relative; overflow: hidden; border-radius: var(--corner); background: var(--photo); }
+.duoLarge { aspect-ratio: 4 / 5; }
+.duoSmall { display: none; aspect-ratio: 3 / 4; }
+.duo[data-blank] { --room: calc(var(--column) - 2 * var(--gut)); margin-top: 10px; padding: clamp(40px, 9cqi, 120px) var(--gut); border-radius: var(--corner); }
+@container storefront (min-width: 600px) { .duo, .spotlight { --column: calc(min(100cqi, 1440px) - 56px); } }
+@container storefront (min-width: 760px) {
+  .duo:not([data-blank]) { --room: calc((var(--column) - 56px) * .404); grid-template-columns: 1.1fr 1fr .62fr; align-items: end; min-height: min(86svh, 70cqi); }
+  .duo[data-count="1"] { --room: calc((var(--column) - 28px) * .523); grid-template-columns: 1.1fr 1fr; }
+  .duo:not([data-blank]) .heroCopy { align-self: center; }
+  .duoSmall { display: block; }
+}
+
+/* A row that moves without an end. */
+.ticker { position: relative; overflow-x: auto; scrollbar-width: none; }
+.ticker::-webkit-scrollbar { display: none; }
+.ticker[data-ready] { overflow: hidden; }
+.track { display: flex; width: max-content; }
+[data-motion] .track { animation-name: round; animation-duration: calc(var(--seconds) * 11.6s); animation-timing-function: linear; animation-iteration-count: infinite; animation-play-state: paused; }
+[data-motion][data-motion="lively"] .track { animation-duration: calc(var(--seconds) * 5.3s); }
+[data-motion] .ticker[data-moving] .track { animation-play-state: running; }
+[data-motion] .ticker .track:focus-within { animation-play-state: paused; }
+/* Not from its own button, or pressing Play would seem to do nothing. */
+@media (hover: hover) { [data-motion] .ticker:hover:not(:has(.tickerPause:hover)) .track { animation-play-state: paused; } }
+@keyframes round { to { transform: translateX(var(--round)); } }
+.tickerPause { position: absolute; right: 12px; bottom: 12px; overflow: hidden; border-radius: 99px; background: #111; color: #fff; }
+
+.stripSection { padding-block: 20px; }
+.strip .track { align-items: flex-start; }
+.strip .track > li { position: relative; flex: none; width: clamp(170px, 22cqi, 330px); aspect-ratio: 3 / 4; margin-right: 14px; overflow: hidden; border-radius: var(--corner); background: var(--photo); }
+.strip .track > li:nth-child(even) { margin-top: 34px; }
+.strip .track > li > :is(a, button) { position: absolute; inset: 0; border-radius: inherit; }
+.strip .track > li > :is(a, button):focus-visible { outline-offset: -4px; }
+
+.words { padding-top: clamp(28px, 5cqi, 64px); }
+/* The space below holds the pause button. */
+.wordRow { padding-bottom: clamp(38px, 5cqi, 64px); font-size: clamp(54px, 12cqi, 190px); line-height: 1.2; white-space: nowrap; }
+.wordRow .track > span { flex: none; margin-right: .35em; }
+.wordRow .track > span:nth-child(even) { font-style: italic; color: var(--accent-ink, var(--accent)); }
+.wordRow .tickerPause { bottom: 4px; font-size: 14px; }
+/* As small as its widest word needs. Below 24px a word breaks instead. */
+.wordRow[data-still] { padding-inline: var(--gut); font-size: max(24px, min(clamp(40px, 8cqi, 120px), calc((100cqi - 2 * var(--gut)) / (var(--widest) + .35)))); white-space: normal; }
+.wordRow[data-still] .track { flex-wrap: wrap; justify-content: center; width: auto; }
+.wordRow[data-still] .track > span { flex: 0 1 auto; max-width: 100%; margin-inline: .175em; overflow-wrap: anywhere; }
+
+.mosaic { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: clamp(150px, 44cqi, 240px); gap: clamp(10px, 1.2cqi, 18px); }
+.tile { container-type: inline-size; font-size: clamp(19px, 2.3cqi, 32px); position: relative; display: flex; align-items: flex-end; min-width: 0; overflow: hidden; border-radius: var(--corner); background: var(--accent); color: var(--tile-text, var(--accent-text)); text-align: left; }
+.tile:has(.tilePhoto) { background: var(--photo); color: #fff; }
+.tile[data-tile="big"] { grid-area: span 2 / span 2; }
+.tile[data-tile="wide"] { grid-column: span 2; }
+.tilePhoto { position: absolute; inset: 0; }
+.tilePhoto img { transition: transform 1s cubic-bezier(.2, .7, .2, 1); }
+@media (hover: hover) { [data-motion] .tile:hover .tilePhoto img { transform: scale(1.07); } }
+/* As small as its widest word needs in this tile. Below 14px a word breaks instead. */
+.tileLabel { position: relative; width: 100%; padding: 18px; font-size: max(14px, min(1em, calc((100cqi - 36px) / var(--widest)))); line-height: 1.1; overflow-wrap: anywhere; text-wrap: balance; }
+.tile:has(.tilePhoto) .tileLabel { padding-top: 74px; background: linear-gradient(0deg, rgb(0 0 0 / .74), rgb(0 0 0 / .6) calc(100% - 64px), transparent); }
+@container storefront (min-width: 760px) { .mosaic { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: clamp(170px, 19cqi, 290px); } }
+
+/* ---------- Story sections (premium-story-sections.tsx) ---------- */
+.compare { position: relative; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--corner); background: var(--photo); cursor: ew-resize; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.side { position: absolute; inset: 0; background: var(--photo); }
+.before { clip-path: inset(0 calc(100% - var(--divider)) 0 0); }
+.divider { position: absolute; inset-block: 0; left: var(--divider); width: 2px; translate: -50% 0; background: #fff; box-shadow: 0 0 0 .5px rgb(0 0 0 / .25); }
+.divider > span { position: absolute; top: 50%; left: 50%; translate: -50% -50%; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: #fff; color: #111; box-shadow: 0 4px 18px rgb(0 0 0 / .27); }
+.sideLabel { position: absolute; bottom: 16px; left: 16px; max-width: calc(50% - 24px); padding: 6px 12px; border-radius: 99px; background: rgb(255 255 255 / .87); color: #111; font-size: 12.5px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+.sideLabel[data-side="after"] { right: 16px; left: auto; }
+/* For the keyboard and screen readers. A mouse or finger moves the photo's own divider. */
+.compare > input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.compare:has(:focus-visible) { outline: 3px solid var(--accent-ink, var(--accent)); outline-offset: 3px; }
+@container storefront (min-width: 760px) { .compare { aspect-ratio: 16 / 8; } }
+
+/* A photo with its text, one step after another. */
+.story { --bar: 118px; --beside: clamp(32px, 6cqi, 100px); display: grid; gap: clamp(36px, 6cqi, 88px); }
+.step { display: grid; gap: 20px; align-items: center; }
+.stepPhoto { position: relative; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--corner); background: var(--photo); }
+.stepPhoto > span { position: absolute; inset: 0; }
+.stepCopy { --size: clamp(28px, 4.4cqi, 60px); --measure: 100%; --room: calc(100cqi - 24px); display: grid; gap: 12px; align-content: center; justify-items: start; min-width: 0; }
+.stepCopy > p { max-width: 44ch; line-height: 1.65; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; text-wrap: pretty; }
+@container storefront (min-width: 760px) {
+  .step { grid-template-columns: 1.15fr 1fr; gap: var(--beside); }
+  .stepCopy { --room: calc((min(100cqi, 1440px) - 56px - var(--beside)) * .46); grid-column: 2; }
+}
+@container storefront (min-width: 900px) { .story { --bar: 68px; } }
+
+/* With motion the photos lie in one place that stays in view. On a phone on its side that would leave no room to read. */
+@media screen and (prefers-reduced-motion: no-preference) and (min-height: 480px), screen and (prefers-reduced-motion: no-preference) and (min-width: 760px) {
+  [data-motion] .story { --tall: calc((100svh - var(--bar)) * .46); grid-template-rows: var(--tall); gap: 0; }
+  [data-motion] .step { display: contents; }
+  [data-motion] .story::before, [data-motion] .stepPhoto { position: sticky; top: calc(var(--bar) + 8px); z-index: 1; grid-column: 1; grid-row: 1 / span var(--rows); align-self: start; aspect-ratio: auto; height: var(--tall); }
+  /* Text passes under the photo and must not show around its corners or while one photo fades into another. */
+  [data-motion] .story::before { content: ""; border-radius: var(--corner); background: var(--photo); box-shadow: 0 -12px 0 12px var(--page); }
+  [data-motion] .stepPhoto { background: none; opacity: 0; transition: opacity .8s; }
+  [data-motion] .stepPhoto[data-on] { opacity: 1; }
+  [data-motion][data-motion="lively"] .stepPhoto img { transform: scale(1.08); transition: transform .9s; }
+  [data-motion][data-motion="lively"] .stepPhoto[data-on] img { transform: none; }
+  [data-motion] .stepCopy { grid-column: 1; grid-row: calc(var(--at) + 2); min-height: calc((100svh - var(--bar)) * .5); padding-block: 24px; }
+  @container storefront (min-width: 760px) {
+    [data-motion] .story { --tall: min(76svh, 100svh - var(--bar) - 32px); grid-template: none / 1.15fr 1fr; column-gap: var(--beside); }
+    [data-motion] .story::before, [data-motion] .stepPhoto { top: calc(var(--bar) + 16px); }
+    [data-motion] .story::before { box-shadow: none; }
+    [data-motion] .stepCopy { grid-column: 2; grid-row: calc(var(--at) + 1); min-height: 78svh; }
+  }
+}
+/* Nothing could change the photo, so every step has its own. */
+@media (scripting: none) {
+  [data-motion] .story.story { grid-template: none; gap: clamp(36px, 6cqi, 88px); }
+  [data-motion] .story.story::before { display: none; }
+  [data-motion] .step.step { display: grid; }
+  [data-motion] .stepPhoto.stepPhoto { position: relative; top: auto; grid-area: auto; aspect-ratio: 4 / 3; height: auto; opacity: 1; }
+  [data-motion] .stepPhoto.stepPhoto img { transform: none; }
+  [data-motion] .stepCopy.stepCopy { grid-row: auto; min-height: 0; padding-block: 0; }
+}
+
+.festive { --size: clamp(46px, 10cqi, 156px); --room: calc(100cqi - 2 * var(--gut)); --measure: 7em; position: relative; display: grid; gap: 22px; justify-items: center; padding: clamp(56px, 9cqi, 130px) var(--gut); overflow: hidden; background: radial-gradient(90% 120% at 50% 0, var(--ground), color-mix(in srgb, var(--ground) 63%, #000) 60%, color-mix(in srgb, var(--ground) 38%, #000)); color: #fff3df; text-align: center; }
+nav + .festive, nav + h1 + .festive { margin-top: 8px; }
+.festive:has([data-long]) { --size: clamp(34px, 6.4cqi, 100px); --measure: 12em; }
+.festive > :not(.petals, .tickerPause) { position: relative; }
+.festive > .heroTitle { color: #ffd37a; }
+.festive > p { max-width: min(44ch, 100%); font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; text-wrap: pretty; }
+.festive > .festiveEyebrow { margin-bottom: -10px; font-size: 13px; font-weight: 600; }
+.festive .heroButton { background: #ffb020; color: #3d0a22; }
+.festive .heroButton:hover { background: #ffc04d; }
+.festive .heroButton:focus-visible { outline-color: #fff; }
+.clock { display: grid; grid-template-columns: repeat(4, minmax(0, 76px)); gap: 10px; }
+.clock span { padding: 12px 4px; border-radius: 14px; background: rgb(255 255 255 / .11); font-size: 12px; line-height: 1.5; }
+.clock strong { display: block; font-size: 30px; line-height: 1.25; font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; }
+
+/* Each petal is at the top of a strip as high as the section, so that it falls all the way. */
+.petals { position: absolute; inset: 0; pointer-events: none; }
+.petals i { position: absolute; inset-block: 0; width: 14px; opacity: .9; animation-name: petalFall; animation-duration: calc(var(--fall) * 1.6); animation-delay: var(--from); animation-timing-function: linear; animation-iteration-count: infinite; animation-play-state: paused; }
+.petals i::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 80% 10%; background: #ffb020; animation: inherit; animation-name: petalTurn; }
+.petals i:nth-of-type(odd)::before { background: #ff7a1a; }
+[data-motion][data-motion="lively"] .petals i { animation-duration: var(--fall); }
+.festive[data-moving] .petals i { animation-play-state: running; }
+@keyframes petalFall { from { transform: translateY(-20px); } to { transform: translate(var(--drift), calc(100% + 20px)); } }
+@keyframes petalTurn { to { transform: rotate(620deg); } }
+@container storefront (max-width: 599px) { .petals i:nth-of-type(n + 11) { display: none; } }
+
+/* ---------- Product sections (premium-product-sections.tsx) ---------- */
+.spotlight { --size: clamp(34px, 5.6cqi, 82px); --space: clamp(24px, 5cqi, 80px); display: grid; gap: var(--space); align-items: center; }
+.spotlight:has([data-long]) { --size: clamp(28px, 4.2cqi, 60px); }
+.spotlightPhoto { position: relative; display: block; width: 100%; aspect-ratio: 1 / 1.08; overflow: hidden; border-radius: var(--corner); background: var(--photo); }
+.spotlightPhoto img { transition: transform .9s cubic-bezier(.2, .7, .2, 1); }
+@media (hover: hover) { [data-motion] .spotlightPhoto:hover img { transform: scale(1.04); } }
+.spotlightCopy { display: grid; gap: 18px; justify-items: start; min-width: 0; }
+.spotlightText { max-width: 46ch; line-height: 1.65; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; text-wrap: pretty; }
+.spotlightBuy { display: grid; width: 100%; max-width: 280px; }
+@container storefront (min-width: 760px) {
+  /* A little less than its half, so that the widest word fits. */
+  .spotlight:not([data-plain]) { --room: calc((var(--column) - var(--space)) * .475); grid-template-columns: 1.1fr 1fr; }
+}
+
+/* A product's name, price and stock beside its photo. */
+.sale { display: grid; gap: 5px; justify-items: start; min-width: 0; }
+.sale > :empty { display: none; }
+.sale > [data-tone="warn"] { color: color-mix(in srgb, var(--warn) 78%, var(--ink)); }
+.saleName { max-width: 100%; font-size: 15px; line-height: 1.35; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.saleName:hover { text-decoration: underline; text-underline-offset: 2px; }
+.spotlight .saleName { padding-block: 4px; text-decoration: underline; text-underline-offset: 3px; }
+
+.lookRow { display: grid; gap: clamp(16px, 3cqi, 44px); align-items: center; }
+/* The points are percentages of this box, so its shape and the photo's crop never change. */
+.look { position: relative; width: 100%; aspect-ratio: 4 / 3.4; overflow: hidden; border-radius: var(--corner, 14px); background: var(--photo, #f4f4f5); }
+.lookPoint { position: absolute; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; translate: -50% -50%; }
+.lookPoint::before, .lookPoint::after { content: ""; grid-area: 1 / 1; width: 18px; height: 18px; border-radius: 50%; }
+.lookPoint::before { border: 5px solid var(--accent, #18181b); background: #fff; box-shadow: 0 0 0 1.5px #fff, 0 2px 12px rgb(0 0 0 / .4); }
+.lookPoint[aria-pressed="true"]::before { transform: scale(1.55); }
+.lookPoint::after { border: 2px solid #fff; opacity: 0; }
+.look .lookPoint:focus-visible { outline: 3px solid #fff; outline-offset: -3px; box-shadow: 0 0 0 2px #111; }
+[data-motion] .lookPoint::before { transition: transform .3s; }
+[data-motion] .look[data-pulse] .lookPoint::after { animation-name: ping; animation-duration: 2.2s; animation-timing-function: ease-out; animation-iteration-count: 2; }
+@keyframes rise { from { opacity: 0; transform: translateY(var(--shift)); } }
+@keyframes ping { from { opacity: 1; } to { opacity: 0; transform: scale(2.6); } }
+.lookCard { display: grid; grid-template-columns: clamp(84px, 26cqi, 104px) minmax(0, 1fr); gap: clamp(12px, 3cqi, 18px); align-items: center; padding: 14px; border-radius: var(--corner); background: color-mix(in srgb, var(--ink) 6%, var(--page)); }
+[data-surface="dark"] .lookCard { background: var(--surface); }
+.lookCard :is(del, [data-tone="muted"]) { color: color-mix(in srgb, var(--muted) 85%, var(--ink)); }
+.lookThumb { position: relative; display: block; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: calc(var(--corner) * .7); background: var(--photo); }
+[data-motion] .lookThumb[data-opened] { animation-name: rise; animation-duration: .5s; animation-timing-function: var(--ease); }
+.lookCard .sale > :is(button, div:last-child) { min-width: 150px; margin-top: 6px; }
+@container storefront (min-width: 760px) { .lookRow { grid-template-columns: 1.5fr 1fr; } }
+/* Behind cut-out pictures, as on product tiles. */
+[data-surface="dark"] :is(.spotlightPhoto, .lookThumb) img[data-loaded] { background: #fff; }
+
+/* Editors only. */
+.empty { display: grid; justify-items: center; gap: 4px; margin-block: 12px; padding: 28px 16px; border: 2px dashed var(--muted); border-radius: 12px; text-align: center; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.empty strong { font-size: 15px; color: var(--ink); }

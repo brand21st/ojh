@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { insertOnceUpsert } from "@/lib/supabase/insert-once.testkit";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { razorpayHmacHex } from "@/modules/razorpay/signature";
 
@@ -58,7 +59,7 @@ function fakeDb(tables: Record<string, Row[]>) {
           patch = next;
           return query;
         },
-        upsert: async () => ({ error: null }),
+        upsert: (row: unknown, options?: { ignoreDuplicates?: boolean }) => insertOnceUpsert(query)(row, options),
         insert(row: Row) {
           const created = { id: `${table}-${++seq}`, ...row };
           rows.push(created);

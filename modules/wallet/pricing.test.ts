@@ -91,6 +91,10 @@ describe("countryFromE164", () => {
   it("maps Indian numbers and falls back to '*'", () => {
     expect(countryFromE164("+91 98765 43210")).toBe("IN");
     expect(countryFromE164("971501234567")).toBe("AE");
+    expect(countryFromE164("9876543210")).toBe("IN");
+    expect(countryFromE164("9715551234")).toBe("IN");
+    expect(countryFromE164("9665551234")).toBe("IN");
+    expect(countryFromE164("+6591234567")).toBe("*");
     expect(countryFromE164("12")).toBe("*");
     expect(countryFromE164(null)).toBe("*");
   });

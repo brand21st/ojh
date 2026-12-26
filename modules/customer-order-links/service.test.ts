@@ -20,7 +20,7 @@ import {
   listWhatsAppPendingOrders,
 } from "@/modules/customer-order-links/service";
 import { confirmWhatsAppOrder, createManualOrder } from "@/modules/orders/service";
-import { indiaPostFromRow } from "@/modules/india-post/provider";
+import { lookupIndiaPostPincodeDirectory } from "@/lib/india-post/pincode-directory";
 import { assertOnlinePaymentAvailable, createStorefrontPayment } from "@/modules/merchant-payments/checkout";
 import { loadCatalogProducts } from "@/modules/products/service";
 import { notifyStorefrontOrderCreated } from "@/modules/storefront/order-notify";
@@ -44,8 +44,8 @@ vi.mock("@/modules/orders/service", () => ({
   confirmWhatsAppOrder: vi.fn(async () => ({ id: "order-1", status: "READY" })),
 }));
 
-vi.mock("@/modules/india-post/provider", () => ({
-  indiaPostFromRow: vi.fn(),
+vi.mock("@/lib/india-post/pincode-directory", () => ({
+  lookupIndiaPostPincodeDirectory: vi.fn(),
 }));
 
 vi.mock("@/modules/products/service", () => ({
@@ -655,39 +655,29 @@ describe("listWhatsAppPendingOrders", () => {
 });
 
 describe("lookupPublicOrderLinkPincode", () => {
-  beforeEach(() => {
-    vi.mocked(indiaPostFromRow).mockReset();
+  const offices = [{ name: "Kozhikode H.O", city: "Kozhikode", state: "Kerala" }];
+  const clientFor = (link: Row) => ({
+    from: (table: string) => {
+      if (table === "customer_order_links") return thenable({ data: link, error: null });
+      throw new Error(table);
+    },
   });
 
-  it("returns India Post office city and state for an ACTIVE link", async () => {
-    vi.mocked(indiaPostFromRow).mockReturnValue({
-      searchPostOffices: vi.fn(async () => [
-        {
-          office_id: "22660454",
-          office_name: "Kozhikode H.O",
-          city_name: "Kozhikode",
-          state_name: "Kerala",
-          office_type_code: "HO",
-          delivery_office_flag: true,
-        },
-      ]),
-    } as never);
-    const client = {
-      from: (table: string) => {
-        if (table === "customer_order_links") return thenable({ data: activeLink, error: null });
-        if (table === "india_post_connections") {
-          return thenable({
-            data: { encrypted_username: "user", encrypted_password: "pass" },
-            error: null,
-          });
-        }
-        throw new Error(table);
-      },
-    };
-    await expect(lookupPublicOrderLinkPincode(client as never, PATH_REF, "673001")).resolves.toEqual({
+  beforeEach(() => {
+    vi.mocked(lookupIndiaPostPincodeDirectory).mockReset().mockResolvedValue({ pincode: "673001", offices });
+  });
+
+  it("returns city and state for an ACTIVE link without the seller's India Post login", async () => {
+    await expect(lookupPublicOrderLinkPincode(clientFor(activeLink) as never, PATH_REF, "673001")).resolves.toEqual({
       pincode: "673001",
-      offices: [{ name: "Kozhikode H.O", city: "Kozhikode", state: "Kerala" }],
+      offices,
     });
+  });
+
+  it("looks nothing up for a link that is not active", async () => {
+    const closed = { ...activeLink, status: "SUBMITTED" };
+    await expect(lookupPublicOrderLinkPincode(clientFor(closed) as never, PATH_REF, "673001")).rejects.toThrow();
+    expect(lookupIndiaPostPincodeDirectory).not.toHaveBeenCalled();
   });
 });
 

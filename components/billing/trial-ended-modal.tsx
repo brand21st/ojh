@@ -9,9 +9,11 @@ import { cn } from "@/lib/utils";
 export function TrialEndedModal({ open, kind = "plan" }: { open: boolean; kind?: "trial" | "plan" }) {
   const pathname = usePathname();
   const onBilling = pathname === "/dashboard/billing" || pathname.startsWith("/dashboard/billing/");
+  // A file link can belong to another workspace whose plan is active; the download checks that plan itself.
+  const onFile = pathname.startsWith("/dashboard/files/");
   const planEnded = kind === "plan";
   return (
-    <Dialog open={open && !onBilling}>
+    <Dialog open={open && !onBilling && !onFile}>
       <DialogContent showCloseButton={false} className="max-w-md rounded-2xl p-6 sm:p-8" onPointerDownOutside={(event) => event.preventDefault()} onEscapeKeyDown={(event) => event.preventDefault()}>
         <DialogTitle className="text-xl font-semibold tracking-tight text-ink">
           {planEnded ? "Your PostBus Plan Has Ended" : "Your PostBus Business Trial Has Ended"}

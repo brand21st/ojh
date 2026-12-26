@@ -7,6 +7,7 @@ import { noAccess, routeAllowed } from "@/modules/sidekick/gates";
 import { indianTime } from "@/modules/sidekick/indian-time";
 import { resolveOrder } from "@/modules/sidekick/tools/order-resolver";
 import { bookingState, parcelShipment } from "@/modules/sidekick/tools/parcel";
+import { waitingOrders } from "@/modules/sidekick/tools/waiting";
 import { ORDER_STATUSES } from "@/types/domain";
 
 /**
@@ -34,6 +35,9 @@ export const UNCONFIRMED_NOTE =
 
 export const OUTSIDE_POSTBUS_NOTE =
   "This order is marked shipped, but it was not booked through PostBus, so PostBus has no India Post tracking for it.";
+
+export const WAITING_NOTE =
+  "Orders marked Ready. last30Days is the Ready to ship number on the dashboard; total also includes older orders. Say which period each number covers.";
 
 const indianDate = z
   .string()
@@ -201,6 +205,16 @@ export const ORDER_TOOLS = {
       additionalProperties: false,
     },
     run: (ctx, args) => orderList(ctx, args),
+  }),
+  get_waiting_orders: sidekickTool({
+    description:
+      "How many orders are waiting to be booked (ready to ship, not booked yet): the total for all dates and the last 30 days. Works whether or not the workspace has the booking queue.",
+    schema: z.object({}),
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    run: async (ctx) =>
+      routeAllowed(ctx.tenant, "GET", "orders")
+        ? { ...(await waitingOrders(ctx)), note: WAITING_NOTE, link: "/dashboard/orders" }
+        : { error: noAccess("orders") },
   }),
   get_tracking: sidekickTool({
     description:

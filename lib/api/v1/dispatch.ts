@@ -5,6 +5,7 @@ import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { handleAddonRoutes } from "@/lib/api/v1/addons";
 import { handleAiAccountantRoutes } from "@/lib/api/v1/ai-accountant";
+import { handleAiReportRoutes } from "@/lib/api/v1/ai-reports";
 import { handleAiConnectionRoutes } from "@/lib/api/v1/ai-connections";
 import { handleAutoPackRoutes } from "@/lib/api/v1/autopack";
 import { handleBillingRoutes } from "@/lib/api/v1/billing";
@@ -16,6 +17,7 @@ import { handleInventoryRoutes } from "@/lib/api/v1/inventory";
 import { handleInvoiceRoutes } from "@/lib/api/v1/invoices";
 import { handleLabelTemplateRoutes } from "@/lib/api/v1/label-template";
 import { handleManifestRoutes } from "@/lib/api/v1/manifests";
+import { handleMobileRoutes } from "@/lib/api/v1/mobile";
 import { handleOrderDefaultRoutes } from "@/lib/api/v1/order-defaults";
 import { handlePrintStationRoutes } from "@/lib/api/v1/print";
 import { handlePrintDeviceTenantRoutes } from "@/lib/api/v1/print-devices";
@@ -64,6 +66,7 @@ export async function dispatchTenantRoutes(
     (await handleAiAccountantRoutes(request, supabase, ctx, key, method, slugs)) ??
     (await handleAiConnectionRoutes(request, ctx, method, slugs)) ??
     (await handleInstagramRoutes(request, ctx, key, slugs)) ??
+    (await handleAiReportRoutes(supabase, ctx, method, slugs)) ??
     (await handleSidekickRoutes(request, supabase, ctx, method, slugs)) ??
     (await handleOnboardingRoutes(request, supabase, ctx, method, slugs)) ??
     (await handleTeamRoutes(request, supabase, ctx, method, slugs)) ??
@@ -71,6 +74,7 @@ export async function dispatchTenantRoutes(
     (await handleWorkspaceRoutes(request, supabase, ctx, key, method, slugs)) ??
     (await handleSupportRoutes(request, supabase, ctx, method, slugs)) ??
     (await handleUiRoutes(request, supabase, ctx, method, slugs)) ??
+    (await handleMobileRoutes(request, ctx, method, slugs)) ??
     (await handleShipmentPresetRoutes(request, supabase, ctx, method, slugs)) ??
     (await handleAutoPackRoutes(request, supabase, ctx, method, slugs)) ??
     (await handleBookingQueueRoutes(request, supabase, ctx, method, slugs)) ??

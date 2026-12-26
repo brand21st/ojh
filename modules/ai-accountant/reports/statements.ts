@@ -11,6 +11,9 @@ export type AccountTotal = {
   credit_paise: number | string;
 };
 
+/** Sales in a period that did not come back, and how many of them have a product cost. */
+export type CostCoverage = { orders: number; costed: number };
+
 export type StatementLine = { code: string; name: string; key: string | null; amountPaise: number };
 
 function num(value: number | string) {
@@ -53,9 +56,10 @@ export function buildTrialBalance(rows: AccountTotal[]) {
   return { accounts, debitPaise, creditPaise, balanced: debitPaise === creditPaise };
 }
 
-const DIRECT_COST_KEYS = new Set(["cogs", "shipping_expense", "cod_commission", "packaging"]);
+const DIRECT_COST_KEYS = new Set(["cogs", "shipping_expense", "cod_commission", "cod_shortfall", "packaging"]);
 
-export function buildProfitAndLoss(rows: AccountTotal[]) {
+/** Completeness and notes come from `coverage`; without it the profit is never called complete. */
+export function buildProfitAndLoss(rows: AccountTotal[], coverage?: CostCoverage) {
   const revenue = lines(rows, "REVENUE");
   const expenses = lines(rows, "EXPENSE");
   const directCosts = expenses.filter((line) => line.key && DIRECT_COST_KEYS.has(line.key));
@@ -65,7 +69,7 @@ export function buildProfitAndLoss(rows: AccountTotal[]) {
   const operatingPaise = sum(operating);
   const grossProfitPaise = revenuePaise - directCostPaise;
   const netProfitPaise = grossProfitPaise - operatingPaise;
-  const hasCogs = directCosts.some((line) => line.key === "cogs");
+  const uncosted = coverage ? coverage.orders - coverage.costed : 0;
   return {
     revenue,
     directCosts,
@@ -76,8 +80,9 @@ export function buildProfitAndLoss(rows: AccountTotal[]) {
     operatingPaise,
     netProfitPaise,
     grossMarginBps: revenuePaise > 0 ? Math.round((grossProfitPaise * 10_000) / revenuePaise) : null,
-    completeness: revenuePaise > 0 && !hasCogs ? ("INCOMPLETE" as const) : ("ACTUAL" as const),
-    notes: revenuePaise > 0 && !hasCogs ? ["No cost of goods posted. Add purchases or product costs to see true profit."] : [],
+    coverage: coverage ?? null,
+    completeness: coverage && coverage.costed === coverage.orders ? ("ACTUAL" as const) : ("INCOMPLETE" as const),
+    notes: coverage && uncosted > 0 ? [`Product costs are missing for ${uncosted} of ${coverage.orders} orders, so your real profit is lower.`] : [],
   };
 }
 

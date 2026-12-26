@@ -1,0 +1,59 @@
+/* Products on the whole screen (product-viewer.tsx). Always dark, whatever the store's own look. */
+.screen { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; background: rgb(0 0 0 / .88); color: #fff; }
+.screen :focus-visible { outline: 3px solid #fff !important; outline-offset: 2px; }
+.stage { display: flex; flex-direction: column; width: 100%; height: 100dvh; min-height: 0; background: #111; padding-bottom: env(safe-area-inset-bottom); }
+.stage:focus { outline: none; }
+
+.bars { display: flex; gap: 4px; padding: 10px 12px 0; }
+.bars i { flex: 1; height: 3px; overflow: hidden; border-radius: 3px; background: rgb(255 255 255 / .32); }
+.bars i[data-state]::after { content: ""; display: block; height: 100%; background: #fff; transform-origin: 0 50%; }
+.bars i[data-state="on"]::after { animation-name: fill; animation-duration: 5s; animation-timing-function: linear; animation-fill-mode: both; animation-play-state: paused; }
+.bars[data-running] i[data-state="on"]::after { animation-play-state: running; }
+@keyframes fill { from { transform: scaleX(0); } }
+
+.top { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 14px; }
+.top > p { flex: 1; min-width: 0; font-size: 14px; }
+.top strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.top span { font-size: 12px; color: #d4d4d8; }
+.top > button { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 999px; }
+.top > button:hover { background: rgb(255 255 255 / .14); }
+
+.photoArea { position: relative; flex: 1; min-height: 120px; }
+.photo { position: absolute; inset: 0; container-type: size; display: grid; place-items: center; overflow: hidden; background: #1c1c1f; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.photo:has(> .name) { background: var(--accent); color: var(--tile-text, var(--accent-text)); }
+.photo[data-end] { background: #27272a; color: #fff; }
+.photo img { object-fit: contain; pointer-events: none; }
+/* As large as the photo itself, in the same place, so that only a photo without a background shows the white behind it. */
+.photo[data-shaped] img { inset: 0 !important; width: min(100cqw, 100cqh * var(--photo-ratio)) !important; height: min(100cqh, 100cqw / var(--photo-ratio)) !important; margin: auto; object-fit: cover; background: #fff; }
+.name { padding: 24px 64px; text-align: center; font-size: 22px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.upcoming { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+.step { position: absolute; top: calc(50% - 22px); display: grid; place-items: center; width: 44px; height: 44px; border-radius: 999px; background: rgb(17 17 17 / .78); color: #fff; }
+.step[data-side="left"] { left: 8px; }
+.step[data-side="right"] { right: 8px; }
+.step[aria-disabled] { opacity: .35; cursor: default; }
+
+.details { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 4px; max-height: 46dvh; overflow-y: auto; padding: 14px 16px 16px; }
+.details h2 { font-size: 17px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.screen .details :is(del, [data-tone]) { color: #d4d4d8; }
+.screen .details [data-tone="warn"] { color: #fcd34d; }
+.buy { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.screen .buy > :is(button, div) { flex: 1 1 160px; margin-top: 0; min-height: 50px; border-color: #fff; background: #fff; color: #111; }
+.screen .buy > button:hover:not(:disabled) { background: #e8e8e8; }
+.screen .buy > button:disabled { background: #3f3f46; color: #e4e4e7; }
+.screen .buy > div button:focus-visible { outline-color: #111 !important; outline-offset: -5px; }
+.more { flex: 1 1 120px; display: grid; place-items: center; min-height: 50px; padding-inline: 14px; border: 1.5px solid rgb(255 255 255 / .6); border-radius: 10px; font-size: 15px; font-weight: 700; }
+.more:hover { border-color: #fff; }
+.all { display: grid; place-items: center; min-height: 50px; padding: 8px 16px; border-radius: 10px; background: #fff; color: #111; font-size: 15px; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
+.added { margin-top: 4px; font-size: 13px; font-weight: 650; color: #6ee7b7; overflow-wrap: anywhere; }
+
+@media (min-width: 600px) and (min-height: 560px) {
+  .stage { width: min(480px, calc(100vw - 32px)); height: min(860px, calc(100dvh - 32px)); overflow: hidden; border-radius: 18px; }
+}
+/* A phone on its side: the photo beside the details. */
+@media (max-height: 559px) and (orientation: landscape) {
+  .stage { display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) minmax(260px, 40%); }
+  .bars { grid-column: 1 / -1; }
+  .top { grid-column: 1 / -1; }
+  .photoArea { min-height: 0; }
+  .details { max-height: none; }
+}

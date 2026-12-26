@@ -3,7 +3,13 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from "@sentry/nextjs";
-import { DATA_COLLECTION, isLocalServer, TRACES_SAMPLE_RATE } from "@/lib/observability/sentry-options";
+import {
+  dropSpanQueries,
+  dropUrlQueries,
+  isLocalServer,
+  SENTRY_DATA_COLLECTION,
+  TRACES_SAMPLE_RATE,
+} from "@/lib/observability/sentry-options";
 
 Sentry.init({
   dsn: "https://477292c3c3bac25e635eba09818cdb2d@o4512222663737344.ingest.us.sentry.io/4512222669897728",
@@ -11,5 +17,7 @@ Sentry.init({
 
   tracesSampleRate: TRACES_SAMPLE_RATE,
 
-  dataCollection: DATA_COLLECTION,
+  dataCollection: SENTRY_DATA_COLLECTION,
+  beforeSendSpan: dropSpanQueries,
+  beforeSend: dropUrlQueries,
 });

@@ -86,7 +86,9 @@ export async function resolveIndiaPostOrigin(
   const originPin = indiaPostOriginPincode(pickupOrDropoff, connection, pickup);
   const dest = indiaPostSixDigitPin(destPin);
   const originOffices = originPin ? await provider.searchPostOffices(originPin) : [];
-  const destOffices = dest && dest !== originPin ? await provider.searchPostOffices(dest) : originOffices;
+  // The receiver PIN lookup only names the delivery office. It must never stop a booking.
+  const destOffices =
+    dest && dest !== originPin ? await provider.searchPostOffices(dest).catch(() => []) : originOffices;
   const matched =
     indiaPostFindOffice(originOffices, officeId) ||
     indiaPostFindOffice(destOffices, officeId) ||

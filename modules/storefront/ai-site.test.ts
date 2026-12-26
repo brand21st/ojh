@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/supabase/admin", () => ({ hasAdminClient: () => false, createAdminClient: () => { throw new Error("no admin"); } }));
 
-import { buildLayoutFromAi, contrastRatio, extractJsonObject } from "./ai-site";
+import { buildLayoutFromAi, contrastRatio, extractJsonObject, systemPrompt } from "./ai-site";
 import { isGeminiSiteModel, mergeSiteModels, sanitizeSiteBuilderModel } from "@/modules/openrouter/site-models";
-import { makeSection, storeLayoutSchema } from "./layout/schema";
+import { makeSection, storeLayoutSchema, type StoreLayout } from "./layout/schema";
+import { STORE_THEMES } from "./layout/themes";
 
 const cat = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`;
 const prod = (n: number) => `10000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`;
@@ -84,6 +85,39 @@ describe("AI website builder: turning the model reply into a safe layout", () =>
     expect(layout.sections[1].settings).toMatchObject({ productIds: [] });
   });
 
+  it("never uses the premium sections, styles or type size", () => {
+    const premium = ["photo_strip", "scrolling_words", "product_spotlight", "before_after", "shop_look", "tile_mosaic", "story_steps"];
+    const build = (heroStyle: string) => buildLayoutFromAi({
+      motion: "lively",
+      tokens: { scale: "display" },
+      sections: [
+        { type: "hero", settings: { style: heroStyle, title: "Woven", photos: [{ url: "https://evil.example/x.jpg" }] } },
+        ...premium.map((type) => ({ type, settings: { title: "Invented" } })),
+        { type: "featured_products", settings: { display: "tall", autoFill: true } },
+        { type: "countdown", settings: { style: "festive" } },
+      ],
+    }, store, "x".repeat(20), "auto", null).layout;
+    for (const heroStyle of ["moving", "duo"]) {
+      const layout = build(heroStyle);
+      expect(layout.sections.map((s) => s.type)).toEqual(["hero", "featured_products", "countdown", "catalog"]);
+      expect(layout.sections[0].settings).toMatchObject({ style: "intro", title: "Woven", photos: [] });
+      expect(layout.sections[1].settings).toMatchObject({ display: "rail", autoFill: false });
+      expect(layout.sections[2].settings).toMatchObject({ style: "standard" });
+      expect(layout).toMatchObject({ motion: "off", tokens: { scale: "standard" } });
+    }
+  });
+
+  it("never uses a premium look, whether the AI or the request names it", () => {
+    const premium = STORE_THEMES.filter((theme) => theme.premium).map((theme) => theme.id);
+    expect(premium).toHaveLength(6);
+    for (const id of premium) {
+      expect(systemPrompt()).not.toContain(`"${id}"`);
+      expect(buildLayoutFromAi({ themeId: id }, store, "x".repeat(20), "auto", null).layout).toMatchObject({ themeId: "classic", tokens: { scale: "standard" } });
+      expect(buildLayoutFromAi({ themeId: "glow" }, store, "x".repeat(20), id, null).layout).toMatchObject({ themeId: "glow", tokens: { scale: "standard" } });
+    }
+    expect(systemPrompt()).toContain('"glow"');
+  });
+
   it("allows video sections only for links the merchant wrote", () => {
     const reply = { sections: [{ type: "video_shopping", settings: { layout: "reels", videos: [{ url: "https://youtube.com/shorts/abcdefghijk", productIds: [prod(1), prod(77)] }] } }] };
     const { layout } = buildLayoutFromAi(reply, store, "Use my short https://youtube.com/shorts/abcdefghijk", "auto", null);
@@ -118,6 +152,46 @@ describe("AI website builder: turning the model reply into a safe layout", () =>
     const { layout } = buildLayoutFromAi({ themeId: "pulse", sections: [] }, store, "x".repeat(20), "verdant", current);
     expect(layout.themeId).toBe("verdant");
     expect(layout.sections.find((s) => s.id === "mine")).toMatchObject({ visible: false });
+  });
+
+  it("keeps the store's motion level, and never takes one from the AI", () => {
+    const motionOf = (current: StoreLayout | null) => buildLayoutFromAi({ motion: "gentle" }, store, "x".repeat(20), "auto", current).layout.motion;
+    expect(motionOf(storeLayoutSchema.parse({ motion: "lively", sections: [] }))).toBe("lively");
+    expect(motionOf(null)).toBe("off");
+  });
+
+  it.each([
+    ["writes a hero", [{ type: "hero", settings: { style: "intro", title: "New", photos: [{ url: "https://evil.example/x.jpg" }] } }]],
+    ["leaves the hero out", []],
+  ])("keeps the seller's hero photos when the AI %s", (_name, sections) => {
+    const photos = [{ url: "https://cdn.example/mine.jpg", alt: "Loom" }];
+    const current = storeLayoutSchema.parse({ sections: [makeSection("hero", "hero", { title: "Old", style: "moving", photos })] });
+    const { layout } = buildLayoutFromAi({ sections }, store, "x".repeat(20), "auto", current);
+    const heroes = layout.sections.filter((s) => s.type === "hero");
+    expect(heroes).toHaveLength(1);
+    expect(heroes[0]).toMatchObject({ visible: true, settings: { style: "intro", title: sections.length ? "New" : "", photos } });
+  });
+
+  it("does not pile up its own countdowns, but keeps one with an end date", () => {
+    const build = (current: StoreLayout | null) => buildLayoutFromAi({ sections: [{ type: "countdown", settings: { title: "Onam drop" } }] }, store, "x".repeat(20), "auto", current).layout;
+    const countdowns = (layout: StoreLayout) => layout.sections.filter((s) => s.type === "countdown");
+    expect(countdowns(build(build(null)))).toHaveLength(1);
+    const dated = storeLayoutSchema.parse({ sections: [makeSection("countdown", "mine", { title: "Onam sale", endsAt: "2027-08-20T00:00:00Z" })] });
+    expect(countdowns(build(dated)).find((s) => s.id === "mine")).toMatchObject({ visible: false });
+  });
+
+  it.each([[27, 2], [28, 1], [29, 0]])("keeps all %i sections the seller wrote when the design is full, and leaves out new ones instead", (count, added) => {
+    const photos = [{ url: "https://cdn.example/mine.jpg", alt: "Loom" }];
+    const mine = Array.from({ length: count }, (_, n) => makeSection("rich_text", `mine-${n}`, { title: `Story ${n}`, body: "Mine" }));
+    const hero = added ? [makeSection("hero", "hero", { title: "Old", photos })] : [];
+    const current = storeLayoutSchema.parse({ sections: [...hero, ...mine, makeSection("catalog", "catalog")] });
+    const reply = { sections: [{ type: "category_grid" }, { type: "best_sellers" }, { type: "hero", settings: { title: "New" } }, { type: "featured_products" }] };
+    const { layout } = buildLayoutFromAi(reply, store, "x".repeat(20), "auto", current);
+    expect(layout.sections.filter((s) => s.id.startsWith("mine-")).map((s) => s.id)).toEqual(mine.map((s) => s.id));
+    expect(layout.sections.at(-1)!.type).toBe("catalog");
+    // The hero comes first, because it carries the seller's own photos.
+    expect(layout.sections.filter((s) => s.visible).map((s) => s.type)).toEqual([["catalog"], ["hero", "catalog"], ["category_grid", "hero", "catalog"]][added]);
+    if (added) expect(layout.sections.find((s) => s.type === "hero")).toMatchObject({ settings: { title: "New", photos } });
   });
 
   it("returns a valid layout even from an empty reply", () => {

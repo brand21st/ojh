@@ -38,7 +38,7 @@ const pricingFaqs = [
   },
   {
     q: "How do order limits work?",
-    a: "Each plan has an order allowance that resets at the start of its billing period. Choose the plan that matches your India Post shipping volume.",
+    a: "Each plan has an order allowance that resets every month, on monthly and yearly plans. Choose the plan that matches your India Post shipping volume.",
   },
 ] as const;
 

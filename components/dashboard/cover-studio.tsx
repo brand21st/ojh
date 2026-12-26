@@ -101,7 +101,8 @@ export function CoverStudio({
   const [variants, setVariants] = useState<Array<"desktop" | "mobile">>(["desktop", "mobile"]);
   const [variationCount, setVariationCount] = useState(1);
 
-  const [appliedCover, setAppliedCover] = useState(coverQuery.data);
+  // Starts empty, not with the query data: settings already in the cache must still fill the form.
+  const [appliedCover, setAppliedCover] = useState<typeof coverQuery.data>(undefined);
   if (coverQuery.data && coverQuery.data !== appliedCover) {
     setAppliedCover(coverQuery.data);
     setCover(coverQuery.data);

@@ -1,0 +1,29 @@
+/* Sections arriving as they are scrolled to (store-arrivals.tsx). Printing and reduced motion skip all of it. */
+[data-motion] { --shift: 16px; --arrive: .6s; --gap: 40ms; --ease: cubic-bezier(.16, .84, .3, 1); }
+[data-motion][data-motion="lively"] { --shift: 48px; --arrive: .7s; --gap: 50ms; }
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* Only opacity, so what waits keeps its place and the observer sees it where it is.
+     In a product tile only the photo, or what stands in for one. */
+  [data-motion] :is([data-wait="rise"], [data-wait="photo"], [data-wait="tile"] > a:first-child > :first-child) { opacity: 0; }
+
+  /* :where, so that the Lively rules below win. */
+  [data-motion] :where([data-arrive~="rise"], [data-arrive~="photo"], [data-arrive~="tile"] > a:first-child > :first-child) {
+    animation-name: store-rise;
+    animation-duration: var(--arrive);
+    animation-timing-function: var(--ease);
+    animation-delay: calc(var(--step, 0) * var(--gap));
+    animation-fill-mode: backwards;
+  }
+  [data-motion][data-motion="lively"] :is([data-arrive~="photo"], [data-arrive~="tile"] > a:first-child > :first-child) { animation-name: store-unmask; }
+  /* Not after others, so that it still ends within 0.9 s. */
+  [data-motion][data-motion="lively"] [data-arrive~="photo"] { animation-duration: .9s; animation-delay: 0s; }
+  /* The browser keeps the page still by following something on screen. If that is moving, the page jumps with it. */
+  [data-motion] :is([data-wait], [data-arrive]) { overflow-anchor: none; }
+  [data-motion] [data-arrive~="1"] { --step: 1; }
+  [data-motion] [data-arrive~="2"] { --step: 2; }
+  [data-motion] [data-arrive~="3"] { --step: 3; }
+  [data-motion] [data-arrive~="4"] { --step: 4; }
+}
+@keyframes store-rise { from { opacity: 0; transform: translateY(var(--shift)); } }
+@keyframes store-unmask { from { clip-path: inset(100% 0 0 0); transform: scale(1.06); } to { clip-path: inset(0); } }

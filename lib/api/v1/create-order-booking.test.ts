@@ -152,7 +152,7 @@ describe("POST /api/v1/orders Book now shipment status", () => {
       expect.anything(),
       ctx,
       ["ord-processing"],
-      processingShipment
+      { ...processingShipment, dimensionSource: "postbus_custom" }
     );
     expect(result).toMatchObject({ id: "ord-processing", shipment });
     expect(result.shipment).toMatchObject({ status: "DRAFT", barcode: null });

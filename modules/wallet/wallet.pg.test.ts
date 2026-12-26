@@ -151,6 +151,7 @@ describe("tenant wallet", () => {
     await db.exec(`create table profiles (id uuid primary key, email text);
       alter table organization_members add column role text not null default 'VIEWER';`);
     await db.exec(readFileSync("supabase/migrations/20261121230000_wallet_alerts.sql", "utf8"));
+    await db.exec(readFileSync("supabase/migrations/20261226100000_wallet_whatsapp_charge_on_sent.sql", "utf8"));
   }, 60000);
 
   afterAll(async () => {
@@ -890,15 +891,15 @@ describe("tenant wallet", () => {
       expect(Number(await scalar("select count(*) from whatsapp_usage_records"))).toBe(0);
     });
 
-    it("holds the rate before sending and charges once when delivered", async () => {
+    it("holds the rate before sending and charges once when sent", async () => {
       await on();
       await credit(RUPEE);
       const held = await reserve("postbus:booked:s1");
       expect(held).toMatchObject({ status: "HELD", holdMicros: "138000" });
       expect(await reserved()).toBe(138000);
       expect((await reserve("postbus:booked:s1")).status).toBe("DUPLICATE");
+      expect(await settle("postbus:booked:s1", "sent")).toMatchObject({ status: "CHARGED", chargeMicros: "138000" });
       expect((await settle("postbus:booked:s1", "sent")).status).toBe("PENDING");
-      expect(await settle("postbus:booked:s1", "delivered")).toMatchObject({ status: "CHARGED", chargeMicros: "138000" });
       expect((await settle("postbus:booked:s1", "delivered")).status).toBe("DUPLICATE");
       expect((await settle("postbus:booked:s1", "read")).status).toBe("DUPLICATE");
       expect((await settle("postbus:booked:s1", "failed")).status).toBe("DUPLICATE");
@@ -907,6 +908,35 @@ describe("tenant wallet", () => {
       expect(Number(await scalar("select lifetime_whatsapp_micros from wallets where organization_id=$1", [org]))).toBe(138000);
       const row = await one("select status, provider_message_id, whatsapp_message_id, provider_status from whatsapp_usage_records");
       expect(row).toEqual({ status: "CHARGED", provider_message_id: "msg_1", whatsapp_message_id: "wamid_1", provider_status: "failed" });
+    });
+
+    it("gives the money back once when a sent message fails, and charges a retry again", async () => {
+      await on();
+      await credit(RUPEE);
+      await reserve("r-back");
+      expect((await settle("r-back", "sent")).status).toBe("CHARGED");
+      expect(await balance()).toBe(RUPEE - 138000);
+      expect((await settle("r-back", "failed")).status).toBe("REFUNDED");
+      expect((await settle("r-back", "failed")).status).toBe("DUPLICATE");
+      expect((await settle("r-back", "sent")).status).toBe("PENDING");
+      expect(await balance()).toBe(RUPEE);
+      expect(await reserved()).toBe(0);
+      expect(await ledgerSum()).toBe(RUPEE);
+      expect(Number(await scalar("select lifetime_whatsapp_micros from wallets where organization_id=$1", [org]))).toBe(0);
+      expect((await reserve("r-back")).status).toBe("HELD");
+      expect((await settle("r-back", "sent")).status).toBe("CHARGED");
+      expect(await balance()).toBe(RUPEE - 138000);
+    });
+
+    it("never charges an old notice whose hold already ran out when 'sent' arrives late", async () => {
+      await on();
+      await credit(RUPEE);
+      const held = await reserve("r-old");
+      await db.query("update wallet_reservations set expires_at = now() - interval '1 minute' where reference_id = $1", [String(held.recordId)]);
+      await scalar("select wallet_expire_reservations(10)");
+      await scalar("select wallet_whatsapp_expire(10)");
+      expect((await settle("r-old", "sent")).status).toBe("PENDING");
+      expect(await balance()).toBe(RUPEE);
     });
 
     it("charges nothing for a failed, unsent or non-billable message", async () => {

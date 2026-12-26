@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CheckoutForm, type CheckoutStep } from "@/components/storefront/checkout-form";
 import type { CheckoutValues } from "@/components/storefront/fast-checkout";
 import type { CartLine } from "@/components/storefront/store-types";
+import { api } from "@/lib/hooks/use-api";
 import { checkoutDefaults, createCheckoutDraft } from "@/modules/storefront/checkout-draft";
 
 const PHONE = "9876543210";
@@ -114,23 +115,23 @@ describe("CheckoutForm unsent details", () => {
   });
 });
 
-describe("CheckoutForm prices", () => {
+describe("CheckoutForm prices and orders", () => {
   const delivery = { version: 1 as const, charge: 60, freeAbove: 999, codFee: 40 };
   let host: HTMLDivElement;
   let root: Root;
   let onSubmit: ReturnType<typeof vi.fn<(values: CheckoutValues) => Promise<void>>>;
 
-  function Checkout({ lines, startCoupon, startMethod, ...props }: { lines: CartLine[]; startCoupon: string | null; startMethod: "PREPAID" | "COD"; delivery?: typeof delivery; preview?: boolean; step?: CheckoutStep }) {
+  function Checkout({ lines, startCoupon, startMethod, values, ...props }: { lines: CartLine[]; values?: Partial<CheckoutValues>; startCoupon: string | null; startMethod: "PREPAID" | "COD"; delivery?: typeof delivery; preview?: boolean; step?: CheckoutStep }) {
     const [coupon, setCoupon] = useState(startCoupon);
     const [draft] = useState(() => {
       const created = createCheckoutDraft();
-      created.save({ values: { ...checkoutDefaults(null, { phone: PHONE, prepaid: true, cod: true }), paymentPreference: startMethod }, manualFor: null, chosen: null, savedFor: null });
+      created.save({ values: { ...checkoutDefaults(null, { phone: PHONE, prepaid: true, cod: true }), paymentPreference: startMethod, ...values }, manualFor: null, chosen: null, savedFor: null });
       return created;
     });
     return <CheckoutForm apiRef={{ workspace: "demo" }} workspace="demo" accent="#111111" cart={lines} submitting={false} error={null} step="summary" onStepChange={() => {}} onSubmit={onSubmit} draft={draft} couponCode={coupon} onCouponApply={setCoupon} onCouponRemove={() => setCoupon(null)} {...props} />;
   }
   const wait = (ms = 20) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
-  async function open({ lines = cart, startCoupon = null as string | null, startMethod = "PREPAID" as "PREPAID" | "COD", ...props }: { lines?: CartLine[]; startMethod?: "PREPAID" | "COD"; startCoupon?: string | null; delivery?: typeof delivery; preview?: boolean; step?: CheckoutStep } = {}) {
+  async function open({ lines = cart, startCoupon = null as string | null, startMethod = "PREPAID" as "PREPAID" | "COD", ...props }: { lines?: CartLine[]; startMethod?: "PREPAID" | "COD"; startCoupon?: string | null; values?: Partial<CheckoutValues>; delivery?: typeof delivery; preview?: boolean; step?: CheckoutStep } = {}) {
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
     await act(async () => {
@@ -224,6 +225,29 @@ describe("CheckoutForm prices", () => {
     expect(quoteRequests).toEqual([]);
     expect(rows().Total).toBe("—");
     expect(host.textContent).toContain("worked out on your live store");
+  });
+
+  it.each(["PREPAID", "COD"] as const)("sends nothing when an order is tried in a preview (%s)", async (startMethod) => {
+    const values = { customerName: "Rahul", line1: "12 ABC House", city: "Kochi", state: "Kerala", pincode: "682001" };
+    const place = async () => {
+      await act(async () => placeOrder().click());
+      // Also without the button, as the Enter key does.
+      await act(async () => { host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+      await wait();
+    };
+    await open({ preview: true, startMethod, values });
+    // Filling in a PIN code looks up its city, also here.
+    vi.mocked(api).mockClear();
+    expect(placeOrder().disabled).toBe(true);
+    await place();
+    expect(vi.mocked(api).mock.calls).toEqual([]);
+    expect(onSubmit).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+    host.remove();
+    // The same order is complete: on the live store it goes out.
+    await open({ startMethod, values });
+    await place();
+    expect(onSubmit).toHaveBeenCalled();
   });
 
   it("previews the subtotal as the total when the store never charges", async () => {

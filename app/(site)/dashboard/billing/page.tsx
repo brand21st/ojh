@@ -44,6 +44,7 @@ type BillingPayload = {
     quantity?: number;
     limit?: number | null;
     remaining?: number | null;
+    periodEnd?: string | null;
   } | null;
 };
 
@@ -113,6 +114,7 @@ export default function BillingPage() {
     onSuccess: () => {
       toast.success("Subscription will remain active until the paid period ends.");
       client.invalidateQueries({ queryKey: ["billing"] });
+      client.invalidateQueries({ queryKey: ["me"] });
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -121,6 +123,7 @@ export default function BillingPage() {
     onSuccess: () => {
       toast.success("Subscription resumed.");
       client.invalidateQueries({ queryKey: ["billing"] });
+      client.invalidateQueries({ queryKey: ["me"] });
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -152,6 +155,12 @@ export default function BillingPage() {
   const used = data?.usage?.quantity ?? 0;
   const limit = data?.usage?.limit ?? 0;
   const remaining = data?.usage?.remaining ?? Math.max(0, limit - used);
+  // Yearly plans count orders month by month. In the last month there is no next one to announce.
+  const countedUntil = data?.usage?.periodEnd;
+  const freshOrdersOn =
+    data?.subscription?.billingCycle === "yearly" && countedUntil && countedUntil < (data.subscription.currentPeriodEnd ?? "").slice(0, 10)
+      ? countedUntil
+      : null;
   const percent = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
   const catalogPlan = (plans.data?.plans ?? []).find(
     (plan) => plan.id === data?.plan?.id || plan.slug === data?.plan?.slug
@@ -222,6 +231,9 @@ export default function BillingPage() {
                   <div className="h-full rounded-full bg-brand" style={{ width: `${percent}%` }} />
                 </div>
                 <p className="mt-2 text-sm text-muted">Remaining: {formatNumber(remaining)}</p>
+                {freshOrdersOn ? (
+                  <p className="mt-1 text-sm text-muted">Your full order limit starts again on {formatDate(freshOrdersOn)}.</p>
+                ) : null}
               </CardContent>
             </Card>
             <Card>

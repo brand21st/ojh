@@ -13,6 +13,8 @@ export function permissionForTenantRoute(
   if (method === "POST" && /^orders\/[^/]+\/tariff-quote$/.test(path)) return "orders.read";
 
   if (path.startsWith("dashboard/")) return "orders.read";
+  // The mobile app registers a phone for new order alerts.
+  if (root === "mobile") return "orders.read";
 
   // Workspace-wide rows-per-file limit for India Post Excel booking.
   if (key === "PATCH bookings/excel-settings") return "integrations.manage";
@@ -20,8 +22,7 @@ export function permissionForTenantRoute(
   if (key === "PATCH booking-queue/settings") return "integrations.manage";
   // Export reads booked shipments; POST only because a selection can hold thousands of ids.
   if (method === "POST" && slugs[0] === "booking-queue" && slugs[1] === "export") return "shipments.read";
-  if (key === "POST bookings/precheck") return "orders.write";
-  if (key === "POST orders/error-status") return "orders.read";
+  if (key === "POST orders/error-status" || key === "POST orders/pin-warnings") return "orders.read";
   if (root === "bookings" || root === "booking-queue") {
     return method === "GET" ? "shipments.read" : "shipments.write";
   }

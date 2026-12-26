@@ -1,5 +1,5 @@
-import type { NextRequest } from "next/server";
-import { requireTenant } from "@/lib/api/context";
+import { NextRequest } from "next/server";
+import { requireTenant, requireWorkspaceTenant } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { dispatchTenantRoutes } from "@/lib/api/v1/dispatch";
 import { handleInboundWebhook, isInboundWebhookPath } from "@/lib/api/v1/inbound-webhooks";
@@ -10,6 +10,7 @@ import { handleBillingRoutes } from "@/lib/api/v1/billing";
 import { permissionForTenantRoute } from "@/lib/api/v1-permissions";
 import { rateLimit } from "@/lib/security/rate-limit";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { savedFileRoute } from "@/modules/ai-connect/file-links";
 import { parseIndiaPostWebhookPath } from "@/modules/india-post/webhook-urls";
 import { parseWatiWebhookPath } from "@/modules/wati/webhook-urls";
 import { parseWooWebhookPath } from "@/modules/woocommerce/webhooks";
@@ -58,6 +59,22 @@ export async function handleV1(request: NextRequest, slugs: string[]) {
 
   const session = await handleSessionRoutes(request, supabase, key);
   if (session !== null) return session;
+
+  if (slugs[0] === "ai-files") {
+    const file = method === "GET" ? savedFileRoute(slugs) : null;
+    if (!file) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Not found.");
+    const url = new URL(file.download, request.url);
+    const headers = new Headers(request.headers);
+    headers.set("x-label-download", "1");
+    const target = url.pathname.slice("/api/v1/".length);
+    const workspace = await requireWorkspaceTenant(file.workspaceId);
+    return dispatchTenantRoutes(new NextRequest(url, { headers }), supabase, workspace, {
+      key: `GET ${target}`,
+      path: target,
+      method,
+      slugs: target.split("/"),
+    });
+  }
 
   const ctx = await requireTenant(permissionForTenantRoute(method, path, slugs));
   return dispatchTenantRoutes(request, supabase, ctx, { key, path, method, slugs });

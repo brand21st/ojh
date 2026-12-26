@@ -479,6 +479,145 @@ body {
   animation: order-verified-copy 0.45s 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Sidekick: the floating bar, the panel that grows out of it, and their motion. */
+:root {
+  --sidekick-spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.052 22.4%, 1.06 24.3%, 1.045 29.2%, 1.009 38.4%, 0.999 45%, 1);
+  --sidekick-bubble: #ede9fe;
+  --sidekick-bubble-ink: #2e1065;
+  --sidekick-edge: rgb(124 58 237 / 0.16);
+}
+
+.dark {
+  --sidekick-bubble: #3b2a63;
+  --sidekick-bubble-ink: #f5f3ff;
+  --sidekick-edge: rgb(167 139 250 / 0.24);
+}
+
+.sidekick-panel {
+  background:
+    radial-gradient(120% 180px at 0% 0%, rgb(244 63 94 / 0.09), transparent 70%),
+    radial-gradient(120% 200px at 100% 0%, rgb(124 58 237 / 0.13), transparent 70%),
+    var(--card);
+}
+
+@media (min-width: 48rem) {
+  .sidekick-panel {
+    box-shadow:
+      0 0 0 1px var(--sidekick-edge),
+      0 30px 70px -24px rgb(46 16 101 / 0.42),
+      0 10px 24px -14px rgb(46 16 101 / 0.25);
+  }
+
+  .sidekick-grab {
+    cursor: grab;
+    touch-action: none;
+  }
+}
+
+.sidekick-bar {
+  background: linear-gradient(100deg, #2a1440, #1a1030);
+  box-shadow:
+    inset 0 0 0 1px rgb(196 181 253 / 0.28),
+    0 12px 30px -10px rgb(46 16 101 / 0.6);
+}
+
+.sidekick-bar:hover {
+  box-shadow:
+    inset 0 0 0 1px rgb(196 181 253 / 0.5),
+    0 16px 38px -10px rgb(109 40 217 / 0.6);
+}
+
+.sidekick-bubble {
+  background: var(--sidekick-bubble);
+  color: var(--sidekick-bubble-ink);
+}
+
+.sidekick-composer {
+  border: 1px solid var(--sidekick-edge);
+  background: var(--background);
+  box-shadow: 0 8px 24px -16px rgb(46 16 101 / 0.35);
+}
+
+.sidekick-composer:focus-within {
+  border-color: #8b5cf6;
+  box-shadow:
+    0 0 0 3px rgb(139 92 246 / 0.18),
+    0 8px 24px -16px rgb(46 16 101 / 0.35);
+}
+
+/* Follows the pointer while dragged, then settles with a small spring. Phones never move it. */
+@media (min-width: 48rem) {
+  .sidekick-move {
+    transition: translate 0.55s var(--sidekick-spring), box-shadow 0.2s ease-out;
+  }
+}
+
+.sidekick-move[data-dragging] {
+  transition: box-shadow 0.2s ease-out;
+  will-change: translate;
+}
+
+.sidekick-move[data-dragging],
+.sidekick-move[data-dragging] * {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.sidekick-panel[data-dragging] {
+  box-shadow:
+    0 0 0 1px rgb(139 92 246 / 0.45),
+    0 44px 90px -24px rgb(46 16 101 / 0.55);
+}
+
+@keyframes sidekick-panel-in {
+  from { opacity: 0; transform: translateY(24px) scale(0.92); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes sidekick-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sidekick-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes sidekick-wave {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+
+.sidekick-panel-in {
+  transform-origin: bottom center;
+  animation:
+    sidekick-panel-in 0.5s var(--sidekick-spring),
+    sidekick-fade 0.16s ease-out;
+}
+
+.sidekick-bar-in {
+  animation: sidekick-rise 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sidekick-view {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sidekick-edge) transparent;
+}
+
+.sidekick-view,
+.sidekick-fade {
+  animation: sidekick-fade 0.18s ease-out;
+}
+
+.sidekick-rise {
+  animation: sidekick-rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.sidekick-wave > span {
+  animation: sidekick-wave 0.9s ease-in-out infinite;
+}
+
 /* Navigation drawer (Radix Dialog sets data-state on open/close). */
 @keyframes drawer-in {
   from { transform: translateX(-100%); }

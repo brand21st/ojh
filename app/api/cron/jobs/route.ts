@@ -77,8 +77,14 @@ export async function POST(request: NextRequest) {
       }
     }
     if (hasAdminClient() && (!jobTypes || jobTypes.includes("accounting-rebuild"))) {
-      const { enqueueDueLedgerSyncJobs } = await import("@/modules/ai-accountant/ledger/schedule");
-      await enqueueDueLedgerSyncJobs(createAdminClient());
+      try {
+        const { enqueueDueLedgerSyncJobs } = await import("@/modules/ai-accountant/ledger/schedule");
+        await enqueueDueLedgerSyncJobs(createAdminClient());
+      } catch (ledgerError) {
+        logError("ai_accountant.ledger_scan_failed", {
+          message: ledgerError instanceof Error ? ledgerError.message : "Books update scan failed.",
+        });
+      }
     }
     if (hasAdminClient() && (!jobTypes || jobTypes.includes("booking-queue-dispatch"))) {
       // Automatic Bulk Booking: due workspaces get a dispatch job, drained below or next tick.

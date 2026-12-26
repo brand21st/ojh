@@ -1,11 +1,13 @@
+import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { normalizeStoreTheme, type StoreTheme } from "./config";
 import { normalizeStorefrontFooterConfig, type StorefrontFooterConfig } from "./footer";
-import { defaultSections, layoutTokensSchema, normalizeStoreLayout, storeLayoutSchema, type LayoutSection, type StoreLayout } from "./layout/schema";
+import { defaultSections, layoutTokensSchema, normalizeStoreLayout, storeLayoutSchema, type StoreLayout } from "./layout/schema";
 import { BUSINESS_CATEGORY_IDS } from "./layout/themes";
+import { assertOwnPhotos, keepOwn, loadOwnReferences, sectionReferences, withoutMissing } from "./references";
 
 /**
  * Store Builder draft = the layout plus the branding fields that used to autosave live
@@ -25,6 +27,8 @@ export type StoreBuilderState = {
   publishedAt: string | null;
   hasUnpublishedChanges: boolean;
   businessCategory: string | null;
+  /** Names the content of `draft`. The same as a version's when the draft is exactly that version. */
+  draftDigest: string;
 };
 
 export type StoreLayoutVersion = {
@@ -35,6 +39,8 @@ export type StoreLayoutVersion = {
   themeId: string | null;
   sectionCount: number;
   accentColor: string | null;
+  /** The digest of the draft that restoring this version gives. It differs when a product or category was deleted since. */
+  draftDigest: string;
 };
 
 export const storeDraftSchema = z.object({
@@ -100,6 +106,18 @@ function liveDraft(row: Record<string, unknown> | null): StoreDraft {
   return draftFromRow(row ? { ...row, draft_layout: null } : null);
 }
 
+/** Both sides have been through the same normalizers, which put the keys in a fixed order. */
+const digestOf = (draft: StoreDraft) => createHash("sha256").update(JSON.stringify(draft)).digest("hex");
+
+/** The draft a published version stands for. */
+function draftFromSnapshot(snapshot: Record<string, unknown>): StoreDraft {
+  return {
+    layout: normalizeStoreLayout(snapshot.layout) ?? layoutFromLegacy({ accent_color: snapshot.accentColor, theme: snapshot.theme }),
+    footer: normalizeStorefrontFooterConfig(snapshot.footer),
+    featuredProductIds: z.array(z.string().uuid()).catch([]).parse(snapshot.featuredProductIds),
+  };
+}
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 async function loadRow(supabase: SupabaseClient, organizationId: string) {
@@ -125,57 +143,23 @@ export async function getStoreBuilderState(supabase: SupabaseClient, ctx: Tenant
     // A never-published store always has something to publish once a draft exists.
     hasUnpublishedChanges: Boolean(row?.draft_layout) && (!publishedLayout || !same(draft, live)),
     businessCategory: (row?.business_category as string | null) ?? null,
+    draftDigest: digestOf(draft),
   };
 }
 
-async function assertOwnProducts(supabase: SupabaseClient, organizationId: string, ids: string[]) {
-  const unique = [...new Set(ids)];
-  if (!unique.length) return;
-  const { count, error } = await supabase
-    .from("products")
-    .select("id", { count: "exact", head: true })
-    .eq("organization_id", organizationId)
-    .in("id", unique);
-  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
-  if ((count ?? 0) !== unique.length) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "One or more products were not found.");
-}
-
-async function assertOwnCategories(supabase: SupabaseClient, organizationId: string, ids: string[]) {
-  const unique = [...new Set(ids)];
-  if (!unique.length) return;
-  const { count, error } = await supabase
-    .from("product_categories")
-    .select("id", { count: "exact", head: true })
-    .eq("organization_id", organizationId)
-    .in("id", unique);
-  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
-  if ((count ?? 0) !== unique.length) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "One or more categories were not found.");
-}
-
-/** Every product/category id these sections point at, except featured_products.productIds: only store pages use that list. */
-export function sectionReferences(sections: LayoutSection[]) {
-  const productIds = new Set<string>();
-  const categoryIds = new Set<string>();
-  for (const section of sections) {
-    const settings = section.settings as Record<string, unknown>;
-    if (section.type === "video_shopping") {
-      for (const video of (settings.videos as Array<{ productIds: string[] }>) ?? []) video.productIds.forEach((id) => productIds.add(id));
-    }
-    if (section.type === "collection" && typeof settings.categoryId === "string") categoryIds.add(settings.categoryId);
-    if (section.type === "category_grid") ((settings.categoryIds as string[]) ?? []).forEach((id) => categoryIds.add(id));
-  }
-  return { productIds, categoryIds };
-}
-
-/** Every product/category id a draft references must belong to this merchant. */
-async function assertDraftReferences(supabase: SupabaseClient, organizationId: string, draft: StoreDraft) {
+/** The draft without products and categories that were deleted or belong to another store. */
+async function withoutMissingReferences(supabase: SupabaseClient, organizationId: string, draft: StoreDraft): Promise<StoreDraft> {
   const { productIds, categoryIds } = sectionReferences(draft.layout.sections);
   for (const id of draft.featuredProductIds) productIds.add(id);
-  for (const link of draft.layout.header.menu) if (link.kind === "category") categoryIds.add(link.value);
-  await Promise.all([
-    assertOwnProducts(supabase, organizationId, [...productIds]),
-    assertOwnCategories(supabase, organizationId, [...categoryIds].filter((id) => z.string().uuid().safeParse(id).success)),
-  ]);
+  // The database refuses the whole lookup when one value is not an id. Such a link opens nothing, so it is taken out too.
+  for (const link of draft.layout.header.menu) if (link.kind === "category" && z.string().uuid().safeParse(link.value).success) categoryIds.add(link.value);
+  const own = await loadOwnReferences(supabase, organizationId, { productIds, categoryIds }, (error) => new AppError(ERROR_CODES.VALIDATION_ERROR, error.message));
+  const menu = draft.layout.header.menu.flatMap((link) => (link.kind === "category" ? keepOwn([link.value], own.categories).map((value) => ({ ...link, value })) : [link]));
+  return {
+    ...draft,
+    layout: { ...draft.layout, header: { ...draft.layout.header, menu }, sections: withoutMissing(draft.layout.sections, own) },
+    featuredProductIds: keepOwn(draft.featuredProductIds, own.products),
+  };
 }
 
 export function parseDraft(input: z.infer<typeof storeDraftSchema>): StoreDraft {
@@ -198,8 +182,9 @@ function assertNotStale(row: Record<string, unknown> | null, expected: string | 
 }
 
 export async function saveStoreDraft(supabase: SupabaseClient, ctx: TenantContext, input: z.infer<typeof storeDraftSchema>) {
-  const draft = parseDraft(input);
-  await assertDraftReferences(supabase, ctx.organizationId, draft);
+  const parsed = parseDraft(input);
+  assertOwnPhotos(parsed.layout.sections, ctx.organizationId);
+  const draft = await withoutMissingReferences(supabase, ctx.organizationId, parsed);
   const row = await loadRow(supabase, ctx.organizationId);
   assertNotStale(row, input.expectedDraftUpdatedAt);
   const { error } = await supabase
@@ -231,9 +216,10 @@ export async function publishStoreDraft(supabase: SupabaseClient, ctx: TenantCon
   const row = await loadRow(supabase, ctx.organizationId);
   if (!row?.draft_layout) throw new AppError(ERROR_CODES.VALIDATION_ERROR, "There are no changes to publish.");
   assertNotStale(row, input.expectedDraftUpdatedAt);
-  const draft = draftFromRow(row);
-  // Re-check ownership at publish time: products may have been deleted since the draft was saved.
-  await assertDraftReferences(supabase, ctx.organizationId, draft);
+  const stored = draftFromRow(row);
+  assertOwnPhotos(stored.layout.sections, ctx.organizationId);
+  // Products may have been deleted since the draft was saved.
+  const draft = await withoutMissingReferences(supabase, ctx.organizationId, stored);
   const legacy = legacyColumnsFromDraft(draft);
   const { error } = await supabase.rpc("publish_storefront_layout", {
     p_organization_id: ctx.organizationId,
@@ -292,6 +278,8 @@ export async function listStoreLayoutVersions(supabase: SupabaseClient, ctx: Ten
       themeId: layout?.themeId ?? null,
       sectionCount: layout?.sections.length ?? 0,
       accentColor: (snapshot.accentColor as string | null) ?? null,
+      // As it is read back once it is the draft.
+      draftDigest: digestOf(draftFromRow({ draft_layout: draftFromSnapshot(snapshot) })),
     };
   });
 }
@@ -308,19 +296,8 @@ export async function restoreStoreLayoutVersion(supabase: SupabaseClient, ctx: T
   if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
   if (!data) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Version not found.");
   const snapshot = (data.snapshot ?? {}) as Record<string, unknown>;
-  const legacyRow = { accent_color: snapshot.accentColor, theme: snapshot.theme };
-  const layout = normalizeStoreLayout(snapshot.layout) ?? layoutFromLegacy(legacyRow);
-  const featured = z.array(z.string().uuid()).catch([]).parse(snapshot.featuredProductIds);
-  // Products deleted since that version can't be featured any more.
-  const { data: existing } = featured.length
-    ? await supabase.from("products").select("id").eq("organization_id", ctx.organizationId).in("id", featured)
-    : { data: [] as Array<{ id: string }> };
-  const alive = new Set((existing ?? []).map((row) => String(row.id)));
-  const draft: StoreDraft = {
-    layout,
-    footer: normalizeStorefrontFooterConfig(snapshot.footer),
-    featuredProductIds: featured.filter((id) => alive.has(id)),
-  };
+  // Products and categories may have been deleted since that version.
+  const draft = await withoutMissingReferences(supabase, ctx.organizationId, draftFromSnapshot(snapshot));
   const { error: saveError } = await supabase
     .from("storefront_settings")
     .upsert({ organization_id: ctx.organizationId, draft_layout: draft, draft_updated_at: new Date().toISOString() }, { onConflict: "organization_id" });

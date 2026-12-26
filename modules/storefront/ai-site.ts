@@ -22,13 +22,24 @@ import {
   type SectionType,
   type StoreLayout,
 } from "./layout/schema";
-import { BUSINESS_CATEGORIES, STORE_THEMES, findTheme, hasMerchantContent, themedHeader } from "./layout/themes";
+import { AI_THEMES, BUSINESS_CATEGORIES, findTheme, hasMerchantContent, roomForNew, themedHeader } from "./layout/themes";
 import { videoEmbed } from "./layout/video";
 
 export const AI_CREDIT_REASON_SITE_BUILDER = "AI_SITE_BUILDER";
 export const AI_SITE_PROMPT_MAX = 1200;
-/** Sections only the merchant may add, so the AI can't invent answers or contact details. */
-const AI_EXCLUDED_SECTIONS: SectionType[] = ["contact_details", "faq", "image_text"];
+/** Sections only the merchant may add, so the AI can't invent answers, contact details, claims or photos. */
+const AI_EXCLUDED_SECTIONS: SectionType[] = [
+  "contact_details",
+  "faq",
+  "image_text",
+  "photo_strip",
+  "scrolling_words",
+  "product_spotlight",
+  "before_after",
+  "shop_look",
+  "tile_mosaic",
+  "story_steps",
+];
 
 export const aiSiteRequestSchema = z.object({
   prompt: z.string().trim().min(10, "Describe your store in a sentence or two.").max(AI_SITE_PROMPT_MAX),
@@ -85,11 +96,11 @@ const SECTION_GUIDE = `Section types and their "settings" keys (all text optiona
 - countdown: { eyebrow, title, body, ctaLabel }  (only if the merchant mentions a sale or drop)
 - catalog: { title }  (always last)`;
 
-function systemPrompt(themeIds: string[]) {
+export function systemPrompt() {
   return `You are a senior e-commerce designer building a high-converting Shopify-quality storefront for an Indian D2C merchant on PostBus.
 Return ONE JSON object only, no markdown, with keys:
 {
-  "themeId": one of ${JSON.stringify(themeIds)},
+  "themeId": one of ${JSON.stringify(AI_THEMES.map((t) => t.id))},
   "tokens": { "accent": "#hex", "secondary": "#hex", "background": "#hex (light)", "ink": "#hex (dark, readable on background)", "font": "geist|inter|manrope|poppins|playfair|dm-serif", "headingFont": same set, "radius": "sharp|rounded|pill", "card": "plain|bordered|elevated", "header": "classic|centered|minimal|inline|split", "density": "comfortable|compact", "mobileNav": boolean },
   "announcement": { "text": "short offer or delivery line", "style": "static|marquee" },
   "sections": [ { "type": "...", "settings": { ... } } ],
@@ -158,12 +169,12 @@ export function contrastRatio(a: string, b: string) {
  */
 export function buildLayoutFromAi(raw: unknown, store: StoreContext, brief: string, requestedTheme: string, current: StoreLayout | null) {
   const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const themeId = requestedTheme !== "auto" && STORE_THEMES.some((t) => t.id === requestedTheme)
+  const themeId = requestedTheme !== "auto" && AI_THEMES.some((t) => t.id === requestedTheme)
     ? requestedTheme
-    : STORE_THEMES.some((t) => t.id === data.themeId) ? String(data.themeId) : "classic";
+    : AI_THEMES.some((t) => t.id === data.themeId) ? String(data.themeId) : "classic";
   const theme = findTheme(themeId);
   const aiTokens = layoutTokensSchema.partial().safeParse(data.tokens);
-  let tokens: LayoutTokens = layoutTokensSchema.parse({ ...theme.tokens, ...(aiTokens.success ? stripUndefined(aiTokens.data) : {}) });
+  let tokens: LayoutTokens = layoutTokensSchema.parse({ ...theme.tokens, ...(aiTokens.success ? stripUndefined(aiTokens.data) : {}), scale: theme.tokens.scale });
   if (contrastRatio(tokens.ink, tokens.background) < 4.5 || luminance(tokens.background) < 0.6) {
     tokens = { ...tokens, background: theme.tokens.background, ink: theme.tokens.ink };
   }
@@ -178,14 +189,24 @@ export function buildLayoutFromAi(raw: unknown, store: StoreContext, brief: stri
     const type = (item as { type?: unknown }).type as SectionType;
     if (!SECTION_TYPES.includes(type) || AI_EXCLUDED_SECTIONS.includes(type)) continue;
     const settings = { ...(((item as { settings?: unknown }).settings ?? {}) as Record<string, unknown>) };
-    if (type === "hero" && settings.style === "covers" && !store.hasCovers) settings.style = "intro";
+    if (type === "hero") {
+      if ((settings.style === "covers" && !store.hasCovers) || settings.style === "moving" || settings.style === "duo") settings.style = "intro";
+      settings.photos = [];
+    }
     if (type === "category_grid") settings.categoryIds = (Array.isArray(settings.categoryIds) ? settings.categoryIds : []).filter((id) => categoryIds.has(String(id)));
     if (type === "collection" && !categoryIds.has(String(settings.categoryId))) continue;
     if (type === "bundles" && !store.hasBundles) continue;
     if (type === "promo_banner" || type === "hero") settings.imageUrl = "";
-    if (type === "featured_products") settings.productIds = [];
+    if (type === "featured_products") {
+      settings.productIds = [];
+      settings.autoFill = false;
+      if (settings.display === "tall") settings.display = "rail";
+    }
     if (type === "testimonials") settings.items = []; // real reviews only, added by the merchant
-    if (type === "countdown") settings.endsAt = null; // no invented deadlines
+    if (type === "countdown") {
+      settings.endsAt = null; // no invented deadlines
+      settings.style = "standard";
+    }
     if (type === "video_shopping") {
       const videos = (Array.isArray(settings.videos) ? settings.videos : []) as Array<Record<string, unknown>>;
       settings.videos = videos
@@ -196,15 +217,25 @@ export function buildLayoutFromAi(raw: unknown, store: StoreContext, brief: stri
     sections.push(makeSection(type, undefined, settings as never));
   }
   if (!sections.some((s) => s.type === "hero")) sections.unshift(makeSection("hero", undefined, { style: store.hasCovers ? "covers" : "intro" }));
-  const withoutCatalog = sections.filter((s) => s.type !== "catalog");
-  // Keep anything the merchant filled in by hand (reviews, videos, story), hidden, so nothing is lost.
-  const kept = (current?.sections ?? []).filter(hasMerchantContent).map((s) => ({ ...s, visible: false }));
-  const ordered = normalizeSections([...withoutCatalog, ...kept, makeSection("catalog", "catalog")]);
+  const currentSections = current?.sections ?? [];
+  const currentHero = currentSections.find((s): s is LayoutSection<"hero"> => s.type === "hero");
+  const withoutCatalog = sections
+    .filter((s) => s.type !== "catalog")
+    .map((s) => (s.type === "hero" && currentHero ? ({ ...s, settings: { ...s.settings, photos: currentHero.settings.photos } } as LayoutSection) : s));
+  // What the merchant filled in by hand (reviews, videos, story) is kept, hidden. Not kept: hero text, trust badges when
+  // the AI wrote its own, because a store has only one of each, and countdowns with no end date, which earlier AI designs leave.
+  const isUndatedCountdown = (s: LayoutSection) => s.type === "countdown" && !(s as LayoutSection<"countdown">).settings.endsAt;
+  const kept = currentSections.filter((s) => hasMerchantContent(s) && !isUndatedCountdown(s)).map((s) => ({ ...s, visible: false }));
+  // The new hero replaces the kept one, and is the last of the new sections to be left out because it has the merchant's photos.
+  const room = roomForNew(kept.filter((s) => s.type !== "hero").length + 1);
+  const added = new Set([...withoutCatalog].sort((a, b) => Number(b.type === "hero") - Number(a.type === "hero")).slice(0, room));
+  const ordered = normalizeSections([...withoutCatalog.filter((s) => added.has(s)), ...kept, makeSection("catalog", "catalog")]);
 
   const announcement = (data.announcement ?? {}) as Record<string, unknown>;
   const base = storeLayoutSchema.parse({
     themeId,
     tokens,
+    motion: current?.motion,
     sections: ordered,
     header: {
       announcement: { enabled: typeof announcement.text === "string" && announcement.text.trim().length > 0, text: announcement.text, style: announcement.style },
@@ -292,7 +323,7 @@ export async function generateAiSite(supabase: SupabaseClient, ctx: TenantContex
   const [store, state] = await Promise.all([loadStoreContext(supabase, ctx), getStoreBuilderState(supabase, ctx)]);
   let built: ReturnType<typeof buildLayoutFromAi>;
   try {
-    const content = await callModel(config, systemPrompt(STORE_THEMES.map((t) => t.id)), userPrompt(input, store));
+    const content = await callModel(config, systemPrompt(), userPrompt(input, store));
     built = buildLayoutFromAi(extractJsonObject(content), store, input.prompt, input.themeId, state.draft.layout);
   } catch (error) {
     if (error instanceof AppError) throw error;
