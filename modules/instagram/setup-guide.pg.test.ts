@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -20,6 +20,7 @@ let admin: SupabaseClient;
 const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await pg.query<T>(sql, params)).rows;
 const list = async (sql: string) => (await rows<{ v: string }>(`${sql} order by 1`)).map((row) => row.v);
 
+const MENTION = "https://lookaside.fbsbx.com/mention";
 async function customer(org: string, igsid: string, username: string, text: string) {
   const [{ id, connection_id }] = await rows<{ id: string; connection_id: string }>(
     "insert into instagram_chats (organization_id, connection_id, customer_igsid, username) select $1, id, $2, $3 from instagram_connections where organization_id = $1 returning id, connection_id",
@@ -27,11 +28,12 @@ async function customer(org: string, igsid: string, username: string, text: stri
   );
   const tag = `${org === ORG ? "ours" : "theirs"}:${username}`;
   await rows("select instagram_save_message(p_org => $1, p_chat => $2, p_sender => 'customer', p_status => 'received', p_at => now(), p_text => $3, p_mid => $4)", [org, id, text, tag]);
+  await rows("update instagram_messages set mention_url = $2 where ig_message_id = $1", [tag, `${MENTION}/${tag}`]);
   await rows("insert into instagram_rule_sends (organization_id, connection_id, kind, person_id, target_id) values ($1, $2, 'comment', $3, 'post')", [org, connection_id, igsid]);
   await rows("insert into notifications (organization_id, type, title, body, entity_type, entity_id) values ($1, 'instagram.needs_you', 't', $2, 'instagram_chat', $3)", [org, tag, id]);
   await rows("insert into instagram_clicks (code, organization_id, chat_id) values ($2, $1, $3)", [org, tag, id]);
   for (const [kind, payload] of [
-    ["message", { igsid, text }],
+    ["message", { igsid, text, mentionUrl: `${MENTION}/${tag}` }],
     ["comment", { from: { id: igsid, username }, text }],
     // Meta can give a commenter another id than a writer.
     ["comment-2", { from: { id: `other-${igsid}`, username: username.toUpperCase() }, text }],
@@ -109,6 +111,9 @@ it("deletes one customer of one shop and nobody else", async () => {
   const keys = (tag: string) => rows("select count(*)::int as sends, count(distinct person_key)::int as keys from instagram_campaign_sends where media_id like $1", [`${tag}:%`]);
   expect([await keys("ours:asha.k"), await keys("ours:ravi"), await keys("theirs:asha.k")]).toEqual([[{ sends: 5, keys: 5 }], [{ sends: 5, keys: 1 }], [{ sends: 5, keys: 1 }]]);
   expect(await rows(find)).toEqual([]);
+  // Nor the link to a story in which they mentioned the shop.
+  const links = async (tag: string) => [await list(`select mention_url as v from instagram_messages where mention_url like '%${tag}'`), await list(`select dedupe_key as v from instagram_events where payload::text like '%${MENTION}/${tag}%'`)];
+  expect([await links("ours:asha.k"), await links("ours:ravi")]).toEqual([[[], []], [[`${MENTION}/ours:ravi`], ["ours:ravi:message"]]]);
   // Instagram repeats the event: its key is still known, so it is not saved again, and nothing works on the empty one.
   expect(await rows("select status, payload from instagram_events where dedupe_key = 'ours:asha.k:message'")).toEqual([{ status: "done", payload: {} }]);
   expect(await rows("insert into instagram_events (dedupe_key, organization_id, connection_id, kind, payload) select 'ours:asha.k:message', organization_id, id, 'message', '{\"text\":\"again\"}' from instagram_connections where organization_id = $1 on conflict (dedupe_key) do nothing returning id", [ORG])).toEqual([]);
@@ -186,4 +191,9 @@ it("deletes one shop as a request from Meta does, and leaves the other shop alon
     notices: ["theirs:asha.k"],
     clicks: ["ours:asha.k", "ours:ravi", "theirs:asha.k"],
   });
+});
+
+it("lists every Instagram migration, in order", () => {
+  const files = readdirSync("supabase/migrations").filter((name) => /^20261227.*_instagram/.test(name)).sort();
+  expect([...guide.matchAll(/^ *\| `(\d+_instagram\w*\.sql)` \|/gm)].map((match) => match[1])).toEqual(files);
 });

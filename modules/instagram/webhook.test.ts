@@ -71,8 +71,8 @@ it("never accepts a signature made with an empty secret", () => {
 
 describe("reading events", () => {
   it("reads text, media, story replies and story mentions", () => {
-    const base = { key: `${IG}:message:m1`, igUserId: IG, at, kind: "message", igsid: CUSTOMER, mid: "m1", text: null, media: null, story: null, mention: false };
-    const attachments = (type: string) => ({ attachments: [{ type, payload: { url: "https://cdn.test/x" } }] });
+    const base = { key: `${IG}:message:m1`, igUserId: IG, at, kind: "message", igsid: CUSTOMER, mid: "m1", text: null, media: null, story: null, mention: false, mentionUrl: null };
+    const attachments = (type: string, url = "https://cdn.test/x") => ({ attachments: [{ type, payload: { url } }] });
     expect(parseEvents(message({ text: "Price?" }))).toEqual([{ ...base, text: "Price?" }]);
     expect(parseEvents(message(attachments("image")))).toEqual([{ ...base, media: "photo" }]);
     expect(parseEvents(message(attachments("audio")))).toEqual([{ ...base, media: "voice" }]);
@@ -81,7 +81,10 @@ describe("reading events", () => {
     expect(parseEvents(message({ text: "Nice", reply_to: { story: { id: "story-1", url: "https://cdn.test/s" } } }))).toEqual([
       { ...base, text: "Nice", story: { id: "story-1" } },
     ]);
-    expect(parseEvents(message(attachments("story_mention")))).toEqual([{ ...base, mention: true }]);
+    expect(parseEvents(message(attachments("story_mention")))).toEqual([{ ...base, mention: true, mentionUrl: "https://cdn.test/x" }]);
+    for (const url of ["http://cdn.test/x", "javascript:alert(1)", "", null]) {
+      expect(parseEvents(message(attachments("story_mention", url as string)))).toEqual([{ ...base, mention: true }]);
+    }
   });
 
   it("reads echoes, unsent messages and button taps", () => {

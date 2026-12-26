@@ -170,7 +170,7 @@ async function openingLine(admin: SupabaseClient, conn: Connection) {
 type Outgoing = { organizationId: string; chatId: string; sender: Sender; sentBy?: string | null; text: string | null; cards: Card[] | null; sendKey?: string; answers?: string[]; chargeable?: boolean };
 
 /** The message sent with this key, unless Instagram refused it. */
-async function findSend(admin: SupabaseClient, organizationId: string, sendKey: string) {
+export async function findSend(admin: SupabaseClient, organizationId: string, sendKey: string) {
   return unwrap<{ send_status: SendStatus; chargeable: boolean } | null>(
     "find a send",
     await admin
@@ -239,6 +239,8 @@ async function deliver(admin: SupabaseClient, conn: Connection, token: string, t
   const id = sendKey ? await beginSendOnce(admin, { ...message, sendKey }) : await beginSend(admin, message);
   if (!id) {
     const before = await findSend(admin, organizationId, sendKey!);
+    // Nothing went out under this key: another answer to one of these messages was first. The caller looks again later.
+    if (!before && message.answers) throw new Error("Instagram: a message has an answer already.");
     return before?.send_status === "sent" ? "sent" : "unknown";
   }
   let result: { igMessageId: string } | { failed: InstagramError };
@@ -356,6 +358,8 @@ async function readMessages(admin: SupabaseClient, chat: Chat): Promise<Message[
   return rows.reverse();
 }
 
+/** The customer messages that these answer, or may have answered. */
+const coveredBy = (messages: Message[]) => new Set(messages.flatMap(({ send_status: status, answers }) => (status === "failed" ? [] : (answers ?? []))));
 /** An unsent message has nothing left. */
 const hasContent = (message: HistoryMessage) => Boolean(message.text || message.media || message.cards?.length);
 const earlier = (a: string, b: string) => (time(b) < time(a) ? b : a);
@@ -432,10 +436,8 @@ function replyKey(chatId: string, waiting: Message[]) {
   return `${chatId}:${createHash("sha256").update(ids).digest("hex").slice(0, 32)}`;
 }
 
-const UNCLEAR = "Check this chat: we could not confirm the AI's reply.";
-
 /** A send whose result nobody knows is never repeated, so only the seller can look. At most one notice a day per chat. Never throws. */
-export async function tellUnclear(admin: SupabaseClient, organizationId: string, chatId: string): Promise<void> {
+export async function tellUnclear(admin: SupabaseClient, organizationId: string, chatId: string, what = "the AI's reply"): Promise<void> {
   const type = "instagram.check_chat";
   try {
     const told = unwrap<unknown[]>(
@@ -456,7 +458,7 @@ export async function tellUnclear(admin: SupabaseClient, organizationId: string,
         organization_id: organizationId,
         type,
         title: "Check a chat on Instagram",
-        body: UNCLEAR,
+        body: `Check this chat: we could not confirm ${what}.`,
         entity_type: "instagram_chat",
         entity_id: chatId,
       })
@@ -500,7 +502,7 @@ async function finishEarlierRun(admin: SupabaseClient, { chat }: Held): Promise<
 }
 
 /** Whether this account may send automatic messages of this kind. The plan is checked apart, and for AI replies also what pays for them. */
-export function isSwitchedOn(conn: Connection | null, connectionId: string, kind: "aiOn" | "commentsOn"): conn is Connection {
+export function isSwitchedOn(conn: Connection | null, connectionId: string, kind: "aiOn" | "commentsOn" | "storiesOn"): conn is Connection {
   return conn?.id === connectionId && conn.status === "CONNECTED" && conn[kind] && isInstagramOpenForOrg(conn.organizationId);
 }
 
@@ -519,10 +521,13 @@ async function checkAgain(admin: SupabaseClient, held: Held, before: Message[], 
   if (!chat || chat.reply_lock_until !== held.lock) return "lost";
   if (blocked(conn, chat, asked)) return "stop";
   if (time(conn!.sendAfter) > Date.now()) return "wait";
+  const covered = coveredBy(now);
+  // A story rule answered one of them meanwhile. The next pass answers the rest, if there is any.
+  if (asked.some(({ id: askedId }) => covered.has(askedId))) return "again";
   const known = new Map(before.map((message) => [message.id, message]));
   const changed = now.some((message) => {
     const old = known.get(message.id);
-    return message.direction === "inbound" && (!old || hasContent(old) !== hasContent(message));
+    return message.direction === "inbound" && (old ? hasContent(old) !== hasContent(message) : !covered.has(message.id));
   });
   if (!chat.reply_due_at && !changed) return "send";
   // Someone who writes without a pause would get no answer, and each try costs an AI call. The next pass answers the rest.
@@ -597,11 +602,16 @@ async function answer(admin: SupabaseClient, held: Held, chatFetch?: ChatFetch):
 
   const stuck = await finishEarlierRun(admin, held);
   const messages = await readMessages(admin, chat);
-  const covered = new Set(messages.flatMap(({ send_status: status, answers }) => (status === "failed" ? [] : (answers ?? []))));
+  const covered = coveredBy(messages);
   if (held.crashed) {
     // A newer message may have moved reply_since while the dead run still had older ones to answer.
-    const last = messages.findLastIndex((message) => covered.has(message.id) || (message.direction === "outbound" && message.send_status !== "failed" && !message.answers));
-    const first = messages.slice(last + 1).find((message) => message.direction === "inbound");
+    // A story rule answers one message only, so what came before that one still waits.
+    const byOthers = coveredBy(messages.filter(({ sender }) => sender !== "rule"));
+    const isRuleCards = ({ sender, cards }: Message) => sender === "rule" && Boolean(cards);
+    const last = messages.findLastIndex(
+      (message) => byOthers.has(message.id) || (message.direction === "outbound" && message.send_status !== "failed" && !message.answers && !isRuleCards(message))
+    );
+    const first = messages.slice(last + 1).find((message) => message.direction === "inbound" && !covered.has(message.id));
     if (first) held.since = earlier(held.since, first.created_at);
   }
   // An older message that arrives late moves reply_since back. What was answered since then stays answered.

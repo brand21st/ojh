@@ -288,6 +288,16 @@ export async function listPosts(token: string, igUserId: string, after?: string)
   return { posts, next: paging?.next ? asText(paging.cursors?.after) : null };
 }
 
+/** The stories that are live now. Meta leaves out live videos and stories that the account shared again. */
+export async function listStories(token: string, igUserId: string): Promise<Post[]> {
+  const action = "list stories";
+  const { body, captionRefused } = await readPosts(token, `${encodeURIComponent(igUserId)}/stories`, action);
+  if (!Array.isArray(body.data)) throw unreadable(action);
+  return body.data
+    .map((row: unknown) => (row && typeof row === "object" ? toPost(row as Json, captionRefused) : null))
+    .filter((story): story is Post => story !== null);
+}
+
 /** Null only when Meta says the post does not exist or cannot be seen. Any other failure throws. */
 export async function getPost(token: string, mediaId: string): Promise<Post | null> {
   const action = "read post";

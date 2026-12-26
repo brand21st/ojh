@@ -14,6 +14,7 @@ import {
 import { handleComment } from "@/modules/instagram/comments";
 import { loadConnection, type Connection } from "@/modules/instagram/connection";
 import { unwrap } from "@/modules/instagram/db";
+import { handleStoryMessage } from "@/modules/instagram/stories";
 import { eventKey, type IgEvent } from "@/modules/instagram/webhook";
 
 const ECHO_RETRY_MS = 20_000;
@@ -66,10 +67,10 @@ async function forget(admin: SupabaseClient, conn: Connection, mid: string) {
       "find an event",
       await events().select("payload").eq("organization_id", conn.organizationId).eq("dedupe_key", key).maybeSingle()
     );
-    if (!saved || saved.payload.text == null) continue;
+    if (!saved || (saved.payload.text == null && saved.payload.mentionUrl == null)) continue;
     unwrap(
       "clear an event",
-      await events().update({ payload: { ...saved.payload, text: null } }).eq("organization_id", conn.organizationId).eq("dedupe_key", key)
+      await events().update({ payload: { ...saved.payload, text: null, ...(saved.payload.mentionUrl ? { mentionUrl: null } : {}) } }).eq("organization_id", conn.organizationId).eq("dedupe_key", key)
     );
   }
 }
@@ -114,6 +115,11 @@ async function handle(admin: SupabaseClient, conn: Connection, event: IgEvent, a
     case "postback": {
       const chat = await recordCustomerMessage(admin, conn, event);
       await forgetIfUnsent(admin, conn, event.mid);
+      if (event.kind === "message" && (event.story || event.mention)) {
+        const result = await handleStoryMessage(admin, conn, event, chat.chatId);
+        if (typeof result === "object") return result;
+      }
+      // Also after a story's own answer: an earlier question can still wait.
       return chat;
     }
     case "echo": {

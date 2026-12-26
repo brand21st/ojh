@@ -20,6 +20,8 @@ export type IgEvent = {
       media: "photo" | "voice" | "other" | null;
       story: { id: string } | null;
       mention: boolean;
+      /** Where Instagram shows the story that mentions the shop. Never opened, logged or given to the AI. */
+      mentionUrl: string | null;
     }
   | { kind: "echo"; igsid: string; mid: string; text: string | null }
   | { kind: "deleted"; igsid: string; mid: string }
@@ -54,6 +56,12 @@ const asId = (value: unknown) => (typeof value === "string" && value ? value : n
 const asText = (value: unknown) =>
   typeof value === "string" && value ? Buffer.from(value.replaceAll("\0", ""), "utf8").toString("utf8") || null : null;
 
+/** Null unless it is a full https address. */
+function asLink(value: unknown) {
+  const text = asText(value);
+  return text && URL.canParse(text) && new URL(text).protocol === "https:" ? text : null;
+}
+
 /** Meta uses seconds in some places and milliseconds in others. A future time would keep the 24-hour window open too long. */
 function asDate(value: unknown, fallback?: unknown): Date {
   const number = [value, fallback].find((item): item is number => typeof item === "number" && item > 0);
@@ -87,7 +95,8 @@ function readMessaging(igUserId: string, item: Json, entryTime: unknown): IgEven
   const text = asText(message.text);
   if (outgoing) return { ...base("echo"), text };
 
-  const types = asList(message.attachments).map((attachment) => String(attachment.type));
+  const attachments = asList(message.attachments);
+  const types = attachments.map((attachment) => String(attachment.type));
   const mention = types.includes("story_mention");
   const storyId = asId(asObject(asObject(message.reply_to).story).id);
   return {
@@ -96,6 +105,7 @@ function readMessaging(igUserId: string, item: Json, entryTime: unknown): IgEven
     media: mention || (text && !types.length) ? null : (MEDIA[types[0]] ?? "other"),
     story: storyId ? { id: storyId } : null,
     mention,
+    mentionUrl: mention ? asLink(asObject(attachments[types.indexOf("story_mention")].payload).url) : null,
   };
 }
 

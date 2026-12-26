@@ -139,12 +139,28 @@ async function markAnswers(admin: SupabaseClient, organizationId: string, chatId
 }
 
 /** Opens the 24-hour window and asks for a reply. The reply run decides whether AI may answer. */
-export function recordCustomerMessage(admin: SupabaseClient, conn: Connection, event: CustomerEvent): Promise<{ chatId: string }> {
+export async function recordCustomerMessage(admin: SupabaseClient, conn: Connection, event: CustomerEvent): Promise<{ chatId: string }> {
   const content =
     event.kind === "postback"
       ? { text: event.title || null, media: event.title ? null : "other" }
       : { text: event.text, media: event.mention ? "story_mention" : event.media };
-  return record(admin, conn, event.igsid, { sender: "customer", status: "received", at: event.at, mid: event.mid, ...content });
+  const chat = await record(admin, conn, event.igsid, { sender: "customer", status: "received", at: event.at, mid: event.mid, ...content });
+  if (event.kind === "message" && event.mentionUrl) await saveMentionUrl(admin, conn, event.mid, event.mentionUrl);
+  return chat;
+}
+
+/** Apart from the message, which is saved once: a crash in between is repaired when the event is taken again. */
+async function saveMentionUrl(admin: SupabaseClient, conn: Connection, mid: string, url: string) {
+  unwrap(
+    "save the link of a mention",
+    await admin
+      .from("instagram_messages")
+      .update({ mention_url: url })
+      .eq("organization_id", conn.organizationId)
+      .eq("ig_message_id", mid)
+      // Not when it was unsent meanwhile.
+      .eq("media", "story_mention")
+  );
 }
 
 /** A message the seller typed in the Instagram app. Pauses AI in that chat. */
@@ -324,12 +340,15 @@ export async function currentCampaignSend(admin: SupabaseClient, organizationId:
   return { id: send.id, campaignId: send.campaign_id, mediaId: send.media_id, productIds: [...new Set(clicks.flatMap(({ product_id: id }) => id ?? []))] };
 }
 
-// ---------------------------------------------------------------- unsent messages
+// ---------------------------------------------------------------- replies that are due
 
-type Content = { text: string | null; media: string | null };
+type Row = { id: string; direction: "inbound" | "outbound"; text: string | null; media: string | null; send_status: string; answers: string[] | null };
 
-/** Clears `reply_due_at` when every message it was set for has been unsent. */
-async function cancelEmptyReply(admin: SupabaseClient, organizationId: string, chatId: string) {
+/**
+ * Clears `reply_due_at` when no message it was set for still waits: each was unsent, has an answer, or is `handledId`.
+ * A mention alone is not a question, so it does not wait.
+ */
+export async function stopWaiting(admin: SupabaseClient, organizationId: string, chatId: string, handledId?: string): Promise<void> {
   const chat = unwrap<{ reply_due_at: string | null; reply_since: string | null } | null>(
     "read a chat",
     await admin
@@ -340,17 +359,18 @@ async function cancelEmptyReply(admin: SupabaseClient, organizationId: string, c
       .maybeSingle()
   );
   if (!chat?.reply_due_at || !chat.reply_since) return;
-  const waiting = unwrap<Content[]>(
+  const rows = unwrap<Row[]>(
     "find waiting messages",
     await admin
       .from("instagram_messages")
-      .select("text, media")
+      .select("id, direction, text, media, send_status, answers")
       .eq("organization_id", organizationId)
       .eq("chat_id", chatId)
-      .eq("direction", "inbound")
       .gte("created_at", chat.reply_since)
   );
-  if (waiting.some((row) => row.text !== null || row.media !== null)) return;
+  const answered = new Set([handledId, ...rows.flatMap((row) => (row.send_status === "failed" ? [] : (row.answers ?? [])))]);
+  const waits = (row: Row) => row.direction === "inbound" && !answered.has(row.id) && (row.text !== null || (row.media !== null && row.media !== "story_mention"));
+  if (rows.some(waits)) return;
   unwrap(
     "cancel a reply",
     await admin
@@ -363,24 +383,40 @@ async function cancelEmptyReply(admin: SupabaseClient, organizationId: string, c
   );
 }
 
+/** Has the reply run look at a message from `since` when no reply is due and no run has the chat. It decides itself whether to answer. */
+export async function askForReply(admin: SupabaseClient, organizationId: string, chatId: string, since: string): Promise<void> {
+  unwrap(
+    "ask for a reply",
+    await admin
+      .from("instagram_chats")
+      .update({ reply_due_at: new Date().toISOString(), reply_since: since })
+      .eq("organization_id", organizationId)
+      .eq("id", chatId)
+      .is("reply_due_at", null)
+      .is("reply_lock_until", null)
+  );
+}
+
+// ---------------------------------------------------------------- unsent messages
+
 /** Removes what an unsent message said. The empty row stays, so the message is not saved again. */
 export async function removeMessage(admin: SupabaseClient, conn: Connection, mid: string): Promise<void> {
   const row = unwrap<{ chat_id: string } | null>(
     "remove a message",
     await admin
       .from("instagram_messages")
-      .update({ text: null, media: null, cards: null })
+      .update({ text: null, media: null, cards: null, mention_url: null })
       .eq("organization_id", conn.organizationId)
       .eq("ig_message_id", mid)
       .select("chat_id")
       .maybeSingle()
   );
-  if (row) await cancelEmptyReply(admin, conn.organizationId, row.chat_id);
+  if (row) await stopWaiting(admin, conn.organizationId, row.chat_id);
 }
 
 type NewSend = { organizationId: string; chatId: string; sender: Sender; text: string | null; cards: Card[] | null; sentBy?: string | null };
 
-/** Like `beginSend`, but null when a message with this key was sent, or may have been. Then do not send. */
+/** Like `beginSend`, but null when a message with this key, or another answer to one of `answers`, was sent, or may have been. Then do not send. */
 export function beginSendOnce(admin: SupabaseClient, input: NewSend & { sendKey: string; answers?: string[]; chargeable?: boolean }): Promise<string | null> {
   return saveMessage(admin, input.organizationId, { ...input, status: "sending", at: new Date() });
 }

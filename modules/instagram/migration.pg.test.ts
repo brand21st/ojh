@@ -84,7 +84,7 @@ describe("Instagram tables", () => {
       create table public.orders(id uuid primary key);
       insert into public.organizations values ('${ORG}'), ('${OTHER_ORG}');
     `);
-    for (const file of ["090000_instagram_automation", "094000_instagram_sweep", "100000_instagram_campaigns"]) await db.exec(readFileSync(`supabase/migrations/20261227${file}.sql`, "utf8"));
+    for (const file of ["090000_instagram_automation", "094000_instagram_sweep", "100000_instagram_campaigns", "120000_instagram_stories"]) await db.exec(readFileSync(`supabase/migrations/20261227${file}.sql`, "utf8"));
   }, 60_000);
   afterAll(() => db.close());
   beforeEach(async () => {

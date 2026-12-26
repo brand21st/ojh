@@ -111,6 +111,7 @@ Do not change this order.
    | `20261227096000_instagram_admin.sql` | Saving free replies | The admin card shows the numbers but cannot save |
    | `20261227100000_instagram_campaigns.sql` | Campaigns, their DMs, posts and post numbers | Connecting fails, chats are not answered, and the minute job does not work |
    | `20261227110000_instagram_analytics.sql` | The numbers of campaigns and of the whole account | The Campaigns and Analytics tabs fail |
+   | `20261227120000_instagram_stories.sql` | The link to a story that mentions the shop, and a guard against two automatic answers to one message | Messages that a customer unsends stay in PostBus, story mentions are not handled, and one message can get two answers |
 
    **Do not use an automatic "push new migrations" for these files.** The live database already has two later ones, `20261227150000` and `20261227160000`. An automatic push looks at the numbers, so it may refuse our files or skip them. Apply them by hand as described here, and check afterwards that each one was applied.
 

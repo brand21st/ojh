@@ -96,7 +96,7 @@ beforeAll(async () => {
     create table public.orders(id uuid primary key);
     insert into organizations values ('${ORG}', 'Demo Shop'), ('${OTHER_ORG}', 'Rival Traders');
   `);
-  for (const file of ["090000_instagram_automation", "094000_instagram_sweep", "100000_instagram_campaigns"]) {
+  for (const file of ["090000_instagram_automation", "094000_instagram_sweep", "100000_instagram_campaigns", "120000_instagram_stories"]) {
     await pg.exec(readFileSync(`supabase/migrations/20261227${file}.sql`, "utf8"));
   }
   mocks.db = createPgSupabase(pg, []);

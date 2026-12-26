@@ -8,6 +8,7 @@ import {
   getPost,
   getPostNumbers,
   listPosts,
+  listStories,
   refreshToken,
   replyToComment,
   sendCards,
@@ -303,6 +304,23 @@ describe("posts", () => {
   it("leaves stories out", async () => {
     reply({ data: [{ ...POST, id: "s-1", permalink: "https://www.instagram.com/stories/shop/1/" }, POST] });
     expect((await listPosts(TOKEN, IG)).posts.map((post) => post.id)).toEqual([POST.id]);
+  });
+
+  it("reads the live stories in the shape of a post", async () => {
+    const link = "https://www.instagram.com/stories/shop/1/";
+    refuse({ code: 100 });
+    reply({ data: [{ ...POST, caption: undefined, permalink: link }, { id: "2", media_type: "VIDEO", media_url: "https://cdn.test/v.mp4" }, null] });
+    expect(await listStories(TOKEN, IG)).toEqual([
+      { id: POST.id, permalink: link, thumbnailUrl: POST.media_url, caption: null, captionRefused: true, isReel: false, postedAt: "2026-12-20T18:10:00.000Z" },
+      { id: "2", permalink: null, thumbnailUrl: null, caption: null, captionRefused: true, isReel: false, postedAt: null },
+    ]);
+    const asked = new URL(call(1).url);
+    expect(asked.origin + asked.pathname).toBe(`https://graph.instagram.com/v27.0/${IG}/stories`);
+    expect(call(1).headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+    reply({ data: [] });
+    expect(await listStories(TOKEN, IG)).toEqual([]);
+    reply({});
+    expect(await failure(listStories(TOKEN, IG))).toMatchObject({ kind: "temporary" });
   });
 
   it("marks a post as a reel from its link", async () => {
