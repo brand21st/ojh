@@ -44,6 +44,31 @@ function cleanHeaders(request: NextRequest) {
   return headers;
 }
 
+/**
+ * Sentry's `tunnelRoute` (next.config.ts) sends this address on to Sentry, outside India, with the
+ * visitor's own headers: the sign-in cookie, IP address and page address. Only these are passed on.
+ */
+const SENTRY_TUNNEL = /^\/monitoring\/?$/i;
+const SENTRY_TUNNEL_HEADERS = [
+  "accept",
+  "content-encoding",
+  "content-length",
+  "content-type",
+  "host",
+  "origin",
+  "transfer-encoding",
+  "user-agent",
+];
+
+function sentryTunnelResponse(request: NextRequest) {
+  const headers = new Headers();
+  for (const name of SENTRY_TUNNEL_HEADERS) {
+    const value = request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  return secured(NextResponse.next({ request: { headers } }), request.nextUrl.pathname);
+}
+
 function appOrigin() {
   return (process.env.NEXT_PUBLIC_APP_URL ?? "https://www.postbus.in").replace(/\/$/, "");
 }
@@ -90,6 +115,8 @@ function storeHostResponse(request: NextRequest, label: string, store: ResolvedS
 }
 
 export async function proxy(request: NextRequest) {
+  if (SENTRY_TUNNEL.test(request.nextUrl.pathname)) return sentryTunnelResponse(request);
+
   const hostHeader = request.headers.get("host");
   const canonicalHost = requestHostname(hostHeader) || request.nextUrl.hostname.toLowerCase();
   const subdomain = parseTrackingSubdomain(hostHeader);
