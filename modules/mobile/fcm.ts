@@ -1,9 +1,10 @@
-import { createSign } from "node:crypto";
+import { createPrivateKey, createSign } from "node:crypto";
 import type { AlertMessage } from "@/modules/mobile/message";
 
 /**
  * Firebase Cloud Messaging over plain HTTP. FIREBASE_SERVICE_ACCOUNT holds the service account JSON,
- * as is or base64. Without it push is off and everything else keeps working.
+ * as is or base64, or only its private key when FIREBASE_PROJECT_ID and FIREBASE_CLIENT_EMAIL are set.
+ * Without it push is off and everything else keeps working.
  */
 type ServiceAccount = { project_id: string; client_email: string; private_key: string };
 
@@ -13,6 +14,22 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const TIMEOUT_MS = 10_000;
 
 let cached: { key: string; token: string; expiresAt: number } | null = null;
+
+/** The private key as people copy it out of the JSON: with or without its BEGIN/END lines, quotes or line breaks. */
+function readPrivateKeyOnly(value: string): ServiceAccount | null {
+  const project_id = process.env.FIREBASE_PROJECT_ID?.trim();
+  const client_email = process.env.FIREBASE_CLIENT_EMAIL?.trim();
+  if (!project_id || !client_email) return null;
+  const body = value.replace(/-----[A-Z ]+-----/g, "").replace(/\\n|["'\\\s]/g, "");
+  try {
+    // PKCS8 keys always begin with "MII"; a half-copied line break can leave an "n" before it.
+    const der = Buffer.from(body.replace(/^n(?=MII)/, ""), "base64");
+    const key = createPrivateKey({ key: der, format: "der", type: "pkcs8" });
+    return { project_id, client_email, private_key: String(key.export({ type: "pkcs8", format: "pem" })) };
+  } catch {
+    return null;
+  }
+}
 
 export function readServiceAccount(raw = process.env.FIREBASE_SERVICE_ACCOUNT): ServiceAccount | null {
   const value = raw?.trim();
@@ -26,7 +43,7 @@ export function readServiceAccount(raw = process.env.FIREBASE_SERVICE_ACCOUNT): 
       private_key: String(json.private_key).replace(/\\n/g, "\n"),
     };
   } catch {
-    return null;
+    return readPrivateKeyOnly(value);
   }
 }
 

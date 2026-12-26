@@ -36,7 +36,8 @@ To turn push on:
 
 1. Create a Firebase project and add an Android app with the package name `com.postbus.app`.
 2. Put its project ID, sender ID, API key and app ID in the config file.
-3. On the server, set `FIREBASE_SERVICE_ACCOUNT` to the service account JSON (secret).
+3. On the server, set `FIREBASE_SERVICE_ACCOUNT` to the service account JSON (secret). Its private key
+   alone also works when `FIREBASE_PROJECT_ID` and `FIREBASE_CLIENT_EMAIL` are set.
 4. Call `POST /api/cron/mobile-alerts` with the `CRON_SECRET` every minute.
 
 The server needs migration `20261227085000_mobile_app_alerts.sql` first.
