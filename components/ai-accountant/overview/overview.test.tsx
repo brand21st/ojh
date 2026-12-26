@@ -112,6 +112,7 @@ beforeEach(() => {
     addon: { status: "ACTIVE", currentPeriodEnd: null },
     quota: { included: 0, used: 0, remaining: 0 },
     gst: { registered: true, answered: true, gstin: "32ABCDE1234F1Z5", needsItemRates: true },
+    booksFrom: "2026-04-01",
     lastSyncedAt: UPDATED,
     update: { state: "idle" },
     counts: { activeProducts: 9, productsMissingRate: 0, productsMissingCost: 0, codToReview: 0 },
@@ -550,6 +551,8 @@ describe("the first visit", () => {
     queued = false;
     await open();
     expect(line()).toBe("This is taking longer than usual.");
+    expect(text()).toContain("Bringing in your orders");
+    expect(text()).not.toContain("in a few minutes");
     expect(text()).not.toContain("₹0");
     await click("Try again");
     expect(calls(POST)).toBe(1);

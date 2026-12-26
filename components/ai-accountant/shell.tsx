@@ -21,6 +21,7 @@ export type AccountantStatus = {
   quota: { included: number; used: number; remaining: number };
   /** `answered`: said No, or Yes with a GSTIN. No update runs before that. */
   gst: { registered: boolean | null; answered: boolean; gstin: string | null; needsItemRates: boolean };
+  booksFrom: string;
   lastSyncedAt: string | null;
   update: UpdateState;
   counts: { activeProducts: number; productsMissingRate: number; productsMissingCost: number; codToReview: number };

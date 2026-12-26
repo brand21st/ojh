@@ -3,7 +3,7 @@ import { getAddonEntitlement } from "@/modules/addons/entitlements";
 import { remainingAssistantQuota } from "@/modules/ai-accountant/assistant/run";
 import { COD_NEEDS_REVIEW, countReconciliations } from "@/modules/ai-accountant/cod/outstanding";
 import { itemsMissingRate, loadItemsTodo } from "@/modules/ai-accountant/items";
-import { parseUpdateState } from "@/modules/ai-accountant/ledger/update-job";
+import { booksStart, parseUpdateState } from "@/modules/ai-accountant/ledger/update-job";
 import { istDate } from "@/modules/ai-accountant/period";
 import { loadAccountingWorkspace } from "@/modules/ai-accountant/settings";
 
@@ -64,6 +64,8 @@ export async function loadAccountantStatus(supabase: SupabaseClient, organizatio
       /** Whether products without a GST rate of their own have none. */
       needsItemRates: Boolean(settings?.gst_registered) && settings?.default_rate_bps == null,
     },
+    /** First day of the books. */
+    booksFrom: booksStart(settings?.books_start_date, istDate()),
     lastSyncedAt: settings?.last_synced_at ?? null,
     update: parseUpdateState(settings?.update_state),
     counts: {

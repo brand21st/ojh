@@ -8,14 +8,15 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { formatDate } from "@/lib/format";
 import type { SoldItem } from "@/modules/ai-accountant/items";
 
 export function count(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** Asked once per save, when it changes costs that are already stored. */
-export function ChangedCostDialog({ changed, first, initial, onSave, onClose }: { changed: number; first: number; initial: AppliesFrom; onSave: (appliesFrom: AppliesFrom) => void; onClose: () => void }) {
+/** Asked once per save, when it changes costs that are already stored. `booksFrom` is not known while the status loads. */
+export function ChangedCostDialog({ booksFrom, changed, first, initial, onSave, onClose }: { booksFrom?: string; changed: number; first: number; initial: AppliesFrom; onSave: (appliesFrom: AppliesFrom) => void; onClose: () => void }) {
   const [appliesFrom, setAppliesFrom] = useState(initial);
   const choice = (value: AppliesFrom, title: string, detail: string) => (
     <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border p-3 has-[:checked]:border-brand has-[:checked]:bg-surface-soft">
@@ -35,7 +36,7 @@ export function ChangedCostDialog({ changed, first, initial, onSave, onClose }: 
         <fieldset className="space-y-2">
           <legend className="sr-only">Which orders should use the new cost?</legend>
           {choice("today", "From today", "Orders booked from today use the new cost. Older orders keep the old one.")}
-          {choice("start", "Fix past orders too", "The new cost replaces every earlier cost of these products, so past profit changes.")}
+          {choice("start", "Fix past orders too", `The new cost also counts for orders booked from ${booksFrom ? formatDate(booksFrom) : "the start of your books"}, so past profit changes. Orders already returned keep the old cost.`)}
         </fieldset>
         {first ? <p className="text-sm text-muted">{count(first, "product gets its first cost", "products get their first cost")}. A first cost always covers all past orders.</p> : null}
         <DialogFooter>

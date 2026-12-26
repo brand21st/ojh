@@ -45,6 +45,15 @@ describe("loadAccountantStatus", () => {
     expect(await gst({ gst_registered: true, default_rate_bps: 0 }, "32ABCDE1234F1Z5")).toMatchObject({ needsItemRates: false });
   });
 
+  it("says from which day the books run", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T06:30:00Z") });
+    const from = async (settings: Row) =>
+      (await loadAccountantStatus(fakeDb({ accounting_settings: [{ organization_id: "org-1", ...settings }], accounting_items_todo: [todo] }).supabase, "org-1")).booksFrom;
+    expect(await from({})).toBe("2026-04-01");
+    expect(await from({ books_start_date: "2026-09-10" })).toBe("2026-09-10");
+    vi.useRealTimers();
+  });
+
   it("throws when a read fails", async () => {
     for (const table of ["accounting_settings", "accounting_items_todo", "cod_reconciliations"]) {
       await expect(loadAccountantStatus(fakeDb({ accounting_items_todo: [todo] }, { fail: (call) => call.table === table }).supabase, "org-1"), table).rejects.toThrow();

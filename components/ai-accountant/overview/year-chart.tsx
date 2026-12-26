@@ -20,6 +20,9 @@ const BARS = [
   { key: "Profit", fill: "var(--chart-profit)" },
 ] as const;
 
+/** Otherwise they are listed by name. */
+const barOrder = (item: { dataKey?: unknown }) => BARS.findIndex((bar) => bar.key === item.dataKey);
+
 const tooltipStyle = { background: "var(--card)", border: "1px solid var(--border)", borderRadius: 12, color: "var(--ink)", fontSize: 12 };
 const tick = { fontSize: 11, fill: "var(--muted)" };
 
@@ -67,8 +70,8 @@ export function YearChart() {
                   <XAxis dataKey="month" tick={tick} stroke="var(--border)" tickFormatter={(month: string) => month.split(" ")[0]!} />
                   <YAxis tick={tick} stroke="var(--border)" tickFormatter={shortRupees} width={52} />
                   <ReferenceLine y={0} stroke="var(--muted)" />
-                  <Tooltip contentStyle={tooltipStyle} itemStyle={{ color: "var(--ink)" }} cursor={{ fill: "var(--surface-soft)" }} formatter={rupees} />
-                  <Legend iconSize={10} formatter={(name) => <span className="text-xs text-muted">{name}</span>} />
+                  <Tooltip contentStyle={tooltipStyle} itemStyle={{ color: "var(--ink)" }} cursor={{ fill: "var(--surface-soft)" }} formatter={rupees} itemSorter={barOrder} />
+                  <Legend iconSize={10} itemSorter={null} formatter={(name) => <span className="text-xs text-muted">{name}</span>} />
                   {BARS.map((bar) => (
                     <Bar key={bar.key} dataKey={bar.key} fill={bar.fill} radius={[4, 4, 0, 0]} />
                   ))}

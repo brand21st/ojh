@@ -12,7 +12,7 @@ import type { SoldItem } from "@/modules/ai-accountant/items";
 
 const api = vi.fn();
 vi.mock("@/lib/hooks/use-api", async (original) => ({ ...(await original<object>()), api: (...args: unknown[]) => api(...args) }));
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 const navigation = vi.hoisted(() => ({ query: "" }));
 vi.mock("next/navigation", async (original) => ({ ...(await original<object>()), useSearchParams: () => new URLSearchParams(navigation.query) }));
@@ -92,6 +92,7 @@ beforeEach(() => {
   toast.success.mockReset();
   toast.error.mockReset();
   toast.warning.mockReset();
+  toast.dismiss.mockReset();
   clearItemCosts();
   navigation.query = "";
   gst = { needsItemRates: true };
@@ -101,7 +102,7 @@ beforeEach(() => {
   api.mockReset();
   api.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path === "/api/v1/me") return me;
-    if (path === "/api/v1/ai-accountant/status") return { gst, update: { state: "idle" } };
+    if (path === "/api/v1/ai-accountant/status") return { gst, booksFrom: "2026-04-01", update: { state: "idle" } };
     expect(path).toBe("/api/v1/ai-accountant/items");
     if (!init?.method) return { organizationId: me.organization.id, items: server.map((row) => ({ ...row })), missingCost: 0, missingRate: 0 };
     const { expectedOrganizationId, ...save } = JSON.parse(String(init.body)) as Save;
@@ -248,6 +249,8 @@ describe("changing a cost", () => {
       [expect.stringMatching(/^Fix past orders too/), false],
     ]);
     expect(dialog.textContent).not.toContain("first cost");
+    expect(choices[1]!.labels![0]!.textContent).toMatch(/orders booked from 1 Apr 2026/);
+    expect(choices[1]!.labels![0]!.textContent).toContain("Orders already returned keep the old cost.");
     await act(async () => choices[1]!.click());
     await click("Save");
     expect(saves[1]).toMatchObject({ appliesFrom: "start", items: [{ itemKey: "t:mug|", unitCostPaise: 6000 }] });
@@ -577,12 +580,15 @@ describe("leaving the page", () => {
     await type(cost("Tee, M"), "75");
     await type(cost("Cap, SKU CAP"), "x");
     await goAway();
-    expect(toast.warning.mock.calls).toEqual([["2 products are not saved yet. Come back to this page to save them."]]);
+    expect(toast.warning.mock.calls).toEqual([["2 products are not saved yet. Come back to this page to save them.", { id: expect.any(String) }]]);
     expect(wouldWarn()).toBe(true);
+    toast.dismiss.mockReset();
     expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain("75");
     await open([TEE_M, CAP]);
     expect([cost("Tee, M")!.value, cost("Cap, SKU CAP")!.value]).toEqual(["75", "x"]);
     expect(text()).toContain("2 unsaved products");
+    // It is out of date now.
+    expect(toast.dismiss).toHaveBeenCalledWith((toast.warning.mock.calls[0]![1] as { id: string }).id);
   });
 
   it("says nothing when everything is saved", async () => {

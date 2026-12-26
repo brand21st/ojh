@@ -13,7 +13,7 @@ import { meCan } from "@/lib/permissions/me";
 export default function ProductCostsPage() {
   const lapsed = useReadOnly();
   const me = useMe();
-  const needsRates = useAccountantStatus().data?.gst.needsItemRates ?? false;
+  const status = useAccountantStatus().data;
   const list = useQuery({ queryKey: ITEMS_KEY, queryFn: loadItems });
   const owner = ownerOf(me.data);
   const canEdit = meCan(me.data, "accounting.write");
@@ -28,7 +28,7 @@ export default function ProductCostsPage() {
       {list.data && owner ? (
         <>
           {!canEdit && !lapsed ? <p className="text-sm text-ink">You can see costs but not change them. Ask the owner or an admin of this workspace for edit access.</p> : null}
-          <ItemCostTable key={owner} owner={owner} items={list.data.items} needsRates={needsRates} readOnly={lapsed || !canEdit} />
+          <ItemCostTable key={owner} owner={owner} items={list.data.items} needsRates={status?.gst.needsItemRates ?? false} booksFrom={status?.booksFrom} readOnly={lapsed || !canEdit} />
         </>
       ) : error ? (
         <div role="alert" className="space-y-3 rounded-xl border border-border p-6 text-center text-sm text-ink">

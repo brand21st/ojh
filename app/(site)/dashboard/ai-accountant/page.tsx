@@ -27,7 +27,7 @@ function FirstUpdate({ phase }: { phase: UpdatePhase }) {
   return (
     <Card className="space-y-1 p-6 text-center text-sm text-muted">
       {coming ? <h3 className="text-base font-semibold text-ink">Bringing in your orders</h3> : null}
-      <p>{coming ? "Your first figures show here in a few minutes. You can leave this page." : "Your profit, COD and GST show here after the first update."}</p>
+      <p>{coming ? `Your first figures show here ${phase === "updating" ? "in a few minutes" : "once they are ready"}. You can leave this page.` : "Your profit, COD and GST show here after the first update."}</p>
     </Card>
   );
 }

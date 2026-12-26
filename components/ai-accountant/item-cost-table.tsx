@@ -17,7 +17,7 @@ import {
   type ItemEdit,
   type ItemFields,
 } from "@/components/ai-accountant/item-cost-edits";
-import { saveItemCosts, tellUnsaved, unsavedRows, updateEdits, useItemCosts, type AppliesFrom } from "@/components/ai-accountant/item-cost-store";
+import { forgetUnsavedNotice, saveItemCosts, tellUnsaved, unsavedRows, updateEdits, useItemCosts, type AppliesFrom } from "@/components/ai-accountant/item-cost-store";
 import { td, th } from "@/components/ai-accountant/shared";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -135,7 +135,7 @@ const ItemRow = memo(function ItemRow({ item, edit, restored, hasVariants, readO
 });
 
 /** Everything sold in the last 90 days with its cost, GST rate and HSN. `owner` is whose edits to show, `needsRates` whether a product without a rate has no GST. */
-export function ItemCostTable({ owner, items, needsRates, readOnly }: { owner: string; items: SoldItem[]; needsRates: boolean; readOnly: boolean }) {
+export function ItemCostTable({ owner, items, needsRates, booksFrom, readOnly }: { owner: string; items: SoldItem[]; needsRates: boolean; booksFrom?: string; readOnly: boolean }) {
   const client = useQueryClient();
   const table = useRef<HTMLTableSectionElement>(null);
   const { edits, saving, failure, appliesFrom } = useItemCosts(owner);
@@ -190,7 +190,10 @@ export function ItemCostTable({ owner, items, needsRates, readOnly }: { owner: s
   const changedCosts = newCosts.filter((row) => costed.get(row.edit.item.itemKey) ?? row.edit.item.unitCostPaise !== null).length;
 
   const hasUnsaved = unsaved.length > 0;
-  useEffect(() => () => tellUnsaved(owner), [owner]);
+  useEffect(() => {
+    forgetUnsavedNotice();
+    return () => tellUnsaved(owner);
+  }, [owner]);
 
   const latest = useRef({ edits, byName });
   useEffect(() => {
@@ -349,7 +352,7 @@ export function ItemCostTable({ owner, items, needsRates, readOnly }: { owner: s
       ) : null}
 
       {discarding ? <DiscardDialog products={unsaved.length} onDiscard={discard} onClose={() => setDiscarding(false)} /> : null}
-      {asking ? <ChangedCostDialog initial={appliesFrom} changed={changedCosts} first={newCosts.length - changedCosts} onSave={startSave} onClose={() => setAsking(false)} /> : null}
+      {asking ? <ChangedCostDialog booksFrom={booksFrom} initial={appliesFrom} changed={changedCosts} first={newCosts.length - changedCosts} onSave={startSave} onClose={() => setAsking(false)} /> : null}
       {sameCost ? (
         <ReplaceCostsDialog
           name={sameCost.item.title.trim()}

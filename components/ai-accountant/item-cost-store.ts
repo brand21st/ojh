@@ -90,13 +90,20 @@ export function useItemCosts(owner: string) {
   return useSyncExternalStore(subscribe, () => read(owner), () => EMPTY);
 }
 
+const UNSAVED_NOTICE = "item-costs-unsaved";
+
+/** Back on the page, which shows what is unsaved itself. */
+export function forgetUnsavedNotice() {
+  toast.dismiss(UNSAVED_NOTICE);
+}
+
 /** Said once when the page is left. A running save says itself how it ended. */
 export function tellUnsaved(owner: string) {
   const { edits, saving } = read(owner);
   if (saving) return;
   const count = unsavedRows(edits).length;
-  if (count === 1) toast.warning("1 product is not saved yet. Come back to this page to save it.");
-  else if (count) toast.warning(`${count} products are not saved yet. Come back to this page to save them.`);
+  if (count === 1) toast.warning("1 product is not saved yet. Come back to this page to save it.", { id: UNSAVED_NOTICE });
+  else if (count) toast.warning(`${count} products are not saved yet. Come back to this page to save them.`, { id: UNSAVED_NOTICE });
 }
 
 /** Sends the rows in parts. Each part that is saved leaves the edits, so a retry sends only the rest. */
