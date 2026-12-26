@@ -35,9 +35,10 @@ function plan(id: string, monthly: number, limit: number): Row {
   };
 }
 
+let seq = 0;
+
 /** Minimal in-memory PostgREST stand-in for the calls the billing module makes. */
 function fakeDb(tables: Record<string, Row[]>) {
-  let seq = 0;
   const client = {
     from(table: string) {
       const rows = (tables[table] ??= []);
@@ -85,7 +86,15 @@ function fakeDb(tables: Record<string, Row[]>) {
           patch = next;
           return query;
         },
-        upsert: async () => ({ error: null }),
+        upsert(row: Row, options?: { onConflict?: string; ignoreDuplicates?: boolean }) {
+          if (!options?.ignoreDuplicates) return Promise.resolve({ error: null });
+          // Like a unique index: checked and written in one step, and empty values never clash.
+          const column = options.onConflict as string;
+          const taken = row[column] != null && rows.some((existing) => existing[column] === row[column]);
+          const created = { id: `${table}-${++seq}`, ...row };
+          if (!taken) rows.push(created);
+          return { select: async () => ({ data: taken ? [] : [{ id: created.id }], error: null }) };
+        },
         insert(row: Row) {
           const created = { id: `${table}-${++seq}`, created_at: new Date(Date.now() + seq).toISOString(), ...row };
           rows.push(created);
@@ -193,6 +202,31 @@ describe("paying before the plan ends", () => {
     });
     // The receipt is for the month that was bought, not for the days that were already paid.
     expect(tables.invoices[0]).toMatchObject({ period_start: "2027-01-07", period_end: "2027-02-07" });
+  });
+
+  it("writes one invoice when the browser and Razorpay report the payment at the same moment", async () => {
+    tables.subscriptions.push(running());
+    const db = fakeDb(tables);
+    const checkout = await startCheckout(db, { ...checkoutInput, planId: "pro", billingCycle: "monthly" });
+    const subscription = { ...tables.subscriptions[0], amount_paise: checkout.amountPaise } as unknown as SubscriptionRow;
+    const report = (razorpayInvoiceId: string | null) =>
+      activateSubscription(db, {
+        subscription, paymentId: "pay_1", amountPaise: checkout.amountPaise, razorpayOrderId: "order_new",
+        razorpayInvoiceId, oneTime: true, paidAt,
+      });
+    // Razorpay names its own invoice in some events only, so the references differ too.
+    await Promise.all([report(null), report("inv_1"), report(null)]);
+    await report("inv_1");
+    expect(tables.payments).toHaveLength(1);
+    expect(tables.invoices).toHaveLength(1);
+    expect(tables.invoices[0].payment_id).toBe(tables.payments[0].id);
+  });
+
+  it("writes an invoice for each payment", async () => {
+    tables.subscriptions.push(running());
+    await pay("pro", "monthly");
+    await pay("pro", "monthly", "pay_2", new Date("2026-12-28T05:59:50.000Z"));
+    expect(tables.invoices.map((invoice) => invoice.razorpay_invoice_id)).toEqual(["pay_1", "pay_2"]);
   });
 
   it("adds a year after the days already paid for", async () => {

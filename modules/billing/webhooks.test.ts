@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { insertOnceUpsert } from "@/lib/supabase/insert-once.testkit";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   classifyPlatformRazorpayPayment,
@@ -106,7 +107,7 @@ function fakeSupabase(state: {
             },
           };
         },
-        upsert: async () => ({ error: null }),
+        upsert: (row: unknown, options?: { ignoreDuplicates?: boolean }) => insertOnceUpsert(query)(row, options),
       };
       return query;
     },
