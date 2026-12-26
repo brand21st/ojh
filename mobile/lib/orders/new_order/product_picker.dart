@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/api_client.dart';
+import '../../core/ui.dart';
 import '../models.dart';
 import 'draft.dart';
 import 'new_order_api.dart';
@@ -92,7 +93,7 @@ class _ProductPickerState extends State<_ProductPicker> {
         ),
         ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-          leading: const Icon(Icons.edit_outlined),
+          leading: const IconTile(Icons.edit_outlined, size: 44),
           title: const Text('Type an item'),
           subtitle: const Text('For something not in your inventory'),
           onTap: () => setState(() => _typing = true),
@@ -100,11 +101,11 @@ class _ProductPickerState extends State<_ProductPicker> {
         const Divider(height: 1),
         Expanded(
           child: _error != null
-              ? _Notice(_error!, onRetry: _load)
+              ? Notice(_error!, icon: Icons.cloud_off, onRetry: _load)
               : products == null
-              ? const Center(child: CircularProgressIndicator())
+              ? const SkeletonList(height: 56)
               : products.isEmpty
-              ? const _Notice('No products found.')
+              ? const Notice('No products found.', icon: Icons.search_off)
               : ListView.builder(
                   itemCount: products.length,
                   itemBuilder: (context, index) {
@@ -162,26 +163,6 @@ class ProductImage extends StatelessWidget {
   }
 }
 
-class _Notice extends StatelessWidget {
-  const _Notice(this.message, {this.onRetry});
-  final String message;
-  final VoidCallback? onRetry;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(message, textAlign: TextAlign.center),
-          if (onRetry != null) TextButton(onPressed: onRetry, child: const Text('Try again')),
-        ],
-      ),
-    ),
-  );
-}
-
 class _TypedItem extends StatefulWidget {
   const _TypedItem({this.onBack});
   final VoidCallback? onBack;
@@ -227,12 +208,7 @@ class _TypedItemState extends State<_TypedItem> {
             children: [
               if (widget.onBack != null)
                 IconButton(onPressed: widget.onBack, tooltip: 'Back to products', icon: const Icon(Icons.arrow_back)),
-              Expanded(
-                child: Text(
-                  'Type an item',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-                ),
-              ),
+              Expanded(child: Text('Type an item', style: Theme.of(context).textTheme.titleLarge)),
             ],
           ),
           const SizedBox(height: 16),

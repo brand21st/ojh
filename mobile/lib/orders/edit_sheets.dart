@@ -21,7 +21,7 @@ Future<bool?> showConfirmBooking(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(title, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+            Text(title, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 12),
             Text(to),
             const SizedBox(height: 4),
@@ -110,7 +110,7 @@ class _FormSheetState extends State<_FormSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(widget.title, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+            Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 16),
             for (final field in widget.fields) Padding(padding: const EdgeInsets.only(bottom: 12), child: field),
             if (_error != null)

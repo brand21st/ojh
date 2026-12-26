@@ -72,7 +72,7 @@ class Manifest {
   final DateTime? date;
   final List<ManifestLine> lines;
 
-  String get title => number ?? 'Draft';
+  String get title => number ?? 'New manifest';
   String get statusLabel => switch (status) {
     'DRAFT' => 'Draft',
     'CLOSED' => 'Closed',

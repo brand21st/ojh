@@ -2,7 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../core/theme.dart';
+import '../core/ui.dart';
 import 'models.dart';
+
+({String label, IconData icon, Tone tone}) stageLook(OrderStage stage) => switch (stage) {
+  OrderStage.toBook => (label: 'To book', icon: Icons.inventory_2_outlined, tone: Tone.info),
+  OrderStage.booking => (label: 'Booking', icon: Icons.sync, tone: Tone.warn),
+  OrderStage.booked => (label: 'Booked', icon: Icons.local_shipping_outlined, tone: Tone.moving),
+  OrderStage.delivered => (label: 'Delivered', icon: Icons.check_circle_outline, tone: Tone.good),
+  OrderStage.failed => (label: 'Needs a fix', icon: Icons.error_outline, tone: Tone.bad),
+  OrderStage.cancelled => (label: 'Cancelled', icon: Icons.block, tone: Tone.quiet),
+};
 
 class StageChip extends StatelessWidget {
   const StageChip(this.stage, {super.key});
@@ -10,28 +20,8 @@ class StageChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final (label, icon, color) = switch (stage) {
-      OrderStage.toBook => ('To book', Icons.inventory_2_outlined, brand),
-      OrderStage.booking => ('Booking', Icons.sync, const Color(0xFFB45309)),
-      OrderStage.booked => ('Booked', Icons.check_circle_outline, const Color(0xFF047857)),
-      OrderStage.delivered => ('Delivered', Icons.home_outlined, const Color(0xFF047857)),
-      OrderStage.failed => ('Needs a fix', Icons.error_outline, const Color(0xFFB91C1C)),
-      OrderStage.cancelled => ('Cancelled', Icons.block, const Color(0xFF52525B)),
-    };
-    final ink = dark ? Color.lerp(color, Colors.white, 0.55)! : color;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: dark ? 0.25 : 0.1),
-        borderRadius: BorderRadius.circular(99),
-      ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 14, color: ink),
-        const SizedBox(width: 4),
-        Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: ink)),
-      ]),
-    );
+    final look = stageLook(stage);
+    return StatusPill(look.label, tone: look.tone, icon: look.icon);
   }
 }
 
@@ -50,41 +40,74 @@ class OrderTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13);
+    final theme = Theme.of(context), muted = theme.textTheme.bodySmall;
+    final problem = order.stage == OrderStage.failed ? order.shipment?.lastError : null;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(
-                child: Text(order.number,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      order.number,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  StageChip(order.stage),
+                ],
               ),
-              const SizedBox(width: 8),
-              StageChip(order.stage),
-            ]),
-            const SizedBox(height: 6),
-            Text([order.displayName, ?order.address?.city].join(', '), maxLines: 1, overflow: TextOverflow.ellipsis),
-            const SizedBox(height: 6),
-            Row(children: [
-              Text(formatMoney(order.total), style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text(' · ${order.paymentLabel}', style: muted),
-              const Spacer(),
-              if (order.createdAt != null) Text(timeAgo(order.createdAt!), style: muted),
-            ]),
-            if (order.stage == OrderStage.failed && order.shipment?.lastError != null) ...[
-              const SizedBox(height: 8),
-              Text(order.shipment!.lastError!,
+              const SizedBox(height: 4),
+              Text(
+                [order.displayName, ?order.address?.city].join(', '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          formatMoney(order.total),
+                          style: theme.textTheme.titleMedium?.copyWith(fontFeatures: steadyDigits),
+                        ),
+                        if (order.paymentLabel.isNotEmpty) StatusPill(order.paymentLabel),
+                      ],
+                    ),
+                    if (order.createdAt != null) Text(timeAgo(order.createdAt!), style: muted),
+                  ],
+                ),
+              ),
+              if (problem != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  problem,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13)),
+                  style: muted?.copyWith(color: theme.colorScheme.error),
+                ),
+              ],
             ],
-          ]),
+          ),
         ),
       ),
     );

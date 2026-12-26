@@ -3,6 +3,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../auth/session.dart';
 import '../../core/api_client.dart';
+import '../../core/ui.dart';
 import '../address_fields.dart';
 import '../box_picker.dart';
 import '../edit_sheets.dart';
@@ -225,7 +226,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 child: IgnorePointer(
                   ignoring: _sending,
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    padding: const EdgeInsets.all(16),
                     child: IgnorePointer(ignoring: _unknown, child: _fields(context)),
                   ),
                 ),
@@ -250,20 +251,22 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         const SizedBox(height: 12),
         Section(
           title: 'Deliver to',
+          icon: Icons.location_on_outlined,
           child: Padding(
             padding: const EdgeInsets.only(top: 8),
             child: AddressFields(controller: _address, place: widget.api.place),
           ),
         ),
         const SizedBox(height: 12),
-        Section(title: 'Items', child: _items(context)),
+        Section(title: 'Items', icon: Icons.shopping_bag_outlined, child: _items(context)),
         const SizedBox(height: 12),
-        Section(title: 'Payment', child: _payment()),
+        Section(title: 'Payment', icon: Icons.payments_outlined, child: _payment()),
         const SizedBox(height: 12),
-        Section(title: 'Parcel', child: _parcel()),
+        Section(title: 'Parcel', icon: Icons.inventory_2_outlined, child: _parcel()),
         const SizedBox(height: 12),
         Section(
           title: 'Total',
+          icon: Icons.receipt_long_outlined,
           child: Column(
             children: [
               _Amount('Order total', _draft.total, strong: true),
@@ -389,8 +392,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     ],
   );
 
-  Widget _bar(BuildContext context) => SafeArea(
-    minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+  Widget _bar(BuildContext context) => BottomBar(
     child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -404,11 +406,34 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             ),
           ),
         if (_sending) const Padding(padding: EdgeInsets.only(bottom: 8), child: LinearProgressIndicator()),
-        if (widget.workspace.canBook) ...[
-          FilledButton(onPressed: _sending ? null : () => _submit(book: true), child: const Text('Create and book')),
-          const SizedBox(height: 8),
-        ],
-        OutlinedButton(onPressed: _sending ? null : () => _submit(book: false), child: const Text('Save, book later')),
+        // Side by side, unless large text needs the whole width.
+        Builder(
+          builder: (context) {
+            final save = OutlinedButton(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(64, 52)),
+              onPressed: _sending ? null : () => _submit(book: false),
+              child: const Text('Save, book later', textAlign: TextAlign.center),
+            );
+            if (!widget.workspace.canBook) return save;
+            final book = FilledButton(
+              onPressed: _sending ? null : () => _submit(book: true),
+              child: const Text('Create and book', textAlign: TextAlign.center),
+            );
+            final roomy = MediaQuery.sizeOf(context).width / MediaQuery.textScalerOf(context).scale(1) >= 350;
+            return roomy
+                ? Row(
+                    children: [
+                      Expanded(child: save),
+                      const SizedBox(width: 12),
+                      Expanded(child: book),
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [book, const SizedBox(height: 8), save],
+                  );
+          },
+        ),
       ],
     ),
   );

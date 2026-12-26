@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/api_client.dart';
+import '../core/theme.dart';
+import '../core/ui.dart';
 import 'new_order/draft.dart';
 import 'new_order/new_order_api.dart';
 
@@ -184,14 +186,14 @@ class _BoxPickerState extends State<_BoxPicker> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), presets = _presets;
-    final heading = theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final heading = theme.textTheme.titleSmall;
     return Padding(
       padding: EdgeInsets.fromLTRB(24, 0, 24, MediaQuery.viewInsetsOf(context).bottom + 16),
       child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Box', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+            Text('Box', style: theme.textTheme.titleLarge),
             const SizedBox(height: 16),
             Text('Saved sizes', style: heading),
             if (_loadError != null) ...[
@@ -210,7 +212,10 @@ class _BoxPickerState extends State<_BoxPicker> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   selected: _presetId == preset.id,
-                  leading: Icon(_presetId == preset.id ? Icons.check_circle : Icons.inventory_2_outlined),
+                  leading: IconTile(
+                    _presetId == preset.id ? Icons.check : Icons.inventory_2_outlined,
+                    tone: _presetId == preset.id ? Tone.good : Tone.quiet,
+                  ),
                   title: Text(preset.name),
                   subtitle: Text('${preset.box.sizeLabel} · ${preset.box.weightGrams} g'),
                   trailing: IconButton(
@@ -242,8 +247,16 @@ class _BoxPickerState extends State<_BoxPicker> {
             Text('Size and weight', style: heading),
             const SizedBox(height: 8),
             _number(_weight, 'Weight with packing', 'g', whole: true),
-            for (final (field, label) in [(_length, 'Length'), (_width, 'Width'), (_height, 'Height')])
-              _number(field, label, 'cm'),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _number(_length, 'Length', 'cm')),
+                const SizedBox(width: 8),
+                Expanded(child: _number(_width, 'Width', 'cm')),
+                const SizedBox(width: 8),
+                Expanded(child: _number(_height, 'Height', 'cm')),
+              ],
+            ),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),

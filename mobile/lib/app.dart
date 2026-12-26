@@ -50,15 +50,10 @@ class _PostBusAppState extends State<PostBusApp> {
     title: 'PostBus',
     theme: buildTheme(Brightness.light),
     darkTheme: buildTheme(Brightness.dark),
-    // The phone's own bars take the page colour instead of grey and black.
+    // The phone's own bars show the app behind them, on screens with no top bar too.
     builder: (context, child) {
-      final dark = Theme.of(context).brightness == Brightness.dark;
       return AnnotatedRegion<SystemUiOverlayStyle>(
-        value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
-          statusBarColor: Colors.transparent,
-          systemNavigationBarColor: Theme.of(context).colorScheme.surface,
-          systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
-        ),
+        value: systemBars(Theme.of(context).brightness),
         child: child!,
       );
     },
@@ -222,10 +217,14 @@ class _HomeShellState extends State<HomeShell> {
     ),
   );
 
-  void _showPage(int page) => setState(() {
-    _page = page;
-    if (page == 2) _documentsOpened = true;
-  });
+  void _showPage(int page) {
+    // A search left open on another tab must not keep its keyboard here.
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _page = page;
+      if (page == 2) _documentsOpened = true;
+    });
+  }
 
   void _showTab(OrderTab tab) {
     _ordersKey.currentState?.showTab(tab);
@@ -284,26 +283,32 @@ class _HomeShellState extends State<HomeShell> {
               const SizedBox.shrink(),
           ],
         ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _page,
-          onDestinationSelected: _showPage,
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.space_dashboard_outlined),
-              selectedIcon: Icon(Icons.space_dashboard),
-              label: 'Dashboard',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.inventory_2_outlined),
-              selectedIcon: Icon(Icons.inventory_2),
-              label: 'Orders',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.description_outlined),
-              selectedIcon: Icon(Icons.description),
-              label: 'Documents',
-            ),
-          ],
+        bottomNavigationBar: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant)),
+          ),
+          position: DecorationPosition.foreground,
+          child: NavigationBar(
+            selectedIndex: _page,
+            onDestinationSelected: _showPage,
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.space_dashboard_outlined),
+                selectedIcon: Icon(Icons.space_dashboard),
+                label: 'Dashboard',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.inventory_2_outlined),
+                selectedIcon: Icon(Icons.inventory_2),
+                label: 'Orders',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.description_outlined),
+                selectedIcon: Icon(Icons.description),
+                label: 'Documents',
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -319,9 +324,12 @@ class _HomeShellState extends State<HomeShell> {
             ? const SizedBox.shrink()
             : Container(
                 width: double.infinity,
-                color: Theme.of(context).colorScheme.outlineVariant,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                child: const Text('Connecting to live updates', style: TextStyle(fontSize: 13)),
+                color: Tone.quiet.back(Theme.of(context).brightness),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Text(
+                  'Connecting to live updates',
+                  style: TextStyle(fontSize: 13, color: Tone.quiet.ink(Theme.of(context).brightness)),
+                ),
               ),
       ),
     ],

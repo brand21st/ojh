@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../core/theme.dart';
+import '../core/ui.dart';
 import '../orders/models.dart';
 import 'documents_api.dart';
 import 'manifest_screen.dart';
@@ -50,15 +52,7 @@ class DocumentsScreen extends StatelessWidget {
             ?banner,
             Expanded(
               child: tabs.isEmpty
-                  ? const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text(
-                          'Your role cannot open documents. Ask the workspace owner.',
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    )
+                  ? const Notice('Your role cannot open documents. Ask the workspace owner.', icon: Icons.lock_outline)
                   : TabBarView(children: [for (final (_, page) in tabs) page]),
             ),
           ],
@@ -134,6 +128,8 @@ class _LabelsState extends State<_Labels> with AutomaticKeepAliveClientMixin {
               return DocumentTile(
                 title: name,
                 status: label.labelId == null ? 'No label yet' : (label.ready ? 'Ready' : 'Not ready'),
+                tone: label.labelId != null && label.ready ? Tone.good : Tone.quiet,
+                icon: Icons.qr_code_2,
                 detail: _join([label.tracking, _day(label.createdAt)]),
                 onTap: open,
                 actions: [
@@ -172,6 +168,8 @@ class _Manifests extends StatelessWidget {
     row: (manifest) => DocumentTile(
       title: manifest.title,
       status: manifest.statusLabel,
+      tone: manifest.status == 'HANDED_OVER' ? Tone.good : (manifest.status == 'CLOSED' ? Tone.info : Tone.quiet),
+      icon: Icons.fact_check_outlined,
       detail: _join([
         _day(manifest.date),
         manifest.count == 1 ? '1 parcel' : '${formatCount(manifest.count)} parcels',
@@ -227,6 +225,13 @@ class _InvoicesState extends State<_Invoices> with AutomaticKeepAliveClientMixin
               return DocumentTile(
                 title: name,
                 status: invoice.statusLabel,
+                tone: switch (invoice.status) {
+                  'NEEDS_REVIEW' || 'PENDING' => Tone.warn,
+                  'FAILED' => Tone.bad,
+                  'DRAFT' || 'CANCELLED' => Tone.quiet,
+                  _ => Tone.good,
+                },
+                icon: Icons.receipt_long_outlined,
                 detail: _join([invoice.customer, if (invoice.number != null) invoice.orderNumber, _day(invoice.date)]),
                 trailing: formatMoney(invoice.total),
                 onTap: !invoice.hasFile

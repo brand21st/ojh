@@ -340,7 +340,7 @@ class _CodeFieldState extends State<_CodeField> {
                           color: scheme.surfaceContainerLowest,
                           borderRadius: BorderRadius.circular(12),
                           border: _focus.hasFocus && i == code.length.clamp(0, 5)
-                              ? Border.all(color: brand, width: 2)
+                              ? Border.all(color: scheme.onSurface, width: 2)
                               : Border.all(color: field.hasError ? scheme.error : scheme.outline),
                         ),
                         child: MediaQuery.withClampedTextScaling(
@@ -367,7 +367,7 @@ class _CodeFieldState extends State<_CodeField> {
                 expands: true,
                 maxLines: null,
                 style: const TextStyle(color: Colors.transparent),
-                decoration: const InputDecoration(border: InputBorder.none, filled: false),
+                decoration: const InputDecoration(border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, filled: false),
                 keyboardType: TextInputType.number,
                 autofillHints: const [AutofillHints.oneTimeCode],
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],

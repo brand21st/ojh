@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../core/ui.dart';
+
 import '../auth/session.dart';
 import '../core/api_client.dart';
 import '../core/theme.dart';
@@ -73,7 +75,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       body: ListenableBuilder(
         listenable: settings,
         builder: (context, _) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           children: [
             if (!_allowed) ...[
               Card(
@@ -91,22 +93,26 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
               ),
               const SizedBox(height: 12),
             ],
+            const _Heading('New order alerts'),
             Card(
               clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [
                   SwitchListTile(
+                    secondary: const Icon(Icons.volume_up_outlined),
                     title: const Text('Sound'),
                     subtitle: const Text('Play the PostBus chime for a new order'),
                     value: settings.sound,
                     onChanged: (value) => _change(sound: value),
                   ),
                   SwitchListTile(
+                    secondary: const Icon(Icons.vibration),
                     title: const Text('Vibrate'),
                     value: settings.vibrate,
                     onChanged: (value) => _change(vibrate: value),
                   ),
                   SwitchListTile(
+                    secondary: const Icon(Icons.bedtime_outlined),
                     title: const Text('Quiet hours'),
                     subtitle: const Text('Alerts still arrive, without sound or vibration'),
                     value: settings.quietOn,
@@ -114,11 +120,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                   ),
                   if (settings.quietOn) ...[
                     ListTile(
+                      leading: const SizedBox(width: 24),
                       title: const Text('From'),
                       trailing: Text(clock(settings.quietFrom)),
                       onTap: () => _pickTime(settings.quietFrom, (value) => _change(quietFrom: value)),
                     ),
                     ListTile(
+                      leading: const SizedBox(width: 24),
                       title: const Text('To'),
                       trailing: Text(clock(settings.quietTo)),
                       onTap: () => _pickTime(settings.quietTo, (value) => _change(quietTo: value)),
@@ -134,15 +142,18 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 ],
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 24),
+            const _Heading('Account'),
             Card(
               child: ListTile(
+                leading: const IconTile(Icons.storefront_outlined),
                 title: Text(widget.session.workspace?.name ?? ''),
                 subtitle: widget.session.email == null ? null : Text(widget.session.email!),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 24),
             OutlinedButton(
+              style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
               onPressed: _leaving
                   ? null
                   : () async {
@@ -156,4 +167,15 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       ),
     );
   }
+}
+
+class _Heading extends StatelessWidget {
+  const _Heading(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+    child: Semantics(header: true, child: Text(text, style: Theme.of(context).textTheme.titleSmall)),
+  );
 }

@@ -88,6 +88,8 @@ class _AiAddressCardState extends State<AiAddressCard> {
           children: [
             Row(
               children: [
+                const Icon(Icons.auto_awesome_outlined, size: 20),
+                const SizedBox(width: 8),
                 Expanded(child: Text("Paste the customer's message", style: theme.textTheme.titleMedium)),
                 TextButton(onPressed: _reading ? null : _paste, child: const Text('Paste')),
               ],
@@ -103,6 +105,12 @@ class _AiAddressCardState extends State<AiAddressCard> {
             ),
             const SizedBox(height: 12),
             FilledButton(
+              // Dark, because booking is this screen's one main action.
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(64, 48),
+                backgroundColor: theme.colorScheme.secondary,
+                foregroundColor: theme.colorScheme.onSecondary,
+              ),
               onPressed: _reading || _text.text.trim().isEmpty ? null : _read,
               child: Text(_reading ? 'Reading' : 'Fill with AI'),
             ),

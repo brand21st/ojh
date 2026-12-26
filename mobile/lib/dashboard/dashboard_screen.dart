@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api_client.dart';
 import '../core/theme.dart';
+import '../core/ui.dart';
 import '../orders/models.dart';
 import '../orders/order_tile.dart';
 import '../orders/orders_api.dart';
@@ -126,7 +128,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.title, overflow: TextOverflow.ellipsis),
+        titleSpacing: 16,
+        toolbarHeight: 64,
+        title: Row(
+          children: [
+            _Monogram(widget.title),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(
+                    DateFormat('EEEE, d MMMM').format(DateTime.now()),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: 'Alerts and account',
@@ -143,7 +166,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               onRefresh: () => _refresh(everything: true),
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                 children: [
                   if (_error != null)
                     Padding(
@@ -156,6 +179,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   if (toBook != null || waiting)
                     _ToBookCard(count: toBook, onTap: () => widget.onShowTab(OrderTab.toBook)),
                   const SizedBox(height: 24),
+                  const _Heading('Your parcels'),
+                  const SizedBox(height: 12),
                   SegmentedButton<int>(
                     showSelectedIcon: false,
                     segments: [for (final days in _ranges) ButtonSegment(value: days, label: Text('$days days'))],
@@ -169,13 +194,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   if (totals is Map<String, dynamic>)
                     _TotalsGrid(totals: Totals.fromJson(totals), days: _days, onShowTab: widget.onShowTab)
                   else if (_error == null)
-                    const _Loading(height: 220),
+                    const Skeleton(height: 320),
                   if (sales is Map<String, dynamic>) ...[
                     const SizedBox(height: 24),
                     _SalesCard(Sales.fromJson(sales)),
                   ] else if (waiting) ...[
                     const SizedBox(height: 24),
-                    const _Loading(height: 180),
+                    const Skeleton(height: 180),
                   ],
                   if (recent != null) ...[
                     const SizedBox(height: 20),
@@ -186,10 +211,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ],
                     ),
                     const SizedBox(height: 4),
-                    if (recent.isEmpty) const Text('No orders yet. New orders appear here by themselves.'),
+                    if (recent.isEmpty) const Notice('No orders yet. New orders appear here by themselves.'),
                     for (final order in recent)
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.only(bottom: 12),
                         child: OrderTile(order: order, onTap: () => widget.onOpen(order)),
                       ),
                   ],
@@ -210,25 +235,39 @@ class _Heading extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     header: true,
-    child: Text(text, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+    child: Text(text, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 17)),
   );
 }
 
-class _Loading extends StatelessWidget {
-  const _Loading({required this.height});
-  final double height;
+/// The first letters of the workspace name.
+class _Monogram extends StatelessWidget {
+  const _Monogram(this.name);
+  final String name;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Loading',
-    child: Container(
-      height: height,
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(16),
+  Widget build(BuildContext context) {
+    final words = name.trim().split(RegExp(r'\s+')).where((word) => word.isNotEmpty);
+    final brightness = Theme.of(context).brightness;
+    return ExcludeSemantics(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: brightness == Brightness.dark ? Tone.info.back(brightness) : navy,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: SizedBox.square(
+          dimension: 40,
+          child: Center(
+            child: MediaQuery.withNoTextScaling(
+              child: Text(
+                words.take(2).map((word) => word.characters.first.toUpperCase()).join(),
+                style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// The one thing to act on, so it is the only filled block on the page.
@@ -239,12 +278,13 @@ class _ToBookCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (count == null) return const _Loading(height: 104);
+    if (count == null) return const Skeleton(height: 104);
     final done = count == 0;
-    final ink = done ? Theme.of(context).colorScheme.onSurface : Colors.white;
+    final theme = Theme.of(context), dark = theme.brightness == Brightness.dark;
+    final ink = done ? theme.colorScheme.onSurface : Colors.white;
     return Card(
       clipBehavior: Clip.antiAlias,
-      color: done ? null : brand,
+      color: done ? null : (dark ? Tone.info.back(theme.brightness) : navy),
       child: InkWell(
         onTap: onTap,
         child: Padding(
@@ -258,7 +298,14 @@ class _ToBookCard extends StatelessWidget {
                     if (!done)
                       Text(
                         formatCount(count!),
-                        style: TextStyle(fontSize: 40, height: 1.1, fontWeight: FontWeight.w800, color: ink),
+                        style: TextStyle(
+                          fontSize: 44,
+                          height: 1.1,
+                          letterSpacing: -1,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: steadyDigits,
+                          color: ink,
+                        ),
                       ),
                     Text(
                       done ? 'Nothing waiting to be booked' : (count == 1 ? 'order to book' : 'orders to book'),
@@ -267,7 +314,16 @@ class _ToBookCard extends StatelessWidget {
                   ],
                 ),
               ),
-              Icon(done ? Icons.check_circle_outline : Icons.arrow_forward, color: ink),
+              const SizedBox(width: 12),
+              if (done)
+                const IconTile(Icons.check, tone: Tone.good, size: 48)
+              else
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: const BoxDecoration(color: brand, shape: BoxShape.circle),
+                  child: const Icon(Icons.arrow_forward, color: Colors.white),
+                ),
             ],
           ),
         ),
@@ -296,7 +352,7 @@ class _TotalsGrid extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(child: left),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Expanded(child: right),
         ],
       ),
@@ -304,19 +360,45 @@ class _TotalsGrid extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _TotalCard(label: 'Orders', value: totals.orders.value, note: note, onTap: () => onShowTab(OrderTab.all)),
-        const SizedBox(height: 10),
-        pair(
-          _TotalCard(label: 'Booked or shipped', value: totals.shipped, onTap: () => onShowTab(OrderTab.booked)),
-          _TotalCard(label: 'In transit', value: totals.inTransit, onTap: () => onShowTab(OrderTab.booked)),
+        _TotalCard(
+          label: 'Orders',
+          icon: Icons.shopping_bag_outlined,
+          tone: Tone.info,
+          value: totals.orders.value,
+          note: note,
+          onTap: () => onShowTab(OrderTab.all),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         pair(
-          _TotalCard(label: 'Delivered', value: totals.delivered, onTap: () => onShowTab(OrderTab.delivered)),
+          _TotalCard(
+            label: 'Booked or shipped',
+            icon: Icons.inventory_2_outlined,
+            tone: Tone.quiet,
+            value: totals.shipped,
+            onTap: () => onShowTab(OrderTab.booked),
+          ),
+          _TotalCard(
+            label: 'In transit',
+            icon: Icons.local_shipping_outlined,
+            tone: Tone.moving,
+            value: totals.inTransit,
+            onTap: () => onShowTab(OrderTab.booked),
+          ),
+        ),
+        const SizedBox(height: 12),
+        pair(
+          _TotalCard(
+            label: 'Delivered',
+            icon: Icons.check_circle_outline,
+            tone: Tone.good,
+            value: totals.delivered,
+            onTap: () => onShowTab(OrderTab.delivered),
+          ),
           _TotalCard(
             label: 'Booking failed',
+            icon: Icons.error_outline,
+            tone: totals.failed > 0 ? Tone.bad : Tone.quiet,
             value: totals.failed,
-            alarm: totals.failed > 0,
             onTap: () => onShowTab(OrderTab.toBook),
           ),
         ),
@@ -326,32 +408,55 @@ class _TotalsGrid extends StatelessWidget {
 }
 
 class _TotalCard extends StatelessWidget {
-  const _TotalCard({required this.label, required this.value, required this.onTap, this.note, this.alarm = false});
+  const _TotalCard({
+    required this.label,
+    required this.icon,
+    required this.tone,
+    required this.value,
+    required this.onTap,
+    this.note,
+  });
   final String label;
+  final IconData icon;
+  final Tone tone;
   final int value;
   final String? note;
-  final bool alarm;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label, style: TextStyle(color: scheme.onSurfaceVariant)),
-              const SizedBox(height: 2),
+              Row(
+                children: [
+                  IconTile(icon, tone: tone, size: 32),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(label, style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w500)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
               Text(
                 formatCount(value),
-                style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: alarm ? scheme.error : null),
+                style: TextStyle(
+                  fontSize: 28,
+                  height: 1.1,
+                  letterSpacing: -0.5,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: steadyDigits,
+                  color: tone == Tone.bad ? theme.colorScheme.error : null,
+                ),
               ),
-              if (note != null) Text(note!, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+              if (note != null) ...[const SizedBox(height: 4), Text(note!, style: theme.textTheme.bodySmall)],
             ],
           ),
         ),
@@ -400,7 +505,12 @@ class _SalesCardState extends State<_SalesCard> {
           fit: BoxFit.scaleDown,
           child: Text(
             formatMoney(period.value.round()),
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+            style: const TextStyle(
+              fontSize: 22,
+              letterSpacing: -0.3,
+              fontWeight: FontWeight.w700,
+              fontFeatures: steadyDigits,
+            ),
           ),
         ),
         Text(count(period.orders), style: muted),
@@ -449,6 +559,7 @@ class _DayBars extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const height = 96.0;
+    final ink = Tone.info.ink(Theme.of(context).brightness);
     final top = days.fold<num>(1, (most, day) => day.value > most ? day.value : most);
     final muted = TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant);
     return LayoutBuilder(
@@ -472,7 +583,7 @@ class _DayBars extends StatelessWidget {
                           height: day.value > 0 ? (day.value / top * height).clamp(3, height).toDouble() : 1,
                           decoration: BoxDecoration(
                             color: day.value > 0
-                                ? brand.withValues(alpha: picked == null || picked == index ? 1 : 0.35)
+                                ? (picked == index ? brand : ink.withValues(alpha: picked == null ? 1 : 0.35))
                                 : Theme.of(context).colorScheme.outlineVariant,
                             borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
                           ),

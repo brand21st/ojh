@@ -166,14 +166,22 @@ class _AddressFieldsState extends State<AddressFields> {
         field(address.line1, 'House, street', check: atLeast(3, 'Enter the house and street.')),
         field(address.line2, 'Area (optional)'),
         field(address.line3, 'Landmark (optional)'),
-        field(
-          address.pincode,
-          'PIN code',
-          type: TextInputType.number,
-          formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
-          check: (value) => _pinPattern.hasMatch(value) ? null : 'Enter the 6-digit PIN code.',
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: field(
+                address.pincode,
+                'PIN code',
+                type: TextInputType.number,
+                formatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+                check: (value) => _pinPattern.hasMatch(value) ? null : 'Enter the 6-digit PIN code.',
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: field(address.city, 'City', check: atLeast(2, 'Enter the city.'))),
+          ],
         ),
-        field(address.city, 'City', check: atLeast(2, 'Enter the city.')),
         field(address.state, 'State', check: atLeast(2, 'Enter the state.')),
       ],
     );

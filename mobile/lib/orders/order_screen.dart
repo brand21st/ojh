@@ -9,12 +9,14 @@ import 'package:url_launcher/url_launcher.dart';
 import '../auth/session.dart';
 import '../core/api_client.dart';
 import '../core/theme.dart';
+import '../core/ui.dart';
 import 'box_picker.dart';
 import 'edit_sheets.dart';
 import 'live_sync.dart';
 import 'models.dart';
 import 'new_order/draft.dart';
 import 'new_order/new_order_api.dart';
+import 'new_order/product_picker.dart';
 import 'order_tile.dart';
 import 'orders_api.dart';
 import 'section.dart';
@@ -210,24 +212,14 @@ class _OrderScreenState extends State<OrderScreen> {
             child: order == null
                 ? Center(
                     child: _loadError == null
-                        ? const CircularProgressIndicator()
-                        : Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(_loadError!, textAlign: TextAlign.center),
-                                const SizedBox(height: 16),
-                                OutlinedButton(onPressed: _load, child: const Text('Try again')),
-                              ],
-                            ),
-                          ),
+                        ? const SkeletonList(height: 140)
+                        : Notice(_loadError!, icon: Icons.cloud_off, onRetry: _load),
                   )
                 : RefreshIndicator(
                     onRefresh: _load,
                     child: ListView(
                       physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                       children: _sections(context, order),
                     ),
                   ),
@@ -240,8 +232,7 @@ class _OrderScreenState extends State<OrderScreen> {
 
   Widget _bookBar(BuildContext context, Order order) {
     final allowed = widget.workspace.canBook;
-    return SafeArea(
-      minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+    return BottomBar(
       child: allowed
           ? FilledButton.icon(
               onPressed: _sending ? null : () => _book(order),
@@ -295,8 +286,17 @@ class _OrderScreenState extends State<OrderScreen> {
           liveRegion: true,
           child: Container(
             padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(color: scheme.errorContainer, borderRadius: BorderRadius.circular(12)),
-            child: Text(problem, style: TextStyle(color: scheme.onErrorContainer)),
+            decoration: BoxDecoration(color: scheme.errorContainer, borderRadius: BorderRadius.circular(14)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.error_outline, size: 20, color: scheme.onErrorContainer),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(problem, style: TextStyle(color: scheme.onErrorContainer)),
+                ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 12),
@@ -310,6 +310,7 @@ class _OrderScreenState extends State<OrderScreen> {
       if (tracking != null) ...[
         Section(
           title: 'Tracking number',
+          icon: Icons.local_shipping_outlined,
           child: Row(
             children: [
               Expanded(
@@ -350,6 +351,7 @@ class _OrderScreenState extends State<OrderScreen> {
       ],
       Section(
         title: 'Deliver to',
+        icon: Icons.location_on_outlined,
         onEdit: canEdit
             ? () => _edit(
                 () => showEditAddress(context, address ?? const Address(), (value) {
@@ -388,6 +390,7 @@ class _OrderScreenState extends State<OrderScreen> {
       const SizedBox(height: 12),
       Section(
         title: 'Payment',
+        icon: Icons.payments_outlined,
         child: Row(
           children: [
             Expanded(
@@ -397,13 +400,17 @@ class _OrderScreenState extends State<OrderScreen> {
                     : order.paymentLabel,
               ),
             ),
-            Text(formatMoney(order.total), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+            Text(
+              formatMoney(order.total),
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(fontFeatures: steadyDigits),
+            ),
           ],
         ),
       ),
       const SizedBox(height: 12),
       Section(
         title: 'Parcel',
+        icon: Icons.inventory_2_outlined,
         onEdit: canEdit ? () => _editBox(order) : null,
         child: Text(
           order.weightGrams > 0
@@ -414,27 +421,16 @@ class _OrderScreenState extends State<OrderScreen> {
       const SizedBox(height: 12),
       Section(
         title: order.items.length == 1 ? '1 item' : '${order.items.length} items',
+        icon: Icons.shopping_bag_outlined,
         child: Column(
           children: [
-            for (final item in order.items)
+            for (final (index, item) in order.items.indexed) ...[
+              if (index > 0) const Divider(),
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
+                padding: const EdgeInsets.symmetric(vertical: 10),
                 child: Row(
                   children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: SizedBox.square(
-                        dimension: 44,
-                        child: item.imageUrl?.startsWith('https://') == true
-                            ? Image.network(
-                                item.imageUrl!,
-                                fit: BoxFit.cover,
-                                cacheWidth: 132,
-                                errorBuilder: (_, _, _) => const _NoImage(),
-                              )
-                            : const _NoImage(),
-                      ),
-                    ),
+                    ProductImage(item.imageUrl),
                     const SizedBox(width: 12),
                     Expanded(child: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis)),
                     const SizedBox(width: 12),
@@ -442,6 +438,7 @@ class _OrderScreenState extends State<OrderScreen> {
                   ],
                 ),
               ),
+            ],
           ],
         ),
       ),
@@ -461,13 +458,4 @@ class _OrderScreenState extends State<OrderScreen> {
     }
     if (mounted) showMessage(context, 'No app on this phone can open that.');
   }
-}
-
-class _NoImage extends StatelessWidget {
-  const _NoImage();
-  @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: Theme.of(context).colorScheme.outlineVariant,
-    child: Icon(Icons.inventory_2_outlined, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
-  );
 }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api_client.dart';
+import '../core/ui.dart';
 import 'live_sync.dart';
 import 'models.dart';
 import 'order_tile.dart';
@@ -80,7 +81,13 @@ class OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSta
                 controller: _search,
                 autofocus: true,
                 textInputAction: TextInputAction.search,
-                decoration: const InputDecoration(hintText: 'Order number', filled: false, border: InputBorder.none),
+                decoration: const InputDecoration(
+                  hintText: 'Order number',
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                ),
                 onChanged: _setQuery,
               )
             : Text(widget.title, overflow: TextOverflow.ellipsis),
@@ -248,22 +255,16 @@ class _OrderListState extends State<_OrderList> with AutomaticKeepAliveClientMix
     super.build(context);
     final orders = _orders;
     if (orders == null) {
-      return _error == null
-          ? const Center(child: CircularProgressIndicator())
-          : _Notice(
-              icon: Icons.cloud_off,
-              title: _error!,
-              action: OutlinedButton(onPressed: _refresh, child: const Text('Try again')),
-            );
+      return _error == null ? const SkeletonList() : Notice(_error!, icon: Icons.cloud_off, onRetry: _refresh);
     }
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView.separated(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
         itemCount: orders.isEmpty ? 1 : orders.length + 1,
-        separatorBuilder: (_, _) => const SizedBox(height: 10),
+        separatorBuilder: (_, _) => const SizedBox(height: 12),
         itemBuilder: (context, index) {
           if (index == 0 && _error != null) {
             return Text(
@@ -274,13 +275,13 @@ class _OrderListState extends State<_OrderList> with AutomaticKeepAliveClientMix
           if (orders.isEmpty) {
             return Padding(
               padding: const EdgeInsets.only(top: 80),
-              child: _Notice(
-                icon: Icons.inbox_outlined,
-                title: widget.query.isNotEmpty
+              child: Notice(
+                widget.query.isNotEmpty
                     ? 'No order matches "${widget.query}".'
                     : widget.tab == OrderTab.toBook
                     ? 'Nothing to book. New orders appear here by themselves.'
                     : 'No orders here yet.',
+                icon: widget.query.isNotEmpty ? Icons.search_off : Icons.inbox_outlined,
               ),
             );
           }
@@ -291,27 +292,4 @@ class _OrderListState extends State<_OrderList> with AutomaticKeepAliveClientMix
       ),
     );
   }
-}
-
-class _Notice extends StatelessWidget {
-  const _Notice({required this.icon, required this.title, this.action});
-  final IconData icon;
-  final String title;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 40, color: Theme.of(context).colorScheme.onSurfaceVariant),
-          const SizedBox(height: 12),
-          Text(title, textAlign: TextAlign.center),
-          if (action != null) ...[const SizedBox(height: 16), action!],
-        ],
-      ),
-    ),
-  );
 }

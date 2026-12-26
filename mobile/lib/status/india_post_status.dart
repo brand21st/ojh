@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/theme.dart';
+
 import '../core/api_client.dart';
 
 /// What the website's notice says: India Post is down, or came back in the last two hours.
@@ -123,13 +125,8 @@ class IndiaPostBanner extends StatelessWidget {
     builder: (context, _) {
       final notice = status.notice;
       if (notice == null) return const SizedBox.shrink();
-      final dark = Theme.of(context).brightness == Brightness.dark;
-      final (back, ink) = switch ((notice.down, dark)) {
-        (true, false) => (const Color(0xFFFEF2F2), const Color(0xFF7F1D1D)),
-        (true, true) => (const Color(0xFF450A0A), const Color(0xFFFECACA)),
-        (false, false) => (const Color(0xFFECFDF5), const Color(0xFF064E3B)),
-        (false, true) => (const Color(0xFF022C22), const Color(0xFFA7F3D0)),
-      };
+      final tone = notice.down ? Tone.bad : Tone.good, brightness = Theme.of(context).brightness;
+      final back = tone.back(brightness), ink = tone.ink(brightness);
       return Semantics(
         liveRegion: true,
         child: Container(

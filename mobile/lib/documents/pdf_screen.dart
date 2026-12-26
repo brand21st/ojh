@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
 import '../core/api_client.dart';
+import '../core/ui.dart';
 
 /// Shows a PDF with print and share buttons.
 class PdfScreen extends StatefulWidget {
@@ -71,22 +72,11 @@ class _PdfScreenState extends State<PdfScreen> {
           : Center(
               child: _error == null
                   ? const CircularProgressIndicator()
-                  : Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(_error!, textAlign: TextAlign.center),
-                          const SizedBox(height: 16),
-                          OutlinedButton(onPressed: _load, child: const Text('Try again')),
-                        ],
-                      ),
-                    ),
+                  : Notice(_error!, icon: Icons.cloud_off, onRetry: _load),
             ),
       bottomNavigationBar: file == null
           ? null
-          : SafeArea(
-              minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          : BottomBar(
               child: FilledButton.icon(
                 onPressed: () => Printing.layoutPdf(onLayout: (_) => file, name: _name, dynamicLayout: false),
                 icon: const Icon(Icons.print_outlined),

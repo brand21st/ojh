@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../core/api_client.dart';
+import '../core/ui.dart';
 import 'documents_api.dart';
 import 'paged_list.dart';
 import 'pdf_screen.dart';
@@ -55,7 +56,7 @@ class _ManifestScreenState extends State<ManifestScreen> {
         onRefresh: _load,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          padding: const EdgeInsets.all(16),
           children: [
             Text(
               [
@@ -90,8 +91,7 @@ class _ManifestScreenState extends State<ManifestScreen> {
           ],
         ),
       ),
-      bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      bottomNavigationBar: BottomBar(
         child: FilledButton.icon(
           onPressed: () => Navigator.of(context).push(
             PdfScreen.route(
