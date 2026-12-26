@@ -72,10 +72,14 @@ type EventWithAddresses = {
   breadcrumbs?: Array<{ data?: Record<string, unknown> }>;
 };
 
-function dropQuery(record: Record<string, unknown> | undefined, keys: string[]) {
+export function withoutQuery(address: string): string {
+  return address.replace(/[?#][\s\S]*$/, "");
+}
+
+export function dropQuery(record: Record<string, unknown> | undefined, keys: string[]) {
   for (const key of keys) {
     const value = record?.[key];
-    if (record && typeof value === "string") record[key] = value.replace(/[?#][\s\S]*$/, "");
+    if (record && typeof value === "string") record[key] = withoutQuery(value);
   }
 }
 

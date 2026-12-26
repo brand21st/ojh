@@ -12,6 +12,7 @@ import {
   SENTRY_DATA_COLLECTION,
   TRACES_SAMPLE_RATE,
 } from "@/lib/observability/sentry-options";
+import { privateReplay } from "@/lib/observability/sentry-replay";
 
 // Inside Shopify Admin (the embedded app) never record sessions:
 // pages show customer names and addresses, and the App Store requires that data stays put.
@@ -23,7 +24,7 @@ Sentry.init({
   beforeSend: (event) => dropExtensionErrors(dropUrlQueries(event)),
 
   // Add optional integrations for additional features
-  integrations: isShopifyEmbedded ? [] : [Sentry.replayIntegration()],
+  integrations: isShopifyEmbedded ? [] : privateReplay(Sentry.replayIntegration),
 
   tracesSampleRate: TRACES_SAMPLE_RATE,
 
