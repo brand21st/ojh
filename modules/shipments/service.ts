@@ -29,6 +29,7 @@ import {
   manualDimensionLock,
   parcelDimensionsMetadata,
   readParcelDimensionSource,
+  type CmBox,
   type DimensionSource,
   type ResolvedShipmentDimensions,
 } from "@/modules/shopify/dimensions";
@@ -156,6 +157,40 @@ export function shipmentMayHoldIndiaPostBooking(row: {
   );
 }
 
+type SentBox = { lengthCm?: number; widthCm?: number; heightCm?: number };
+
+/** The size already chosen for a shipment, when it is one that must not be replaced automatically. */
+function lockedBox(metadata: unknown): CmBox | null {
+  if (!manualDimensionLock(readParcelDimensionSource(metadata), metadata)) return null;
+  const box = (metadata as { parcelDimensions: Partial<CmBox> }).parcelDimensions;
+  const [lengthCm, widthCm, heightCm] = [Number(box.lengthCm), Number(box.widthCm), Number(box.heightCm)];
+  return lengthCm > 0 && widthCm > 0 && heightCm > 0 ? { lengthCm, widthCm, heightCm } : null;
+}
+
+/** The sent sides on top of the box the shipment would have had. Null when a side is still unknown. */
+function sentBoxChoice(sent: SentBox, base: CmBox | null): ResolvedShipmentDimensions | null {
+  const lengthCm = sent.lengthCm ?? base?.lengthCm;
+  const widthCm = sent.widthCm ?? base?.widthCm;
+  const heightCm = sent.heightCm ?? base?.heightCm;
+  return lengthCm && widthCm && heightCm ? { lengthCm, widthCm, heightCm, source: "postbus_custom" } : null;
+}
+
+/** Later bookings and retries read the weight and service from the order, so sent ones are saved there. */
+async function saveSentChoices(
+  supabase: SupabaseClient,
+  organizationId: string,
+  orderId: string,
+  sent: { weightGrams?: number; serviceCode?: string }
+) {
+  const patch = {
+    ...(sent.weightGrams ? { parcel_weight_mode: "manual", parcel_weight_grams: sent.weightGrams } : {}),
+    ...(sent.serviceCode ? { india_post_service: sent.serviceCode } : {}),
+  };
+  if (!Object.keys(patch).length) return;
+  const { error } = await supabase.from("orders").update(patch).eq("organization_id", organizationId).eq("id", orderId);
+  if (error) throw new AppError(ERROR_CODES.VALIDATION_ERROR, error.message);
+}
+
 export async function createShipmentsForOrders(
   supabase: SupabaseClient,
   ctx: TenantContext,
@@ -170,6 +205,12 @@ export async function createShipmentsForOrders(
     dimensionPackageName?: string;
     dimensionEvidenceId?: string;
     serviceCode?: string;
+    /**
+     * The weight, box and service here were chosen for this parcel: they win over saved and
+     * automatic values, and are kept for retries. Store imports leave this off, because they
+     * pass values worked out from the products.
+     */
+    keepChoices?: boolean;
     enqueueBooking?: boolean;
     runBookingNow?: boolean;
     setOrderProcessing?: boolean;
@@ -272,6 +313,12 @@ export async function createShipmentsForOrders(
     }
   }
 
+  const keepChoices = extras?.keepChoices === true;
+  const sentWeight = keepChoices && extras?.weightGrams ? Math.round(extras.weightGrams) : undefined;
+  const sentBox: SentBox | null =
+    keepChoices && (extras?.lengthCm || extras?.widthCm || extras?.heightCm)
+      ? { lengthCm: extras.lengthCm, widthCm: extras.widthCm, heightCm: extras.heightCm }
+      : null;
   const explicitService = extras?.serviceCode?.trim() || "";
   if (explicitService) assertIndiaPostService(explicitService);
   const bookingChoice = explicitService ? null : await workspaceBookingChoice(supabase, ctx.organizationId);
@@ -322,7 +369,7 @@ export async function createShipmentsForOrders(
       weight_grams?: number;
     }>) ?? [];
     const shopifyOrder = (order.source ?? "").toUpperCase() === "SHOPIFY";
-    const weight = bookingBoxWeightGrams({
+    const weight = sentWeight ?? bookingBoxWeightGrams({
       parcelWeightMode: order.parcel_weight_mode as string | null,
       parcelWeightGrams: order.parcel_weight_grams as number | null,
       lineItems: items.map((item) => ({
@@ -456,6 +503,13 @@ export async function createShipmentsForOrders(
         manualDimensionLock(readParcelDimensionSource(current.metadata), current.metadata) ||
         extras?.dimensionSource === "autopack_history";
       const automaticBox = keepMerchantDims ? null : await resolveAutomaticBox(current);
+      const chosenBox = sentBox ? sentBoxChoice(sentBox, lockedBox(current.metadata) ?? automaticBox) : null;
+      if (keepChoices) {
+        await saveSentChoices(supabase, ctx.organizationId, order.id, {
+          weightGrams: sentWeight,
+          serviceCode: explicitService,
+        });
+      }
       // A barcode PostBus recorded as never sent may be reused; its "never submitted" code stays
       // on the row so the booking run accepts it.
       const keptBarcode = shipmentBarcode(current.barcode);
@@ -473,6 +527,7 @@ export async function createShipmentsForOrders(
           ...(!keepMerchantDims && extras?.lengthCm != null ? { length_cm: extras.lengthCm } : {}),
           ...(!keepMerchantDims && extras?.widthCm != null ? { width_cm: extras.widthCm } : {}),
           ...(!keepMerchantDims && extras?.heightCm != null ? { height_cm: extras.heightCm } : {}),
+          ...(chosenBox ? shipmentBoxColumns(chosenBox, current.metadata) : {}),
         })
         .eq("id", current.id)
         .eq("organization_id", ctx.organizationId)
@@ -536,6 +591,13 @@ export async function createShipmentsForOrders(
 
     const collect = shipmentCollectFromOrder(order);
     const automaticBox = await resolveAutomaticBox(null);
+    const chosenBox = sentBox ? sentBoxChoice(sentBox, automaticBox) : null;
+    if (keepChoices) {
+      await saveSentChoices(supabase, ctx.organizationId, order.id, {
+        weightGrams: sentWeight,
+        serviceCode: explicitService,
+      });
+    }
     const callerMetadata =
       extras?.dimensionSource && extras.lengthCm != null && extras.widthCm != null && extras.heightCm != null
         ? {
@@ -562,11 +624,13 @@ export async function createShipmentsForOrders(
       length_cm: extras?.lengthCm ?? automaticBox?.lengthCm ?? null,
       width_cm: extras?.widthCm ?? automaticBox?.widthCm ?? null,
       height_cm: extras?.heightCm ?? automaticBox?.heightCm ?? null,
-      ...(callerMetadata
-        ? { metadata: callerMetadata }
-        : automaticBox
-          ? { metadata: shipmentBoxColumns(automaticBox).metadata }
-          : {}),
+      ...(chosenBox
+        ? { metadata: shipmentBoxColumns(chosenBox).metadata }
+        : callerMetadata
+          ? { metadata: callerMetadata }
+          : automaticBox
+            ? { metadata: shipmentBoxColumns(automaticBox).metadata }
+            : {}),
       status: enqueueBooking ? "QUEUED" : "DRAFT",
     }).catch((insertError: Error) => {
       throw new AppError(ERROR_CODES.SHIPMENT_FAILED, insertError.message);

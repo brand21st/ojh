@@ -41,10 +41,12 @@ export async function bookMerchantOrder(
   try {
     const result = await createShipmentsForOrders(supabase, tenant, [orderId], {
       weightGrams: body.weight_grams,
-      lengthCm: body.length_cm,
-      widthCm: body.width_cm,
-      heightCm: body.height_cm,
+      // The API accepts 0 for a side; it means "not given".
+      lengthCm: body.length_cm || undefined,
+      widthCm: body.width_cm || undefined,
+      heightCm: body.height_cm || undefined,
       serviceCode: body.service_code,
+      keepChoices: true,
       enqueueBooking: true,
       runBookingNow: false,
     });
