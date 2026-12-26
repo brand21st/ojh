@@ -8,6 +8,7 @@ import { writeBillingAudit, writeSubscriptionHistory } from "@/modules/billing/a
 import { mergeFullPlanFeatures } from "@/modules/billing/plan-features";
 import { amountForCycle } from "@/modules/billing/prices";
 import { autopayIsOn } from "@/modules/billing/autopay-state";
+import { insertOnce } from "@/lib/supabase/insert-once";
 import { LIVE_STATUSES } from "@/modules/billing/usage";
 import { NEW_TRIAL_DAYS } from "@/modules/billing/trial-policy";
 import {
@@ -642,26 +643,37 @@ export async function activateSubscription(
     else boughtFrom.setMonth(boughtFrom.getMonth() - 1);
     const invoiceStart = input.oneTime && boughtFrom > periodStart ? boughtFrom : periodStart;
     const invoiceNumber = `PB-${periodStart.toISOString().slice(0, 10)}-${input.subscription.id.slice(0, 6)}`;
-    const { data: existingInvoice } = await supabase
-      .from("invoices")
-      .select("id")
-      .eq("razorpay_invoice_id", input.razorpayInvoiceId ?? input.paymentId)
-      .maybeSingle();
+    const invoiceReference = input.razorpayInvoiceId ?? input.paymentId;
+    // The browser and Razorpay can both get here for the same payment, sometimes at the same moment. The
+    // database allows one invoice per payment record, so whoever comes second is skipped.
+    const [{ data: paid }, { data: existingInvoice }] = await Promise.all([
+      supabase.from("payments").select("id").eq("razorpay_payment_id", input.paymentId).maybeSingle(),
+      supabase.from("invoices").select("id").eq("razorpay_invoice_id", invoiceReference).maybeSingle(),
+    ]);
     if (!existingInvoice) {
-      await supabase.from("invoices").insert({
-        organization_id: input.subscription.organization_id,
-        subscription_id: input.subscription.id,
-        number: invoiceNumber,
-        amount: (input.amountPaise ?? input.subscription.amount_paise) / 100,
-        amount_paise: input.amountPaise ?? input.subscription.amount_paise,
-        currency: "INR",
-        status: "PAID",
-        issued_at: new Date().toISOString(),
-        paid_at: new Date().toISOString(),
-        razorpay_invoice_id: input.razorpayInvoiceId ?? input.paymentId,
-        period_start: invoiceStart.toISOString().slice(0, 10),
-        period_end: periodEnd.toISOString().slice(0, 10),
-      });
+      const { error: invoiceError } = await insertOnce(
+        supabase,
+        "invoices",
+        {
+          organization_id: input.subscription.organization_id,
+          subscription_id: input.subscription.id,
+          payment_id: paid?.id ?? null,
+          number: invoiceNumber,
+          amount: (input.amountPaise ?? input.subscription.amount_paise) / 100,
+          amount_paise: input.amountPaise ?? input.subscription.amount_paise,
+          currency: "INR",
+          status: "PAID",
+          issued_at: new Date().toISOString(),
+          paid_at: new Date().toISOString(),
+          razorpay_invoice_id: invoiceReference,
+          period_start: invoiceStart.toISOString().slice(0, 10),
+          period_end: periodEnd.toISOString().slice(0, 10),
+        },
+        "payment_id"
+      );
+      if (invoiceError && invoiceError.code !== "23505") {
+        logError("billing.invoice_not_saved", { subscriptionId: input.subscription.id, message: invoiceError.message });
+      }
     }
   }
 
