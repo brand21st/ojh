@@ -8,7 +8,7 @@ import { loadConnection, type Connection } from "@/modules/instagram/connection"
 import { unwrap } from "@/modules/instagram/db";
 import { buildCards } from "@/modules/instagram/products";
 import { CARDS_LINE, findSend, isSwitchedOn, sendToCustomer, tellUnclear } from "@/modules/instagram/reply";
-import { storyMentionRuleSchema, storyReplyRuleSchema } from "@/modules/instagram/rules";
+import { LINK_HOURS, MAX_DM_BYTES, mentionText, storyMentionRuleSchema, storyReplyRuleSchema } from "@/modules/instagram/rules";
 import { fitBytes } from "@/modules/instagram/safety";
 import { loadOffers } from "@/modules/instagram/tools";
 import type { AiState, SendStatus, Sender } from "@/modules/instagram/types";
@@ -18,7 +18,8 @@ export const THANK_YOU = "Thank you!";
 const MENTION_HOURS = 24;
 /** One for all mentions of a person, whichever story it was. */
 const MENTION_TARGET = "any";
-const MAX_BYTES = 1000;
+/** Longer than any send takes. */
+const SEND_MS = 2 * 60_000;
 
 type StoryEvent = Extract<IgEvent, { kind: "message" }>;
 /** "until": take the event again then. Waiting uses up no attempt. */
@@ -30,7 +31,9 @@ type Work = { admin: SupabaseClient; conn: Connection; chatId: string; event: St
 type Send = { id: string; sender: Sender; send_key: string | null; send_status: SendStatus; answers: string[] | null };
 
 const UNCLEAR = "Check this chat: we could not confirm an automatic message.";
-const NO_CARDS = "Check this chat: the product cards could not be sent.";
+const NO_CARDS = "Check this chat: the product cards could not be sent. Other people who replied to this story may have missed them too.";
+/** Whether a message was sent by a rule in this file. */
+export const isStoryKey = (sendKey: string | null) => /^(?:story|mention):/.test(sendKey ?? "");
 const storyKey = ({ chatId }: Work, storyId: string, what: "products" | "thanks") => `story:${chatId}:${storyId}:${what}`;
 
 const time = (value: string | null) => (value ? Date.parse(value) : 0);
@@ -69,21 +72,11 @@ async function findAnswer({ admin, conn, chatId, message }: Work): Promise<Send 
   return sends.find(({ answers }) => answers?.includes(message.id)) ?? null;
 }
 
-/**
- * The newest rule of this kind that is on and fits. A story rule has its story in its config, so it is looked for here.
- * Stories end after a day, so one that old rules push out of the answer is not live any more.
- */
+/** The rule of this kind that is on and fits. A story rule has its story in its config, so it is looked for here. */
 async function findRule<S extends z.ZodType>(admin: SupabaseClient, organizationId: string, kind: "story_reply" | "story_mention", schema: S, fits: (rule: z.output<S>) => boolean) {
-  const rows = unwrap<Array<{ id: string; config: unknown }>>(
-    "read the story rules",
-    await admin
-      .from("instagram_rules")
-      .select("id, config")
-      .eq("organization_id", organizationId)
-      .eq("kind", kind)
-      .eq("enabled", true)
-      .order("created_at", { ascending: false })
-  );
+  let query = admin.from("instagram_rules").select("id, config").eq("organization_id", organizationId).eq("kind", kind).eq("enabled", true);
+  if (kind === "story_reply") query = query.gte("created_at", new Date(Date.now() - LINK_HOURS * 60 * 60_000).toISOString());
+  const rows = unwrap<Array<{ id: string; config: unknown }>>("read the story rules", await query.order("created_at", { ascending: false }));
   for (const { id, config } of rows) {
     const rule = schema.safeParse(config);
     if (!rule.success) logError("instagram.rule_not_usable", { organizationId, ruleId: id, kind });
@@ -180,28 +173,46 @@ async function send(work: Work, message: { text: string; cards: Card[]; sendKey:
     // Two replies to one story at the same moment: the result is the other one's.
     if (!(await findAnswer(work))) return "failed";
     if (status === "unknown") await tellUnclear(admin, organizationId, chatId, UNCLEAR);
-    return status === "sent" && message.cards.length ? checkCards(work, message.sendKey) : "handled";
+    return status === "sent" && message.cards.length && event.story ? checkCards(work, event.story.id) : "handled";
   }
   if (event.mention) await letGo(work);
   const later = waitEnd(await loadConnection(admin, organizationId));
   return later ? { until: later } : "failed";
 }
 
+/** Often every customer of a story misses the cards for the same reason. The thread of each chat shows the failed ones. */
+async function tellNoCards({ admin, conn, chatId }: Work, storyId: string) {
+  const first = unwrap<boolean>(
+    "claim a notice",
+    await admin.rpc("instagram_claim_rule_send", {
+      p_org: conn.organizationId,
+      p_connection: conn.id,
+      p_kind: "story_notice",
+      p_person: "seller",
+      p_target: storyId,
+      p_hours: 24,
+    })
+  );
+  if (first) await tellUnclear(admin, conn.organizationId, chatId, NO_CARDS);
+}
+
 /**
  * How the cards after a sent text ended. Without a saved send they surely did not go out: they wait for Instagram's limit,
  * or the seller hears of it. The AI does not take over, because the text has answered the message already.
  */
-async function checkCards(work: Work, key: string): Promise<Handled> {
+async function checkCards(work: Work, storyId: string): Promise<Handled> {
   const { admin, conn, chatId } = work;
   const { organizationId } = conn;
-  const cards = await findSend(admin, organizationId, `${key}:cards`);
+  const cards = await findSend(admin, organizationId, `${storyKey(work, storyId, "products")}:cards`);
   if (cards?.send_status === "unknown") await tellUnclear(admin, organizationId, chatId, UNCLEAR);
+  // Another reply to this story is sending them. If that fails, this one still has to.
+  if (cards?.send_status === "sending") return { until: new Date(Date.now() + SEND_MS) };
   if (cards) return "handled";
   const now = await look(work);
   if (!now.conn || now.unsent) return "handled";
   const until = waitEnd(now.conn);
   if (until) return { until };
-  await tellUnclear(admin, organizationId, chatId, NO_CARDS);
+  await tellNoCards(work, storyId);
   return "handled";
 }
 
@@ -214,8 +225,9 @@ async function sendMissingCards(work: Work, conn: Connection, storyId: string): 
   const sendKey = storyKey(work, storyId, "products");
   const rule = await findRule(admin, organizationId, "story_reply", storyReplyRuleSchema, (saved) => saved.storyId === storyId);
   const cards = rule ? await buildCards(admin, { organizationId, chatId, productIds: rule.productIds }) : [];
-  if (cards.length && (await look(work)).conn) await sendToCustomer(admin, { conn, chatId, sender: "rule", text: CARDS_LINE, cards, sendKey, answers: [message.id] });
-  return checkCards(work, sendKey);
+  const now = await look(work);
+  if (cards.length && now.conn && !now.unsent) await sendToCustomer(admin, { conn, chatId, sender: "rule", text: CARDS_LINE, cards, sendKey, answers: [message.id] });
+  return checkCards(work, storyId);
 }
 
 /** The worker that sent this died, perhaps after it went out. It holds the event no more, so nobody finishes it. */
@@ -238,8 +250,8 @@ async function answerMention(work: Work): Promise<Decision> {
   const rule = await findRule(admin, conn.organizationId, "story_mention", storyMentionRuleSchema, () => true);
   if (!rule) return "handled";
   const [offer] = rule.couponId ? await loadOffers(admin, conn.organizationId, [rule.couponId]) : [];
-  const coupon = offer ? `\n${offer.text}` : "";
-  const text = `${fitBytes(rule.message, MAX_BYTES - Buffer.byteLength(coupon))}${coupon}`;
+  const coupon = offer?.text ?? null;
+  const text = mentionText(fitBytes(rule.message, MAX_DM_BYTES - Buffer.byteLength(mentionText("", coupon))), coupon);
   const result = await send(work, { text, cards: [], sendKey: `mention:${message.id}` });
   return result === "failed" ? "handled" : result;
 }

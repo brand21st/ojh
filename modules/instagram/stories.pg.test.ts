@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -182,7 +183,6 @@ describe("story replies", () => {
 
   it("lets the AI answer a story with no linked products", async () => {
     const soldOut = await addProduct(pg, "Red Kurta", { stock: 0 });
-    await linkStory([saree], { enabled: false });
     await linkStory([soldOut]);
     await addRule("story_reply", { storyId: "another-story", productIds: [saree] });
     await replyTo("Is this cotton?");
@@ -231,6 +231,18 @@ describe("story replies", () => {
     await replyTo("How much?");
     expect(meta.sent).toEqual([]);
     expect(await rows("select 1 from instagram_clicks")).toEqual([]);
+  });
+
+  it("leaves a story to the AI when its rule is switched off, or was linked more than 48 hours ago", async () => {
+    await linkStory([saree], { enabled: false });
+    await replyTo("Price?");
+    await pg.exec("update instagram_rules set enabled = true, created_at = now() - interval '48 hours 1 minute'");
+    await replyTo("Price?");
+    expect(meta.sent).toEqual([]);
+    expect((await chat()).reply_due_at).not.toBeNull();
+    await pg.exec("update instagram_rules set created_at = now() - interval '47 hours 59 minutes'");
+    await replyTo("Price?");
+    expect(cards()).toEqual(["Green Saree"]);
   });
 
   it("ignores a saved rule that does not fit, and logs it without its content", async () => {
@@ -535,6 +547,7 @@ describe("cards that do not follow their text", () => {
     await later(6 * MINUTE);
     await runDue();
   };
+  const NO_CARDS = "Check this chat: the product cards could not be sent. Other people who replied to this story may have missed them too.";
 
   it("sends only the cards after Instagram's limit", async () => {
     await price(RATE_LIMIT);
@@ -547,9 +560,76 @@ describe("cards that do not follow their text", () => {
 
   it("tells the seller when Instagram refuses the cards for good", async () => {
     await price(REFUSED);
-    expect(await rows("select body from notifications")).toEqual([{ body: "Check this chat: the product cards could not be sent." }]);
+    expect(await rows("select body from notifications")).toEqual([{ body: NO_CARDS }]);
     await next();
     expect([meta.sent.length, await runReply(scriptedChat())]).toEqual([2, "not_due"]);
+  });
+
+  it("tells the seller once a day for each story, not once for each customer", async () => {
+    const told = async () => (await notices()).length;
+    const refusedFor = async (igsid: string, story = "story-1") => {
+      meta.answers.push(() => undefined, REFUSED);
+      await replyTo("Price?", { igsid, story });
+    };
+    await linkStory([saree]);
+    await addRule("story_reply", { storyId: "story-2", productIds: [saree] });
+    await refusedFor("1");
+    await refusedFor("2");
+    expect([await told(), await cardSends()]).toEqual([1, ["failed", "failed"]]);
+    await refusedFor("3", "story-2");
+    expect(await told()).toBe(2);
+    await later(25 * HOUR);
+    await refusedFor("4");
+    expect(await told()).toBe(3);
+  });
+
+  it("sends no cards when the message is unsent while they are made", async () => {
+    await price(RATE_LIMIT);
+    onCall = async (name) => {
+      if (name === "instagram_clicks") await pg.exec("update instagram_messages set text = null where direction = 'inbound'");
+    };
+    await next();
+    expect([meta.sent.length, (await events())[0].status, await notices()]).toEqual([2, "done", []]);
+  });
+
+  it("tells the seller when the products sold out before the cards could go again", async () => {
+    await price(RATE_LIMIT);
+    await rows("update inventory_balances set on_hand = 0 where product_id = $1", [saree]);
+    await next();
+    expect([meta.sent.length, (await events())[0].status]).toEqual([2, "done"]);
+    expect(await rows("select body from notifications")).toEqual([{ body: NO_CARDS }]);
+  });
+
+  describe("when another reply to the same story is sending them", () => {
+    beforeEach(async () => {
+      await linkStory([saree]);
+      onCall = async (name) => {
+        if (name !== "instagram_chats" || !texts().length) return;
+        onCall = null;
+        const { id: chatId } = await chat();
+        await beginSendOnce(real, { organizationId: ORG, chatId, sender: "rule", text: null, cards: [{ title: "Green Saree", subtitle: "", imageUrl: null, url: "https://www.postbus.in/ig/a" }], sendKey: `story:${chatId}:story-1:products:cards` });
+      };
+      await replyTo("Price?");
+      expect([texts(), cards(), (await events())[0].status, await notices()]).toEqual([[CARDS_LINE], [], "new", []]);
+    });
+    const ends = (status: string) => pg.exec(`update instagram_messages set send_status = '${status}' where cards is not null`);
+
+    it("sends them after the other one was refused", async () => {
+      await ends("failed");
+      await next();
+      expect([texts(), cards(), await notices(), (await events())[0].status]).toEqual([[CARDS_LINE], ["Green Saree"], [], "done"]);
+    });
+
+    it("adds nothing when the other one went through", async () => {
+      await ends("sent");
+      await next();
+      expect([cards(), await notices(), (await events())[0].status]).toEqual([[], [], "done"]);
+    });
+
+    it("closes them and tells the seller when the other one broke off", async () => {
+      await next();
+      expect([cards(), await cardSends(), await notices(), (await events())[0].status]).toEqual([[], ["unknown"], ["instagram.check_chat"], "done"]);
+    });
   });
 
   it("never repeats cards with an unknown result", async () => {
@@ -684,5 +764,76 @@ describe("rules", () => {
     for (const text of ["😍", "❤️", "❤", "❤️❤️ 🔥", "👍🏽", "🇮🇳", "1️⃣", "👨‍👩‍👧‍👦", "❤️‍🔥", "🏴󠁧󠁢󠁥󠁮󠁧󠁿", " 😂\n"]) expect([text, isOnlyEmoji(text)]).toEqual([text, true]);
     for (const text of ["1", "100", ".", "?", "😍?", "ok 😍", "നന്ദി", "", "  ", "#", "*"]) expect([text, isOnlyEmoji(text)]).toEqual([text, false]);
     expect(isOnlyEmoji(`${"❤️".repeat(500)}x`)).toBe(false);
+  });
+});
+
+describe("saving a rule", () => {
+  type Saved = { organization_id: string; kind: string; enabled: boolean; config: { storyId?: string; productIds?: string[]; message?: string } };
+  const saved = () => rows<Saved>("select organization_id, kind, enabled, config from instagram_rules order by created_at, config->>'storyId'");
+  const connection = async (org = ORG) => (await rows<{ id: string }>("select id from instagram_connections where organization_id = $1", [org]))[0].id;
+  const put = async (kind: string, config: unknown, { org = ORG, on = true, conn }: { org?: string; on?: boolean; conn?: string } = {}) => {
+    const { data, error } = await real.rpc("instagram_save_story_rule", { p_org: org, p_connection: conn ?? (await connection(org)), p_kind: kind, p_config: config, p_enabled: on });
+    if (error) throw new Error(error.message);
+    return data;
+  };
+  const link = (productIds: string[], storyId = "story-1") => put("story_reply", { storyId, productIds });
+
+  it("keeps one rule for each story and one for mentions, also when saved twice at once", async () => {
+    await linkStory(["theirs"], { org: OTHER_ORG });
+    expect(await Promise.all([link(["a"]), link(["b"]), link(["c"], "story-2")])).toEqual([true, true, true]);
+    await Promise.all([put("story_mention", { message: "One" }), put("story_mention", { message: "Two" }, { on: false })]);
+    await expect(linkStory(["d"])).rejects.toThrow(/duplicate/);
+    await expect(thankMentions()).rejects.toThrow(/duplicate/);
+    const mine = (await saved()).filter((row) => row.organization_id === ORG);
+    expect(mine.map(({ kind, config }) => [kind, config.storyId ?? null]).sort()).toEqual([["story_mention", null], ["story_reply", "story-1"], ["story_reply", "story-2"]]);
+    expect((await saved()).filter((row) => row.organization_id === OTHER_ORG)).toMatchObject([{ config: { productIds: ["theirs"] } }]);
+  });
+
+  it("changes the products without making the link last longer, and removes it without products", async () => {
+    await link(["a"]);
+    await pg.exec("update instagram_rules set created_at = now() - interval '40 hours', enabled = false");
+    await link(["b"]);
+    expect(await rows("select enabled, config->'productIds' as ids from instagram_rules where created_at < now() - interval '39 hours'")).toEqual([{ enabled: true, ids: ["b"] }]);
+    await link(["c"], "story-2");
+    await link([]);
+    expect(await saved()).toMatchObject([{ config: { storyId: "story-2" } }]);
+  });
+
+  it("clears this workspace's links of more than 48 hours, and links such a story anew", async () => {
+    await linkStory(["theirs"], { org: OTHER_ORG });
+    await link(["a"]);
+    await link(["b"], "story-2");
+    await put("story_mention", { message: "Thanks" });
+    await pg.exec("update instagram_rules set created_at = now() - interval '49 hours'");
+    await link(["c"]);
+    expect(await rows("select 1 from instagram_rules where organization_id = $1 and kind = 'story_reply' and created_at > now() - interval '1 hour'", [ORG])).toHaveLength(1);
+    expect((await saved()).map(({ config }) => config.storyId ?? config.message).sort()).toEqual(["Thanks", "story-1", "story-1"]);
+  });
+
+  it("saves nothing for an account that is gone, being deleted or another workspace's", async () => {
+    const theirs = await connection(OTHER_ORG);
+    expect(await put("story_mention", { message: "x" }, { conn: theirs })).toBe(false);
+    await expect(put("comment", {})).rejects.toThrow(/not a story rule/);
+    await pg.exec("update instagram_connections set deletion_code = 'abc'");
+    expect(await link(["a"])).toBe(false);
+    expect(await saved()).toEqual([]);
+  });
+
+  it("runs the migration again, and keeps the newest of rules that were doubled before it", async () => {
+    await pg.exec("drop index instagram_rules_story_idx; drop index instagram_rules_mention_idx");
+    await linkStory(["old"]);
+    await linkStory(["new"]);
+    await linkStory(["theirs"], { org: OTHER_ORG });
+    await thankMentions(null, "old");
+    await thankMentions(null, "new");
+    await pg.exec("update instagram_rules set created_at = now() - interval '1 hour' where config->>'message' = 'old' or config->'productIds' ? 'old'");
+    const file = readFileSync("supabase/migrations/20261227120000_instagram_stories.sql", "utf8");
+    await pg.exec(file);
+    await pg.exec(file);
+    expect((await saved()).map(({ config }) => config.message ?? config.productIds?.[0]).sort()).toEqual(["new", "new", "theirs"]);
+  });
+
+  it("is closed to signed-in users", async () => {
+    expect(await rows("select has_function_privilege('authenticated', 'public.instagram_save_story_rule(uuid, uuid, text, jsonb, boolean)', 'execute') as open")).toEqual([{ open: false }]);
   });
 });
