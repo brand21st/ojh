@@ -340,6 +340,11 @@ it("says in which chats nothing is sent by itself", async () => {
   await show();
   expect(text()).not.toContain("Anyone who replies");
   expect(text()).toContain("Nothing is sent by itself in a chat where you wrote or paused AI in the last 24 hours, or that is marked “Needs you”. Answer there yourself, or turn AI on in that chat.");
+  state.view = { ...state.view, connection: { ...state.view.connection, aiOn: false } };
+  await act(async () => void (await client.invalidateQueries({ queryKey: ["instagram"] })));
+  await settle();
+  expect(text()).toContain("Answer there yourself, or turn AI on in a “Needs you” chat.");
+  expect(text()).not.toContain("turn AI on in that chat");
   expect(text()).toContain("If you keep the story as a highlight, replies get the products until 48 hours after you linked them.");
 });
 
@@ -364,9 +369,78 @@ it("moves to the field that the server refuses, and clears its error when the co
   expect(document.activeElement!.textContent).toBe("Choose only coupons that are active now.");
 });
 
+const frame = () => act(async () => void (await new Promise((resolve) => requestAnimationFrame(resolve))));
+/** Presses a button whose answer comes only when this is called. */
+async function pressSlowly(name: string, answer: () => unknown) {
+  let end = () => {};
+  const wait = new Promise<void>((resolve) => (end = resolve));
+  state.answer = (call) => (call.startsWith("PUT") ? wait.then(answer) : undefined);
+  await act(async () => button(name)!.click());
+  return async () => {
+    end();
+    await settle();
+    await frame();
+  };
+}
+
+it("leaves the focus with a seller who writes the message while products are saved", async () => {
+  await show();
+  await press("Link products to the story of " + timeOf(0));
+  await choose("Green Saree");
+  const link = "Change products of the story of " + timeOf(0);
+  const answered = await pressSlowly("Save products", () => ({ products: [PRODUCTS[0]] }));
+  field("Message").focus();
+  await answered();
+  expect(button(link)).toBeTruthy();
+  expect(document.activeElement).toBe(field("Message"));
+  // Still at the story: the button takes over from the picker.
+  await press(link);
+  await press("Remove Green Saree");
+  button("Save products")!.focus();
+  await (await pressSlowly("Save products", () => ({ products: [] })))();
+  expect(document.activeElement).toBe(button("Link products to the story of " + timeOf(0)));
+});
+
+it("leaves the focus with a seller who looks for products while the message is refused, and says so", async () => {
+  const said = vi.spyOn(toast, "error");
+  await show();
+  await press("Link products to the story of " + timeOf(0));
+  await type("Message", "Thanks!");
+  const answered = await pressSlowly("Save message", () => {
+    throw new ApiError("Too long.", 422, [{ code: "VALIDATION_ERROR", details: { field: "message" } }]);
+  });
+  field("Add products").focus();
+  await answered();
+  expect(text()).toContain("Too long.");
+  expect(document.activeElement).toBe(field("Add products"));
+  expect(said).toHaveBeenLastCalledWith("The message for mentions was not saved. Too long.");
+});
+
+it("says why a story has no button after its products were refused, until the stories load again", async () => {
+  await show();
+  await press("Link products to the story of " + timeOf(0));
+  await choose("Kurta");
+  state.answer = (call) => {
+    if (call.startsWith("PUT")) throw GONE;
+  };
+  await press("Save products");
+  await press("Cancel");
+  state.answer = null;
+  expect(items()[0].textContent).toContain("This story has ended or was deleted, so no products can be linked to it.");
+  expect(button("Link products to the story of " + timeOf(0))).toBeUndefined();
+  const { stories } = state.stories;
+  state.stories = { ...state.stories, stories: null, storiesError: { message: "Instagram did not show your stories just now.", reconnect: false } };
+  await press("Load again");
+  expect(items()[0].textContent).toContain("has ended or was deleted");
+  // Instagram lists it after all.
+  state.stories = { ...state.stories, stories, storiesError: null };
+  await press("Load again");
+  expect(items()[0].textContent).not.toContain("has ended or was deleted");
+  expect(button("Link products to the story of " + timeOf(0))).toBeTruthy();
+});
+
 it("moves the focus into the products and back to the button", async () => {
   await show();
-  const frame = () => act(async () => void (await new Promise((resolve) => requestAnimationFrame(resolve))));
   await press("Link products to the story of " + timeOf(0));
   await frame();
   expect(document.activeElement!.getAttribute("aria-label")).toBe("Products for the story of " + timeOf(0));

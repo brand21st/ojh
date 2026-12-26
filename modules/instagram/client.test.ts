@@ -331,6 +331,15 @@ describe("posts", () => {
     expect([0, 1].map((index) => new URL(call(index).url).searchParams.get("after"))).toEqual([null, "after-1"]);
     for (const id of ["1", "2", "3", "4", "5"]) reply(page(id));
     expect(await listStories(TOKEN, IG)).toHaveLength(5);
+    // Meta gives the same page again, or one that overlaps.
+    fetchMock.mockClear();
+    reply(page("1"));
+    reply(page("1"));
+    expect((await listStories(TOKEN, IG)).map(({ id }) => id)).toEqual(["1"]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    reply(page("1"));
+    reply({ data: [{ id: "1" }, { id: "2" }] });
+    expect((await listStories(TOKEN, IG)).map(({ id }) => id)).toEqual(["1", "2"]);
     // Half a list would call a live story "not live".
     reply(page("1"));
     refuse({ code: 4 });

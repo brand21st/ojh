@@ -33,6 +33,8 @@ const KEY = ["instagram", "stories"];
 const STORIES = "/api/v1/instagram/stories";
 const HOUR = 60 * 60_000;
 
+const isNotLive = (error: unknown) => refusal(error).reason === "not_live";
+
 /** What is not saved yet: the products by story, and the changes to the mention message. */
 export type StoryDraft = { links: Record<string, string[]>; mention: Partial<MentionView> };
 export const NO_STORY_DRAFT: StoryDraft = { links: {}, mention: {} };
@@ -133,16 +135,45 @@ function Picture({ url }: { url: string | null }) {
   return <img src={url} alt="" loading="lazy" onError={() => setBroken(true)} className="aspect-[9/16] w-20 shrink-0 rounded-lg bg-surface-soft object-cover" />;
 }
 
-function StoryItem({ story, now, on, chosen, setDraft }: { story: StoryView; now: number; on: boolean; /** Null while the products are not being changed. */ chosen: string[] | null; setDraft: SetDraft }) {
+/** False when the seller has gone on to something outside `here`. The focus is on the page itself when a button that had it was switched off. */
+const stillIn = (here: HTMLElement | null) => document.activeElement === document.body || Boolean(here?.contains(document.activeElement));
+
+function StoryItem({
+  story,
+  now,
+  on,
+  gone,
+  onGone,
+  chosen,
+  setDraft,
+}: {
+  story: StoryView;
+  now: number;
+  on: boolean;
+  /** Instagram did not list it any more when its products were saved. */
+  gone: boolean;
+  onGone: () => void;
+  /** Null while the products are not being changed. */
+  chosen: string[] | null;
+  setDraft: SetDraft;
+}) {
   const queryClient = useQueryClient();
+  const item = useRef<HTMLLIElement>(null);
   const open = useRef<HTMLButtonElement>(null);
   const picker = useRef<HTMLDivElement>(null);
   const saved = story.products.map(({ id }) => id);
+  /** Set when the picker closes under the seller: the button takes the focus as soon as it is there. */
+  const goBack = useRef(false);
   const close = () => {
+    // Asked before the picker, and the focus with it, is gone.
+    goBack.current = stillIn(item.current);
     setDraft((draft) => ({ ...draft, links: without(draft.links, story.id) }));
-    // The button that was pressed is gone.
-    requestAnimationFrame(() => open.current?.focus());
   };
+  const closed = chosen === null;
+  useEffect(() => {
+    if (closed && goBack.current) open.current?.focus();
+    goBack.current = false;
+  }, [closed]);
   const save = useMutation({
     mutationFn: (productIds: string[]) => api<{ products: ChosenProduct[] }>(`${STORIES}/link`, { method: "PUT", body: JSON.stringify({ storyId: story.id, productIds }) }),
     onSuccess: async ({ products }, sent) => {
@@ -150,17 +181,21 @@ function StoryItem({ story, now, on, chosen, setDraft }: { story: StoryView; now
       toast.success(!sent.length ? "The story has no linked products now." : on ? "Products linked to the story." : "Products linked. Turn on Story replies to send them.");
       close();
     },
+    onError: (error) => {
+      if (isNotLive(error)) onGone();
+    },
   });
   const posted = story.postedAt ? indiaTime(story.postedAt) : "date not known";
   const warning = cannotBuy(story.products);
-  // Instagram no longer lists it, or its 24 hours are over.
-  const gone = refusal(save.error).reason === "not_live";
   const ended = gone || (story.postedAt !== null && Date.parse(story.postedAt) + 24 * HOUR <= now);
-  const endedText = saved.length
-    ? `This story has ended${gone ? " or was deleted" : ""}. You can only take its products away.`
-    : `This story has ended${gone ? " or was deleted" : ""}, so no products can be linked to it.`;
+  const endedLine = (
+    <p role="alert" className="text-sm text-error dark:text-red-400">
+      This story has ended{gone ? " or was deleted" : ""}
+      {saved.length ? ". You can only take its products away." : ", so no products can be linked to it."}
+    </p>
+  );
   return (
-    <li className="flex flex-col gap-4 rounded-xl border border-border p-3 sm:p-4">
+    <li ref={item} className="flex flex-col gap-4 rounded-xl border border-border p-3 sm:p-4">
       <div className="flex gap-3 sm:gap-4">
         <Picture url={story.thumbnailUrl} />
         <div className="min-w-0 flex-1 space-y-2 text-sm">
@@ -217,12 +252,12 @@ function StoryItem({ story, now, on, chosen, setDraft }: { story: StoryView; now
             max={LIMITS.products}
             disabled={save.isPending}
             onChange={(ids) => {
-              if (!gone) save.reset();
+              save.reset();
               setDraft((draft) => ({ ...draft, links: { ...draft.links, [story.id]: ids } }));
             }}
           />
-          {ended ? <p role="alert" className="text-sm text-error dark:text-red-400">{endedText}</p> : null}
-          {save.isError && !gone ? <p role="alert" className="text-sm text-error dark:text-red-400">{errorText(save.error)} The products you chose are still here.</p> : null}
+          {ended ? endedLine : null}
+          {save.isError && !isNotLive(save.error) ? <p role="alert" className="text-sm text-error dark:text-red-400">{errorText(save.error)} The products you chose are still here.</p> : null}
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" className="max-sm:h-11" disabled={save.isPending || chosen.join() === saved.join() || (ended && chosen.length > 0)} onClick={() => save.mutate(chosen)}>
               {save.isPending ? <Loader2 aria-hidden className="animate-spin" /> : null}
@@ -233,6 +268,8 @@ function StoryItem({ story, now, on, chosen, setDraft }: { story: StoryView; now
             </Button>
           </div>
         </div>
+      ) : gone ? (
+        endedLine
       ) : null}
     </li>
   );
@@ -276,6 +313,10 @@ function Mentions({ data, on: repliesOn, draft, setDraft }: { data: StoriesView;
   useEffect(() => {
     if (!refusals) return;
     const bad = formBox.current?.querySelector<HTMLElement>("[aria-invalid], [data-field-error]");
+    if (!stillIn(formBox.current)) {
+      toast.error(`The message for mentions was not saved. ${formBox.current?.querySelector("[data-field-error]")?.textContent ?? ""}`);
+      return;
+    }
     bad?.scrollIntoView({ block: "center" });
     bad?.focus({ preventScroll: true });
   }, [refusals]);
@@ -415,8 +456,18 @@ export function StoryRules({ view, connection, draft, setDraft, guard }: { view:
   const queryClient = useQueryClient();
   const now = useMinute();
   const turn = useRepliesSwitch("storiesOn");
+  /** Stories that Instagram did not list any more since they were loaded. */
+  const [gone, setGone] = useState<string[]>([]);
   // Every read is a request to Instagram, which counts them, so it does not repeat by itself.
-  const query = useQuery({ queryKey: KEY, queryFn: () => readStories(queryClient), retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 1 });
+  const query = useQuery({
+    queryKey: KEY,
+    queryFn: async () => {
+      const fresh = await readStories(queryClient);
+      if (!fresh.storiesError) setGone([]);
+      return fresh;
+    },
+    retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 1,
+  });
   const { storiesOn: on, aiOn } = connection;
   const data = query.data;
   const stories = data?.stories ?? null;
@@ -492,7 +543,16 @@ export function StoryRules({ view, connection, draft, setDraft, guard }: { view:
               {stories?.length ? (
                 <ul aria-label="Your live stories" className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 xl:grid-cols-2">
                   {stories.map((story) => (
-                    <StoryItem key={story.id} story={story} now={now} on={on} chosen={draft.links[story.id] ?? null} setDraft={setDraft} />
+                    <StoryItem
+                      key={story.id}
+                      story={story}
+                      now={now}
+                      on={on}
+                      gone={gone.includes(story.id)}
+                      onGone={() => setGone((ids) => [...ids, story.id])}
+                      chosen={draft.links[story.id] ?? null}
+                      setDraft={setDraft}
+                    />
                   ))}
                 </ul>
               ) : stories ? (
@@ -504,7 +564,7 @@ export function StoryRules({ view, connection, draft, setDraft, guard }: { view:
                   <li>A story lasts 24 hours. Linked products are for that one story, so link them again for the next one.</li>
                   <li>If you keep the story as a highlight, replies get the products until {LINK_HOURS} hours after you linked them.</li>
                   <li>
-                    Nothing is sent by itself in a chat where you wrote or paused AI in the last 24 hours, or that is marked “Needs you”. Answer there yourself, or turn AI on in that chat.
+                    Nothing is sent by itself in a chat where you wrote or paused AI in the last 24 hours, or that is marked “Needs you”. Answer there yourself, or turn AI on in {aiOn ? "that" : "a “Needs you”"} chat.
                   </li>
                   <li>Each person gets the products of a story once. {aiOn ? "After that, AI answers." : "After that, their messages wait for you in Chats."}</li>
                   <li>

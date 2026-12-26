@@ -298,16 +298,22 @@ const STORY_PAGES = 5;
 /** The stories that are live now. Meta leaves out live videos and stories that the account shared again. */
 export async function listStories(token: string, igUserId: string): Promise<Post[]> {
   const action = "list stories";
-  const stories: Post[] = [];
+  // By id: a page can overlap with the one before, or be the same one again.
+  const stories = new Map<string, Post>();
+  const cursors = new Set<string>();
   let after: string | null = null;
   for (let page = 0; page < STORY_PAGES; page++) {
     const { body, captionRefused }: Awaited<ReturnType<typeof readPosts>> = await readPosts(token, `${encodeURIComponent(igUserId)}/stories`, action, after ? { after } : {});
     if (!Array.isArray(body.data)) throw unreadable(action);
-    stories.push(...body.data.flatMap((row: unknown) => (row && typeof row === "object" ? toPost(row as Json, captionRefused) ?? [] : [])));
+    for (const row of body.data as unknown[]) {
+      const story = row && typeof row === "object" ? toPost(row as Json, captionRefused) : null;
+      if (story && !stories.has(story.id)) stories.set(story.id, story);
+    }
     after = nextPage(body);
-    if (!after) break;
+    if (!after || cursors.has(after)) break;
+    cursors.add(after);
   }
-  return stories;
+  return [...stories.values()];
 }
 
 /** Null only when Meta says the post does not exist or cannot be seen. Any other failure throws. */

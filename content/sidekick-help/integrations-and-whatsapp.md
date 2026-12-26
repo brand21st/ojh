@@ -82,7 +82,7 @@ A reply to a story without linked products is answered by AI, if **AI replies** 
 
 **Why were no products sent?** **Story replies** is off, the products are sold out or hidden, your Mini Store is not published, your plan has ended, this person got them already, or you linked them more than 48 hours ago. Also check these:
 
-- Nothing is sent by itself in a chat where you wrote or paused the AI in the last 24 hours, or that is marked **Needs you**. This is also true for mentions. Answer there yourself, or click **Turn AI on** in that chat.
+- Nothing is sent by itself in a chat where you wrote or paused the AI in the last 24 hours, or that is marked **Needs you**. This is also true for mentions. Answer there yourself, or click **Turn AI on** in that chat. While **AI replies** is off, only chats marked **Needs you** have that button.
 - Instagram's limit is reached. The page says until when DMs wait. They go out by themselves, up to 24 hours after the customer wrote.
 - Instagram needs **Reconnect**.
 
