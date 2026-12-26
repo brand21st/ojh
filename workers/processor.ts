@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { classifyProviderError, delayForAttempt, MAX_ATTEMPTS } from "@/lib/jobs/retry";
 import { isAmbiguousCeptOutcome, saveBookingFailureOnShipments, shouldApplyBookingFailureUpdate } from "@/modules/india-post/booking-failure-state";
+import { usesDatabaseJobRunner } from "@/lib/env";
 import { logError, logInfo } from "@/lib/logger";
 import {
   AUTOMATION_DEFAULTS,
@@ -57,10 +58,29 @@ export async function processJob(queue: string, payload: JobPayload) {
   };
   logInfo("job.started", timing);
 
-  await supabase
-    .from("background_jobs")
-    .update({ status: "RUNNING", started_at: new Date().toISOString() })
-    .eq("id", jobId);
+  if (queue === "accounting-rebuild" && payload.lockedAt) {
+    // A job can wait in the pool until another drain has claimed it again. This run then has
+    // nothing left to do, and must not set a finished or waiting job back to RUNNING.
+    const { data: own, error: ownError } = await supabase
+      .from("background_jobs")
+      .update({ started_at: new Date().toISOString() })
+      .eq("organization_id", payload.organizationId)
+      .eq("id", jobId)
+      .eq("status", "RUNNING")
+      .eq("locked_at", payload.lockedAt)
+      .select("id")
+      .maybeSingle();
+    // On an error the update itself asks again before it does anything.
+    if (!ownError && !own) {
+      logInfo("job.not_finished", { ...timing, outcome: "lost", durationMs: Date.now() - started });
+      return;
+    }
+  } else {
+    await supabase
+      .from("background_jobs")
+      .update({ status: "RUNNING", started_at: new Date().toISOString() })
+      .eq("id", jobId);
+  }
 
   try {
     if (queue === "shipment-booking") await bookShipment(supabase, payload);
@@ -202,15 +222,21 @@ export async function processJob(queue: string, payload: JobPayload) {
       });
     }
     else if (queue === "accounting-rebuild") {
-      const { data: job } = await supabase.from("background_jobs").select("progress").eq("id", jobId).maybeSingle();
-      const progress = (job?.progress ?? {}) as { from?: string; to?: string };
-      const { syncLedger } = await import("@/modules/ai-accountant/ledger/post");
-      const { fiscalYearPeriod, istDate, isIsoDate } = await import("@/modules/ai-accountant/period");
-      const today = istDate();
-      await syncLedger(supabase, payload.organizationId, {
-        from: isIsoDate(progress.from) ? progress.from : fiscalYearPeriod(today).from,
-        to: isIsoDate(progress.to) ? progress.to : today,
-      });
+      const { runLedgerUpdateJob, STEP_ASIDE_MS } = await import("@/modules/ai-accountant/ledger/update-job");
+      const outcome = await runLedgerUpdateJob(supabase, { id: jobId, organizationId: payload.organizationId, lockedAt: payload.lockedAt });
+      if (outcome !== "finished") {
+        // The job is waiting again or belongs to another run, so it is neither done nor failed here.
+        logInfo("job.not_finished", { ...timing, outcome, durationMs: Date.now() - started });
+        if (outcome === "stepped_aside" && !usesDatabaseJobRunner()) {
+          try {
+            const { enqueueJob } = await import("@/lib/queue/queues");
+            await enqueueJob(queue, { ...payload, lockedAt: undefined }, { delay: STEP_ASIDE_MS, jobId: `${queue}:${jobId}:${Date.now()}` });
+          } catch (resendError) {
+            logError("ai_accountant.update_resend_failed", { ...timing, message: resendError instanceof Error ? resendError.message : "unknown" });
+          }
+        }
+        return;
+      }
     }
     else if (queue === "cod-report-extract") {
       // COD ingest currently runs inline; this lane keeps PDF extraction off the booking worker.

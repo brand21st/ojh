@@ -211,7 +211,7 @@ export default function LedgerPage() {
                 {journal.data && !journal.data.entries.length ? (
                   <tr>
                     <td colSpan={6} className={cn(td, "py-10 text-center text-muted")}>
-                      No entries in this period. Use Sync ledger on the overview.
+                      No entries in this period. Press Update now on the Overview to bring in new orders.
                     </td>
                   </tr>
                 ) : null}

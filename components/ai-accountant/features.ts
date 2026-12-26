@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   type LucideIcon,
   Landmark,
+  PackageSearch,
   PieChart,
   Receipt,
   Settings2,
@@ -11,8 +12,8 @@ import {
   Truck,
 } from "lucide-react";
 
-/** Single source for nav, the feature guide and the overview hub. */
-export type FeatureKey = "overview" | "assistant" | "reports" | "ledger" | "expenses" | "gst" | "cod" | "exports" | "settings";
+/** Single source for nav and the feature guide. */
+export type FeatureKey = "overview" | "assistant" | "products" | "reports" | "ledger" | "expenses" | "gst" | "cod" | "exports" | "settings";
 
 export type Feature = {
   key: FeatureKey;
@@ -29,6 +30,10 @@ export type Feature = {
 
 const BASE = "/dashboard/ai-accountant";
 
+/** Products & costs with only the products that miss one of the two. */
+export const MISSING_COSTS_HREF = `${BASE}/products?missing=cost`;
+export const MISSING_RATES_HREF = `${BASE}/products?missing=rate`;
+
 export const FEATURES: Feature[] = [
   {
     key: "overview",
@@ -36,8 +41,8 @@ export const FEATURES: Feature[] = [
     label: "Overview",
     icon: LayoutDashboard,
     group: "Start",
-    summary: "This month at a glance, setup progress and shortcuts to every tool.",
-    actions: ["See revenue, profit, COD and GST for this month", "Finish setup steps", "Sync orders and postage into the books"],
+    summary: "Your profit this month, COD still with India Post and GST to keep aside.",
+    actions: ["See this month's profit, COD and GST", "Work through what is left to do", "Update your books with new orders and postage"],
   },
   {
     key: "assistant",
@@ -48,6 +53,16 @@ export const FEATURES: Feature[] = [
     summary: "Ask questions about your books in plain language. Answers use only your PostBus data.",
     actions: ["“What was my profit last month?”", "“How much GST do I owe?”", "“Which COD payments are pending?”"],
     configuredIn: "Settings → AI assistant (quota and reset date)",
+  },
+  {
+    key: "products",
+    href: `${BASE}/products`,
+    label: "Products & costs",
+    icon: PackageSearch,
+    group: "Books",
+    summary: "What each product costs you, with its GST rate and HSN. Profit depends on it.",
+    actions: ["Type costs for products you shipped, with or without SKUs", "Paste costs from Excel", "Set a GST rate and HSN per product"],
+    configuredIn: "Settings → Tax defaults (GST rate and HSN for products without their own)",
   },
   {
     key: "reports",
@@ -84,8 +99,8 @@ export const FEATURES: Feature[] = [
     label: "GST",
     icon: Landmark,
     group: "Tax & COD",
-    summary: "Set HSN, GST rate and cost per product, and prepare GSTR-1 and GSTR-3B drafts.",
-    actions: ["Fill product HSN, rate and unit cost", "Prepare monthly return drafts for your CA"],
+    summary: "Prepare GSTR-1 and GSTR-3B drafts from your sales, purchases and expenses.",
+    actions: ["Prepare monthly return drafts for your CA", "See which orders a draft leaves out"],
     configuredIn: "Settings → Business & GST and Tax defaults",
   },
   {
@@ -124,36 +139,31 @@ export function featureFor(pathname: string | null) {
   return [...FEATURES].reverse().find((f) => (f.key === "overview" ? pathname === f.href : pathname.startsWith(f.href))) ?? FEATURES[0]!;
 }
 
-export const SETUP_STEP_COPY: Record<string, { title: string; why: string; href: string; cta: string }> = {
+export const SETUP_STEP_COPY: Record<string, { title: string; why: string; href: string }> = {
   gst: {
     title: "Confirm GST registration",
     why: "Decides whether sales carry GST and whether you can claim input credit.",
     href: `${BASE}/settings#gst`,
-    cta: "Open settings",
   },
   tax_rates: {
     title: "Give products a GST rate",
     why: "Needed for GST drafts. Set a default rate or a rate per product.",
-    href: `${BASE}/gst#products`,
-    cta: "Set rates",
+    href: MISSING_RATES_HREF,
   },
   costs: {
-    title: "Add product costs or purchases",
-    why: "Without costs, profit is shown as not verified.",
-    href: `${BASE}/gst#products`,
-    cta: "Add costs",
+    title: "Add product costs",
+    why: "Without costs, your profit looks higher than it is.",
+    href: MISSING_COSTS_HREF,
   },
   sync: {
-    title: "Sync orders and postage into the books",
-    why: "Brings booked shipments, RTOs, COD and PostBus fees into your ledger. Runs daily after the first sync.",
+    title: "Bring orders and postage into your books",
+    why: "Adds booked shipments, returns, COD and PostBus fees. Press Update now on the Overview once; after that it runs every day.",
     href: BASE,
-    cta: "Sync now",
   },
   cod: {
     title: "Clear the COD review queue",
     why: "Short, missing or duplicate India Post remittances need a decision.",
     href: `${BASE}/cod`,
-    cta: "Review COD",
   },
 };
 

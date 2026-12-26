@@ -1,19 +1,21 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Upload } from "lucide-react";
 import { useReadOnly } from "@/components/ai-accountant/shell";
-import { ExportButtons, HelpHint, Kpi, Money, NativeSelect, Notes, TableShell, presetPeriods, td, th } from "@/components/ai-accountant/shared";
+import { ExportButtons, HelpHint, Kpi, LoadFailed, Money, NativeSelect, Notes, TableShell, countOf, presetPeriods, td, th } from "@/components/ai-accountant/shared";
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate, formatPaise, titleCase } from "@/lib/format";
 import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
+import type { codOutstanding } from "@/modules/ai-accountant/cod/outstanding";
 
 type ColumnMap = Partial<Record<"article" | "cod" | "commission" | "net" | "date", number>>;
 type Preview = {
@@ -28,13 +30,16 @@ type Recon = {
   id: string;
   status: string;
   reason: string | null;
+  payment_recorded: boolean;
   expected_cod: number | null;
   reported_cod: number | null;
   variance: number | null;
   resolution_note: string | null;
   cod_report_rows: { article_barcode: string; delivered_on: string | null; net_amount: number } | null;
 };
+type Outstanding = Awaited<ReturnType<typeof codOutstanding>>;
 type CodList = {
+  outstanding: Outstanding;
   reports: Array<{ id: string; file_name: string; status: string; format: string | null; row_count: number; matched_count: number; created_at: string }>;
   reconciliations: Recon[];
   summary: Record<string, number>;
@@ -58,10 +63,36 @@ const REASONS: Record<string, string> = {
   excess_remittance: "More than the COD amount",
 };
 
+const AGES: Record<Outstanding["buckets"][number]["bucket"], string> = { "0-15": "Up to 15 days", "16-30": "16 to 30 days", "30+": "Over 30 days" };
+
+/** COD by days since booking, so the oldest money is easy to ask India Post about. */
+function CodByAge({ outstanding }: { outstanding: Outstanding }) {
+  return (
+    <section aria-labelledby="cod-age-heading" className="space-y-2">
+      <h2 id="cod-age-heading" className="text-sm font-semibold text-ink">
+        COD still with India Post
+      </h2>
+      <p className="text-sm text-muted">{formatPaise(outstanding.totalPaise)} in all, by days since booking. Not matched to a payment report yet.</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {outstanding.buckets.map((group) => (
+          <Kpi
+            key={group.bucket}
+            label={AGES[group.bucket]}
+            value={formatPaise(group.amountPaise)}
+            hint={countOf(group.parcels, "parcel")}
+            tone={group.bucket === "30+" && group.parcels ? "warn" : undefined}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function ResolveDialog({ row, onClose }: { row: Recon | null; onClose: () => void }) {
   const client = useQueryClient();
   const [status, setStatus] = useState("RECONCILED");
   const [note, setNote] = useState("");
+  const recorded = Boolean(row?.payment_recorded);
   const resolve = useMutation({
     mutationFn: () => api(`/api/v1/ai-accountant/cod/reconciliations/${row!.id}/resolve`, { method: "POST", body: JSON.stringify({ status, note }) }),
     onSuccess: () => {
@@ -79,9 +110,14 @@ function ResolveDialog({ row, onClose }: { row: Recon | null; onClose: () => voi
           <DialogTitle>Resolve {row?.cod_report_rows?.article_barcode}</DialogTitle>
           <DialogDescription>{row?.reason ? REASONS[row.reason] ?? titleCase(row.reason) : null}</DialogDescription>
         </DialogHeader>
+        {recorded ? (
+          <p className="text-sm">
+            The payment for this parcel is already recorded. Writing this row off ignores it, so nothing is added to your books. Accepting it records a second payment.
+          </p>
+        ) : null}
         <NativeSelect aria-label="Decision" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="RECONCILED">Accept the remitted amount (posts to ledger)</option>
-          <option value="WRITTEN_OFF">Write off — will not be collected</option>
+          <option value="RECONCILED">{recorded ? "Accept: record a second payment" : "Accept what India Post paid"}</option>
+          <option value="WRITTEN_OFF">{recorded ? "Write off: ignore this row" : "Write off: record what was paid, the rest as lost"}</option>
           <option value="UNMATCHED">Leave unmatched</option>
         </NativeSelect>
         <Input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Reason, e.g. India Post deducted damage claim" />
@@ -109,6 +145,7 @@ export default function CodPage() {
   const list = useQuery({
     queryKey: ["ai-accountant", "cod", filter],
     queryFn: () => api<CodList>(`/api/v1/ai-accountant/cod${filter ? `?status=${filter}` : ""}`),
+    placeholderData: keepPreviousData,
   });
   const form = (f: File, columnMap?: ColumnMap) => {
     const body = new FormData();
@@ -134,16 +171,33 @@ export default function CodPage() {
     },
     onError: (error: Error) => toast.error(error.message),
   });
-  const summary = list.data?.summary ?? {};
+  const summary = list.data?.summary;
+  // While another filter loads, `list.data` still has the rows of the last one.
+  const rows = list.isPlaceholderData ? undefined : list.data?.reconciliations;
+  const count = (status: string) => (summary ? summary[status] ?? 0 : "—");
   const fy = presetPeriods().this_fy;
 
   return (
     <div className="space-y-4">
+      {list.data && list.isError ? (
+        <LoadFailed busy={list.isFetching} onRetry={() => void list.refetch()}>
+          Your COD could not be refreshed. You are seeing the last figures that loaded.
+        </LoadFailed>
+      ) : null}
+      {list.data ? (
+        <CodByAge outstanding={list.data.outstanding} />
+      ) : list.isError ? (
+        <LoadFailed busy={list.isFetching} onRetry={() => void list.refetch()}>
+          Your COD could not be loaded. {list.error.message}
+        </LoadFailed>
+      ) : (
+        <Skeleton className="h-36 w-full rounded-2xl" />
+      )}
       <div className="grid gap-3 sm:grid-cols-4">
-        <Kpi label="Reconciled" value={summary.RECONCILED ?? 0} tone="good" />
-        <Kpi label="Needs review" value={summary.NEEDS_REVIEW ?? 0} tone={summary.NEEDS_REVIEW ? "warn" : undefined} />
-        <Kpi label="Unmatched" value={summary.UNMATCHED ?? 0} tone={summary.UNMATCHED ? "bad" : undefined} />
-        <Kpi label="Written off" value={summary.WRITTEN_OFF ?? 0} />
+        <Kpi label="Reconciled" value={count("RECONCILED")} tone="good" />
+        <Kpi label="Needs review" value={count("NEEDS_REVIEW")} tone={summary?.NEEDS_REVIEW ? "warn" : undefined} />
+        <Kpi label="Unmatched" value={count("UNMATCHED")} tone={summary?.UNMATCHED ? "bad" : undefined} />
+        <Kpi label="Written off" value={count("WRITTEN_OFF")} />
       </div>
 
       <Card>
@@ -263,7 +317,7 @@ export default function CodPage() {
               </tr>
             </thead>
             <tbody>
-              {(list.data?.reconciliations ?? []).map((row) => (
+              {(rows ?? []).map((row) => (
                 <tr key={row.id}>
                   <td className={cn(td, "font-mono text-xs")}>
                     {row.cod_report_rows?.article_barcode}
@@ -285,10 +339,10 @@ export default function CodPage() {
                   </td>
                 </tr>
               ))}
-              {list.data && !list.data.reconciliations.length ? (
+              {!rows?.length ? (
                 <tr>
                   <td colSpan={6} className={cn(td, "py-10 text-center text-muted")}>
-                    No rows yet. Import a COD report above.
+                    {rows ? (filter ? "No rows with this status." : "No rows yet. Import a COD report above.") : list.isError ? "These rows could not be loaded." : "Loading rows…"}
                   </td>
                 </tr>
               ) : null}

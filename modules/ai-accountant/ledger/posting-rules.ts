@@ -26,6 +26,15 @@ export type PostingEntry = {
 
 export type GstSplit = { cgstPaise: number; sgstPaise: number; igstPaise: number };
 
+/** Marks GST that is the store's own figure, not worked out from the seller's rates. Never reword it: posted lines carry it. */
+export const STORE_TAX = "GST from your store";
+
+/**
+ * Marks the income of a sale without GST lines because the seller's rate is 0%, so that it can be told
+ * from a sale that still waits for a rate. Never reword it: posted lines carry it.
+ */
+export const ZERO_RATED = "GST 0% at your rate";
+
 export const ZERO_GST: GstSplit = { cgstPaise: 0, sgstPaise: 0, igstPaise: 0 };
 
 function dr(accountKey: string, paise: number, extra?: Partial<PostingLine>): PostingLine {
@@ -95,14 +104,17 @@ export function assertBalanced(entry: PostingEntry): PostingEntry {
   return { ...entry, lines };
 }
 
-function gstLines(prefix: "gst_output" | "gst_input", split: GstSplit, side: "D" | "C"): PostingLine[] {
+function gstLines(prefix: "gst_output" | "gst_input", split: GstSplit, side: "D" | "C", memo?: string): PostingLine[] {
   const make = side === "D" ? dr : cr;
+  const extra = memo ? { memo } : {};
   return [
-    make(`${prefix}_cgst`, split.cgstPaise, { gstComponent: "CGST" }),
-    make(`${prefix}_sgst`, split.sgstPaise, { gstComponent: "SGST" }),
-    make(`${prefix}_igst`, split.igstPaise, { gstComponent: "IGST" }),
+    make(`${prefix}_cgst`, split.cgstPaise, { ...extra, gstComponent: "CGST" }),
+    make(`${prefix}_sgst`, split.sgstPaise, { ...extra, gstComponent: "SGST" }),
+    make(`${prefix}_igst`, split.igstPaise, { ...extra, gstComponent: "IGST" }),
   ];
 }
+
+export type GstSource = "rates" | "store" | null;
 
 export type OrderSaleInput = {
   orderId: string;
@@ -114,6 +126,8 @@ export type OrderSaleInput = {
   codPaise: number;
   /** Output GST on this sale. Zero when the merchant is not GST registered. */
   gst: GstSplit;
+  /** Whose figure the GST is. "store" when the seller has no rate for every item. */
+  source?: GstSource;
   customer?: string | null;
 };
 
@@ -130,6 +144,7 @@ export function orderSaleEntry(input: OrderSaleInput): PostingEntry {
   const salesPaise = input.totalPaise - taxPaise - shippingPaise;
   if (salesPaise < 0) throw new Error(`Order ${input.orderNumber} tax exceeds its total.`);
   const party = input.customer ?? null;
+  const income = input.source === "rates" && taxPaise === 0 ? { memo: ZERO_RATED } : {};
   return assertBalanced({
     sourceType: "order",
     sourceId: input.orderId,
@@ -139,26 +154,118 @@ export function orderSaleEntry(input: OrderSaleInput): PostingEntry {
     lines: [
       dr("cod_receivable", codPaise, { party }),
       dr("accounts_receivable", input.totalPaise - codPaise, { party }),
-      cr("sales", salesPaise),
-      cr("shipping_income", shippingPaise),
-      ...gstLines("gst_output", input.gst, "C"),
+      cr("sales", salesPaise, income),
+      cr("shipping_income", shippingPaise, income),
+      ...gstLines("gst_output", input.gst, "C", input.source === "store" ? STORE_TAX : undefined),
     ],
   });
 }
 
-/** RTO: reverses the sale into sales returns and reverses output GST (credit note). */
-export function orderReturnEntry(input: OrderSaleInput): PostingEntry {
-  const sale = orderSaleEntry(input);
+/** Net credit of an account over some lines. */
+function creditOf(lines: PostingLine[], accountKey: string) {
+  return lines.filter((line) => line.accountKey === accountKey).reduce((sum, line) => sum + line.creditPaise - line.debitPaise, 0);
+}
+
+export type TaxFixInput = {
+  orderId: string;
+  orderNumber: string;
+  /** The day of the sale, so the tax lands in its month. */
+  entryDate: string;
+  /** The posted sale with earlier corrections. */
+  lines: PostingLine[];
+  gst: GstSplit;
+  source: GstSource;
+  /** What the customer paid for shipping. */
+  shippingPaise: number;
+  fixNumber: number;
+  /** The seller asked to use the current rates for past orders. */
+  retax?: boolean;
+};
+
+/**
+ * Adds GST to a sale posted without it, or replaces the store's GST by that of the seller's rates, so
+ * that the books end as if the sale had been posted with it. Null when there is nothing to add. GST
+ * from the seller's rates, 0% included, is only worked out again with `retax`, and only by rates.
+ */
+export function taxFixEntry(input: TaxFixInput): PostingEntry | null {
+  const posted = input.lines.filter((line) => line.accountKey.startsWith("gst_output_"));
+  const byRates = input.source === "rates";
+  const hasOwn = posted.some((line) => line.memo !== STORE_TAX) || input.lines.some((line) => line.memo === ZERO_RATED);
+  if (hasOwn && !(input.retax && byRates)) return null;
+  if (!byRates && (posted.length || gstTotal(input.gst) === 0)) return null;
+  const change = {
+    cgstPaise: input.gst.cgstPaise - creditOf(posted, "gst_output_cgst"),
+    sgstPaise: input.gst.sgstPaise - creditOf(posted, "gst_output_sgst"),
+    igstPaise: input.gst.igstPaise - creditOf(posted, "gst_output_igst"),
+  };
+  const isSame = !change.cgstPaise && !change.sgstPaise && !change.igstPaise;
+  if (isSame && hasOwn) return null;
+  const only = (sign: 1 | -1): GstSplit => ({
+    cgstPaise: Math.max(0, sign * change.cgstPaise),
+    sgstPaise: Math.max(0, sign * change.sgstPaise),
+    igstPaise: Math.max(0, sign * change.igstPaise),
+  });
+  const salesPaise = creditOf(input.lines, "sales");
+  const shippingPaise = creditOf(input.lines, "shipping_income");
+  const morePaise = gstTotal(change);
+  const lines: PostingLine[] = [];
+  if (morePaise > 0) {
+    const fromSales = Math.min(morePaise, salesPaise);
+    if (morePaise - fromSales > shippingPaise) throw new Error(`Order ${input.orderNumber} tax exceeds its total.`);
+    lines.push(dr("sales", fromSales), dr("shipping_income", morePaise - fromSales));
+  } else {
+    // Shipping gave some of the tax only when nothing was left of the sales, so it gets that back first.
+    const toShipping = salesPaise > 0 ? 0 : Math.min(-morePaise, Math.max(0, input.shippingPaise - shippingPaise));
+    lines.push(cr("sales", -morePaise - toShipping), cr("shipping_income", toShipping));
+  }
+  lines.push(...gstLines("gst_output", only(-1), "D"), ...gstLines("gst_output", only(1), "C", byRates ? undefined : STORE_TAX));
+  // It was right already. Taking it out and in again records that it is now by the seller's own rate.
+  if (isSame && gstTotal(input.gst) > 0) lines.push(...gstLines("gst_output", input.gst, "D"), ...gstLines("gst_output", input.gst, "C"));
+  else if (isSame) {
+    const [account, paise] = salesPaise > 0 ? (["sales", salesPaise] as const) : (["shipping_income", shippingPaise] as const);
+    if (paise <= 0) return null;
+    lines.push(dr(account, paise), cr(account, paise, { memo: ZERO_RATED }));
+  }
   return assertBalanced({
-    ...sale,
+    sourceType: "order",
+    sourceId: input.orderId,
+    sourceEvent: `tax_fix_${input.fixNumber}`,
+    entryDate: input.entryDate,
+    memo: `GST ${isSame ? "confirmed" : posted.length ? "corrected" : "added"} ${input.orderNumber}`,
+    lines,
+  });
+}
+
+/** One line per account and GST part, with what is left of its debits and credits. */
+function netLines(lines: PostingLine[]): PostingLine[] {
+  const net = new Map<string, PostingLine>();
+  for (const line of lines) {
+    const key = `${line.accountKey}|${line.gstComponent ?? ""}`;
+    const paise = (net.get(key)?.debitPaise ?? 0) - (net.get(key)?.creditPaise ?? 0) + line.debitPaise - line.creditPaise;
+    net.set(key, { ...line, ...net.get(key), debitPaise: Math.max(0, paise), creditPaise: Math.max(0, -paise) });
+  }
+  return [...net.values()];
+}
+
+/**
+ * RTO: reverses the sale exactly as it was posted, with its tax and any tax added later (credit
+ * note). Sales and shipping income go to sales returns.
+ */
+export function returnFromPosted(sale: { orderId: string; orderNumber: string; lines: PostingLine[] }, entryDate: string): PostingEntry {
+  return assertBalanced({
+    sourceType: "order",
+    sourceId: sale.orderId,
     sourceEvent: "rto",
-    memo: `RTO ${input.orderNumber}`,
-    lines: sale.lines.map((line) => ({
-      ...line,
-      accountKey: line.accountKey === "sales" || line.accountKey === "shipping_income" ? "sales_returns" : line.accountKey,
-      debitPaise: line.creditPaise,
-      creditPaise: line.debitPaise,
-    })),
+    entryDate,
+    memo: `RTO ${sale.orderNumber}`,
+    lines: netLines(
+      reversalLines(sale.lines).map((line) => ({
+        ...line,
+        // It may now be the store's GST and the seller's together.
+        memo: null,
+        accountKey: line.accountKey === "sales" || line.accountKey === "shipping_income" ? "sales_returns" : line.accountKey,
+      }))
+    ),
   });
 }
 
@@ -205,6 +312,32 @@ export function codRemittanceEntry(input: CodRemittanceInput): PostingEntry {
       dr("cod_commission", input.commissionPaise, { party: "India Post" }),
       cr("cod_receivable", input.netPaise + input.commissionPaise, { party: "India Post" }),
     ],
+  });
+}
+
+/** COD that India Post did not pay and that is no longer expected. */
+export function codShortfallEntry(input: { reportRowId: string; article: string; entryDate: string; amountPaise: number }): PostingEntry {
+  assertPaise("COD shortfall", input.amountPaise);
+  return assertBalanced({
+    sourceType: "cod_report_row",
+    sourceId: input.reportRowId,
+    sourceEvent: "shortfall",
+    entryDate: input.entryDate,
+    memo: `COD not paid ${input.article}`,
+    lines: [dr("cod_shortfall", input.amountPaise, { party: "India Post" }), cr("cod_receivable", input.amountPaise, { party: "India Post" })],
+  });
+}
+
+/** Takes the loss back when the order comes back after all. */
+export function codLossReturnedEntry(input: { orderId: string; orderNumber: string; entryDate: string; amountPaise: number }): PostingEntry {
+  assertPaise("COD shortfall", input.amountPaise);
+  return assertBalanced({
+    sourceType: "order",
+    sourceId: input.orderId,
+    sourceEvent: "rto_shortfall",
+    entryDate: input.entryDate,
+    memo: `COD loss taken back ${input.orderNumber}`,
+    lines: [dr("cod_receivable", input.amountPaise, { party: "India Post" }), cr("cod_shortfall", input.amountPaise, { party: "India Post" })],
   });
 }
 
@@ -323,36 +456,49 @@ export type CogsInput = {
   orderId: string;
   orderNumber: string;
   entryDate: string;
+  /** For a return, the order's net cost in the books. It can be negative after a reversal by hand. */
   cogsPaise: number;
   returned?: boolean;
 };
 
-/** Cost of goods for a dispatched order (Dr COGS, Cr inventory); RTO puts stock back. */
+/** Cost of goods for a dispatched order (Dr COGS, Cr inventory); RTO brings the order's cost to zero. */
 export function cogsEntry(input: CogsInput): PostingEntry {
-  assertPaise("COGS", input.cogsPaise);
-  const lines = [dr("cogs", input.cogsPaise), cr("inventory", input.cogsPaise)];
+  const paise = input.returned ? Math.abs(input.cogsPaise) : input.cogsPaise;
+  assertPaise("COGS", paise);
+  const lines = [dr("cogs", paise), cr("inventory", paise)];
   return assertBalanced({
     sourceType: "order",
     sourceId: input.orderId,
     sourceEvent: input.returned ? "rto_cogs" : "cogs",
     entryDate: input.entryDate,
     memo: `${input.returned ? "Stock returned" : "Cost of goods"} ${input.orderNumber}`,
-    lines: input.returned ? reversalLines(lines) : lines,
+    lines: input.returned && input.cogsPaise > 0 ? reversalLines(lines) : lines,
   });
 }
 
-/** Sum of unit cost x quantity; null when any line lacks a cost. */
-export function orderCogsPaise(
-  lines: Array<{ sku: string | null; quantity: number }>,
-  unitCostBySku: Map<string, number>
-): number | null {
-  if (!lines.length) return null;
-  let total = 0;
-  for (const line of lines) {
-    const sku = line.sku?.trim().toLowerCase();
-    const cost = sku ? unitCostBySku.get(sku) : undefined;
-    if (cost === undefined) return null;
-    total += cost * line.quantity;
-  }
-  return total;
+export type CogsFixInput = {
+  orderId: string;
+  orderNumber: string;
+  /** The order's booking day, so the correction lands in the month of the sale. */
+  entryDate: string;
+  postedPaise: number;
+  expectedPaise: number;
+  fixNumber: number;
+};
+
+/** Moves an order's posted cost to the expected cost; null when they already match. */
+export function cogsFixEntry(input: CogsFixInput): PostingEntry | null {
+  assertPaise("posted COGS", input.postedPaise);
+  assertPaise("expected COGS", input.expectedPaise);
+  const morePaise = input.expectedPaise - input.postedPaise;
+  if (morePaise === 0) return null;
+  const lines = [dr("cogs", Math.abs(morePaise)), cr("inventory", Math.abs(morePaise))];
+  return assertBalanced({
+    sourceType: "order",
+    sourceId: input.orderId,
+    sourceEvent: `cogs_fix_${input.fixNumber}`,
+    entryDate: input.entryDate,
+    memo: `Cost corrected ${input.orderNumber}`,
+    lines: morePaise < 0 ? reversalLines(lines) : lines,
+  });
 }

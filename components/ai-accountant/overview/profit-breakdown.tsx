@@ -1,0 +1,60 @@
+import { Amount, countOf } from "@/components/ai-accountant/shared";
+import { Card } from "@/components/ui/card";
+import type { Overview } from "@/modules/ai-accountant/overview";
+
+/**
+ * What was added and taken away to get this month's profit. The rows add up to it exactly.
+ * `codWaiting`: some COD is not matched to a payment report, the only place COD fees are known from.
+ */
+export function ProfitBreakdown({ month, pnl, codWaiting }: { month: string; pnl: Overview["pnl"]; codWaiting: boolean }) {
+  const missing = pnl.coverage.orders - pnl.coverage.costed;
+  const word = pnl.netProfitPaise < 0 ? "loss" : "profit";
+  const costs = [
+    { label: "Product cost", paise: -pnl.productCostPaise, missing, unknown: missing > 0 && !pnl.productCostPaise ? "Not added yet" : null },
+    { label: "Postage", paise: -pnl.postagePaise },
+    { label: "COD fees", paise: -pnl.codFeesPaise, unknown: codWaiting && !pnl.codFeesPaise ? "Not known yet" : null },
+    ...(pnl.codUnpaidPaise ? [{ label: "COD not paid by India Post", paise: -pnl.codUnpaidPaise }] : []),
+    { label: "Other costs", paise: -pnl.otherCostPaise },
+  ];
+  const cell = "py-2 text-right tabular-nums";
+  return (
+    <section aria-labelledby="breakdown-heading" className="space-y-2">
+      <h2 id="breakdown-heading" className="text-sm font-semibold text-ink">
+        How {month}’s {word} is made up
+      </h2>
+      <Card className="px-4 py-2">
+        <table aria-labelledby="breakdown-heading" className="w-full text-sm text-ink">
+          <tbody className="divide-y divide-border">
+            <tr>
+              <th scope="row" className="py-2 text-left font-normal">
+                Sales, after returns
+              </th>
+              <td className={cell}>
+                <Amount paise={pnl.revenuePaise} />
+              </td>
+            </tr>
+            {costs.map((row) => (
+              <tr key={row.label}>
+                <th scope="row" className="py-2 pr-3 text-left font-normal">
+                  {row.label}
+                  {row.missing ? <span className="block text-xs text-amber-700 dark:text-amber-300">Missing for {countOf(row.missing, "order")}</span> : null}
+                </th>
+                <td className={cell}>{row.unknown ?? <Amount paise={row.paise} />}</td>
+              </tr>
+            ))}
+            <tr className="font-semibold">
+              <th scope="row" className="py-2 text-left">
+                {word === "loss" ? "Loss" : "Profit"}
+              </th>
+              <td className={cell}>
+                <Amount paise={pnl.netProfitPaise} />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </Card>
+      {codWaiting ? <p className="text-xs text-muted">COD fees are counted only for parcels matched to a payment report.</p> : null}
+      <p className="text-xs text-muted">Ads, rent and salaries count only after you add them in Expenses.</p>
+    </section>
+  );
+}

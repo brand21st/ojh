@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import { writeAccountingAudit } from "@/modules/ai-accountant/audit";
 import { loadBooksContext } from "@/modules/ai-accountant/books-context";
 import { EXPENSE_CATEGORIES, PAYMENT_ACCOUNTS, ensureChartOfAccounts } from "@/modules/ai-accountant/chart";
@@ -26,24 +27,38 @@ export type ExpenseInput = z.infer<typeof expenseSchema>;
 const COLUMNS =
   "id, category, amount, amount_paise, tax_paise, rate_bps, vendor_name, memo, incurred_on, payment_account_key, receipt_path, created_at, updated_at";
 
-export async function listExpenses(
-  supabase: SupabaseClient,
-  organizationId: string,
-  input: { from: string; to: string; category?: string | null }
-) {
-  let query = supabase
-    .from("expenses")
-    .select(COLUMNS)
-    .eq("organization_id", organizationId)
-    .is("deleted_at", null)
-    .gte("incurred_on", input.from)
-    .lte("incurred_on", input.to)
-    .order("incurred_on", { ascending: false })
-    .limit(500);
-  if (input.category) query = query.eq("category", input.category);
-  const { data, error } = await query;
-  if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not load expenses.");
-  const rows = data ?? [];
+type ExpenseRow = {
+  id: string;
+  category: string;
+  amount: string | number;
+  amount_paise: number | null;
+  tax_paise: number | null;
+  rate_bps: number | null;
+  vendor_name: string | null;
+  memo: string | null;
+  incurred_on: string;
+  payment_account_key: string;
+  receipt_path: string | null;
+};
+
+/** The most rows a page lists. Totals always cover every row. */
+export const LIST_LIMIT = 500;
+
+type ExpenseFilter = { from: string; to: string; category?: string | null };
+
+/** Every expense of a period, latest first, with totals. */
+export async function listAllExpenses(supabase: SupabaseClient, organizationId: string, input: ExpenseFilter) {
+  const rows = await fetchAll<ExpenseRow>((from, to) => {
+    let query = supabase
+      .from("expenses")
+      .select(COLUMNS)
+      .eq("organization_id", organizationId)
+      .is("deleted_at", null)
+      .gte("incurred_on", input.from)
+      .lte("incurred_on", input.to);
+    if (input.category) query = query.eq("category", input.category);
+    return query.order("incurred_on", { ascending: false }).order("id").range(from, to);
+  });
   const byCategory: Record<string, number> = {};
   let totalPaise = 0;
   for (const row of rows) {
@@ -51,7 +66,13 @@ export async function listExpenses(
     totalPaise += paise;
     byCategory[row.category] = (byCategory[row.category] ?? 0) + paise;
   }
-  return { expenses: rows, totalPaise, byCategory };
+  return { expenses: rows, count: rows.length, totalPaise, byCategory };
+}
+
+/** The latest expenses of a period, with the count and totals of all of them. */
+export async function listExpenses(supabase: SupabaseClient, organizationId: string, input: ExpenseFilter) {
+  const all = await listAllExpenses(supabase, organizationId, input);
+  return { ...all, expenses: all.expenses.slice(0, LIST_LIMIT) };
 }
 
 async function postExpense(
@@ -110,10 +131,10 @@ export async function createExpense(supabase: SupabaseClient, organizationId: st
     taxPaise = await postExpense(supabase, organizationId, data.id, body, String(Date.parse(data.updated_at)));
   } catch (error) {
     // Keep books and the expense list consistent: an unposted expense is withdrawn.
-    await supabase.from("expenses").update({ deleted_at: new Date().toISOString() }).eq("id", data.id);
+    await supabase.from("expenses").update({ deleted_at: new Date().toISOString() }).eq("organization_id", organizationId).eq("id", data.id);
     throw error;
   }
-  if (taxPaise) await supabase.from("expenses").update({ tax_paise: taxPaise }).eq("id", data.id);
+  if (taxPaise) await supabase.from("expenses").update({ tax_paise: taxPaise }).eq("organization_id", organizationId).eq("id", data.id);
   await writeAccountingAudit(supabase, {
     organizationId,
     actorId: userId,
@@ -126,12 +147,13 @@ export async function createExpense(supabase: SupabaseClient, organizationId: st
 }
 
 async function loadExpense(supabase: SupabaseClient, organizationId: string, id: string) {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("expenses")
     .select("id, deleted_at")
     .eq("organization_id", organizationId)
     .eq("id", id)
     .maybeSingle();
+  if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not read the expense. Please try again.");
   if (!data || data.deleted_at) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Expense not found.");
   return data;
 }
@@ -162,11 +184,12 @@ export async function updateExpense(
 export async function deleteExpense(supabase: SupabaseClient, organizationId: string, id: string, userId: string) {
   await loadExpense(supabase, organizationId, id);
   await reverseSourceEntries(supabase, organizationId, "expense", id, userId);
-  await supabase
+  const { error } = await supabase
     .from("expenses")
     .update({ deleted_at: new Date().toISOString() })
     .eq("organization_id", organizationId)
     .eq("id", id);
+  if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not delete the expense. Please try again.");
   await writeAccountingAudit(supabase, { organizationId, actorId: userId, action: "expense.deleted", targetType: "expense", targetId: id });
   return { id, deleted: true };
 }

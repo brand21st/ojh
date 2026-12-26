@@ -8,6 +8,26 @@ import { createClient } from "@/lib/supabase/client";
  * the same tab would see the previous account's data. Only a full page load empties it.
  */
 
+const sessionEnds = new Set<() => void>();
+
+/**
+ * Runs `clear` before the page is left for another session. For data kept in memory outside the
+ * query cache: the full page load drops it too, but only if no "unsaved changes" warning stops it.
+ */
+export function onSessionEnd(clear: () => void) {
+  sessionEnds.add(clear);
+}
+
+function endSession() {
+  for (const clear of sessionEnds) {
+    try {
+      clear();
+    } catch {
+      // Leaving matters more, and the full page load drops the data as well.
+    }
+  }
+}
+
 /** The only way to sign out in the browser. Leaves the page even when the request fails. */
 export async function signOutTo(href: string) {
   try {
@@ -15,6 +35,7 @@ export async function signOutTo(href: string) {
   } catch {
     // Still leave: the cached data must not stay on screen.
   }
+  endSession();
   // The Back button can revive this page, cache included, from the browser's page cache.
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) window.location.reload();
@@ -24,5 +45,6 @@ export async function signOutTo(href: string) {
 
 /** Open the app after signing in. Also covers sessions that expired or were ended in another tab. */
 export function enterSignedIn(href: string) {
+  endSession();
   window.location.replace(href);
 }

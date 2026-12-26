@@ -7,7 +7,7 @@ import { AiMark } from "@/components/ui/ai-mark";
 import { cn } from "@/lib/utils";
 
 /** Pages with their own bar fixed to the bottom of the screen; the Sidekick bar sits above it. */
-const PAGES_WITH_BOTTOM_BAR = ["/dashboard/orders/new", "/dashboard/labels", "/dashboard/ai-accountant/settings"];
+const PAGES_WITH_BOTTOM_BAR = ["/dashboard/orders/new", "/dashboard/labels", "/dashboard/ai-accountant/settings", "/dashboard/ai-accountant/products"];
 
 export type SidekickBarState = "idle" | "thinking" | "ready" | "failed";
 

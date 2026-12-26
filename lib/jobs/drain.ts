@@ -61,6 +61,7 @@ export function jobPayloadFromClaimed(job: ClaimedJob): JobPayload {
     userId: job.created_by ?? undefined,
     attempt: job.attempt_count,
     ...(wait !== undefined ? { queueWaitMs: wait } : {}),
+    ...(job.job_type === "accounting-rebuild" && job.locked_at ? { lockedAt: job.locked_at } : {}),
   };
 }
 

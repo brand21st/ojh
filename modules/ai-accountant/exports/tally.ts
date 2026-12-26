@@ -33,7 +33,7 @@ export function tallyGroup(ledger: TallyLedger) {
   if (key.startsWith("gst_")) return "Duties & Taxes";
   if (key === "accounts_payable" || key === "india_post_payable") return "Sundry Creditors";
   if (key === "cogs") return "Purchase Accounts";
-  if (["shipping_expense", "cod_commission", "packaging"].includes(key)) return "Direct Expenses";
+  if (["shipping_expense", "cod_commission", "cod_shortfall", "packaging"].includes(key)) return "Direct Expenses";
   if (key === "other_income") return "Indirect Incomes";
   switch (ledger.type) {
     case "ASSET":

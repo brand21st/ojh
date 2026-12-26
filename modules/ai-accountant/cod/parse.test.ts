@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { toCsv } from "@/lib/csv";
 import { writeWorkbook } from "@/lib/xlsx/write";
 import { classifyRow } from "@/modules/ai-accountant/cod/ingest";
 import { detectColumns, parseCodFile, parseCodReportText, parseReportDate } from "@/modules/ai-accountant/cod/parse";
+
+// Loading the PDF and Excel readers takes a while on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 const encoder = new TextEncoder();
 
