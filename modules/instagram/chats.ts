@@ -380,20 +380,16 @@ export async function stopWaiting(admin: SupabaseClient, organizationId: string,
       .eq("id", chatId)
       // A message that arrived since the read above has set a new time, which stays.
       .eq("reply_due_at", chat.reply_due_at)
+      // A reply run that lets go of the chat moves this back to an older question, which still waits.
+      .eq("reply_since", chat.reply_since)
   );
 }
 
-/** Has the reply run look at a message from `since` when no reply is due and no run has the chat. It decides itself whether to answer. */
+/** Has the reply run look at a message from `since`, unless a run has it already. It decides itself whether to answer. */
 export async function askForReply(admin: SupabaseClient, organizationId: string, chatId: string, since: string): Promise<void> {
   unwrap(
     "ask for a reply",
-    await admin
-      .from("instagram_chats")
-      .update({ reply_due_at: new Date().toISOString(), reply_since: since })
-      .eq("organization_id", organizationId)
-      .eq("id", chatId)
-      .is("reply_due_at", null)
-      .is("reply_lock_until", null)
+    await admin.rpc("instagram_ask_reply", { p_org: organizationId, p_chat: chatId, p_since: since, p_at: new Date().toISOString() })
   );
 }
 

@@ -45,6 +45,7 @@ const claims = () => rows("select kind, person_id, target_id from instagram_rule
 const events = () => rows<{ id: string; status: string; attempts: number; run_after: Date; payload: Record<string, unknown> }>("select * from instagram_events order by created_at");
 const usage = () => rows("select state from instagram_reply_usage where state <> 'released'");
 const notices = async () => (await rows<{ type: string }>("select type from notifications")).map(({ type }) => type);
+const waits = async () => (await rows<{ since: string }>("select reply_since::text as since from instagram_chats where reply_due_at is not null")).length === 1;
 const texts = () => meta.sent.flatMap(({ text }) => text ?? []);
 const cards = () => meta.sent.flatMap((message) => message.cards?.map(({ title }) => title) ?? []);
 
@@ -426,6 +427,172 @@ describe("one answer", () => {
     const ai = scriptedChat("We have a green saree.");
     expect(await runReply(ai)).toBe("sent");
     expect(JSON.stringify(ai.bodies[0].messages)).toContain("red kurta");
+  });
+});
+
+describe("what still waits", () => {
+  it("keeps the question the AI is answering when an emoji comes at the worst moment", async () => {
+    await receive({ text: "Do you have a red kurta?", at: Date.now() - 2000 });
+    let emoji: Promise<unknown> | undefined;
+    const ai = scriptedChat(async () => {
+      let chatCalls = 0;
+      // The story has read what waits, and clears the reply only after the run has let go of the chat.
+      await new Promise<void>((ready) => {
+        onCall = async (name) => {
+          if (name !== "instagram_chats" || !texts().length || (chatCalls += 1) !== 2) return;
+          onCall = null;
+          ready();
+          for (let tries = 0; tries < 200 && (await rows("select 1 from instagram_chats where reply_lock_until is not null")).length; tries += 1) await new Promise((next) => setTimeout(next, 5));
+        };
+        emoji = replyTo("😍");
+      });
+      return "First try.";
+    }, "We have a green saree.");
+    await pg.exec("update instagram_chats set reply_due_at = now() - interval '1 second'");
+    await runDueReply(real, (await chat()).id, ai.chat);
+    await emoji;
+    expect(texts()).toEqual([THANK_YOU, expect.stringContaining("We have a green saree.")]);
+  }, 20_000);
+
+  it("gives the second of two replies that waited to the AI, not the first one's result", async () => {
+    await linkStory([saree]);
+    meta.answers.push(RATE_LIMIT);
+    await replyTo("Price?", { mid: "one", at: Date.now() - 2000 });
+    await replyTo("Do you deliver to Kochi?", { mid: "two" });
+    await later(6 * MINUTE);
+    meta.sent.length = 0;
+    // Both have looked for an earlier send before either sends.
+    let looks = 0;
+    let go = () => {};
+    const both = new Promise<void>((resolve) => (go = resolve));
+    onCall = async (name) => {
+      if (name !== "instagram_clicks") return;
+      if ((looks += 1) === 2) go();
+      await both;
+    };
+    const due = await claimEventsByKind(real, { limit: 50, comments: false });
+    expect(due).toHaveLength(2);
+    await Promise.all(due.map((event) => processClaimedEvent(admin, event)));
+    onCall = null;
+    expect([texts(), cards(), await notices()]).toEqual([[CARDS_LINE], ["Green Saree"], []]);
+    const ai = scriptedChat("Yes, we deliver to Kochi.");
+    expect(await runReply(ai)).toBe("sent");
+  });
+
+  it("moves the reply back to a story reply that waited when a newer message has one due", async () => {
+    await linkStory([saree]);
+    meta.answers.push(RATE_LIMIT);
+    await replyTo("Is this silk?", { mid: "older", at: Date.now() - 3000 });
+    await pg.exec("delete from instagram_rules");
+    await receive({ text: "And do you have a mundu?" });
+    await later(6 * MINUTE);
+    await runDue();
+    expect(await rows("select 1 from instagram_chats c join instagram_messages m on m.chat_id = c.id and m.created_at = c.reply_since where m.ig_message_id = 'older'")).toHaveLength(1);
+  });
+
+  it("does not cancel the reply of an AI answer that fails while the story looks", async () => {
+    await linkStory([saree]);
+    const id = await save({ mid: "slow", text: "Price?", story: "story-1" });
+    await pg.exec(`insert into instagram_chats (organization_id, connection_id, customer_igsid, username) select organization_id, id, '${PERSON}', 'asha.k' from instagram_connections where organization_id = '${ORG}'`);
+    const { id: chatId } = await chat();
+    let chatCalls = 0;
+    let begun = false;
+    onCall = async (name) => {
+      if (name === "instagram_messages" && !begun && (await rows("select 1 from instagram_messages where ig_message_id = 'slow'")).length) {
+        begun = true;
+        await beginSendOnce(real, { organizationId: ORG, chatId, sender: "ai", text: "x", cards: null, sendKey: "ai", answers: [await inboundId("slow")] });
+        chatCalls = 0;
+      } else if (begun && name === "instagram_chats" && (chatCalls += 1) === 2) {
+        // Instagram refuses the AI's answer, so its run asks again.
+        await pg.exec("update instagram_messages set send_status = 'failed' where sender = 'ai'; update instagram_chats set reply_due_at = now() + interval '5 minutes'");
+      }
+    };
+    await processEvent(admin, id);
+    expect(chatCalls).toBeGreaterThanOrEqual(2);
+    expect(await waits()).toBe(true);
+  });
+
+  it("does not have the AI start again for a second emoji", async () => {
+    await replyTo("😍", { at: Date.now() - 5000 });
+    await receive({ text: "Do you have a red kurta?", at: Date.now() - 2000 });
+    const ai = scriptedChat(async () => {
+      await replyTo("🔥");
+      return "We have a green saree.";
+    });
+    expect(await runReply(ai)).toBe("sent");
+    expect(texts()).toEqual([THANK_YOU, expect.stringContaining("We have a green saree.")]);
+  });
+});
+
+describe("cards that do not follow their text", () => {
+  const cardSends = async () => (await rows<{ send_status: string }>("select send_status from instagram_messages where cards is not null order by created_at")).map((row) => row.send_status);
+  const price = async (answer: (typeof meta.answers)[number]) => {
+    await linkStory([saree]);
+    meta.answers.push(() => undefined, answer);
+    await replyTo("Price?");
+  };
+  const next = async () => {
+    await later(6 * MINUTE);
+    await runDue();
+  };
+
+  it("sends only the cards after Instagram's limit", async () => {
+    await price(RATE_LIMIT);
+    expect([(await events())[0].status, await notices()]).toEqual(["new", []]);
+    await next();
+    await next();
+    expect([texts(), await cardSends()]).toEqual([[CARDS_LINE], ["failed", "sent"]]);
+    expect([(await events())[0].status, await notices(), (await chat()).reply_due_at]).toEqual(["done", [], null]);
+  });
+
+  it("tells the seller when Instagram refuses the cards for good", async () => {
+    await price(REFUSED);
+    expect(await rows("select body from notifications")).toEqual([{ body: "Check this chat: the product cards could not be sent." }]);
+    await next();
+    expect([meta.sent.length, await runReply(scriptedChat())]).toEqual([2, "not_due"]);
+  });
+
+  it("never repeats cards with an unknown result", async () => {
+    await price("lost");
+    await next();
+    expect([meta.sent.length, await cardSends(), await notices()]).toEqual([2, ["unknown"], ["instagram.check_chat"]]);
+  });
+
+  it("sends the cards that a crash left out", async () => {
+    await linkStory([saree]);
+    // The text is saved as sent. The next read of the chat, before the cards, never comes.
+    onCall = async (name) => {
+      if (name === "instagram_chats" && (await rows("select 1 from instagram_messages where sender = 'rule' and send_status = 'sent'")).length) {
+        onCall = () => {
+          throw new Error("the process is gone");
+        };
+        throw new Error("the process is gone");
+      }
+    };
+    await replyTo("Price?");
+    expect([texts(), cards()]).toEqual([[CARDS_LINE], []]);
+    await restart();
+    expect([texts(), cards(), await notices()]).toEqual([[CARDS_LINE], ["Green Saree"], []]);
+  });
+
+  it.each([
+    ["the seller has joined", "update instagram_chats set ai_state = 'paused', ai_state_at = now(), last_seller_at = now()"],
+    ["the 24 hours are over", "update instagram_chats set window_ends_at = now() - interval '1 minute'"],
+    ["the message was unsent", "update instagram_messages set text = null where direction = 'inbound'"],
+  ])("sends nothing after the wait when %s", async (_, sql) => {
+    await price(RATE_LIMIT);
+    await pg.exec(sql);
+    await next();
+    expect([meta.sent.length, (await events())[0].status]).toEqual([2, "done"]);
+  });
+
+  it("closes the send of a message that was unsent after a crash", async () => {
+    crashInSend();
+    await replyTo("😍", { mid: "gone" });
+    onCall = null;
+    await receive({ mid: "gone", deleted: true });
+    await restart();
+    expect([await outbound(), meta.sent.length]).toMatchObject([[{ send_status: "unknown" }], 1]);
   });
 });
 

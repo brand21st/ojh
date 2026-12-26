@@ -23,9 +23,15 @@ const MAX_BYTES = 1000;
 type StoryEvent = Extract<IgEvent, { kind: "message" }>;
 /** "until": take the event again then. Waiting uses up no attempt. */
 type Handled = "handled" | "use_ai" | { until: Date };
+/** "answered": by a send that was there already, perhaps an AI answer that still fails. */
+type Decision = Handled | "answered";
 type Message = { id: string; text: string | null; media: string | null; created_at: string };
 type Work = { admin: SupabaseClient; conn: Connection; chatId: string; event: StoryEvent; message: Message };
 type Send = { id: string; sender: Sender; send_key: string | null; send_status: SendStatus; answers: string[] | null };
+
+const UNCLEAR = "Check this chat: we could not confirm an automatic message.";
+const NO_CARDS = "Check this chat: the product cards could not be sent.";
+const storyKey = ({ chatId }: Work, storyId: string, what: "products" | "thanks") => `story:${chatId}:${storyId}:${what}`;
 
 const time = (value: string | null) => (value ? Date.parse(value) : 0);
 
@@ -93,8 +99,8 @@ function waitEnd(conn: Connection | null): Date | null {
   return conn?.sendAfter && time(conn.sendAfter) > Date.now() ? new Date(conn.sendAfter) : null;
 }
 
-/** As it stands now. "answered" also stands for a message that was unsent. The plan is checked apart. */
-async function look(work: Work): Promise<{ conn: Connection } | "answered" | "quiet"> {
+/** As it stands now. `conn` is null when no automatic message may go out. The plan is checked apart. */
+async function look(work: Work): Promise<{ conn: Connection | null; answer: Send | null; unsent: boolean }> {
   const { admin, conn, chatId, event, message } = work;
   const { organizationId } = conn;
   const [now, chat, saved, answer] = await Promise.all([
@@ -109,10 +115,14 @@ async function look(work: Work): Promise<{ conn: Connection } | "answered" | "qu
     readMessage(admin, organizationId, event.mid),
     findAnswer(work),
   ]);
-  if (answer || !(saved?.text || saved?.media)) return "answered";
-  if (!isSwitchedOn(now, conn.id, "storiesOn") || !chat || effectiveAiState(chat, new Date()) !== "on" || time(chat.window_ends_at) <= Date.now()) return "quiet";
-  // The seller answered, and then turned AI back on.
-  return time(chat.last_seller_at) > time(message.created_at) ? "quiet" : { conn: now };
+  const allowed =
+    isSwitchedOn(now, conn.id, "storiesOn") &&
+    chat &&
+    effectiveAiState(chat, new Date()) === "on" &&
+    time(chat.window_ends_at) > Date.now() &&
+    // The seller answered, and then turned AI back on.
+    time(chat.last_seller_at) <= time(message.created_at);
+  return { conn: allowed ? now : null, answer, unsent: !saved?.text && !saved?.media };
 }
 
 // ---------------------------------------------------------------- sending
@@ -147,13 +157,13 @@ async function letGo({ admin, conn, event }: Work) {
   await release().catch(release);
 }
 
-/** Looks again first: what the seller did meanwhile counts. "failed": Instagram refused it for good. */
-async function send(work: Work, message: { text: string; cards: Card[]; sendKey: string }): Promise<Handled | "failed"> {
+/** Looks again first: what the seller did meanwhile counts. "failed": Instagram refused it for good, or this was sent for another message. */
+async function send(work: Work, message: { text: string; cards: Card[]; sendKey: string }): Promise<Decision | "failed"> {
   const { admin, conn, chatId, event } = work;
   const { organizationId } = conn;
   const now = await look(work);
-  if (now === "answered") return "handled";
-  if (now === "quiet") return "use_ai";
+  if (now.answer || now.unsent) return "answered";
+  if (!now.conn) return "use_ai";
   const until = waitEnd(now.conn);
   if (until) return { until };
   if (event.mention && !(await claimMention(work))) return "handled";
@@ -166,11 +176,46 @@ async function send(work: Work, message: { text: string; cards: Card[]; sendKey:
     throw error;
   }
   logInfo("instagram.story_answered", { organizationId, chatId, kind: event.mention ? "mention" : "reply", status, cards: message.cards.length });
-  if (status === "unknown") await tellUnclear(admin, organizationId, chatId, "an automatic message");
-  if (status !== "failed") return "handled";
+  if (status !== "failed") {
+    // Two replies to one story at the same moment: the result is the other one's.
+    if (!(await findAnswer(work))) return "failed";
+    if (status === "unknown") await tellUnclear(admin, organizationId, chatId, UNCLEAR);
+    return status === "sent" && message.cards.length ? checkCards(work, message.sendKey) : "handled";
+  }
   if (event.mention) await letGo(work);
   const later = waitEnd(await loadConnection(admin, organizationId));
   return later ? { until: later } : "failed";
+}
+
+/**
+ * How the cards after a sent text ended. Without a saved send they surely did not go out: they wait for Instagram's limit,
+ * or the seller hears of it. The AI does not take over, because the text has answered the message already.
+ */
+async function checkCards(work: Work, key: string): Promise<Handled> {
+  const { admin, conn, chatId } = work;
+  const { organizationId } = conn;
+  const cards = await findSend(admin, organizationId, `${key}:cards`);
+  if (cards?.send_status === "unknown") await tellUnclear(admin, organizationId, chatId, UNCLEAR);
+  if (cards) return "handled";
+  const now = await look(work);
+  if (!now.conn || now.unsent) return "handled";
+  const until = waitEnd(now.conn);
+  if (until) return { until };
+  await tellUnclear(admin, organizationId, chatId, NO_CARDS);
+  return "handled";
+}
+
+/** After a wait or a crash between text and cards. The text has its key, so it does not go out again. */
+async function sendMissingCards(work: Work, conn: Connection, storyId: string): Promise<Handled> {
+  const { admin, chatId, message } = work;
+  const { organizationId } = conn;
+  const until = waitEnd(conn);
+  if (until) return { until };
+  const sendKey = storyKey(work, storyId, "products");
+  const rule = await findRule(admin, organizationId, "story_reply", storyReplyRuleSchema, (saved) => saved.storyId === storyId);
+  const cards = rule ? await buildCards(admin, { organizationId, chatId, productIds: rule.productIds }) : [];
+  if (cards.length && (await look(work)).conn) await sendToCustomer(admin, { conn, chatId, sender: "rule", text: CARDS_LINE, cards, sendKey, answers: [message.id] });
+  return checkCards(work, sendKey);
 }
 
 /** The worker that sent this died, perhaps after it went out. It holds the event no more, so nobody finishes it. */
@@ -182,13 +227,13 @@ async function closeBrokenSend({ admin, conn, chatId }: Work, { sender, send_key
     await admin.from("instagram_messages").select("id").eq("organization_id", organizationId).in("send_key", [key, `${key}:cards`]).eq("send_status", "sending")
   );
   // First, so that a crash in here cannot lose it.
-  if (open.length) await tellUnclear(admin, organizationId, chatId, "an automatic message");
+  if (open.length) await tellUnclear(admin, organizationId, chatId, UNCLEAR);
   for (const { id } of open) await finishSend(admin, organizationId, id, { failed: new InstagramError("The send broke off.", "unknown") });
 }
 
 // ---------------------------------------------------------------- the two rules
 
-async function answerMention(work: Work): Promise<Handled> {
+async function answerMention(work: Work): Promise<Decision> {
   const { admin, conn, message } = work;
   const rule = await findRule(admin, conn.organizationId, "story_mention", storyMentionRuleSchema, () => true);
   if (!rule) return "handled";
@@ -199,40 +244,59 @@ async function answerMention(work: Work): Promise<Handled> {
   return result === "failed" ? "handled" : result;
 }
 
-async function answerReply(work: Work, storyId: string): Promise<Handled> {
+/** So a reply run that is under way does not start again for an emoji that stays without an answer. */
+async function addToThanks({ admin, conn, message }: Work, key: string) {
+  const thanks = () => admin.from("instagram_messages");
+  const row = unwrap<{ id: string; answers: string[] | null } | null>(
+    "find the thank-you",
+    await thanks().select("id, answers").eq("organization_id", conn.organizationId).eq("send_key", key).in("send_status", ["sending", "sent", "unknown"]).maybeSingle()
+  );
+  if (!row || row.answers?.includes(message.id)) return;
+  unwrap("add to the thank-you", await thanks().update({ answers: [...(row.answers ?? []), message.id] }).eq("organization_id", conn.organizationId).eq("id", row.id));
+}
+
+async function answerReply(work: Work, storyId: string): Promise<Decision> {
   const { admin, conn, chatId, message } = work;
   const { organizationId } = conn;
   const onlyEmoji = message.text !== null && isOnlyEmoji(message.text);
   const refused = onlyEmoji ? "handled" : "use_ai";
-  const key = (what: string) => `story:${chatId}:${storyId}:${what}`;
+  const products = storyKey(work, storyId, "products");
+  const thanks = storyKey(work, storyId, "thanks");
 
   const rule = await findRule(admin, organizationId, "story_reply", storyReplyRuleSchema, (saved) => saved.storyId === storyId);
-  if (rule && !(await findSend(admin, organizationId, key("products")))) {
+  if (rule && !(await findSend(admin, organizationId, products))) {
     // Before the cards: each set of them saves new links.
     const until = waitEnd(conn);
     if (until) return { until };
     const cards = await buildCards(admin, { organizationId, chatId, productIds: rule.productIds });
     if (cards.length) {
-      const result = await send(work, { text: CARDS_LINE, cards, sendKey: key("products") });
+      const result = await send(work, { text: CARDS_LINE, cards, sendKey: products });
       return result === "failed" ? refused : result;
     }
   }
   if (!onlyEmoji) return "use_ai";
-  if (await findSend(admin, organizationId, key("thanks"))) return "handled";
-  const result = await send(work, { text: THANK_YOU, cards: [], sendKey: key("thanks") });
+  if (await findSend(admin, organizationId, thanks)) {
+    await addToThanks(work, thanks);
+    return "handled";
+  }
+  const result = await send(work, { text: THANK_YOU, cards: [], sendKey: thanks });
   return result === "failed" ? refused : result;
 }
 
-async function decide(work: Work): Promise<Handled> {
+async function decide(work: Work): Promise<Decision> {
   const { admin, conn, event } = work;
   const now = await look(work);
-  if (now === "answered") {
-    const answer = await findAnswer(work);
-    if (answer) await closeBrokenSend(work, answer);
-    return "handled";
-  }
+  const { answer } = now;
+  if (answer) await closeBrokenSend(work, answer);
+  if (now.unsent) return "answered";
   // Only the plan: a pause for credits or for the AI's daily limit is about AI replies, and these messages are free.
-  if (now === "quiet" || (await getOrganizationEntitlements(admin, conn.organizationId, { strict: true })).coverageEnded) return "use_ai";
+  const allowed = now.conn && !(await getOrganizationEntitlements(admin, conn.organizationId, { strict: true })).coverageEnded;
+  if (answer) {
+    const storyId = event.story?.id;
+    const textOnly = storyId && answer.send_status === "sent" && answer.send_key === storyKey(work, storyId, "products") && !(await findSend(admin, conn.organizationId, `${answer.send_key}:cards`));
+    return textOnly && allowed && now.conn ? sendMissingCards(work, now.conn, storyId) : "answered";
+  }
+  if (!allowed || !now.conn) return "use_ai";
   const current = { ...work, conn: now.conn };
   if (event.mention) return answerMention(current);
   return event.story ? answerReply(current, event.story.id) : "use_ai";
@@ -247,11 +311,14 @@ async function decide(work: Work): Promise<Handled> {
 export async function handleStoryMessage(admin: SupabaseClient, conn: Connection, event: StoryEvent, chatId: string): Promise<Handled> {
   const { organizationId } = conn;
   const message = await readMessage(admin, organizationId, event.mid);
-  // Unsent. That has cancelled its reply already.
-  if (!message?.text && !message?.media) return "handled";
+  if (!message) return "handled";
   const result = await decide({ admin, conn, chatId, event, message });
-  if (result !== "use_ai") await stopWaiting(admin, organizationId, chatId, message.id);
-  // An earlier try that waited has cancelled the reply.
-  else if (!event.mention) await askForReply(admin, organizationId, chatId, message.created_at);
-  return result;
+  if (result === "use_ai") {
+    // An earlier try that waited has cancelled the reply.
+    if (!event.mention) await askForReply(admin, organizationId, chatId, message.created_at);
+    return result;
+  }
+  // An AI answer can still fail. Its message then waits again, so it is not named here as handled.
+  await stopWaiting(admin, organizationId, chatId, result === "answered" ? undefined : message.id);
+  return result === "answered" ? "handled" : result;
 }

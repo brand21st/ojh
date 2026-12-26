@@ -421,13 +421,12 @@ async function release(admin: SupabaseClient, { chat, lock }: Held) {
 /** Lets go, and has the same messages answered at `at`, or sooner when a new one came in. */
 async function askAgain(admin: SupabaseClient, held: Held, at: number, discards = held.chat.reply_discards) {
   const { chat, lock, since } = held;
-  const change = (values: Partial<Chat>) =>
-    admin.from("instagram_chats").update(values).eq("organization_id", chat.organization_id).eq("id", chat.id).eq("reply_lock_until", lock);
-  unwrap("ask for a reply again", await change({ reply_due_at: new Date(at).toISOString(), reply_since: since }).is("reply_due_at", null));
-  if (discards !== chat.reply_discards) unwrap("count a discarded answer", await change({ reply_discards: discards }));
-  // A new message has set its own time. The older ones must be answered with it.
-  unwrap("keep older messages waiting", await change({ reply_since: since }).gt("reply_since", since));
-  await release(admin, held);
+  unwrap(
+    "ask for a reply again",
+    await admin.rpc("instagram_ask_reply", {
+      p_org: chat.organization_id, p_chat: chat.id, p_since: since, p_at: new Date(at).toISOString(), p_lock: lock, p_discards: discards,
+    })
+  );
 }
 
 /** The same for a repeated run over the same messages, unsent ones included. New for any other set. */
@@ -436,8 +435,8 @@ function replyKey(chatId: string, waiting: Message[]) {
   return `${chatId}:${createHash("sha256").update(ids).digest("hex").slice(0, 32)}`;
 }
 
-/** A send whose result nobody knows is never repeated, so only the seller can look. At most one notice a day per chat. Never throws. */
-export async function tellUnclear(admin: SupabaseClient, organizationId: string, chatId: string, what = "the AI's reply"): Promise<void> {
+/** A send whose result nobody knows is never repeated, and neither are cards that were refused. So only the seller can look. At most one notice a day per chat. Never throws. */
+export async function tellUnclear(admin: SupabaseClient, organizationId: string, chatId: string, body = "Check this chat: we could not confirm the AI's reply."): Promise<void> {
   const type = "instagram.check_chat";
   try {
     const told = unwrap<unknown[]>(
@@ -458,7 +457,7 @@ export async function tellUnclear(admin: SupabaseClient, organizationId: string,
         organization_id: organizationId,
         type,
         title: "Check a chat on Instagram",
-        body: `Check this chat: we could not confirm ${what}.`,
+        body,
         entity_type: "instagram_chat",
         entity_id: chatId,
       })

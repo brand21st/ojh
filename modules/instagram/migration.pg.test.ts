@@ -23,6 +23,7 @@ const FUNCTIONS = [
   "instagram_count_ai_run(uuid,uuid,int)",
   "instagram_claim_rule_send(uuid,uuid,text,text,text,int)",
   "instagram_reserve_reply(uuid,uuid,text,int,int,timestamptz)",
+  "instagram_ask_reply(uuid,uuid,timestamptz,timestamptz,timestamptz,int)",
 ];
 const DEC = "2026-12-20T06:00:00Z";
 let db: PGlite;
