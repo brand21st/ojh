@@ -39,6 +39,12 @@ A release build is signed with the key in `android/key.properties` (`storeFile`,
 If the answer is lost, pressing again looks for the saved order first (`metadata.appRequestId`), so one form
 never becomes two orders.
 
+## Booking many orders
+
+"Select" (or a long press) on "To book" chooses up to 100 orders. "Check and book" asks the server what would stop
+them (`bookings/validate`, books nothing), then sends only the ready ones (`bookings/queue`, needs `shipments.write`).
+If the answer is lost the app never sends them again by itself.
+
 ## Alerts
 
 - App running, on screen or in the background: alerts come over the live connection.

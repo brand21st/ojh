@@ -180,7 +180,7 @@ class _HomeShellState extends State<HomeShell> {
     if (orderId != null) _openOrder(orderId);
   }
 
-  void _openOrder(String id, [Order? order]) => _navigator.push(_orderRoute(id, order: order));
+  Future<void> _openOrder(String id, [Order? order]) => _navigator.push(_orderRoute(id, order: order));
 
   Route<void> _orderRoute(String id, {Order? order, String? problem}) => OrderScreen.route(
     id,
@@ -281,7 +281,8 @@ class _HomeShellState extends State<HomeShell> {
       // Back from the orders returns to the dashboard before it leaves the app.
       canPop: _page == 0,
       onPopInvokedWithResult: (left, _) {
-        if (!left) setState(() => _page = 0);
+        if (left || (_page == 1 && (_ordersKey.currentState?.stopPicking() ?? false))) return;
+        setState(() => _page = 0);
       },
       child: Scaffold(
         body: IndexedStack(
@@ -306,6 +307,7 @@ class _HomeShellState extends State<HomeShell> {
               onOpen: (order) => _openOrder(order.id, order),
               onSettings: _openSettings,
               onNew: widget.session.workspace!.canEdit ? _openNewOrder : null,
+              canBook: widget.session.workspace!.canBook,
               banner: _banner,
             ),
             if (_documentsOpened)

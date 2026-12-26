@@ -34,18 +34,30 @@ String timeAgo(DateTime time, [DateTime? now]) {
 }
 
 class OrderTile extends StatelessWidget {
-  const OrderTile({super.key, required this.order, required this.onTap});
+  const OrderTile({super.key, required this.order, required this.onTap, this.onLongPress, this.picked});
   final Order order;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  /// Whether the order is chosen; null when the list is not being chosen from.
+  final bool? picked;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), muted = theme.textTheme.bodySmall;
     final problem = order.stage == OrderStage.failed ? order.shipment?.lastError : null;
-    return Card(
+    final picked = this.picked;
+    final card = Card(
       clipBehavior: Clip.antiAlias,
+      shape: picked == true
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: theme.colorScheme.primary, width: 2),
+            )
+          : null,
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -53,6 +65,13 @@ class OrderTile extends StatelessWidget {
             children: [
               Row(
                 children: [
+                  if (picked != null) ...[
+                    Icon(
+                      picked ? Icons.check_circle : Icons.radio_button_unchecked,
+                      color: picked ? theme.colorScheme.primary : theme.colorScheme.outline,
+                    ),
+                    const SizedBox(width: 12),
+                  ],
                   Expanded(
                     child: Text(
                       order.number,
@@ -110,6 +129,11 @@ class OrderTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (picked == null) return card;
+    return Semantics(
+      selected: picked,
+      child: Opacity(opacity: order.canBook ? 1 : 0.5, child: card),
     );
   }
 }

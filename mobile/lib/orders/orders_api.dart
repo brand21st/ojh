@@ -1,4 +1,5 @@
 import '../core/api_client.dart';
+import 'booking_check.dart';
 import 'models.dart';
 import 'new_order/draft.dart';
 
@@ -49,6 +50,16 @@ class OrdersApi {
   Future<void> book(String orderId) => _api.post('/api/v1/shipments', {
     'orderIds': [orderId],
   });
+
+  /// Finds what would stop these orders from being booked. Books nothing.
+  Future<BookingCheck> checkBooking(List<String> orderIds) async =>
+      BookingCheck.fromJson(await _api.post('/api/v1/bookings/validate', {'orderIds': orderIds}) as Json, orderIds);
+
+  /// The website's "Bulk book". Gives how many orders were sent to India Post.
+  Future<int> bookMany(List<String> orderIds) async {
+    final data = await _api.post('/api/v1/bookings/queue', {'orderIds': orderIds}) as Json;
+    return (data['queued'] as num?)?.toInt() ?? 0;
+  }
 
   Future<void> saveAddress(String orderId, Address address) =>
       _api.patch('/api/v1/orders/$orderId/address', address.toJson());
