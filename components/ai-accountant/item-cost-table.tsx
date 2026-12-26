@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClipboardPaste, PackageOpen, Search } from "lucide-react";
@@ -135,7 +136,7 @@ const ItemRow = memo(function ItemRow({ item, edit, restored, hasVariants, readO
 });
 
 /** Everything sold in the last 90 days with its cost, GST rate and HSN. `owner` is whose edits to show, `needsRates` whether a product without a rate has no GST. */
-export function ItemCostTable({ owner, items, needsRates, booksFrom, readOnly }: { owner: string; items: SoldItem[]; needsRates: boolean; booksFrom?: string; readOnly: boolean }) {
+export function ItemCostTable({ owner, items, registered, needsRates, booksFrom, readOnly }: { owner: string; items: SoldItem[]; registered: boolean; needsRates: boolean; booksFrom?: string; readOnly: boolean }) {
   const client = useQueryClient();
   const table = useRef<HTMLTableSectionElement>(null);
   const { edits, saving, failure, appliesFrom } = useItemCosts(owner);
@@ -275,6 +276,15 @@ export function ItemCostTable({ owner, items, needsRates, booksFrom, readOnly }:
           <ClipboardPaste /> Paste from Excel
         </Button>
       </div>
+      {registered ? (
+        <p className="text-xs text-muted">
+          Past orders get your GST rate once, the default included. Later changes apply to new orders only, unless you apply them on the{" "}
+          <Link href="/dashboard/ai-accountant/gst#rates" className="font-medium text-brand hover:underline">
+            GST page
+          </Link>
+          .
+        </p>
+      ) : null}
 
       {visible.length ? (
         <div className="md:overflow-x-auto md:rounded-xl md:border md:border-border">

@@ -29,6 +29,12 @@ export type GstSplit = { cgstPaise: number; sgstPaise: number; igstPaise: number
 /** Marks GST that is the store's own figure, not worked out from the seller's rates. Never reword it: posted lines carry it. */
 export const STORE_TAX = "GST from your store";
 
+/**
+ * Marks the income of a sale without GST lines because the seller's rate is 0%, so that it can be told
+ * from a sale that still waits for a rate. Never reword it: posted lines carry it.
+ */
+export const ZERO_RATED = "GST 0% at your rate";
+
 export const ZERO_GST: GstSplit = { cgstPaise: 0, sgstPaise: 0, igstPaise: 0 };
 
 function dr(accountKey: string, paise: number, extra?: Partial<PostingLine>): PostingLine {
@@ -108,6 +114,8 @@ function gstLines(prefix: "gst_output" | "gst_input", split: GstSplit, side: "D"
   ];
 }
 
+export type GstSource = "rates" | "store" | null;
+
 export type OrderSaleInput = {
   orderId: string;
   orderNumber: string;
@@ -118,8 +126,8 @@ export type OrderSaleInput = {
   codPaise: number;
   /** Output GST on this sale. Zero when the merchant is not GST registered. */
   gst: GstSplit;
-  /** The GST is the store's own figure, because the seller has no rate for every item. */
-  fromStore?: boolean;
+  /** Whose figure the GST is. "store" when the seller has no rate for every item. */
+  source?: GstSource;
   customer?: string | null;
 };
 
@@ -136,6 +144,7 @@ export function orderSaleEntry(input: OrderSaleInput): PostingEntry {
   const salesPaise = input.totalPaise - taxPaise - shippingPaise;
   if (salesPaise < 0) throw new Error(`Order ${input.orderNumber} tax exceeds its total.`);
   const party = input.customer ?? null;
+  const income = input.source === "rates" && taxPaise === 0 ? { memo: ZERO_RATED } : {};
   return assertBalanced({
     sourceType: "order",
     sourceId: input.orderId,
@@ -145,9 +154,9 @@ export function orderSaleEntry(input: OrderSaleInput): PostingEntry {
     lines: [
       dr("cod_receivable", codPaise, { party }),
       dr("accounts_receivable", input.totalPaise - codPaise, { party }),
-      cr("sales", salesPaise),
-      cr("shipping_income", shippingPaise),
-      ...gstLines("gst_output", input.gst, "C", input.fromStore ? STORE_TAX : undefined),
+      cr("sales", salesPaise, income),
+      cr("shipping_income", shippingPaise, income),
+      ...gstLines("gst_output", input.gst, "C", input.source === "store" ? STORE_TAX : undefined),
     ],
   });
 }
@@ -165,25 +174,32 @@ export type TaxFixInput = {
   /** The posted sale with earlier corrections. */
   lines: PostingLine[];
   gst: GstSplit;
-  fromStore?: boolean;
+  source: GstSource;
   /** What the customer paid for shipping. */
   shippingPaise: number;
   fixNumber: number;
+  /** The seller asked to use the current rates for past orders. */
+  retax?: boolean;
 };
 
 /**
  * Adds GST to a sale posted without it, or replaces the store's GST by that of the seller's rates, so
- * that the books end as if the sale had been posted with it. Null when there is nothing to add, or
- * when the order has GST from the seller's rates already: that is never worked out again.
+ * that the books end as if the sale had been posted with it. Null when there is nothing to add. GST
+ * from the seller's rates, 0% included, is only worked out again with `retax`, and only by rates.
  */
 export function taxFixEntry(input: TaxFixInput): PostingEntry | null {
   const posted = input.lines.filter((line) => line.accountKey.startsWith("gst_output_"));
-  if (posted.length ? input.fromStore || posted.some((line) => line.memo !== STORE_TAX) : gstTotal(input.gst) === 0) return null;
+  const byRates = input.source === "rates";
+  const hasOwn = posted.some((line) => line.memo !== STORE_TAX) || input.lines.some((line) => line.memo === ZERO_RATED);
+  if (hasOwn && !(input.retax && byRates)) return null;
+  if (!byRates && (posted.length || gstTotal(input.gst) === 0)) return null;
   const change = {
     cgstPaise: input.gst.cgstPaise - creditOf(posted, "gst_output_cgst"),
     sgstPaise: input.gst.sgstPaise - creditOf(posted, "gst_output_sgst"),
     igstPaise: input.gst.igstPaise - creditOf(posted, "gst_output_igst"),
   };
+  const isSame = !change.cgstPaise && !change.sgstPaise && !change.igstPaise;
+  if (isSame && hasOwn) return null;
   const only = (sign: 1 | -1): GstSplit => ({
     cgstPaise: Math.max(0, sign * change.cgstPaise),
     sgstPaise: Math.max(0, sign * change.sgstPaise),
@@ -202,10 +218,14 @@ export function taxFixEntry(input: TaxFixInput): PostingEntry | null {
     const toShipping = salesPaise > 0 ? 0 : Math.min(-morePaise, Math.max(0, input.shippingPaise - shippingPaise));
     lines.push(cr("sales", -morePaise - toShipping), cr("shipping_income", toShipping));
   }
-  lines.push(...gstLines("gst_output", only(-1), "D"), ...gstLines("gst_output", only(1), "C", input.fromStore ? STORE_TAX : undefined));
-  // The store had it right. Taking the tax out and in again records that it is now the seller's own.
-  const isSame = !change.cgstPaise && !change.sgstPaise && !change.igstPaise;
-  if (isSame) lines.push(...gstLines("gst_output", input.gst, "D"), ...gstLines("gst_output", input.gst, "C"));
+  lines.push(...gstLines("gst_output", only(-1), "D"), ...gstLines("gst_output", only(1), "C", byRates ? undefined : STORE_TAX));
+  // It was right already. Taking it out and in again records that it is now by the seller's own rate.
+  if (isSame && gstTotal(input.gst) > 0) lines.push(...gstLines("gst_output", input.gst, "D"), ...gstLines("gst_output", input.gst, "C"));
+  else if (isSame) {
+    const [account, paise] = salesPaise > 0 ? (["sales", salesPaise] as const) : (["shipping_income", shippingPaise] as const);
+    if (paise <= 0) return null;
+    lines.push(dr(account, paise), cr(account, paise, { memo: ZERO_RATED }));
+  }
   return assertBalanced({
     sourceType: "order",
     sourceId: input.orderId,

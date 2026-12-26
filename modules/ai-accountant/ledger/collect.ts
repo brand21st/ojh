@@ -156,7 +156,7 @@ async function collectSales(supabase: SupabaseClient, organizationId: string, ct
       const shippingPaise = paiseFromNumeric(order.shipping_amount);
       const addressId = shipment.shipping_address_id ?? order.shipping_address_id;
       const orderNumber = order.order_number ?? order.id;
-      const { gst, fromStore } = saleGst(ctx, rateFor, order, itemLines.get(order.id) ?? [], date, addressId ? states.get(addressId) ?? null : null);
+      const { gst, source } = saleGst(ctx, rateFor, order, itemLines.get(order.id) ?? [], date, addressId ? states.get(addressId) ?? null : null);
       const sale = orderSaleEntry({
         orderId: order.id,
         orderNumber,
@@ -165,7 +165,7 @@ async function collectSales(supabase: SupabaseClient, organizationId: string, ct
         shippingPaise,
         codPaise: String(shipment.payment_mode).toUpperCase() === "COD" ? paiseFromNumeric(shipment.cod_amount) : 0,
         gst,
-        fromStore,
+        source,
       });
       const posted = books.get(order.id) ?? [];
       const postedSale = posted.find((entry) => entry.event === "sale");
@@ -334,9 +334,16 @@ function nextFix(event: RegExp, entries: BookEntry[]) {
 /**
  * Returns that came back or last changed in the period, corrections of the cost and of missing GST
  * for orders booked in it, and COD that India Post will not pay. All are worked out from what is posted, so call this after the
- * period's sales are in. Throws when a read fails.
+ * period's sales are in. Throws when a read fails. With `retax` GST by the seller's older rates is
+ * brought to the current ones too.
  */
-export async function collectCorrections(supabase: SupabaseClient, organizationId: string, ctx: BooksContext, period: Period): Promise<Collected> {
+export async function collectCorrections(
+  supabase: SupabaseClient,
+  organizationId: string,
+  ctx: BooksContext,
+  period: Period,
+  { retax = false }: { retax?: boolean } = {}
+): Promise<Collected> {
   const { bookedIds, orderIds, parcels } = await loadPeriodParcels(supabase, organizationId, period);
   const books = await loadSourceEntries(supabase, organizationId, "order", orderIds);
 
@@ -378,9 +385,9 @@ export async function collectCorrections(supabase: SupabaseClient, organizationI
   const toTax = taxable.flatMap((posted) => {
     const order = orders.get(posted.orderId);
     if (!order) return [];
-    const { gst, fromStore } = saleGst(ctx, rateFor, order, itemLines.get(posted.orderId) ?? [], posted.sale.date, states.get(addressOf(posted.orderId) ?? "") ?? null);
-    // A rate of 0% may still have to replace the store's tax.
-    return gstTotal(gst) > 0 || !fromStore ? [{ ...posted, gst, fromStore, shippingPaise: paiseFromNumeric(order.shipping_amount) }] : [];
+    const { gst, source } = saleGst(ctx, rateFor, order, itemLines.get(posted.orderId) ?? [], posted.sale.date, states.get(addressOf(posted.orderId) ?? "") ?? null);
+    // A rate of 0% counts too: it may replace other tax, and the sale is marked with it.
+    return gstTotal(gst) > 0 || source === "rates" ? [{ ...posted, gst, source, shippingPaise: paiseFromNumeric(order.shipping_amount) }] : [];
   });
 
   const postedLines = await loadPostedLines(supabase, organizationId, [
@@ -404,9 +411,9 @@ export async function collectCorrections(supabase: SupabaseClient, organizationI
   const list = entryList(organizationId);
   list.add(() => shortfalls);
   const addedTax = new Map<string, PostingLine[]>();
-  for (const { orderId, sale, taxes, gst, fromStore, shippingPaise } of toTax) {
+  for (const { orderId, sale, taxes, gst, source, shippingPaise } of toTax) {
     list.add(() => {
-      const fix = taxFixEntry({ orderId, orderNumber: orderNumber(orderId), entryDate: sale.date, lines: linesOf([sale, ...taxes]), gst, fromStore, shippingPaise, fixNumber: nextFix(TAX_EVENT, taxes) });
+      const fix = taxFixEntry({ orderId, orderNumber: orderNumber(orderId), entryDate: sale.date, lines: linesOf([sale, ...taxes]), gst, source, shippingPaise, fixNumber: nextFix(TAX_EVENT, taxes), retax });
       if (fix) addedTax.set(orderId, fix.lines);
       return fix ? [fix] : [];
     });

@@ -38,10 +38,11 @@ describe("loadAccountantStatus", () => {
   it("says whether GST is answered and whether products need their own rate", async () => {
     const gst = async (settings: Row, gstin?: string) =>
       (await loadAccountantStatus(fakeDb({ accounting_settings: [{ organization_id: "org-1", ...settings }], gst_registrations: gstin ? [{ organization_id: "org-1", gstin }] : [], accounting_items_todo: [todo] }).supabase, "org-1")).gst;
-    expect(await gst({})).toEqual({ registered: null, answered: false, gstin: null, needsItemRates: false });
+    expect(await gst({})).toEqual({ registered: null, answered: false, gstin: null, needsItemRates: false, chargedFrom: null });
     expect(await gst({ gst_registered: false })).toMatchObject({ answered: true, needsItemRates: false });
     expect(await gst({ gst_registered: true })).toMatchObject({ answered: false });
     expect(await gst({ gst_registered: true }, "32ABCDE1234F1Z5")).toMatchObject({ answered: true, needsItemRates: true });
+    expect(await gst({ gst_registered: true, gst_registered_from: "2026-10-15" }, "32ABCDE1234F1Z5")).toMatchObject({ chargedFrom: "2026-10-15" });
     expect(await gst({ gst_registered: true, default_rate_bps: 0 }, "32ABCDE1234F1Z5")).toMatchObject({ needsItemRates: false });
   });
 

@@ -28,7 +28,7 @@ export default function ProductCostsPage() {
       {list.data && owner ? (
         <>
           {!canEdit && !lapsed ? <p className="text-sm text-ink">You can see costs but not change them. Ask the owner or an admin of this workspace for edit access.</p> : null}
-          <ItemCostTable key={owner} owner={owner} items={list.data.items} needsRates={status?.gst.needsItemRates ?? false} booksFrom={status?.booksFrom} readOnly={lapsed || !canEdit} />
+          <ItemCostTable key={owner} owner={owner} items={list.data.items} registered={status?.gst.registered ?? false} needsRates={status?.gst.needsItemRates ?? false} booksFrom={status?.booksFrom} readOnly={lapsed || !canEdit} />
         </>
       ) : error ? (
         <div role="alert" className="space-y-3 rounded-xl border border-border p-6 text-center text-sm text-ink">

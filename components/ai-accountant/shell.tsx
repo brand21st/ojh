@@ -20,7 +20,7 @@ export type AccountantStatus = {
   addon: { status: string; currentPeriodEnd: string | null };
   quota: { included: number; used: number; remaining: number };
   /** `answered`: said No, or Yes with a GSTIN. No update runs before that. */
-  gst: { registered: boolean | null; answered: boolean; gstin: string | null; needsItemRates: boolean };
+  gst: { registered: boolean | null; answered: boolean; gstin: string | null; needsItemRates: boolean; chargedFrom: string | null };
   booksFrom: string;
   lastSyncedAt: string | null;
   update: UpdateState;

@@ -566,6 +566,95 @@ describe("queueLedgerUpdate", () => {
   });
 });
 
+describe("an update that uses the current GST rates for past orders", () => {
+  const FULL = { from: "2026-04-01", to: TODAY };
+  const RETAX = { retax: true };
+  const flags = () => syncLedger.mock.calls.map((call) => Boolean(call[3]?.retax));
+  const progressOf = (w: ReturnType<typeof workspace>) => w.tables.background_jobs!.map((row) => [row.status, Boolean((row.progress as Row).retax)]);
+
+  it("is queued for all books, whatever start is asked for, and tells every month", async () => {
+    const w = workspace([], { settings: { books_start_date: "2026-10-05" } });
+    expect(await queueLedgerUpdate(w.supabase, ORG, { ...RETAX, from: "2026-12-01", userId: "user-1" })).toEqual({ queued: true });
+    const job = w.withStatus("QUEUED")[0]!;
+    expect(job).toMatchObject({ created_by: "user-1", progress: { from: "2026-10-05", to: TODAY, retax: true } });
+    Object.assign(job, { status: "RUNNING", locked_at: ago(0) });
+    await w.run(job.id as string);
+    expect(flags()).toEqual([true, true, true]);
+  });
+
+  it("other updates are not told", async () => {
+    const w = workspace([jobRow("a", { progress: { from: "2026-11-01", to: TODAY, retax: "yes" } })]);
+    await w.run("a");
+    expect(flags()).toEqual([false, false]);
+  });
+
+  it("joins an update that waits for the same dates, also one held back, and lets it go", async () => {
+    const later = new Date(NOW + 30 * MINUTE).toISOString();
+    const w = workspace([jobRow("a", { status: "RETRYING", next_attempt_at: later, progress: { ...FULL, posted: 7 } })]);
+    expect(await queueLedgerUpdate(w.supabase, ORG, RETAX)).toEqual({ queued: false });
+    expect(w.tables.background_jobs).toMatchObject([{ status: "RETRYING", next_attempt_at: null, progress: { ...FULL, posted: 7, retax: true } }]);
+    // Neither a second click nor an ordinary update adds one or takes the flag away.
+    expect(await queueLedgerUpdate(w.supabase, ORG, RETAX)).toEqual({ queued: false });
+    expect(await queueLedgerUpdate(w.supabase, ORG)).toEqual({ queued: false });
+    expect(progressOf(w)).toEqual([["RETRYING", true]]);
+  });
+
+  it.each([
+    ["is running", { status: "RUNNING", progress: FULL }],
+    ["is running with the same request", { status: "RUNNING", progress: { ...FULL, retax: true } }],
+    ["starts later", { status: "QUEUED", progress: { from: "2026-09-01", to: TODAY } }],
+    ["starts before the day the seller was told", { status: "QUEUED", progress: { from: "2026-02-01", to: TODAY } }],
+  ])("gets its own job when the other update %s", async (_name, other) => {
+    const w = workspace([jobRow("a", other)]);
+    expect(await queueLedgerUpdate(w.supabase, ORG, RETAX)).toEqual({ queued: true });
+    expect(w.withStatus("QUEUED").at(-1)).toMatchObject({ progress: { ...FULL, retax: true } });
+    expect(w.job("a").progress).toEqual(other.progress);
+  });
+
+  it("gets its own job when the waiting one starts at that moment", async () => {
+    const w = workspace([jobRow("a", { status: "QUEUED", progress: FULL })], {
+      fail: ({ table, kind }) => {
+        if (table === "background_jobs" && kind === "update") w.job("a").status = "RUNNING";
+        return false;
+      },
+    });
+    expect(await queueLedgerUpdate(w.supabase, ORG, RETAX)).toEqual({ queued: true });
+    expect(progressOf(w)).toEqual([["RUNNING", false], ["QUEUED", true]]);
+  });
+
+  it("keeps the request over a failure, stepping aside and a second job", async () => {
+    const w = workspace([jobRow("a", { progress: { from: "2026-10-01", to: TODAY, retax: true } })]);
+    syncLedger.mockResolvedValueOnce({ posted: 1, failed: 0 }).mockRejectedValueOnce(new Error("down"));
+    await expect(w.run("a")).rejects.toThrow("down");
+    expect(w.job("a").progress).toMatchObject({ from: "2026-11-01", retax: true });
+
+    w.tables.background_jobs!.push(jobRow("b", { locked_at: ago(MINUTE) }));
+    expect(await w.run("a")).toMatchObject({ outcome: "stepped_aside" });
+    expect(w.job("a")).toMatchObject({ status: "RETRYING", progress: { from: "2026-11-01", retax: true } });
+    w.job("b").status = "SUCCEEDED";
+
+    monthMs = 250_000;
+    Object.assign(w.job("a"), { status: "RUNNING", locked_at: new Date(clock).toISOString() });
+    expect(await w.run("a")).toMatchObject({ next: { from: "2026-12-01" } });
+    w.job("a").status = "SUCCEEDED";
+    const next = w.withStatus("QUEUED")[0]!;
+    expect(next.progress).toMatchObject({ from: "2026-12-01", retax: true });
+    Object.assign(next, { status: "RUNNING", locked_at: new Date(clock).toISOString() });
+    await w.run(next.id as string);
+    expect(flags()).toEqual([true, true, true, true]);
+  });
+
+  it("does not reach the next daily update", async () => {
+    const w = workspace([jobRow("a", { progress: { from: "2026-12-01", to: TODAY, retax: true } })]);
+    await w.run("a");
+    w.job("a").status = "SUCCEEDED";
+    w.tables.organization_entitlements = [{ id: "ent", organization_id: ORG, addon_slug: "ai-accountant", status: "ACTIVE", current_period_end: new Date(NOW + 72 * HOUR).toISOString() }];
+    expect(await enqueueDueLedgerSyncJobs(w.supabase, new Date(NOW + 24 * HOUR))).toEqual({ queued: 1 });
+    expect(w.withStatus("QUEUED")[0]!.progress).not.toHaveProperty("retax");
+    expect(JSON.stringify(w.settings())).not.toContain("retax");
+  });
+});
+
 describe("saving", () => {
   const items = { items: [{ itemKey: "s:tee", title: "Tee", unitCostPaise: 5000 }], appliesFrom: "start" };
 

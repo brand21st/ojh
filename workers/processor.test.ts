@@ -38,16 +38,26 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Updates only run once the seller has said if GST applies. */
+const NOT_REGISTERED = { organization_id: ORG, gst_registered: false };
+
 describe("accounting-rebuild jobs", () => {
   it("marks a finished update as succeeded", async () => {
-    db = fakeDb({ background_jobs: [job("a")] });
+    db = fakeDb({ background_jobs: [job("a")], accounting_settings: [{ ...NOT_REGISTERED }] });
     await process("a");
     expect(row("a")).toMatchObject({ status: "SUCCEEDED", attempt_count: 1 });
     expect(db.tables.accounting_settings).toMatchObject([{ organization_id: ORG, update_state: { state: "idle", posted: 1 } }]);
   });
 
+  it("ends without posting while the seller has not said if GST applies", async () => {
+    db = fakeDb({ background_jobs: [job("a")], accounting_settings: [{ organization_id: ORG, gst_registered: null }] });
+    await process("a");
+    expect(row("a")).toMatchObject({ status: "SUCCEEDED", attempt_count: 1 });
+    expect(syncLedger).not.toHaveBeenCalled();
+  });
+
   it("puts a job back without using an attempt when another update is running", async () => {
-    db = fakeDb({ background_jobs: [job("a", { locked_at: new Date(Date.now() - 5000).toISOString() }), job("b")] });
+    db = fakeDb({ background_jobs: [job("a", { locked_at: new Date(Date.now() - 5000).toISOString() }), job("b")], accounting_settings: [{ ...NOT_REGISTERED }] });
     await process("b");
     expect(row("b")).toMatchObject({ status: "RETRYING", attempt_count: 1 });
     expect(Date.parse(row("b").next_attempt_at as string)).toBeGreaterThan(Date.now() + 50_000);
@@ -57,7 +67,7 @@ describe("accounting-rebuild jobs", () => {
   });
 
   it("retries a failed update from the month that failed", async () => {
-    db = fakeDb({ background_jobs: [job("a", { progress: { from: "2026-11-01", to: "2026-12-25" } })] });
+    db = fakeDb({ background_jobs: [job("a", { progress: { from: "2026-11-01", to: "2026-12-25" } })], accounting_settings: [{ ...NOT_REGISTERED }] });
     syncLedger.mockResolvedValueOnce({ posted: 1, failed: 0 }).mockRejectedValueOnce(new Error("column x is broken"));
     await expect(process("a")).rejects.toThrow("column x is broken");
     expect(row("a")).toMatchObject({ status: "RETRYING", attempt_count: 2, progress: { from: "2026-12-01", posted: 1 } });
@@ -67,7 +77,7 @@ describe("accounting-rebuild jobs", () => {
     ["finishes", async () => ({ posted: 1, failed: 0 })],
     ["throws", async () => Promise.reject(new Error("statement timeout"))],
   ])("leaves the row alone when a run that lost it %s", async (_name, end) => {
-    db = fakeDb({ background_jobs: [job("a")], accounting_settings: [{ organization_id: ORG, last_synced_at: null }] });
+    db = fakeDb({ background_jobs: [job("a")], accounting_settings: [{ ...NOT_REGISTERED, last_synced_at: null }] });
     let before: Row = {};
     syncLedger.mockImplementationOnce(async () => {
       row("a").locked_at = new Date(Date.now() + 60_000).toISOString();
@@ -82,7 +92,7 @@ describe("accounting-rebuild jobs", () => {
 
   it("with the Redis runner a job that stepped aside is sent again", async () => {
     usesDatabaseJobRunner.mockReturnValueOnce(false);
-    db = fakeDb({ background_jobs: [job("a", { locked_at: new Date(Date.now() - 5000).toISOString() }), job("b", { locked_at: null })] });
+    db = fakeDb({ background_jobs: [job("a", { locked_at: new Date(Date.now() - 5000).toISOString() }), job("b", { locked_at: null })], accounting_settings: [{ ...NOT_REGISTERED }] });
     await processFromRedis("b");
     expect(row("b")).toMatchObject({ status: "RETRYING" });
     expect(enqueueJob).toHaveBeenCalledWith("accounting-rebuild", { organizationId: ORG, jobId: "b" }, expect.objectContaining({ delay: 60_000 }));
@@ -91,7 +101,7 @@ describe("accounting-rebuild jobs", () => {
   it("with the Redis runner a failed resend is logged and uses no attempt", async () => {
     usesDatabaseJobRunner.mockReturnValueOnce(false);
     enqueueJob.mockRejectedValueOnce(new Error("Redis enqueue timed out"));
-    db = fakeDb({ background_jobs: [job("a", { locked_at: new Date(Date.now() - 5000).toISOString() }), job("b", { locked_at: null })] });
+    db = fakeDb({ background_jobs: [job("a", { locked_at: new Date(Date.now() - 5000).toISOString() }), job("b", { locked_at: null })], accounting_settings: [{ ...NOT_REGISTERED }] });
     await processFromRedis("b");
     expect(row("b")).toMatchObject({ status: "RETRYING", attempt_count: 1 });
     expect(db.tables.shipment_job_attempts ?? []).toEqual([]);
@@ -102,7 +112,7 @@ describe("accounting-rebuild jobs", () => {
     /** Only the first read fails, or the failure itself could not be recorded. */
     function unreadable(onRead = () => {}) {
       let reads = 0;
-      db = fakeDb({ background_jobs: [job("a")] }, {
+      db = fakeDb({ background_jobs: [job("a")], accounting_settings: [{ ...NOT_REGISTERED }] }, {
         fail: ({ table, kind }) => {
           if (table !== "background_jobs" || kind !== "read" || (reads += 1) > 1) return false;
           onRead();
@@ -131,7 +141,7 @@ describe("accounting-rebuild jobs", () => {
     const claimedLongAgo = () => job("a", { locked_at: new Date(Date.now() - 16 * 60_000).toISOString(), started_at: "old" });
 
     it("posts and changes nothing beside the new owner, which finishes", async () => {
-      db = fakeDb({ background_jobs: [claimedLongAgo()] });
+      db = fakeDb({ background_jobs: [claimedLongAgo()], accounting_settings: [{ ...NOT_REGISTERED }] });
       const late = claim("a");
       row("a").locked_at = new Date().toISOString();
       const owner = claim("a");
@@ -149,7 +159,7 @@ describe("accounting-rebuild jobs", () => {
     });
 
     it("posts and changes nothing when it starts before the new owner does", async () => {
-      db = fakeDb({ background_jobs: [claimedLongAgo()] });
+      db = fakeDb({ background_jobs: [claimedLongAgo()], accounting_settings: [{ ...NOT_REGISTERED }] });
       const late = claim("a");
       row("a").locked_at = new Date().toISOString();
       const before = structuredClone(db.tables);
@@ -162,7 +172,7 @@ describe("accounting-rebuild jobs", () => {
       ["finished", { status: "SUCCEEDED" }],
       ["stepped aside", { status: "RETRYING", locked_at: null, next_attempt_at: "2026-12-25T06:31:00Z" }],
     ])("leaves a job that has %s exactly as it was", async (_name, now) => {
-      db = fakeDb({ background_jobs: [claimedLongAgo()] });
+      db = fakeDb({ background_jobs: [claimedLongAgo()], accounting_settings: [{ ...NOT_REGISTERED }] });
       const late = claim("a");
       Object.assign(row("a"), now);
       const before = structuredClone(db.tables);
@@ -174,7 +184,7 @@ describe("accounting-rebuild jobs", () => {
 
   it("uses the claim exactly as the database returned it, microseconds included", async () => {
     const lockedAt = new Date().toISOString().replace("Z", "456+00:00");
-    db = fakeDb({ background_jobs: [job("a", { locked_at: lockedAt })] });
+    db = fakeDb({ background_jobs: [job("a", { locked_at: lockedAt })], accounting_settings: [{ ...NOT_REGISTERED }] });
     expect(jobPayloadFromClaimed(claimedJobFromRow(row("a") as Parameters<typeof claimedJobFromRow>[0])).lockedAt).toBe(lockedAt);
     await process("a");
     expect(row("a")).toMatchObject({ status: "SUCCEEDED" });

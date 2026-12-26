@@ -111,7 +111,7 @@ beforeEach(() => {
     accessMode: "FULL",
     addon: { status: "ACTIVE", currentPeriodEnd: null },
     quota: { included: 0, used: 0, remaining: 0 },
-    gst: { registered: true, answered: true, gstin: "32ABCDE1234F1Z5", needsItemRates: true },
+    gst: { registered: true, answered: true, gstin: "32ABCDE1234F1Z5", needsItemRates: true, chargedFrom: null },
     booksFrom: "2026-04-01",
     lastSyncedAt: UPDATED,
     update: { state: "idle" },
@@ -571,7 +571,7 @@ describe("before the seller has said if GST applies", () => {
   const QUESTION = "Is your business registered for GST?";
   const unanswered = (registered: true | null = null) => {
     overview.gst = { ...GST, registered, answered: false, payablePaise: null };
-    status.gst = { registered, answered: false, gstin: null, needsItemRates: false };
+    status.gst = { registered, answered: false, gstin: null, needsItemRates: false, chargedFrom: null };
   };
 
   it("the first visit leads with the question, and No starts the update", async () => {

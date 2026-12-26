@@ -396,6 +396,118 @@ describe("the store's tax, once the seller's own rate is known", () => {
   });
 });
 
+describe("using the current rates for past orders", () => {
+  const RETAX = { retax: true };
+
+  it.each([
+    ["up", 500, 1800, 18000],
+    ["down", 1800, 500, 5619],
+    ["to nothing", 1800, 0, 0],
+    ["from nothing", 0, 1800, 18000],
+  ])("moves GST of the seller's old rate %s, once, and only when asked", async (_name, before, after, total) => {
+    const s = seller({ default_rate_bps: before });
+    s.sell("a", booked("2026-11-20"));
+    await s.sync(NOVEMBER);
+    s.settings.default_rate_bps = after;
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 0, failed: 0 });
+    expect(await s.sync(NOVEMBER, RETAX)).toMatchObject({ posted: 1, failed: 0 });
+    expect(s.find("a", "tax_fix_1")).toMatchObject({ entry_date: "2026-11-20" });
+    await s.same(NOVEMBER, total);
+    expect(await s.sync(NOVEMBER, RETAX)).toMatchObject({ posted: 0, failed: 0 });
+    // And back again.
+    s.settings.default_rate_bps = before;
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 0 });
+    expect(await s.sync(NOVEMBER, RETAX)).toMatchObject({ posted: 1, failed: 0 });
+    expect(s.find("a", "tax_fix_2")).toBeDefined();
+    await s.same(NOVEMBER);
+  });
+
+  it("repairs a default that came before its exception, and leaves equal orders alone", async () => {
+    const s = seller({ default_rate_bps: 1800 });
+    s.sell("tee", booked("2026-11-20"));
+    s.sell("mug", booked("2026-11-20"), {}, [{ sku: "MUG" }]);
+    await s.sync(NOVEMBER);
+    s.rate("tee", 500);
+    expect(await s.sync(NOVEMBER, RETAX)).toMatchObject({ posted: 1 });
+    expect(s.find("mug", "tax_fix_1")).toBeUndefined();
+    await s.same(NOVEMBER, 18000 + 5619);
+  });
+
+  it("changes only the split when only that differs", async () => {
+    const s = seller({ default_rate_bps: 1800 });
+    s.sell("a", booked("2026-11-20"));
+    await s.sync(NOVEMBER);
+    s.tables.orders![0]!.shipping_address_id = "goa";
+    expect(await s.sync(NOVEMBER, RETAX)).toMatchObject({ posted: 1, failed: 0 });
+    expect(s.lines("a", "tax_fix_1")).toEqual([["gst_output_cgst", 9000, 0, "CGST"], ["gst_output_sgst", 9000, 0, "SGST"], ["gst_output_igst", 0, 18000, "IGST"]]);
+    await s.same(NOVEMBER, 18000);
+  });
+
+  it("leaves an order alone when one of its items has no rate", async () => {
+    const s = seller();
+    s.rate("tee", 1800);
+    s.rate("mug", 1800);
+    s.sell("a", booked("2026-11-20"), { tax_amount: "90.00" }, [{}, { sku: "MUG" }]);
+    s.sell("store", booked("2026-11-20"), { tax_amount: "90.00" }, [{ sku: "NEW" }]);
+    await s.sync(NOVEMBER);
+    s.rate("tee", 500);
+    s.rate("mug", null);
+    expect(await s.sync(NOVEMBER, RETAX)).toMatchObject({ posted: 0, failed: 0 });
+  });
+
+  it("leaves returned orders, entries reversed by hand and sales before the registration alone", async () => {
+    const s = seller({ default_rate_bps: 500 });
+    for (const id of ["back", "sale", "fixed", "early", "open"]) s.sell(id, booked(id === "early" ? "2026-11-02" : "2026-11-20", id === "back" ? returned("2026-11-25") : {}));
+    await s.sync(NOVEMBER);
+    await s.reverse("sale", "sale");
+    s.settings.default_rate_bps = 1200;
+    s.settings.gst_registered_from = "2026-11-10";
+    expect(await s.sync(NOVEMBER, RETAX)).toMatchObject({ posted: 2, failed: 0 });
+    await s.reverse("fixed", "tax_fix_1");
+    s.settings.default_rate_bps = 1800;
+    expect(await s.sync(NOVEMBER, RETAX)).toMatchObject({ posted: 1, failed: 0 });
+    expect(s.find("open", "tax_fix_2")).toBeDefined();
+    expect([s.find("back", "tax_fix_1"), s.find("early", "tax_fix_1")]).toEqual([undefined, undefined]);
+  });
+
+  it("a later return mirrors the sale with all its corrections", async () => {
+    const s = seller({ default_rate_bps: 1800 });
+    s.sell("a", booked("2026-11-20"));
+    await s.sync(NOVEMBER);
+    s.settings.default_rate_bps = 500;
+    await s.sync(NOVEMBER, RETAX);
+    Object.assign(s.parcel("a-p0"), returned("2026-12-05"));
+    await s.sync();
+    await s.same(DECEMBER, -5619);
+  });
+});
+
+describe("a rate of 0% is the seller's rate too", () => {
+  it.each([
+    ["a sale posted at it", 0, {}],
+    ["a sale with only shipping", 0, { total_amount: "50.00", shipping_amount: "50.00" }],
+    ["a sale posted before any rate", null, {}],
+  ])("a later rate does not change %s", async (_name, first, extra) => {
+    const s = seller({ default_rate_bps: first });
+    s.sell("a", booked("2026-11-20"), extra);
+    await s.sync(NOVEMBER);
+    s.settings.default_rate_bps = 0;
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: first === null ? 1 : 0, failed: 0 });
+    await s.same(NOVEMBER, 0);
+    s.settings.default_rate_bps = 1800;
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 0, failed: 0 });
+  });
+
+  it("but a sale from before the registration is untaxed, not at 0%", async () => {
+    const s = seller({ gst_registered: false, default_rate_bps: 0 });
+    s.sell("a", booked("2026-11-20"));
+    await s.sync(NOVEMBER);
+    Object.assign(s.settings, { gst_registered: true, default_rate_bps: 1800 });
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 1, failed: 0 });
+    await s.same(NOVEMBER, 18000);
+  });
+});
+
 describe("reversing a sale by hand", () => {
   it("takes its added tax out too, on the same day, and nothing else", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });

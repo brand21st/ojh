@@ -41,7 +41,17 @@ export type UpdateState = {
 };
 
 /** What a job still has to do (`from` moves on after each month, `start` stays) and the totals so far. */
-type UpdateProgress = { from: string; to: string; start: string; posted: number; failed: number; startedAt?: string; through?: string };
+type UpdateProgress = {
+  from: string;
+  to: string;
+  start: string;
+  posted: number;
+  failed: number;
+  startedAt?: string;
+  through?: string;
+  /** The seller asked to use the current GST rates for past orders. Lives in the job only, so later updates do not have it. */
+  retax?: true;
+};
 
 /**
  * `finished`: this job's part is done. `stepped_aside`: another update of the workspace is
@@ -91,7 +101,7 @@ export function everFinished(updateState: unknown) {
 }
 
 export function readUpdateProgress(raw: unknown, today = istDate()): UpdateProgress {
-  const { from, to, start, posted, failed, startedAt, through } = asRecord(raw);
+  const { from, to, start, posted, failed, startedAt, through, retax } = asRecord(raw);
   const next = isIsoDate(from) ? from : fiscalYearPeriod(today).from;
   return {
     from: next,
@@ -101,6 +111,7 @@ export function readUpdateProgress(raw: unknown, today = istDate()): UpdateProgr
     failed: isCount(failed) ? failed : 0,
     ...(isTimestamp(startedAt) ? { startedAt } : {}),
     ...(isMonth(through) ? { through } : {}),
+    ...(retax === true ? { retax } : {}),
   };
 }
 
@@ -263,6 +274,7 @@ export async function runLedgerUpdate(
     failed: job.failed ?? 0,
     startedAt: job.startedAt ?? new Date(begun).toISOString(),
     through: job.through,
+    ...(job.retax ? { retax: true } : {}),
   };
   const shown = (state: UpdateState["state"]): UpdateState => {
     const { startedAt, through, posted, failed } = progress;
@@ -290,7 +302,7 @@ export async function runLedgerUpdate(
       const [year, month] = progress.from.split("-").map(Number);
       const monthEnd = monthPeriod(year!, month!).to;
       const chunk = { from: progress.from, to: monthEnd < to ? monthEnd : to };
-      const result = await syncLedger(supabase, organizationId, chunk);
+      const result = await syncLedger(supabase, organizationId, chunk, { retax: progress.retax });
       progress.posted += result.posted;
       progress.failed += result.failed;
       progress.through = chunk.from.slice(0, 7);
@@ -362,12 +374,12 @@ export async function runLedgerUpdateJob(
 }
 
 /** `queuedAt`: since when the seller waits, when that is longer than this job exists. */
-export async function createUpdateJob(supabase: SupabaseClient, input: { organizationId: string; from: string; to: string; userId?: string; queuedAt?: string }) {
+export async function createUpdateJob(supabase: SupabaseClient, input: { organizationId: string; from: string; to: string; userId?: string; queuedAt?: string; retax?: boolean }) {
   await createBackgroundJob(supabase, {
     organizationId: input.organizationId,
     jobType: UPDATE_JOB_TYPE,
     userId: input.userId,
-    progress: { from: input.from, to: input.to },
+    progress: { from: input.from, to: input.to, ...(input.retax ? { retax: true } : {}) },
   });
   await trySaveUpdateState(supabase, input.organizationId, { state: "queued", queuedAt: input.queuedAt ?? new Date().toISOString() });
 }
@@ -383,6 +395,19 @@ async function releaseWaitingJob(supabase: SupabaseClient, organizationId: strin
   assertDone(error);
 }
 
+/** Adds the request to use the current GST rates to a waiting job. False when it has started in the meantime. */
+async function addRetax(supabase: SupabaseClient, organizationId: string, job: WaitingJob) {
+  const { data, error } = await supabase
+    .from("background_jobs")
+    .update({ progress: { ...asRecord(job.progress), retax: true } })
+    .eq("organization_id", organizationId)
+    .eq("id", job.id)
+    .in("status", WAITING)
+    .select("id");
+  assertDone(error);
+  return Boolean(data?.length);
+}
+
 type WaitingJob = { id: string; progress: unknown; next_attempt_at: string | null; created_at: string };
 
 /** Since when the seller waits. Asking again does not start it anew while a job still waits, unless the last one failed. */
@@ -396,16 +421,18 @@ function waitingSince(shown: UpdateState, waiting: WaitingJob[]) {
  * Queues an update from `from`, or from the start of the books. Not queued when a waiting job
  * already covers it; one held back until later is let go now. A running job does not count: it
  * may be past the month a new cost affects. Nothing is queued before the seller has said if GST applies.
+ * `retax` uses the current GST rates for past orders, always from the start of the books.
  */
 export async function queueLedgerUpdate(
   supabase: SupabaseClient,
   organizationId: string,
-  input: { from?: string; userId?: string } = {}
+  input: { from?: string; userId?: string; retax?: boolean } = {}
 ): Promise<{ queued: boolean; unanswered?: true }> {
   if (!(await loadGstAnswered(supabase, organizationId))) return { queued: false, unanswered: true };
   const today = istDate();
   const settings = await loadSettings(supabase, organizationId);
-  const from = input.from ?? booksStart(settings?.books_start_date, today);
+  const start = booksStart(settings?.books_start_date, today);
+  const from = input.retax ? start : (input.from ?? start);
   const waiting = await fetchAll<WaitingJob>((start, end) =>
     supabase
       .from("background_jobs")
@@ -418,10 +445,16 @@ export async function queueLedgerUpdate(
   );
   const shown = parseUpdateState(settings?.update_state);
   const queuedAt = waitingSince(shown, waiting);
-  const covering = waiting.filter((job) => {
+  let covering = waiting.filter((job) => {
     const range = readUpdateProgress(job.progress, today);
-    return range.from <= from && range.to >= today;
+    // The seller agreed to a start day for the current rates, so no job that starts earlier may get them.
+    return (input.retax ? range.from === from : range.from <= from) && range.to >= today;
   });
+  if (input.retax) {
+    const asked = covering.filter((job) => readUpdateProgress(job.progress, today).retax);
+    if (asked.length) covering = asked;
+    else covering = covering[0] && (await addRetax(supabase, organizationId, covering[0])) ? [covering[0]] : [];
+  }
   if (covering.length) {
     // Before the job is let go, so that this cannot hide what the job then says itself.
     if (shown.state !== "running" && !(shown.state === "queued" && shown.queuedAt)) {
@@ -431,7 +464,7 @@ export async function queueLedgerUpdate(
     if (covering.every(isHeldBack)) await releaseWaitingJob(supabase, organizationId, covering[0]!.id);
     return { queued: false };
   }
-  await createUpdateJob(supabase, { organizationId, from, to: today, userId: input.userId, queuedAt });
+  await createUpdateJob(supabase, { organizationId, from, to: today, userId: input.userId, queuedAt, retax: input.retax });
   return { queued: true };
 }
 

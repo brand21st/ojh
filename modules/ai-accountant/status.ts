@@ -63,6 +63,8 @@ export async function loadAccountantStatus(supabase: SupabaseClient, organizatio
       gstin: (workspace.registration?.gstin as string | undefined) ?? null,
       /** Whether products without a GST rate of their own have none. */
       needsItemRates: Boolean(settings?.gst_registered) && settings?.default_rate_bps == null,
+      /** Sales before this day carry no GST. Null: every sale does. */
+      chargedFrom: (settings?.gst_registered_from as string | null | undefined) ?? null,
     },
     /** First day of the books. */
     booksFrom: booksStart(settings?.books_start_date, istDate()),

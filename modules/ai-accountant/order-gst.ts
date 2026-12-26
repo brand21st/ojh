@@ -83,8 +83,8 @@ export function chargesGst(ctx: Pick<BooksContext, "gstRegistered" | "gstRegiste
 export type OrderGst = {
   /** What the books hold for the order. */
   gst: GstSplit;
-  /** `gst` is the store's own figure. */
-  fromStore: boolean;
+  /** Whose figure `gst` is: worked out from the seller's rates, or the store's own. Null when the sale carries no GST at all. */
+  source: "rates" | "store" | null;
   /** What the drafts hold. Empty when something is missing. */
   supplies: SupplyLine[];
   missing: "place_of_supply" | "tax_rate" | null;
@@ -100,7 +100,7 @@ export function orderGst(
   input: Pick<SupplyInput, "order" | "lines" | "rateFor" | "placeOfSupply" | "isReturn"> & { soldOn: string; channelTaxPaise: number }
 ): OrderGst {
   const { order, lines, rateFor, placeOfSupply, isReturn } = input;
-  if (!chargesGst(ctx, input.soldOn)) return { gst: ZERO_GST, fromStore: false, supplies: [], missing: null };
+  if (!chargesGst(ctx, input.soldOn)) return { gst: ZERO_GST, source: null, supplies: [], missing: null };
   const rated = orderSupplyLines({
     order,
     lines,
@@ -112,12 +112,12 @@ export function orderGst(
     isReturn,
   });
   if (rated.missing) {
-    return { gst: splitTax(Math.max(0, input.channelTaxPaise), ctx.merchantState, placeOfSupply), fromStore: true, supplies: [], missing: placeOfSupply ? "tax_rate" : "place_of_supply" };
+    return { gst: splitTax(Math.max(0, input.channelTaxPaise), ctx.merchantState, placeOfSupply), source: "store", supplies: [], missing: placeOfSupply ? "tax_rate" : "place_of_supply" };
   }
   const sum = (part: keyof GstSplit) => rated.lines.reduce((total, line) => total + line[part], 0);
   return {
     gst: { cgstPaise: sum("cgstPaise"), sgstPaise: sum("sgstPaise"), igstPaise: sum("igstPaise") },
-    fromStore: false,
+    source: "rates",
     supplies: placeOfSupply ? rated.lines : [],
     missing: placeOfSupply ? null : "place_of_supply",
   };

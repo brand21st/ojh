@@ -16,6 +16,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatDate } from "@/lib/format";
 import { api } from "@/lib/hooks/use-api";
+import { useMe } from "@/lib/hooks/use-me";
+import { meCan } from "@/lib/permissions/me";
 import { cn } from "@/lib/utils";
 
 type Workspace = {
@@ -120,6 +122,7 @@ function initialForm(workspace: Workspace) {
 
 function SettingsForm({ workspace }: { workspace: Workspace }) {
   const readOnly = useReadOnly();
+  const canWrite = meCan(useMe().data, "accounting.write") && !readOnly;
   const client = useQueryClient();
   const status = useAccountantStatus().data;
   const initial = initialForm(workspace);
@@ -217,6 +220,20 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
               <Input id="hsn" value={form.defaultHsn} maxLength={8} inputMode="numeric" onChange={(e) => set({ defaultHsn: e.target.value.replace(/\D/g, "") })} />
             </Field>
           </div>
+          {form.gstRegistered ? (
+            <p className="text-xs text-muted">
+              Past orders without your GST rate get it once. Later changes apply to new orders only, unless you apply them to past orders on the GST page.
+              {/* Not while a change is unsaved: it would be lost, and the old rate applied. */}
+              {canWrite && !dirty ? (
+                <>
+                  {" "}
+                  <Link href="/dashboard/ai-accountant/gst#rates" className="font-medium text-brand hover:underline">
+                    Apply to past orders
+                  </Link>
+                </>
+              ) : null}
+            </p>
+          ) : null}
           <LinkRow href={MISSING_RATES_HREF}>
             Per-product HSN and rates
             {status?.counts.productsMissingRate ? <span className="ml-2 text-xs text-amber-700 dark:text-amber-300">{status.counts.productsMissingRate} missing</span> : null}

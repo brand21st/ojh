@@ -85,7 +85,7 @@ export function books(tables: Tables = {}) {
       .filter((line) => (line.ledger_accounts as Row).system_key === key)
       .reduce((sum, line) => sum + Number(line.debit_paise) - Number(line.credit_paise), 0);
   const reverse = (id: string, event: string) => reverseEntry(db.supabase, ORG, find(id, event)!.id as string, "user-1");
-  const sync = (period = DECEMBER) => syncLedger(db.supabase, ORG, period);
+  const sync = (period = DECEMBER, options?: { retax?: boolean }) => syncLedger(db.supabase, ORG, period, options);
   return { ...db, tables, control, order, parcel, setCosts, find, posted, lines, balance, reverse, sync };
 }
 

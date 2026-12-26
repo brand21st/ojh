@@ -6,13 +6,15 @@ import { ERROR_CODES } from "@/lib/api/errors";
 import { permissionsFor } from "@/lib/permissions/rbac";
 
 let entitlement: Record<string, unknown> | null = null;
+const inserts: Array<Record<string, unknown>> = [];
+const loadBooksContext = vi.fn(async () => ({ gstRegistered: true }));
+vi.mock("@/modules/ai-accountant/books-context", async (original) => ({ ...(await original<typeof import("@/modules/ai-accountant/books-context")>()), loadBooksContext }));
 
 function fakeAdmin() {
   const chain: Record<string, unknown> = {};
   for (const name of ["select", "eq", "in", "order", "limit"]) chain[name] = () => chain;
   chain.maybeSingle = async () => ({ data: entitlement, error: null });
-  chain.insert = async () => ({ error: null });
-  return { from: () => chain } as unknown as SupabaseClient;
+  return { from: (table: string) => ({ ...chain, insert: async (row: Record<string, unknown>) => (inserts.push({ table, ...row }), { error: null }) }) } as unknown as SupabaseClient;
 }
 
 vi.mock("@/lib/supabase/admin", () => ({
@@ -127,6 +129,39 @@ describe("AI Accountant routes", () => {
     entitlement = { status: "ACTIVE", current_period_end: future };
     await expect(call("POST", "ai-accountant/journal/not-a-uuid/reverse")).rejects.toMatchObject({ code: ERROR_CODES.VALIDATION_ERROR });
     await expect(call("GET", "ai-accountant/nope")).rejects.toMatchObject({ code: ERROR_CODES.RESOURCE_NOT_FOUND });
+  });
+
+  describe("using the current GST rates for past orders", () => {
+    const path = "ai-accountant/gst/apply-rates";
+    const as = (role: "OWNER" | "VIEWER") =>
+      dispatchTenantRoutes(requestFor("POST", path, { organizationId: "org-2", from: "2020-01-01" }), {} as SupabaseClient, { ...ctx, role, permissions: permissionsFor(role) }, { key: `POST ${path}`, path, method: "POST", slugs: path.split("/") });
+    beforeEach(() => {
+      queueLedgerUpdate.mockClear();
+      inserts.length = 0;
+      entitlement = { status: "ACTIVE", current_period_end: future };
+    });
+
+    it("queues it for the signed-in workspace only, and writes it down", async () => {
+      await expect(as("OWNER")).resolves.toEqual({ queued: true });
+      expect(queueLedgerUpdate.mock.calls).toEqual([[expect.anything(), "org-1", { userId: "user-1", retax: true }]]);
+      expect(inserts).toMatchObject([{ table: "accounting_audit_logs", organization_id: "org-1", actor_id: "user-1", action: "gst.rates_applied_to_past_orders" }]);
+    });
+
+    it("writes it down also when it joins an update that waits", async () => {
+      queueLedgerUpdate.mockResolvedValueOnce({ queued: false });
+      await expect(as("OWNER")).resolves.toEqual({ queued: false });
+      expect(inserts).toHaveLength(1);
+    });
+
+    it("is refused without write access, with a lapsed add-on and without a GSTIN", async () => {
+      await expect(as("VIEWER")).rejects.toMatchObject({ code: ERROR_CODES.FORBIDDEN });
+      loadBooksContext.mockResolvedValueOnce({ gstRegistered: false });
+      await expect(as("OWNER")).rejects.toMatchObject({ code: ERROR_CODES.VALIDATION_ERROR });
+      entitlement = { status: "EXPIRED", current_period_end: past };
+      await expect(as("OWNER")).rejects.toMatchObject({ code: ERROR_CODES.FORBIDDEN });
+      expect(queueLedgerUpdate).not.toHaveBeenCalled();
+      expect(inserts).toEqual([]);
+    });
   });
 
   describe("sold items", () => {

@@ -15,6 +15,7 @@ const GSTIN = "32ABCDE1234F1Z5";
 let answer: boolean | null;
 let gstin: string | null;
 let from: string | null;
+let role: string;
 let saves: Array<Record<string, unknown>>;
 let client: QueryClient;
 let host: HTMLDivElement;
@@ -50,11 +51,13 @@ beforeEach(() => {
   answer = null;
   gstin = null;
   from = null;
+  role = "OWNER";
   navigation.query = "";
   saves = [];
   api.mockReset();
   api.mockImplementation(async (path: string, init?: RequestInit) => {
     if (init?.method === "PATCH") return void saves.push(JSON.parse(String(init.body)));
+    if (path === "/api/v1/me") return { user: { id: "user-1" }, organization: { id: "org-1" }, role };
     if (path.endsWith("/settings")) {
       return { settings: { gst_registered: answer, gst_registered_from: from, tax_inclusive: true, fiscal_year_start_month: 4, default_rate_bps: null, default_hsn: null, books_start_date: null, costs_acknowledged: false }, registration: gstin ? { gstin, legal_name: null } : null };
     }
@@ -72,6 +75,37 @@ afterEach(async () => {
   host.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("what a changed default rate does", () => {
+  const TEXT = "Past orders without your GST rate get it once. Later changes apply to new orders only, unless you apply them to past orders on the GST page.";
+  const link = () => [...host.querySelectorAll("a")].find((node) => node.textContent!.includes("Apply to past orders"));
+
+  it("is said to registered sellers, with a link for those who can change it", async () => {
+    answer = true;
+    gstin = GSTIN;
+    await open();
+    expect(host.textContent).toContain(TEXT);
+    expect(link()!.getAttribute("href")).toBe("/dashboard/ai-accountant/gst#rates");
+    // Leaving now would lose the new rate and apply the old one.
+    await act(async () => {
+      const rate = host.querySelector<HTMLSelectElement>("#rate")!;
+      rate.value = "500";
+      rate.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(link()).toBeUndefined();
+  });
+
+  it("has no link for a viewer, and is not said without a registration", async () => {
+    answer = true;
+    gstin = GSTIN;
+    role = "VIEWER";
+    await open();
+    expect(host.textContent).toContain(TEXT);
+    expect(link()).toBeUndefined();
+    await press("No");
+    expect(host.textContent).not.toContain(TEXT);
+  });
 });
 
 describe("the GST answer in Settings", () => {

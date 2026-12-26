@@ -33,7 +33,7 @@ let server: SoldItem[];
 let saves: Save[];
 /** Who the server says is signed in. */
 let me: { user: { id: string }; organization: { id: string }; role: string; permissions?: string[] };
-let gst: { needsItemRates: boolean };
+let gst: { needsItemRates: boolean; registered?: boolean };
 let onSave: (save: Save, call: number) => void;
 let client: QueryClient;
 let host: HTMLDivElement;
@@ -122,6 +122,18 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+});
+
+it("says what a changed GST rate does, to registered sellers only", async () => {
+  const NOTE = "Past orders get your GST rate once, the default included. Later changes apply to new orders only, unless you apply them on the GST page.";
+  gst = { needsItemRates: false, registered: true };
+  await open([TEE_M]);
+  expect(text()).toContain(NOTE);
+  expect(all<HTMLAnchorElement>("a").find((node) => node.textContent === "GST page")!.getAttribute("href")).toBe("/dashboard/ai-accountant/gst#rates");
+  gst = { needsItemRates: false, registered: false };
+  await act(async () => client.invalidateQueries());
+  await settle();
+  expect(text()).not.toContain("Past orders get");
 });
 
 describe("saving", () => {
@@ -445,7 +457,7 @@ describe("keeping edits", () => {
     let draws = 0;
     const watched = { ...CAP, get orders() { draws += 1; return 3; } };
     const items = [TEE_M, watched];
-    await act(async () => root.render(<QueryClientProvider client={client}><ItemCostTable owner="user-1:org-1" items={items} needsRates={false} readOnly={false} /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><ItemCostTable owner="user-1:org-1" items={items} registered={false} needsRates={false} readOnly={false} /></QueryClientProvider>));
     const before = draws;
     expect(before).toBeGreaterThan(0);
     await type(cost("Tee, M"), "7");
@@ -456,7 +468,7 @@ describe("keeping edits", () => {
 
 describe("states", () => {
   it("a lapsed add-on can only look", async () => {
-    await act(async () => root.render(<QueryClientProvider client={client}><ItemCostTable owner="user-1:org-1" items={[TEE_M, TEE_L, MUG]} needsRates={false} readOnly /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><ItemCostTable owner="user-1:org-1" items={[TEE_M, TEE_L, MUG]} registered={false} needsRates={false} readOnly /></QueryClientProvider>));
     await showAll();
     const inputs = [...costs().map(cost), box("GST rate for Mug"), box("HSN for Mug")];
     expect(inputs).toHaveLength(5);

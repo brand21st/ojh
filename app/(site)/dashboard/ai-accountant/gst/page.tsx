@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { MISSING_RATES_HREF } from "@/components/ai-accountant/features";
+import { PastRates } from "@/components/ai-accountant/past-rates";
 import { useReadOnly } from "@/components/ai-accountant/shell";
 import { ExportButtons, HelpHint, Money, NativeSelect, Notes, TableShell, istToday, td, th } from "@/components/ai-accountant/shared";
 import { StatusBadge } from "@/components/dashboard/status-badge";
@@ -160,7 +161,7 @@ export default function GstPage() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card id="rates" className="scroll-mt-32">
         <CardHeader>
           <CardTitle>GST rates and HSN</CardTitle>
           <CardDescription>
@@ -175,6 +176,7 @@ export default function GstPage() {
             .
           </CardDescription>
         </CardHeader>
+        <PastRates />
       </Card>
     </div>
   );

@@ -138,11 +138,13 @@ export async function postEntries(
  * Brings the books up to date for a date range: sales, postage, product costs, COD remittances and
  * PostBus payments, then returns and corrections of cost and GST worked out from what was really posted.
  * Safe to repeat: each source posts at most once. Throws when a read or a whole batch fails.
+ * `retax`: the seller asked to use the current GST rates for past orders.
  */
 export async function syncLedger(
   supabase: SupabaseClient,
   organizationId: string,
-  period: { from: string; to: string }
+  period: { from: string; to: string },
+  options: { retax?: boolean } = {}
 ): Promise<SyncResult> {
   await ensureChartOfAccounts(supabase, organizationId);
   const ctx = await loadBooksContext(supabase, organizationId);
@@ -167,7 +169,7 @@ export async function syncLedger(
   // No product cost without its sale.
   await post(await collectEntries(supabase, organizationId, ctx, range), (entry) => entry.sourceEvent === "cogs");
   // The return goes last: once it is in the books the order is never looked at again, so its stock must be back first.
-  await post(await collectCorrections(supabase, organizationId, ctx, range), (entry) => entry.sourceEvent === "rto");
+  await post(await collectCorrections(supabase, organizationId, ctx, range, options), (entry) => entry.sourceEvent === "rto");
   return total;
 }
 
