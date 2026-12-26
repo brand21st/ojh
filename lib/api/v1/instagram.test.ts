@@ -856,6 +856,27 @@ describe("stories", () => {
     expect(await rules()).toEqual([]);
   });
 
+  it("links a story from the second page of Instagram's list", async () => {
+    pretendPosts({ ...live("s1"), paging: { cursors: { after: "more" }, next: "https://more" } }, live("s2"));
+    expect(await link("s2", [kurta])).toMatchObject({ products: [{ id: kurta }] });
+  });
+
+  it("reads many coupons in parts, without those that have ended", async () => {
+    for (let n = 0; n < 103; n++) await addCoupon(pg, `CODE${String(n).padStart(3, "0")}`, n < 2 ? { ends_at: new Date(Date.now() - 60_000).toISOString() } : {});
+    const from = admin.from.bind(admin);
+    const parts: number[] = [];
+    vi.spyOn(admin, "from").mockImplementation(((table: string) => {
+      const query = from(table) as unknown as { in: (column: string, ids: string[]) => unknown };
+      const pick = query.in.bind(query);
+      query.in = (column, ids) => (table === "storefront_coupons" && parts.push(ids.length), pick(column, ids));
+      return query;
+    }) as never);
+    pretendPosts(live());
+    const { coupons } = await read();
+    expect([coupons.length, coupons[0].code, coupons.at(-1)!.code]).toEqual([101, "CODE002", "CODE102"]);
+    expect(parts).toEqual([100, 1]);
+  });
+
   it("refuses another account's story, another workspace's product and a story that cannot be checked", async () => {
     const [{ id: theirs }] = await rows<{ id: string }>("select id from products where name = 'Rival Kurta'");
     pretendPosts(live("s1"), live("s1"), "offline");

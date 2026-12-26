@@ -119,6 +119,14 @@ describe("Featured products", () => {
     expect(onFeatured).not.toHaveBeenCalled();
   });
 
+  it("has fingers in mind on a phone, and stays as it was on a desktop", async () => {
+    await open([uuid(1), uuid(2)], "page");
+    const [row] = host.querySelectorAll("ol > li");
+    for (const target of row.querySelectorAll("button")) expect([...target.classList]).toEqual(expect.arrayContaining(["h-8", "w-8", "max-sm:h-11", "max-sm:w-11"]));
+    const option = [...host.querySelectorAll("label")].find((item) => item.querySelector("[type=checkbox]") && item.textContent?.startsWith("Lamp 1"))!;
+    expect([...option.classList]).toEqual(expect.arrayContaining(["min-h-9", "max-sm:min-h-11"]));
+  });
+
   it("on a page, stops at the limit and says so", async () => {
     const ids = products.map((item) => item.id);
     await open(ids.slice(0, MAX_PAGE_FEATURED - 1), "page");

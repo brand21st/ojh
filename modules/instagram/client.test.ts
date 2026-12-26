@@ -323,6 +323,20 @@ describe("posts", () => {
     expect(await failure(listStories(TOKEN, IG))).toMatchObject({ kind: "temporary" });
   });
 
+  it("reads every page of the live stories, up to 5", async () => {
+    const page = (id: string, next = true) => ({ data: [{ id }], paging: { cursors: { after: `after-${id}` }, ...(next ? { next: "https://more" } : {}) } });
+    reply(page("1"));
+    reply(page("2", false));
+    expect((await listStories(TOKEN, IG)).map(({ id }) => id)).toEqual(["1", "2"]);
+    expect([0, 1].map((index) => new URL(call(index).url).searchParams.get("after"))).toEqual([null, "after-1"]);
+    for (const id of ["1", "2", "3", "4", "5"]) reply(page(id));
+    expect(await listStories(TOKEN, IG)).toHaveLength(5);
+    // Half a list would call a live story "not live".
+    reply(page("1"));
+    refuse({ code: 4 });
+    await failure(listStories(TOKEN, IG));
+  });
+
   it("marks a post as a reel from its link", async () => {
     reply({ ...POST, permalink: "https://www.instagram.com/reel/abc/" });
     expect(await getPost(TOKEN, POST.id)).toMatchObject({ isReel: true });

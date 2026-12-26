@@ -141,8 +141,9 @@ export default function PrivacyPage() {
                 <strong>Campaign records.</strong> After 180 days we remove the person&apos;s Instagram
                 account number and the comment&apos;s number. The post, the time, the result and a random
                 number, which we use to count people, stay for the shop&apos;s results. The record also
-                shows the chat, for as long as that chat exists. A separate note, which stops a second
-                message for the same post within 24 hours, is deleted after 2 days.
+                shows the chat, for as long as that chat exists. A separate note with the account number,
+                which stops a second message for the same post, or for another mention in a story,
+                within 24 hours, is deleted after 2 days.
               </li>
               <li>
                 <strong>What stays after a deletion.</strong> Orders, the number of automatic replies,

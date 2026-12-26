@@ -435,9 +435,25 @@ function replyKey(chatId: string, waiting: Message[]) {
   return `${chatId}:${createHash("sha256").update(ids).digest("hex").slice(0, 32)}`;
 }
 
+const CHECK_CHAT = "instagram.check_chat";
+
+/** Tells the seller to look at a chat. */
+export async function tellToCheck(admin: SupabaseClient, organizationId: string, chatId: string, body: string): Promise<void> {
+  unwrap(
+    "tell the seller",
+    await admin.from("notifications").insert({
+      organization_id: organizationId,
+      type: CHECK_CHAT,
+      title: "Check a chat on Instagram",
+      body,
+      entity_type: "instagram_chat",
+      entity_id: chatId,
+    })
+  );
+}
+
 /** A send whose result nobody knows is never repeated, and neither are cards that were refused. So only the seller can look. At most one notice a day per chat. Never throws. */
 export async function tellUnclear(admin: SupabaseClient, organizationId: string, chatId: string, body = "Check this chat: we could not confirm the AI's reply."): Promise<void> {
-  const type = "instagram.check_chat";
   try {
     const told = unwrap<unknown[]>(
       "find the notice",
@@ -445,23 +461,12 @@ export async function tellUnclear(admin: SupabaseClient, organizationId: string,
         .from("notifications")
         .select("id")
         .eq("organization_id", organizationId)
-        .eq("type", type)
+        .eq("type", CHECK_CHAT)
         .eq("entity_id", chatId)
         .gt("created_at", new Date(Date.now() - DAY_MS).toISOString())
         .limit(1)
     );
-    if (told.length) return;
-    unwrap(
-      "tell the seller",
-      await admin.from("notifications").insert({
-        organization_id: organizationId,
-        type,
-        title: "Check a chat on Instagram",
-        body,
-        entity_type: "instagram_chat",
-        entity_id: chatId,
-      })
-    );
+    if (!told.length) await tellToCheck(admin, organizationId, chatId, body);
   } catch (error) {
     logError("instagram.unclear_notice_failed", { organizationId, chatId, message: messageOf(error) });
   }

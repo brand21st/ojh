@@ -69,16 +69,33 @@ async function readMention(admin: SupabaseClient, organizationId: string): Promi
   return row && rule.success ? { on: row.enabled, ...rule.data } : null;
 }
 
+/** The ids of the coupons go in the address of a request, which has a limit. */
+const COUPONS_AT_ONCE = 100;
+
 async function readCoupons(admin: SupabaseClient, organizationId: string): Promise<StoriesView["coupons"]> {
-  const rows = unwrap<Array<{ id: string; code: string }>>(
-    "list the coupons",
-    await admin.from("storefront_coupons").select("id, code").eq("organization_id", organizationId).eq("status", "ACTIVE").order("code", { ascending: true })
-  );
-  // A code is used once in a workspace.
-  const ids = new Map(rows.map(({ id, code }) => [code, id]));
-  return (await loadOffers(admin, organizationId, rows.map(({ id }) => id)))
-    .map(({ code, text }) => ({ id: ids.get(code)!, code, text }))
-    .sort((a, b) => a.code.localeCompare(b.code));
+  const now = new Date().toISOString();
+  const coupons: StoriesView["coupons"] = [];
+  for (let after = ""; ; ) {
+    const rows = unwrap<Array<{ id: string; code: string }>>(
+      "list the coupons",
+      await admin
+        .from("storefront_coupons")
+        .select("id, code")
+        .eq("organization_id", organizationId)
+        .eq("status", "ACTIVE")
+        .or(`ends_at.is.null,ends_at.gt.${now}`)
+        .gt("code", after)
+        .order("code", { ascending: true })
+        .limit(COUPONS_AT_ONCE)
+    );
+    // A code is used once in a workspace.
+    const ids = new Map(rows.map(({ id, code }) => [code, id]));
+    const offers = await loadOffers(admin, organizationId, rows.map(({ id }) => id));
+    coupons.push(...offers.map(({ code, text }) => ({ id: ids.get(code)!, code, text })));
+    if (rows.length < COUPONS_AT_ONCE) break;
+    after = rows[rows.length - 1].code;
+  }
+  return coupons.sort((a, b) => a.code.localeCompare(b.code));
 }
 
 export async function storiesView(admin: SupabaseClient, organizationId: string): Promise<StoriesView> {

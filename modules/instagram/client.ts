@@ -272,6 +272,12 @@ async function readPosts(token: string, path: string, action: string, params: Re
   }
 }
 
+/** Meta gives a cursor on the last page too; only `next` says that more follows. */
+function nextPage(body: Json): string | null {
+  const paging = body.paging as { next?: unknown; cursors?: { after?: unknown } } | undefined;
+  return paging?.next ? asText(paging.cursors?.after) : null;
+}
+
 /** Newest first, 24 a page, without stories. Pass `next` as `after` for the following page. */
 export async function listPosts(token: string, igUserId: string, after?: string): Promise<{ posts: Post[]; next: string | null }> {
   const action = "list posts";
@@ -283,19 +289,25 @@ export async function listPosts(token: string, igUserId: string, after?: string)
   const posts = body.data
     .map((row: unknown) => (row && typeof row === "object" ? toPost(row as Json, captionRefused) : null))
     .filter((post): post is Post => post !== null && !post.permalink?.includes("/stories/"));
-  // Meta gives a cursor on the last page too; only `next` says that more follows.
-  const paging = body.paging as { next?: unknown; cursors?: { after?: unknown } } | undefined;
-  return { posts, next: paging?.next ? asText(paging.cursors?.after) : null };
+  return { posts, next: nextPage(body) };
 }
+
+/** Enough for the 100 stories that an account can post in a day, at 25 a page. */
+const STORY_PAGES = 5;
 
 /** The stories that are live now. Meta leaves out live videos and stories that the account shared again. */
 export async function listStories(token: string, igUserId: string): Promise<Post[]> {
   const action = "list stories";
-  const { body, captionRefused } = await readPosts(token, `${encodeURIComponent(igUserId)}/stories`, action);
-  if (!Array.isArray(body.data)) throw unreadable(action);
-  return body.data
-    .map((row: unknown) => (row && typeof row === "object" ? toPost(row as Json, captionRefused) : null))
-    .filter((story): story is Post => story !== null);
+  const stories: Post[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < STORY_PAGES; page++) {
+    const { body, captionRefused }: Awaited<ReturnType<typeof readPosts>> = await readPosts(token, `${encodeURIComponent(igUserId)}/stories`, action, after ? { after } : {});
+    if (!Array.isArray(body.data)) throw unreadable(action);
+    stories.push(...body.data.flatMap((row: unknown) => (row && typeof row === "object" ? toPost(row as Json, captionRefused) ?? [] : [])));
+    after = nextPage(body);
+    if (!after) break;
+  }
+  return stories;
 }
 
 /** Null only when Meta says the post does not exist or cannot be seen. Any other failure throws. */

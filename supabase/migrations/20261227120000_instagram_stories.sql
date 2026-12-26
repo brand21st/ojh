@@ -61,8 +61,8 @@ create unique index if not exists instagram_rules_story_idx on public.instagram_
 create unique index if not exists instagram_rules_mention_idx on public.instagram_rules (organization_id) where kind = 'story_mention';
 
 -- Saves a story's products (none removes them) or the mention message. created_at stays, so that other products do not make
--- a link last longer: links of more than 48 hours are not used any more, and are cleared here. False when the account is
--- gone or its data is being deleted. The lock makes a deletion wait, so it takes this rule with it.
+-- a link last longer: links of more than 48 hours are not used any more, and are cleared here. False when the account was
+-- disconnected or its data is being deleted. The lock makes a deletion wait, so it takes this rule with it.
 create or replace function public.instagram_save_story_rule(p_org uuid, p_connection uuid, p_kind text, p_config jsonb, p_enabled boolean default true)
 returns boolean
 language plpgsql
@@ -71,7 +71,7 @@ set search_path = public
 as $$
 begin
   perform 1 from public.instagram_connections
-    where organization_id = p_org and id = p_connection and deletion_code is null for share;
+    where organization_id = p_org and id = p_connection and status <> 'DISCONNECTED' and deletion_code is null for share;
   if not found then
     return false;
   end if;

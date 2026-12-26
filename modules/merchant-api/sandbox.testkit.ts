@@ -94,8 +94,13 @@ class Query implements PromiseLike<unknown> {
     this.where.push(`${ident(column)}::text = any(${this.param(values.map(String))}::text[])`);
     return this;
   }
-  /** Only the cursor shape: `a.gt.X,and(a.eq.X,id.gt.Y)`. */
+  /** Only the cursor shape, `a.gt.X,and(a.eq.X,id.gt.Y)`, and "no end or a later one", `a.is.null,a.gt.X`. */
   or(expression: string) {
+    const open = /^([a-z_]+)\.is\.null,\1\.gt\.([^,]+)$/.exec(expression);
+    if (open) {
+      this.where.push(`(${ident(open[1])} is null or ${ident(open[1])} > ${this.param(open[2])})`);
+      return this;
+    }
     const match = /^([a-z_]+)\.(gt|lt)\.([^,]+),and\(\1\.eq\.\3,id\.\2\.([^)]+)\)$/.exec(expression);
     if (!match) throw new Error(`unsupported or() ${expression}`);
     const [, column, operator, at, id] = match;

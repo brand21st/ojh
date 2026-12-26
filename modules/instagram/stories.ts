@@ -7,7 +7,7 @@ import { InstagramError, type Card } from "@/modules/instagram/client";
 import { loadConnection, type Connection } from "@/modules/instagram/connection";
 import { unwrap } from "@/modules/instagram/db";
 import { buildCards } from "@/modules/instagram/products";
-import { CARDS_LINE, findSend, isSwitchedOn, sendToCustomer, tellUnclear } from "@/modules/instagram/reply";
+import { CARDS_LINE, findSend, isSwitchedOn, sendToCustomer, tellToCheck, tellUnclear } from "@/modules/instagram/reply";
 import { LINK_HOURS, MAX_DM_BYTES, mentionText, storyMentionRuleSchema, storyReplyRuleSchema } from "@/modules/instagram/rules";
 import { fitBytes } from "@/modules/instagram/safety";
 import { loadOffers } from "@/modules/instagram/tools";
@@ -18,6 +18,8 @@ export const THANK_YOU = "Thank you!";
 const MENTION_HOURS = 24;
 /** One for all mentions of a person, whichever story it was. */
 const MENTION_TARGET = "any";
+/** Whom a notice is for, where a claim names a person. */
+const SELLER = "seller";
 /** Longer than any send takes. */
 const SEND_MS = 2 * 60_000;
 
@@ -134,21 +136,22 @@ async function claimMention({ admin, conn, event }: Work): Promise<boolean> {
   );
 }
 
-/** For a thank-you that surely did not go out. Tried twice, or the person gets none for a day. */
-async function letGo({ admin, conn, event }: Work) {
+/** For what surely did not go out. Tried twice, or there is none for a day. */
+async function letGo({ admin, conn }: Work, kind: "story_mention" | "story_notice", person: string, target: string) {
   const release = async () =>
     unwrap(
-      "let go of a mention",
+      "let go of a claim",
       await admin
         .from("instagram_rule_sends")
         .delete()
         .eq("organization_id", conn.organizationId)
-        .eq("kind", "story_mention")
-        .eq("person_id", event.igsid)
-        .eq("target_id", MENTION_TARGET)
+        .eq("kind", kind)
+        .eq("person_id", person)
+        .eq("target_id", target)
     );
   await release().catch(release);
 }
+const letGoMention = (work: Work) => letGo(work, "story_mention", work.event.igsid, MENTION_TARGET);
 
 /** Looks again first: what the seller did meanwhile counts. "failed": Instagram refused it for good, or this was sent for another message. */
 async function send(work: Work, message: { text: string; cards: Card[]; sendKey: string }): Promise<Decision | "failed"> {
@@ -165,7 +168,7 @@ async function send(work: Work, message: { text: string; cards: Card[]; sendKey:
     status = await sendToCustomer(admin, { conn: now.conn, chatId, sender: "rule", ...message, answers: [work.message.id] });
   } catch (error) {
     // Nothing was sent.
-    if (event.mention) await letGo(work);
+    if (event.mention) await letGoMention(work);
     throw error;
   }
   logInfo("instagram.story_answered", { organizationId, chatId, kind: event.mention ? "mention" : "reply", status, cards: message.cards.length });
@@ -175,25 +178,37 @@ async function send(work: Work, message: { text: string; cards: Card[]; sendKey:
     if (status === "unknown") await tellUnclear(admin, organizationId, chatId, UNCLEAR);
     return status === "sent" && message.cards.length && event.story ? checkCards(work, event.story.id) : "handled";
   }
-  if (event.mention) await letGo(work);
+  if (event.mention) await letGoMention(work);
   const later = waitEnd(await loadConnection(admin, organizationId));
   return later ? { until: later } : "failed";
 }
 
-/** Often every customer of a story misses the cards for the same reason. The thread of each chat shows the failed ones. */
-async function tellNoCards({ admin, conn, chatId }: Work, storyId: string) {
+/**
+ * Often every customer of a story misses the cards for the same reason, so once a day for each story, whatever else was
+ * told about this chat. The thread of each chat shows the failed ones. When it cannot be saved, the next customer's does.
+ */
+async function tellNoCards(work: Work, storyId: string) {
+  const { admin, conn, chatId } = work;
+  const { organizationId } = conn;
   const first = unwrap<boolean>(
     "claim a notice",
     await admin.rpc("instagram_claim_rule_send", {
       p_org: conn.organizationId,
       p_connection: conn.id,
       p_kind: "story_notice",
-      p_person: "seller",
+      p_person: SELLER,
       p_target: storyId,
       p_hours: 24,
     })
   );
-  if (first) await tellUnclear(admin, conn.organizationId, chatId, NO_CARDS);
+  if (!first) return;
+  const tell = () => tellToCheck(admin, organizationId, chatId, NO_CARDS);
+  try {
+    await tell().catch(tell);
+  } catch {
+    logError("instagram.no_cards_notice_failed", { organizationId, chatId });
+    await letGo(work, "story_notice", SELLER, storyId);
+  }
 }
 
 /**

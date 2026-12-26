@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { InstagramPage } from "@/components/instagram/instagram-page";
 import { ApiError } from "@/lib/hooks/use-api";
@@ -116,6 +117,15 @@ async function openTab(name: string) {
 const preview = () => document.querySelector('[aria-label="Preview of the DM"] p')!.textContent;
 const items = () => all('[aria-label="Your live stories"] > li');
 
+const flip = async () => {
+  await act(async () => all('[role="switch"]').find((item) => item.id === "instagram-stories")!.click());
+  await settle();
+};
+const timeOf = (index: number) => items()[index].querySelector("time")!.textContent;
+const savedToast = () => vi.spyOn(toast, "success");
+const note = () => document.querySelector('[aria-label="Preview of the DM"] > p')!.textContent;
+const GONE = new ApiError("This story is not live any more. Load your stories again.", 409, [{ code: "CONFLICT", details: { reason: "not_live" } }]);
+
 const signIn = (role: MemberRole) => (state.me = { user: { id: "u", email: "a@b.c", fullName: "Asha" }, role, permissions: permissionsFor(role), organization: { id: "o", name: "Shop", slug: "shop" }, instagram: { open: true, connected: true } });
 const original = { push: window.history.pushState, replace: window.history.replaceState };
 beforeEach(() => {
@@ -142,10 +152,6 @@ afterEach(async () => {
 
 it("turns story replies on and off", async () => {
   await show();
-  const flip = async () => {
-    await act(async () => all('[role="switch"]').find((item) => item.id === "instagram-stories")!.click());
-    await settle();
-  };
   expect(text()).toContain("On. ");
   await flip();
   expect(state.bodies).toEqual([{ storiesOn: false }]);
@@ -187,12 +193,12 @@ it("links products to a story and takes them away", async () => {
 it("keeps the chosen products when saving fails or the list loads again", async () => {
   await show();
   state.answer = (call) => {
-    if (call.startsWith("PUT")) throw new ApiError("This story is not live any more. Load your stories again.", 409);
+    if (call.startsWith("PUT")) throw new TypeError("Failed to fetch");
   };
   await press("Link products to the story of " + items()[0].querySelector("time")!.textContent);
   await choose("Kurta");
   await press("Save products");
-  expect(items()[0].querySelector('[role="alert"]')!.textContent).toContain("This story is not live any more.");
+  expect(items()[0].querySelector('[role="alert"]')!.textContent).toBe("PostBus did not answer. Check your internet connection and try again. The products you chose are still here.");
   state.answer = null;
   await press("Load again");
   expect(labelled("Kurta").querySelector("input")!.checked).toBe(true);
@@ -283,16 +289,153 @@ it("shows what the server says about the coupon, and leaves out one that has end
 
 it("warns when the plan ended, the store cannot sell or Instagram's limit holds", async () => {
   Object.assign(state.view, { storeProblem: "unpublished", connection: { ...state.view.connection, pauseReason: "plan" } });
-  state.stories.repliesWaitUntil = "2026-12-25T10:00:00.000Z";
+  state.stories.repliesWaitUntil = new Date(Date.now() + HOUR).toISOString();
   await show();
   expect(text()).toContain("Story replies are stopped: your PostBus plan has ended");
   expect(text()).toContain("Linked products cannot be sent right now");
-  expect(text()).toContain("DMs are waiting until 25 Dec 2026");
+  expect(text()).toContain("DMs are waiting until");
   // While it is off, only what is wrong with the shop matters.
   state.view = { ...state.view, connection: { ...state.view.connection, storiesOn: false } };
   await act(async () => void (await client.invalidateQueries({ queryKey: ["instagram"] })));
   await settle();
   expect(text()).not.toContain("DMs are waiting until");
+});
+
+it("says that nothing is sent while story replies are off", async () => {
+  state.view.connection.storiesOn = false;
+  const said = savedToast();
+  await show();
+  await type("Message", "Thanks!");
+  await press("Save message");
+  expect(said).toHaveBeenLastCalledWith("Saved. Turn on Story replies to send it.");
+  expect(note()).toBe("Story replies are off, so nothing is sent. Turn on Story replies to send it.");
+  await press("Link products to the story of " + timeOf(0));
+  await choose("Green Saree");
+  await press("Save products");
+  expect(said).toHaveBeenLastCalledWith("Products linked. Turn on Story replies to send them.");
+  await flip();
+  expect(note()).toBe("This is what the customer gets.");
+  await type("Message", "Thanks a lot!");
+  expect(note()).toBe("This is what the customer gets after you save.");
+  await press("Save message");
+  expect(said).toHaveBeenLastCalledWith("Saved. People who mention you get this message.");
+});
+
+it("says of mentions only what is saved", async () => {
+  await show();
+  const about = () => all("h2").find((item) => item.textContent === "Story replies")!.parentElement!.textContent;
+  expect(about()).toContain("Mentions get no message until you save one below.");
+  await type("Message", "Thanks!");
+  await press("Save message");
+  expect(about()).toContain("People who mention you get your message.");
+  await act(async () => document.getElementById("story-mention-on")!.click());
+  expect(about()).toContain("People who mention you get your message.");
+  expect(note()).toBe("Save to stop sending a message for mentions.");
+  await press("Save message");
+  expect(about()).toContain("Mentions get no message: the switch below is off.");
+  expect(note()).toBe("Off: no message is sent for a mention.");
+});
+
+it("says in which chats nothing is sent by itself", async () => {
+  await show();
+  expect(text()).not.toContain("Anyone who replies");
+  expect(text()).toContain("Nothing is sent by itself in a chat where you wrote or paused AI in the last 24 hours, or that is marked “Needs you”. Answer there yourself, or turn AI on in that chat.");
+  expect(text()).toContain("If you keep the story as a highlight, replies get the products until 48 hours after you linked them.");
+});
+
+it("moves to the field that the server refuses, and clears its error when the coupon changes", async () => {
+  await show();
+  await type("Message", "Thanks!");
+  await choose("ONAM10");
+  const refuse = (message: string, name: string) => {
+    state.answer = (call) => {
+      if (call.startsWith("PUT")) throw new ApiError(message, 422, [{ code: "VALIDATION_ERROR", details: { field: name } }]);
+    };
+  };
+  refuse("This message is too long for one Instagram DM together with the coupon. Make it shorter.", "message");
+  await press("Save message");
+  expect(document.activeElement).toBe(field("Message"));
+  expect(document.getElementById(field("Message").getAttribute("aria-describedby")!)!.textContent).toContain("too long");
+  await choose("No coupon");
+  expect(text()).not.toContain("too long");
+  await choose("ONAM10");
+  refuse("Choose only coupons that are active now.", "couponId");
+  await press("Save message");
+  expect(document.activeElement!.textContent).toBe("Choose only coupons that are active now.");
+});
+
+it("moves the focus into the products and back to the button", async () => {
+  await show();
+  const frame = () => act(async () => void (await new Promise((resolve) => requestAnimationFrame(resolve))));
+  await press("Link products to the story of " + timeOf(0));
+  await frame();
+  expect(document.activeElement!.getAttribute("aria-label")).toBe("Products for the story of " + timeOf(0));
+  await press("Cancel");
+  await frame();
+  expect(document.activeElement).toBe(button("Link products to the story of " + timeOf(0)));
+});
+
+it("says that a story has ended when it is gone while its products are chosen", async () => {
+  await show();
+  await press("Link products to the story of " + timeOf(0));
+  await choose("Kurta");
+  state.answer = (call) => {
+    if (call.startsWith("PUT")) throw GONE;
+  };
+  await press("Save products");
+  expect(items()[0].querySelector('[role="alert"]')!.textContent).toBe("This story has ended or was deleted, so no products can be linked to it.");
+  expect(button("Save products")!.disabled).toBe(true);
+  state.answer = null;
+  state.stories = { ...state.stories, stories: state.stories.stories!.slice(1) };
+  await press("Load again");
+  expect(items()).toHaveLength(1);
+  expect(text()).toContain("A story has ended or was deleted while you chose its products. They were not saved.");
+  await press("Load again");
+  expect(text()).not.toContain("while you chose its products");
+});
+
+it("offers no products for a story that has ended, but lets them be taken away", async () => {
+  state.stories.stories = [story("s2", 25), story("s1", 26, { products: [PRODUCTS[0]] })];
+  await show();
+  expect(items()[0].textContent).toContain("Ended");
+  expect(items()[0].querySelector("button")).toBeNull();
+  await press("Change products of the story of " + timeOf(1));
+  expect(items()[1].textContent).toContain("This story has ended. You can only take its products away.");
+  await choose("Kurta");
+  expect(button("Save products")!.disabled).toBe(true);
+  await press("Remove Kurta");
+  await press("Remove Green Saree");
+  await press("Save products");
+  expect(state.bodies.at(-1)).toEqual({ storyId: "s1", productIds: [] });
+});
+
+it("says what helps for a product that customers cannot buy", async () => {
+  const bad = (state: string, name: string | null = "Kurta") => ({ ...PRODUCTS[1], state, name });
+  state.stories.stories = [bad("sold_out"), bad("hidden"), bad("deleted", null)].map((product, index) => story(`s${index}`, index + 1, { products: [product] }));
+  (state.stories.stories as unknown[]).push(story("s9", 5, { products: [bad("sold_out"), { ...bad("hidden", "Mundu"), id: SAREE }] }));
+  await show();
+  expect(items()[0].textContent).toContain("no products are sent. Refill stock or choose another product.");
+  expect(items()[1].textContent).toContain("no products are sent. Show it in your Mini Store or choose another product.");
+  expect(items()[2].textContent).toContain("A deleted product cannot be bought now, so no products are sent. Choose another product.");
+  expect(items()[3].textContent).toContain("Refill stock, show hidden products in your Mini Store or choose another product.");
+});
+
+it("stops saying that DMs wait when the time is over", async () => {
+  state.stories.repliesWaitUntil = new Date(Date.now() - 1000).toISOString();
+  await show();
+  expect(text()).not.toContain("DMs are waiting until");
+});
+
+it("says so when a chosen coupon ends before it is saved", async () => {
+  state.stories.mention = { on: true, message: "Thanks!", couponId: null };
+  await show();
+  await choose("ONAM10");
+  state.stories = { ...state.stories, coupons: [{ ...COUPON, id: "50000000-0000-4000-8000-000000000002", code: "OTHER", text: "Coupon OTHER: 5% off" }] };
+  await press("Load again");
+  expect(labelled("No coupon").querySelector("input")!.checked).toBe(true);
+  expect(text()).toContain("The coupon you chose does not work now, so it is left out.");
+  // Nothing is left to save.
+  expect(button("Save message")!.disabled).toBe(true);
 });
 
 it("has no Stories tab for a member who cannot change integrations", async () => {

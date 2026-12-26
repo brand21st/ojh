@@ -54,7 +54,7 @@ const STORE_TEXT = {
 };
 
 /** A lost login is shown above the tabs. */
-function Problems({ view, on, waitUntil }: { view: InstagramView; on: boolean; waitUntil: string | null }) {
+function Problems({ view, on, waitUntil, now }: { view: InstagramView; on: boolean; waitUntil: string | null; now: number }) {
   const canPay = meCan(useMe().data, "org.billing");
   const store = view.storeProblem;
   return (
@@ -69,7 +69,7 @@ function Problems({ view, on, waitUntil }: { view: InstagramView; on: boolean; w
           <p>{STORE_TEXT[store]}</p>
         </Notice>
       ) : null}
-      {on && waitUntil ? (
+      {on && waitUntil && Date.parse(waitUntil) > now ? (
         <Notice title={`DMs are waiting until ${indiaTime(waitUntil)}`}>
           <p>Instagram allows only so many DMs in an hour. The waiting ones go out after that, up to 24 hours after the customer wrote.</p>
         </Notice>
@@ -103,11 +103,21 @@ function timeLeft(postedAt: string | null, now: number) {
   return `Ends in ${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
+/** What helps depends on why: stock does not bring back a hidden product. */
+function whatHelps(bad: ChosenProduct[]) {
+  const has = (state: ChosenProduct["state"]) => bad.some((product) => product.state === state);
+  const show = bad.length === 1 ? "show it in your Mini Store" : "show hidden products in your Mini Store";
+  const ways = [has("sold_out") && "refill stock", has("hidden") && show].filter(Boolean).join(", ");
+  const text = `${ways ? `${ways} or ` : ""}choose another product.`;
+  return text[0].toUpperCase() + text.slice(1);
+}
+
 function cannotBuy(products: ChosenProduct[]) {
-  const names = products.filter(({ state }) => state !== "for_sale").map(({ name }) => name ?? "A deleted product");
+  const bad = products.filter(({ state }) => state !== "for_sale");
+  const names = bad.map(({ name }) => name ?? "A deleted product");
   if (!names.length) return null;
   const all = names.length === products.length;
-  return `${names.join(", ")} cannot be bought now${all ? ", so no products are sent." : ` and ${names.length === 1 ? "is" : "are"} left out.`} Choose another product or refill stock.`;
+  return `${names.join(", ")} cannot be bought now${all ? ", so no products are sent." : ` and ${names.length === 1 ? "is" : "are"} left out.`} ${whatHelps(bad)}`;
 }
 
 function Picture({ url }: { url: string | null }) {
@@ -123,9 +133,10 @@ function Picture({ url }: { url: string | null }) {
   return <img src={url} alt="" loading="lazy" onError={() => setBroken(true)} className="aspect-[9/16] w-20 shrink-0 rounded-lg bg-surface-soft object-cover" />;
 }
 
-function StoryItem({ story, now, chosen, setDraft }: { story: StoryView; now: number; /** Null while the products are not being changed. */ chosen: string[] | null; setDraft: SetDraft }) {
+function StoryItem({ story, now, on, chosen, setDraft }: { story: StoryView; now: number; on: boolean; /** Null while the products are not being changed. */ chosen: string[] | null; setDraft: SetDraft }) {
   const queryClient = useQueryClient();
   const open = useRef<HTMLButtonElement>(null);
+  const picker = useRef<HTMLDivElement>(null);
   const saved = story.products.map(({ id }) => id);
   const close = () => {
     setDraft((draft) => ({ ...draft, links: without(draft.links, story.id) }));
@@ -136,12 +147,18 @@ function StoryItem({ story, now, chosen, setDraft }: { story: StoryView; now: nu
     mutationFn: (productIds: string[]) => api<{ products: ChosenProduct[] }>(`${STORIES}/link`, { method: "PUT", body: JSON.stringify({ storyId: story.id, productIds }) }),
     onSuccess: async ({ products }, sent) => {
       await putInCache<StoriesView>(queryClient, KEY, (view) => view && { ...view, stories: view.stories?.map((item) => (item.id === story.id ? { ...item, products } : item)) ?? null });
-      toast.success(sent.length ? "Products linked to the story." : "The story has no linked products now.");
+      toast.success(!sent.length ? "The story has no linked products now." : on ? "Products linked to the story." : "Products linked. Turn on Story replies to send them.");
       close();
     },
   });
   const posted = story.postedAt ? indiaTime(story.postedAt) : "date not known";
   const warning = cannotBuy(story.products);
+  // Instagram no longer lists it, or its 24 hours are over.
+  const gone = refusal(save.error).reason === "not_live";
+  const ended = gone || (story.postedAt !== null && Date.parse(story.postedAt) + 24 * HOUR <= now);
+  const endedText = saved.length
+    ? `This story has ended${gone ? " or was deleted" : ""}. You can only take its products away.`
+    : `This story has ended${gone ? " or was deleted" : ""}, so no products can be linked to it.`;
   return (
     <li className="flex flex-col gap-4 rounded-xl border border-border p-3 sm:p-4">
       <div className="flex gap-3 sm:gap-4">
@@ -166,7 +183,7 @@ function StoryItem({ story, now, chosen, setDraft }: { story: StoryView; now: nu
             <p className="text-muted">No linked products</p>
           )}
           {warning ? <p className="text-xs text-amber-800 [overflow-wrap:anywhere] dark:text-amber-200">{warning}</p> : null}
-          {chosen ? null : (
+          {chosen || (ended && !saved.length) ? null : (
             <Button
               ref={open}
               type="button"
@@ -174,7 +191,11 @@ function StoryItem({ story, now, chosen, setDraft }: { story: StoryView; now: nu
               size="sm"
               className="max-sm:h-11"
               aria-label={saved.length ? `Change products of the story of ${posted}` : `Link products to the story of ${posted}`}
-              onClick={() => setDraft((draft) => ({ ...draft, links: { ...draft.links, [story.id]: saved } }))}
+              onClick={() => {
+                setDraft((draft) => ({ ...draft, links: { ...draft.links, [story.id]: saved } }));
+                // This button is about to go.
+                requestAnimationFrame(() => picker.current?.focus());
+              }}
             >
               {saved.length ? "Change products" : "Link products"}
             </Button>
@@ -182,7 +203,13 @@ function StoryItem({ story, now, chosen, setDraft }: { story: StoryView; now: nu
         </div>
       </div>
       {chosen ? (
-        <div role="group" aria-label={`Products for the story of ${posted}`} className="space-y-3 border-t border-border pt-4">
+        <div
+          ref={picker}
+          role="group"
+          tabIndex={-1}
+          aria-label={`Products for the story of ${posted}`}
+          className="space-y-3 rounded-sm border-t border-border pt-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-4 focus-visible:ring-offset-card"
+        >
           <ProductPicker
             id={`story-${story.id}`}
             label="Linked products"
@@ -190,13 +217,14 @@ function StoryItem({ story, now, chosen, setDraft }: { story: StoryView; now: nu
             max={LIMITS.products}
             disabled={save.isPending}
             onChange={(ids) => {
-              save.reset();
+              if (!gone) save.reset();
               setDraft((draft) => ({ ...draft, links: { ...draft.links, [story.id]: ids } }));
             }}
           />
-          {save.isError ? <p role="alert" className="text-sm text-error dark:text-red-400">{errorText(save.error)} The products you chose are still here.</p> : null}
+          {ended ? <p role="alert" className="text-sm text-error dark:text-red-400">{endedText}</p> : null}
+          {save.isError && !gone ? <p role="alert" className="text-sm text-error dark:text-red-400">{errorText(save.error)} The products you chose are still here.</p> : null}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" className="max-sm:h-11" disabled={save.isPending || chosen.join() === saved.join()} onClick={() => save.mutate(chosen)}>
+            <Button type="button" size="sm" className="max-sm:h-11" disabled={save.isPending || chosen.join() === saved.join() || (ended && chosen.length > 0)} onClick={() => save.mutate(chosen)}>
               {save.isPending ? <Loader2 aria-hidden className="animate-spin" /> : null}
               Save products
             </Button>
@@ -215,27 +243,46 @@ function StoryItem({ story, now, chosen, setDraft }: { story: StoryView; now: nu
 const EMPTY: MentionView = { on: true, message: "", couponId: null };
 type Errors = { message?: string; couponId?: string; other?: string };
 
-/** What is saved, without a coupon that does not work any more: the DM leaves it out, and it cannot be saved again. */
-function savedMention({ mention, coupons }: StoriesView): MentionView {
-  return mention ? { ...mention, couponId: coupons.some(({ id }) => id === mention.couponId) ? mention.couponId : null } : EMPTY;
+/** What is saved, with the changes. Without a coupon that does not work any more: the DM leaves it out, and it cannot be saved. */
+function mentionForm({ mention, coupons }: StoriesView, draft: StoryDraft["mention"]) {
+  const form: MentionView = { ...(mention ?? EMPTY), ...draft };
+  const couponGone = form.couponId !== null && !coupons.some(({ id }) => id === form.couponId);
+  return { form: couponGone ? { ...form, couponId: null } : form, couponGone };
 }
 
 const mentionChanged = (data: StoriesView, draft: StoryDraft["mention"]) => {
-  const saved = savedMention(data);
-  return Object.entries(draft).some(([name, value]) => saved[name as keyof MentionView] !== value);
+  const saved = mentionForm(data, {}).form;
+  const { form } = mentionForm(data, draft);
+  return form.on !== saved.on || form.message !== saved.message || form.couponId !== saved.couponId;
 };
 
-function Mentions({ data, draft, setDraft }: { data: StoriesView; draft: StoryDraft["mention"]; setDraft: SetDraft }) {
+/** What stands under the preview: what happens now, and what only after saving. */
+function mentionNote({ form, saved, changed, repliesOn }: { form: MentionView; saved: MentionView | null; changed: boolean; repliesOn: boolean }) {
+  if (!form.on) return saved?.on ? "Save to stop sending a message for mentions." : "Off: no message is sent for a mention.";
+  if (!repliesOn) return "Story replies are off, so nothing is sent. Turn on Story replies to send it.";
+  return saved?.on && !changed ? "This is what the customer gets." : "This is what the customer gets after you save.";
+}
+
+function Mentions({ data, on: repliesOn, draft, setDraft }: { data: StoriesView; on: boolean; draft: StoryDraft["mention"]; setDraft: SetDraft }) {
   const queryClient = useQueryClient();
-  const box = useRef<HTMLTextAreaElement>(null);
+  const formBox = useRef<HTMLFormElement>(null);
   const [errors, setErrors] = useState<Errors>({});
+  const [refusals, setRefusals] = useState(0);
   const { mention, coupons } = data;
-  const form = { ...savedMention(data), ...draft };
-  const couponGone = mention?.couponId && !("couponId" in draft) && !form.couponId;
+  const { form, couponGone } = mentionForm(data, draft);
+  const changed = mentionChanged(data, draft);
   const picked = coupons.find(({ id }) => id === form.couponId) ?? null;
+  // The refused field may be off the screen. The message box reads out its error, and the coupons' error takes the focus itself.
+  useEffect(() => {
+    if (!refusals) return;
+    const bad = formBox.current?.querySelector<HTMLElement>("[aria-invalid], [data-field-error]");
+    bad?.scrollIntoView({ block: "center" });
+    bad?.focus({ preventScroll: true });
+  }, [refusals]);
   const change = (changes: Partial<MentionView>) => {
     setDraft((now) => ({ ...now, mention: { ...now.mention, ...changes } }));
-    setErrors((now) => Object.fromEntries(Object.entries(now).filter(([field]) => !(field in changes) && field !== "other")));
+    // The message can be too long because of the coupon.
+    setErrors((now) => ("message" in changes ? { couponId: now.couponId } : "couponId" in changes ? {} : { ...now, other: undefined }));
   };
   const save = useMutation({
     mutationFn: (body: MentionView) => api<MentionView>(`${STORIES}/mention`, { method: "PUT", body: JSON.stringify(body) }),
@@ -244,14 +291,18 @@ function Mentions({ data, draft, setDraft }: { data: StoriesView; draft: StoryDr
       // Something typed while saving stays.
       setDraft((now) => ({
         ...now,
-        mention: Object.fromEntries(Object.entries(now.mention).filter(([name, value]) => (name === "message" ? String(value).trim() : value) !== sent[name as keyof MentionView])),
+        mention: Object.fromEntries(Object.entries(now.mention).filter(([name, value]) =>
+          // A coupon that has ended was saved as none.
+          name === "couponId" ? value !== sent.couponId && coupons.some(({ id }) => id === value) : (name === "message" ? String(value).trim() : value) !== sent[name as keyof MentionView])),
       }));
-      toast.success(saved.on ? "Saved. People who mention you get this message." : "Saved. Mentions get no message.");
+      toast.success(!saved.on ? "Saved. Mentions get no message." : repliesOn ? "Saved. People who mention you get this message." : "Saved. Turn on Story replies to send it.");
     },
     onError: (error) => {
       const { field } = refusal(error);
       const text = errorText(error);
-      setErrors(field === "message" || field === "couponId" ? { [field]: text } : { other: `${text} What you typed is still here.` });
+      const known = field === "message" || field === "couponId";
+      setErrors(known ? { [field]: text } : { other: `${text} What you typed is still here.` });
+      if (known) setRefusals((count) => count + 1);
       if (field === "couponId") void queryClient.invalidateQueries({ queryKey: KEY });
     },
   });
@@ -260,7 +311,7 @@ function Mentions({ data, draft, setDraft }: { data: StoriesView; draft: StoryDr
     const checked = storyMentionRuleSchema.safeParse({ message: form.message, couponId: form.couponId });
     if (!checked.success) {
       setErrors({ message: checked.error.issues[0].message });
-      box.current?.focus();
+      setRefusals((count) => count + 1);
       return;
     }
     setErrors({});
@@ -270,10 +321,11 @@ function Mentions({ data, draft, setDraft }: { data: StoriesView; draft: StoryDr
     <Card>
       <CardHeader>
         <CardTitle as="h2">When someone mentions you in their story</CardTitle>
-        <CardDescription>They get this message in a DM, once in 24 hours. A coupon is a nice way to say thank you.</CardDescription>
+        <CardDescription>PostBus sends them this message in a DM, once in 24 hours. A coupon is a nice way to say thank you.</CardDescription>
       </CardHeader>
       <CardContent className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <form
+          ref={formBox}
           className="space-y-5"
           noValidate
           onSubmit={(event) => {
@@ -288,7 +340,6 @@ function Mentions({ data, draft, setDraft }: { data: StoriesView; draft: StoryDr
           <div className="space-y-2">
             <Label htmlFor="story-mention">Message</Label>
             <Textarea
-              ref={box}
               id="story-mention"
               dir="auto"
               rows={3}
@@ -332,7 +383,7 @@ function Mentions({ data, draft, setDraft }: { data: StoriesView; draft: StoryDr
           </fieldset>
           {errors.other ? <p role="alert" className="text-sm text-error dark:text-red-400">{errors.other}</p> : null}
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={save.isPending || (mention !== null && !mentionChanged(data, draft))}>
+            <Button type="submit" disabled={save.isPending || (mention !== null && !changed)}>
               {save.isPending ? <Loader2 aria-hidden className="animate-spin" /> : null}
               Save message
             </Button>
@@ -341,7 +392,7 @@ function Mentions({ data, draft, setDraft }: { data: StoriesView; draft: StoryDr
         </form>
         <section aria-label="Preview of the DM" className="space-y-3">
           <Bubble text={mentionText(form.message.trim() || "Your message", picked?.text ?? null)} />
-          <p className="text-xs text-muted">{form.on ? "This is what the customer gets." : "Off: no message is sent for a mention."}</p>
+          <p className="text-xs text-muted">{mentionNote({ form, saved: mention, changed, repliesOn })}</p>
         </section>
       </CardContent>
     </Card>
@@ -380,7 +431,14 @@ export function StoryRules({ view, connection, draft, setDraft, guard }: { view:
     return () => setUnsaved(null);
   }, [setUnsaved, unsaved, setDraft]);
 
-  const reload = () => void query.refetch();
+  // Its products cannot be saved any more. Said until the seller loads the stories again.
+  const lost = stories ? Object.keys(draft.links).filter((id) => !stories.some((story) => story.id === id)) : [];
+  const reload = () => {
+    if (lost.length) setDraft((now) => ({ ...now, links: lost.reduce(without, now.links) }));
+    void query.refetch();
+  };
+  const mention = data?.mention;
+  const mentionsNow = !data ? "" : mention?.on ? " People who mention you get your message." : mention ? " Mentions get no message: the switch below is off." : " Mentions get no message until you save one below.";
   return (
     <div className="space-y-6">
       <SwitchCard
@@ -388,7 +446,7 @@ export function StoryRules({ view, connection, draft, setDraft, guard }: { view:
         title="Story replies"
         text={
           on
-            ? "On. People who reply to your stories get the products you link below, and people who mention you get your message."
+            ? `On. People who reply to a story get the products you link to it below.${mentionsNow}`
             : `Off. No linked products and no thank-you messages are sent. ${aiOn ? "AI still answers people who write a reply." : "AI replies are off too, so replies wait for you in Chats."}`
         }
         on={turn.isPending ? turn.variables : on}
@@ -396,7 +454,7 @@ export function StoryRules({ view, connection, draft, setDraft, guard }: { view:
         canManage
         onChange={turn.mutate}
       />
-      <Problems view={view} on={on} waitUntil={data?.repliesWaitUntil ?? null} />
+      <Problems view={view} on={on} waitUntil={data?.repliesWaitUntil ?? null} now={now} />
       {query.isPending ? (
         <div aria-busy="true" className="space-y-6">
           <span className="sr-only" role="status">Loading your stories</span>
@@ -413,7 +471,7 @@ export function StoryRules({ view, connection, draft, setDraft, guard }: { view:
             <CardHeader className="flex-row flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1 space-y-1.5">
                 <CardTitle as="h2">Your live stories</CardTitle>
-                <CardDescription>Link up to {LIMITS.products} products to a story. Anyone who replies to it gets them in a DM, with a link to buy.</CardDescription>
+                <CardDescription>Link up to {LIMITS.products} products to a story. People who reply get them in a DM, with the exceptions below.</CardDescription>
               </div>
               <Button type="button" variant="secondary" size="sm" className="max-sm:h-11" disabled={query.isFetching} onClick={reload}>
                 {query.isFetching ? <Loader2 aria-hidden className="animate-spin" /> : <RefreshCw aria-hidden />}
@@ -426,10 +484,15 @@ export function StoryRules({ view, connection, draft, setDraft, guard }: { view:
               ) : query.isError ? (
                 <p role="alert" className="text-sm">Your stories could not be loaded again. {errorText(query.error)}</p>
               ) : null}
+              {lost.length ? (
+                <p role="status" className="text-sm text-amber-800 dark:text-amber-200">
+                  A story has ended or was deleted while you chose its products. They were not saved.
+                </p>
+              ) : null}
               {stories?.length ? (
                 <ul aria-label="Your live stories" className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 xl:grid-cols-2">
                   {stories.map((story) => (
-                    <StoryItem key={story.id} story={story} now={now} chosen={draft.links[story.id] ?? null} setDraft={setDraft} />
+                    <StoryItem key={story.id} story={story} now={now} on={on} chosen={draft.links[story.id] ?? null} setDraft={setDraft} />
                   ))}
                 </ul>
               ) : stories ? (
@@ -439,7 +502,10 @@ export function StoryRules({ view, connection, draft, setDraft, guard }: { view:
                 <p className="font-medium text-foreground">Good to know</p>
                 <ul className="list-disc space-y-1 pl-4">
                   <li>A story lasts 24 hours. Linked products are for that one story, so link them again for the next one.</li>
-                  <li>A link ends {LINK_HOURS} hours after you made it, also when you keep the story in a highlight.</li>
+                  <li>If you keep the story as a highlight, replies get the products until {LINK_HOURS} hours after you linked them.</li>
+                  <li>
+                    Nothing is sent by itself in a chat where you wrote or paused AI in the last 24 hours, or that is marked “Needs you”. Answer there yourself, or turn AI on in that chat.
+                  </li>
                   <li>Each person gets the products of a story once. {aiOn ? "After that, AI answers." : "After that, their messages wait for you in Chats."}</li>
                   <li>
                     A reply to a story without linked products is answered by AI{aiOn ? "." : ", but AI replies are off now. You can turn them on in Overview."} If the reply is only an emoji, the
@@ -449,7 +515,7 @@ export function StoryRules({ view, connection, draft, setDraft, guard }: { view:
               </div>
             </CardContent>
           </Card>
-          <Mentions data={data} draft={draft.mention} setDraft={setDraft} />
+          <Mentions data={data} on={on} draft={draft.mention} setDraft={setDraft} />
         </>
       )}
     </div>

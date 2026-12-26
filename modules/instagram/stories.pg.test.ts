@@ -583,6 +583,40 @@ describe("cards that do not follow their text", () => {
     expect(await told()).toBe(3);
   });
 
+  describe("the notice", () => {
+    const refusedFor = async (igsid: string, story = "story-1") => {
+      meta.answers.push(() => undefined, REFUSED);
+      await replyTo("Price?", { igsid, story });
+    };
+    const told = async () => (await rows<{ body: string }>("select body from notifications order by created_at")).map(({ body }) => body);
+
+    it("tells of a second story that the same customer missed, also after another notice about the chat", async () => {
+      await linkStory([saree]);
+      await addRule("story_reply", { storyId: "story-2", productIds: [saree] });
+      await refusedFor("1");
+      await refusedFor("1", "story-2");
+      await refusedFor("2", "story-2");
+      expect(await told()).toEqual([NO_CARDS, NO_CARDS]);
+    });
+
+    it("is tried again when it cannot be saved, and is left to the next customer when that fails too", async () => {
+      await linkStory([saree]);
+      await addRule("story_reply", { storyId: "story-2", productIds: [saree] });
+      let failures = 1;
+      onCall = (name) => {
+        if (name === "notifications" && failures-- > 0) throw new Error("the database is busy");
+      };
+      await refusedFor("1");
+      expect(await told()).toEqual([NO_CARDS]);
+      failures = 2;
+      await refusedFor("2", "story-2");
+      expect([await told(), await claims()]).toEqual([[NO_CARDS], [{ kind: "story_notice", person_id: "seller", target_id: "story-1" }]]);
+      await refusedFor("3", "story-2");
+      expect(await told()).toEqual([NO_CARDS, NO_CARDS]);
+      expect((await events()).every(({ status }) => status === "done")).toBe(true);
+    });
+  });
+
   it("sends no cards when the message is unsent while they are made", async () => {
     await price(RATE_LIMIT);
     onCall = async (name) => {
@@ -814,6 +848,11 @@ describe("saving a rule", () => {
     const theirs = await connection(OTHER_ORG);
     expect(await put("story_mention", { message: "x" }, { conn: theirs })).toBe(false);
     await expect(put("comment", {})).rejects.toThrow(/not a story rule/);
+    await pg.exec("update instagram_connections set status = 'DISCONNECTED'");
+    expect(await link(["a"])).toBe(false);
+    await pg.exec("update instagram_connections set status = 'RECONNECT_NEEDED'");
+    expect(await link(["a"])).toBe(true);
+    await link([]);
     await pg.exec("update instagram_connections set deletion_code = 'abc'");
     expect(await link(["a"])).toBe(false);
     expect(await saved()).toEqual([]);

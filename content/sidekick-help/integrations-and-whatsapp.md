@@ -75,12 +75,16 @@ Owners and admins can connect Instagram and make campaigns:
 
 Connect Instagram first, as above. Then owners and admins open **Stories** in [Instagram](/dashboard/integrations/instagram) and turn on **Story replies**:
 
-- **Your live stories**: click **Link products** on a story and choose up to 3. Who replies to that story gets them in a DM, once. A story lasts 24 hours, so link products again for the next one. A new story missing? Click **Load again**.
+- **Your live stories**: click **Link products** on a story and choose up to 3. People who reply to that story get them in a DM, once each. A story lasts 24 hours, so link products again for the next one. If you keep it as a highlight, replies get the products until 48 hours after you linked them. A new story missing? Click **Load again**.
 - **When someone mentions you in their story**: write a message, choose a coupon if you like, and click **Save message**. A person gets it once in 24 hours.
 
-A reply to a story without linked products is answered by AI, if **AI replies** is on. A reply that is only an emoji gets "Thank you!". These messages are free; AI replies are not.
+A reply to a story without linked products is answered by AI, if **AI replies** is on. A reply that is only an emoji gets "Thank you!". These messages are free. AI replies are free up to a number each month, and cost money after that.
 
-**Why were no products sent?** **Story replies** is off, the products are sold out or hidden, your Mini Store is not published, your plan has ended, this person got them already, or you linked them more than 48 hours ago.
+**Why were no products sent?** **Story replies** is off, the products are sold out or hidden, your Mini Store is not published, your plan has ended, this person got them already, or you linked them more than 48 hours ago. Also check these:
+
+- Nothing is sent by itself in a chat where you wrote or paused the AI in the last 24 hours, or that is marked **Needs you**. This is also true for mentions. Answer there yourself, or click **Turn AI on** in that chat.
+- Instagram's limit is reached. The page says until when DMs wait. They go out by themselves, up to 24 hours after the customer wrote.
+- Instagram needs **Reconnect**.
 
 ## Razorpay and Cashfree (payments on your Mini Store)
 
