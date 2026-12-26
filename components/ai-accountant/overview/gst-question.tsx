@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { Landmark } from "lucide-react";
+import { Tile } from "@/components/ai-accountant/look";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api } from "@/lib/hooks/use-api";
@@ -17,9 +19,10 @@ export function GstQuestion({ hasFigures, canEdit }: { hasFigures: boolean; canE
     onError: (error: Error) => toast.error(error.message),
   });
   return (
-    <Card className="border-amber-300/60 p-5">
+    <Card data-tone="amber" className="acct-tint p-5">
       <section aria-labelledby="gst-question" className="space-y-3">
-        <h3 id="gst-question" className="text-base font-semibold text-ink">
+        <h3 id="gst-question" className="flex items-center gap-2.5 text-base font-semibold text-ink">
+          <Tile icon={Landmark} />
           Is your business registered for GST?
         </h3>
         <p className="text-sm text-muted">
@@ -28,10 +31,10 @@ export function GstQuestion({ hasFigures, canEdit }: { hasFigures: boolean; canE
         </p>
         {canEdit ? (
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" className="h-10 min-w-24" disabled={no.isPending} onClick={() => no.mutate()}>
+            <Button variant="secondary" className="h-11 min-w-24" disabled={no.isPending} onClick={() => no.mutate()}>
               No
             </Button>
-            <Link href="/dashboard/ai-accountant/settings?gst=yes#gst" className={buttonVariants({ variant: "secondary", className: "h-10 min-w-24" })}>
+            <Link href="/dashboard/ai-accountant/settings?gst=yes#gst" className={buttonVariants({ variant: "secondary", className: "h-11 min-w-24" })}>
               Yes
             </Link>
           </div>

@@ -3,9 +3,12 @@
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Upload } from "lucide-react";
+import { Ban, CheckCircle2, CircleHelp, Clock3, FileUp, Hourglass, ListChecks, TriangleAlert, Upload } from "lucide-react";
+import { Tile } from "@/components/ai-accountant/look";
+import { codQuery } from "@/components/ai-accountant/queries";
+import { RowsSkeleton } from "@/components/ai-accountant/skeletons";
 import { useReadOnly } from "@/components/ai-accountant/shell";
-import { ExportButtons, HelpHint, Kpi, LoadFailed, Money, NativeSelect, Notes, TableShell, countOf, presetPeriods, td, th } from "@/components/ai-accountant/shared";
+import { ExportButtons, HelpHint, Kpi, LoadFailed, Money, NativeSelect, Notes, TableShell, countOf, presetPeriods, td, th, phoneLine, wide } from "@/components/ai-accountant/shared";
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -63,7 +66,12 @@ const REASONS: Record<string, string> = {
   excess_remittance: "More than the COD amount",
 };
 
+const reasonFor = (row: Recon) => row.resolution_note ?? (row.reason ? REASONS[row.reason] ?? titleCase(row.reason) : "");
+
 const AGES: Record<Outstanding["buckets"][number]["bucket"], string> = { "0-15": "Up to 15 days", "16-30": "16 to 30 days", "30+": "Over 30 days" };
+
+/** The longer it waits, the warmer the colour. */
+const AGE_LOOK = { "0-15": { colour: "emerald", icon: Clock3 }, "16-30": { colour: "amber", icon: Hourglass }, "30+": { colour: "rose", icon: TriangleAlert } } as const;
 
 /** COD by days since booking, so the oldest money is easy to ask India Post about. */
 function CodByAge({ outstanding }: { outstanding: Outstanding }) {
@@ -77,10 +85,11 @@ function CodByAge({ outstanding }: { outstanding: Outstanding }) {
         {outstanding.buckets.map((group) => (
           <Kpi
             key={group.bucket}
+            {...AGE_LOOK[group.bucket]}
             label={AGES[group.bucket]}
             value={formatPaise(group.amountPaise)}
             hint={countOf(group.parcels, "parcel")}
-            tone={group.bucket === "30+" && group.parcels ? "warn" : undefined}
+            tone={group.bucket === "30+" && group.parcels ? "bad" : undefined}
           />
         ))}
       </div>
@@ -143,8 +152,7 @@ export default function CodPage() {
   const [filter, setFilter] = useState("");
   const [resolving, setResolving] = useState<Recon | null>(null);
   const list = useQuery({
-    queryKey: ["ai-accountant", "cod", filter],
-    queryFn: () => api<CodList>(`/api/v1/ai-accountant/cod${filter ? `?status=${filter}` : ""}`),
+    ...codQuery<CodList>(filter),
     placeholderData: keepPreviousData,
   });
   const form = (f: File, columnMap?: ColumnMap) => {
@@ -193,16 +201,17 @@ export default function CodPage() {
       ) : (
         <Skeleton className="h-36 w-full rounded-2xl" />
       )}
-      <div className="grid gap-3 sm:grid-cols-4">
-        <Kpi label="Reconciled" value={count("RECONCILED")} tone="good" />
-        <Kpi label="Needs review" value={count("NEEDS_REVIEW")} tone={summary?.NEEDS_REVIEW ? "warn" : undefined} />
-        <Kpi label="Unmatched" value={count("UNMATCHED")} tone={summary?.UNMATCHED ? "bad" : undefined} />
-        <Kpi label="Written off" value={count("WRITTEN_OFF")} />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Kpi label="Reconciled" icon={CheckCircle2} colour="emerald" loading={list.isPending} value={count("RECONCILED")} tone="good" />
+        <Kpi label="Needs review" icon={TriangleAlert} colour="amber" loading={list.isPending} value={count("NEEDS_REVIEW")} tone={summary?.NEEDS_REVIEW ? "warn" : undefined} />
+        <Kpi label="Unmatched" icon={CircleHelp} colour="rose" loading={list.isPending} value={count("UNMATCHED")} tone={summary?.UNMATCHED ? "bad" : undefined} />
+        <Kpi label="Written off" icon={Ban} colour="slate" loading={list.isPending} value={count("WRITTEN_OFF")} />
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-1">
+          <CardTitle className="flex items-center gap-2">
+            <Tile icon={FileUp} />
             Import India Post COD remittance report
             <HelpHint label="COD import">Rows are matched to your shipments by article number. Exact amounts are reconciled and posted automatically; short, excess, duplicate or unknown rows go to the review queue below.</HelpHint>
           </CardTitle>
@@ -212,7 +221,7 @@ export default function CodPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Input
               type="file"
-              className="max-w-sm"
+              className="max-w-sm py-2.5"
               accept=".xlsx,.csv,.pdf,.txt,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               disabled={readOnly}
               onChange={(e) => {
@@ -290,7 +299,10 @@ export default function CodPage() {
       <Card>
         <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
           <div>
-            <CardTitle>Reconciliation</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              <Tile icon={ListChecks} />
+              Reconciliation
+            </CardTitle>
             <CardDescription>COD collected is not extra sales; it settles what customers owed at delivery.</CardDescription>
           </div>
           <div className="flex gap-2">
@@ -309,9 +321,9 @@ export default function CodPage() {
             <thead>
               <tr>
                 <th className={th}>Article</th>
-                <th className={th}>Status</th>
-                <th className={cn(th, "text-right")}>Expected</th>
-                <th className={cn(th, "text-right")}>Reported</th>
+                <th className={cn(th, wide)}>Status</th>
+                <th className={cn(th, wide, "text-right")}>Expected</th>
+                <th className={cn(th, wide, "text-right")}>Reported</th>
                 <th className={cn(th, "text-right")}>Difference</th>
                 <th className={th} />
               </tr>
@@ -322,13 +334,21 @@ export default function CodPage() {
                   <td className={cn(td, "font-mono text-xs")}>
                     {row.cod_report_rows?.article_barcode}
                     {row.cod_report_rows?.delivered_on ? <span className="block font-sans text-muted">{row.cod_report_rows.delivered_on}</span> : null}
+                    <span className="mt-1 block font-sans sm:hidden">
+                      <StatusBadge value={row.status} />
+                      <span className={cn(phoneLine, "mt-1")}>{reasonFor(row)}</span>
+                      <span className={phoneLine}>
+                        {row.expected_cod !== null ? `Expected ${formatPaise(Math.round(Number(row.expected_cod) * 100))}` : ""}
+                        {row.reported_cod !== null ? ` Reported ${formatPaise(Math.round(Number(row.reported_cod) * 100))}` : ""}
+                      </span>
+                    </span>
                   </td>
-                  <td className={td}>
+                  <td className={cn(td, wide)}>
                     <StatusBadge value={row.status} />
-                    <span className="mt-1 block text-xs text-muted">{row.resolution_note ?? (row.reason ? REASONS[row.reason] ?? titleCase(row.reason) : "")}</span>
+                    <span className="mt-1 block text-xs text-muted">{reasonFor(row)}</span>
                   </td>
-                  <td className={cn(td, "text-right")}>{row.expected_cod !== null ? <Money paise={Math.round(Number(row.expected_cod) * 100)} /> : "—"}</td>
-                  <td className={cn(td, "text-right")}>{row.reported_cod !== null ? <Money paise={Math.round(Number(row.reported_cod) * 100)} /> : "—"}</td>
+                  <td className={cn(td, wide, "text-right")}>{row.expected_cod !== null ? <Money paise={Math.round(Number(row.expected_cod) * 100)} /> : "—"}</td>
+                  <td className={cn(td, wide, "text-right")}>{row.reported_cod !== null ? <Money paise={Math.round(Number(row.reported_cod) * 100)} /> : "—"}</td>
                   <td className={cn(td, "text-right")}>{row.variance ? <Money paise={Math.round(Number(row.variance) * 100)} /> : "—"}</td>
                   <td className={cn(td, "text-right")}>
                     {row.status !== "RECONCILED" ? (
@@ -339,10 +359,10 @@ export default function CodPage() {
                   </td>
                 </tr>
               ))}
-              {!rows?.length ? (
+              {!rows && !list.isError ? <RowsSkeleton columns={6} /> : !rows?.length ? (
                 <tr>
                   <td colSpan={6} className={cn(td, "py-10 text-center text-muted")}>
-                    {rows ? (filter ? "No rows with this status." : "No rows yet. Import a COD report above.") : list.isError ? "These rows could not be loaded." : "Loading rows…"}
+                    {rows ? (filter ? "No rows with this status." : "No rows yet. Import a COD report above.") : "These rows could not be loaded."}
                   </td>
                 </tr>
               ) : null}

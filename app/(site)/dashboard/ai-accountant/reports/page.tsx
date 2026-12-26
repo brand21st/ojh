@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ExportButtons, Money, Notes, PeriodPicker, TableShell, qs, td, th, usePeriod, type ExportKind } from "@/components/ai-accountant/shared";
+import { Segmented } from "@/components/ai-accountant/look";
+import { reportQuery } from "@/components/ai-accountant/queries";
+import { RowsSkeleton } from "@/components/ai-accountant/skeletons";
+import { ExportButtons, LoadFailed, Money, Notes, PeriodPicker, TableShell, td, th, usePeriod, type ExportKind } from "@/components/ai-accountant/shared";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 
 type Line = { code: string; name: string; amountPaise: number };
@@ -33,7 +34,7 @@ function Section({ title, lines, totalPaise }: { title: string; lines: Line[]; t
   return (
     <>
       <tr>
-        <td colSpan={2} className={cn(td, "bg-surface-soft/60 font-medium text-ink")}>
+        <td colSpan={2} className={cn(td, "acct-text font-medium")}>
           {title}
         </td>
       </tr>
@@ -63,7 +64,7 @@ function Section({ title, lines, totalPaise }: { title: string; lines: Line[]; t
 
 function TotalRow({ label, paise, strong }: { label: string; paise: number; strong?: boolean }) {
   return (
-    <tr>
+    <tr className={strong ? "acct-track" : undefined}>
       <td className={cn(td, strong ? "font-semibold text-ink" : "font-medium")}>{label}</td>
       <td className={cn(td, "text-right", strong ? "font-semibold" : "font-medium")}>
         <Money paise={paise} />
@@ -89,11 +90,7 @@ function Statement({ children }: { children: React.ReactNode }) {
 export default function ReportsPage() {
   const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("pnl");
   const { period, setPeriod } = usePeriod("this_fy");
-  const endpoint = tab === "balance" ? `reports/balance${qs({ asOf: period.to })}` : `reports/${tab}${qs(period)}`;
-  const report = useQuery({
-    queryKey: ["ai-accountant", "report", tab, period.from, period.to],
-    queryFn: () => api<Pnl & Cashflow & Balance>(`/api/v1/ai-accountant/${endpoint}`),
-  });
+  const report = useQuery(reportQuery<Pnl & Cashflow & Balance>(tab, period));
   const active = TABS.find((t) => t.key === tab)!;
   const data = report.data;
   const costsMissing = data?.completeness === "INCOMPLETE";
@@ -103,18 +100,7 @@ export default function ReportsPage() {
     <Card>
       <CardHeader className="gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex gap-1 rounded-xl border border-border p-1">
-            {TABS.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setTab(t.key)}
-                className={cn("rounded-lg px-3 py-1.5 text-sm", tab === t.key ? "bg-surface-soft font-medium text-ink" : "text-muted hover:text-ink")}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          <Segmented label="Report" value={tab} onChange={setTab} options={TABS} />
           <ExportButtons kind={active.exportKind as ExportKind} period={period} />
         </div>
         <PeriodPicker value={period} onChange={setPeriod} />
@@ -129,8 +115,16 @@ export default function ReportsPage() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        {report.isLoading || !data ? (
-          report.error ? <p className="text-sm text-rose-600">{report.error.message}</p> : <Skeleton className="h-64 w-full" />
+        {!data ? (
+          report.isError ? (
+            <LoadFailed busy={report.isFetching} onRetry={() => void report.refetch()}>
+              This report could not be loaded. {report.error.message}
+            </LoadFailed>
+          ) : (
+            <Statement>
+              <RowsSkeleton columns={2} rows={8} />
+            </Statement>
+          )
         ) : tab === "pnl" ? (
           <>
             <Notes notes={data.notes} />

@@ -10,6 +10,7 @@ import { AccountantShell, type AccountantStatus } from "@/components/ai-accounta
 import type { Overview } from "@/modules/ai-accountant/overview";
 
 const api = vi.fn();
+vi.mock("next/navigation", async (original) => ({ ...(await original<object>()), useRouter: () => ({ prefetch: () => undefined }) }));
 vi.mock("@/lib/hooks/use-api", async (original) => ({ ...(await original<object>()), api: (...args: unknown[]) => api(...args) }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));

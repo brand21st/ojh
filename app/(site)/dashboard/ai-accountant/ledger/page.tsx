@@ -3,9 +3,12 @@
 import { Fragment, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Plus, Trash2, Undo2 } from "lucide-react";
+import { BookOpenCheck, Plus, Scale, Trash2, Undo2 } from "lucide-react";
+import { Segmented, Tile } from "@/components/ai-accountant/look";
+import { books, journalQuery } from "@/components/ai-accountant/queries";
+import { RowsSkeleton } from "@/components/ai-accountant/skeletons";
 import { useReadOnly } from "@/components/ai-accountant/shell";
-import { ExportButtons, HelpHint, Money, NativeSelect, PeriodPicker, TableShell, istToday, qs, rupeesToPaiseInput, td, th, usePeriod } from "@/components/ai-accountant/shared";
+import { ExportButtons, HelpHint, LoadFailed, Money, NativeSelect, PeriodPicker, TableShell, istToday, qs, rupeesToPaiseInput, td, th, usePeriod, phoneLine, wide } from "@/components/ai-accountant/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -116,15 +119,13 @@ export default function LedgerPage() {
   const [page, setPage] = useState(1);
   const [view, setView] = useState<"journal" | "trial">("journal");
   const [open, setOpen] = useState(false);
-  const accounts = useQuery({ queryKey: ["ai-accountant", "accounts"], queryFn: () => api<{ accounts: Account[] }>("/api/v1/ai-accountant/accounts") });
+  const accounts = useQuery({ ...books<{ accounts: Account[] }>(["accounts"], "/accounts"), enabled: open });
   const journal = useQuery({
-    queryKey: ["ai-accountant", "journal", period.from, period.to, page],
-    queryFn: () => api<Journal>(`/api/v1/ai-accountant/journal${qs({ ...period, page, pageSize: 50 })}`),
+    ...journalQuery<Journal>(period, page),
     enabled: view === "journal",
   });
   const trial = useQuery({
-    queryKey: ["ai-accountant", "trial", period.from, period.to],
-    queryFn: () => api<Trial>(`/api/v1/ai-accountant/reports/trial-balance${qs(period)}`),
+    ...books<Trial>(["trial", period.from, period.to], `/reports/trial-balance${qs(period)}`),
     enabled: view === "trial",
   });
   const reverse = useMutation({
@@ -135,23 +136,33 @@ export default function LedgerPage() {
     },
     onError: (error: Error) => toast.error(error.message),
   });
+  const shown = view === "journal" ? journal : trial;
   const pages = journal.data ? Math.max(1, Math.ceil(journal.data.total / journal.data.pageSize)) : 1;
 
   return (
     <Card>
       <CardHeader className="gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
+          <div className="flex min-w-0 items-center gap-3">
+            <Tile key={view} icon={view === "journal" ? BookOpenCheck : Scale} className="size-9" />
+            <div className="min-w-0">
             <CardTitle>{view === "journal" ? "Journal" : "Trial balance"}</CardTitle>
             <CardDescription className="flex items-center gap-1">
               Posted entries are never edited. Corrections are reversals.
               <HelpHint label="reversals">Use the undo icon on an entry to post a mirror entry that cancels it. Both stay in the history, as auditors expect.</HelpHint>
             </CardDescription>
+            </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="secondary" onClick={() => setView(view === "journal" ? "trial" : "journal")}>
-              {view === "journal" ? "Trial balance" : "Journal"}
-            </Button>
+            <Segmented
+              label="What to show"
+              value={view}
+              onChange={setView}
+              options={[
+                { key: "journal", label: "Journal" },
+                { key: "trial", label: "Trial balance" },
+              ]}
+            />
             <ExportButtons kind={view === "journal" ? "JOURNAL" : "TRIAL_BALANCE"} period={period} />
             {view === "journal" ? <ExportButtons kind="TALLY" period={period} formats={["XML"]} /> : null}
             <Button size="sm" disabled={readOnly} onClick={() => setOpen(true)}>
@@ -162,28 +173,38 @@ export default function LedgerPage() {
         <PeriodPicker value={period} onChange={(p) => (setPeriod(p), setPage(1))} />
       </CardHeader>
       <CardContent className="space-y-3">
+        {shown.isError ? (
+          <LoadFailed busy={shown.isFetching} onRetry={() => void shown.refetch()}>
+            Your ledger could not be loaded. {shown.error.message}
+          </LoadFailed>
+        ) : null}
         {view === "journal" ? (
           <>
             <TableShell>
               <thead>
                 <tr>
-                  <th className={th}>#</th>
-                  <th className={th}>Date</th>
+                  <th className={cn(th, wide)}>#</th>
+                  <th className={cn(th, wide)}>Date</th>
                   <th className={th}>Account</th>
                   <th className={cn(th, "text-right")}>Debit</th>
-                  <th className={cn(th, "text-right")}>Credit</th>
-                  <th className={th} />
+                  <th className={cn(th, "text-right")} colSpan={2}>
+                    Credit
+                  </th>
                 </tr>
               </thead>
               <tbody>
+                {journal.isPending ? <RowsSkeleton columns={6} rows={8} /> : null}
                 {(journal.data?.entries ?? []).map((entry) => (
                   <Fragment key={entry.id}>
                     <tr>
-                      <td className={cn(td, "text-xs text-muted")}>{entry.entry_number}</td>
-                      <td className={cn(td, "whitespace-nowrap")}>{entry.entry_date}</td>
+                      <td className={cn(td, wide, "text-xs text-muted")}>{entry.entry_number}</td>
+                      <td className={cn(td, wide, "whitespace-nowrap")}>{entry.entry_date}</td>
                       <td className={cn(td, "font-medium text-ink")} colSpan={3}>
                         {entry.memo}
                         <span className="ml-2 text-xs font-normal text-muted">{titleCase(entry.source_type ?? "")}</span>
+                        <span className={phoneLine}>
+                          {entry.entry_date} · No. {entry.entry_number}
+                        </span>
                       </td>
                       <td className={cn(td, "text-right")}>
                         {entry.source_type !== "reversal" ? (
@@ -195,15 +216,16 @@ export default function LedgerPage() {
                     </tr>
                     {entry.journal_lines.map((line) => (
                       <tr key={line.id} className="text-muted">
-                        <td className="px-3 py-1" />
-                        <td className="px-3 py-1" />
-                        <td className={cn("px-3 py-1", line.credit_paise > 0 && "pl-8")}>
+                        <td className={cn(wide, "px-3 py-1")} />
+                        <td className={cn(wide, "px-3 py-1")} />
+                        <td className={cn("px-3 py-1", line.credit_paise > 0 && "pl-5 sm:pl-8")}>
                           {line.ledger_accounts?.name}
                           {line.party ? <span className="ml-1 text-xs">· {line.party}</span> : null}
                         </td>
                         <td className="px-3 py-1 text-right">{line.debit_paise ? <Money paise={line.debit_paise} /> : null}</td>
-                        <td className="px-3 py-1 text-right">{line.credit_paise ? <Money paise={line.credit_paise} /> : null}</td>
-                        <td />
+                        <td className="px-3 py-1 text-right" colSpan={2}>
+                          {line.credit_paise ? <Money paise={line.credit_paise} /> : null}
+                        </td>
                       </tr>
                     ))}
                   </Fragment>
@@ -235,19 +257,25 @@ export default function LedgerPage() {
           <TableShell>
             <thead>
               <tr>
-                <th className={th}>Code</th>
+                <th className={cn(th, wide)}>Code</th>
                 <th className={th}>Account</th>
-                <th className={th}>Type</th>
+                <th className={cn(th, wide)}>Type</th>
                 <th className={cn(th, "text-right")}>Debit</th>
                 <th className={cn(th, "text-right")}>Credit</th>
               </tr>
             </thead>
             <tbody>
+              {trial.isPending ? <RowsSkeleton columns={5} rows={8} /> : null}
               {(trial.data?.accounts ?? []).map((row) => (
                 <tr key={row.code}>
-                  <td className={cn(td, "text-xs text-muted")}>{row.code}</td>
-                  <td className={td}>{row.name}</td>
-                  <td className={cn(td, "text-xs text-muted")}>{titleCase(row.type)}</td>
+                  <td className={cn(td, wide, "text-xs text-muted")}>{row.code}</td>
+                  <td className={td}>
+                    {row.name}
+                    <span className={phoneLine}>
+                      {row.code} · {titleCase(row.type)}
+                    </span>
+                  </td>
+                  <td className={cn(td, wide, "text-xs text-muted")}>{titleCase(row.type)}</td>
                   <td className={cn(td, "text-right")}>{row.debitPaise ? <Money paise={row.debitPaise} /> : null}</td>
                   <td className={cn(td, "text-right")}>{row.creditPaise ? <Money paise={row.creditPaise} /> : null}</td>
                 </tr>

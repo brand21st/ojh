@@ -9,10 +9,11 @@ import { UpdateBar, useBooksUpdate, type UpdatePhase } from "@/components/ai-acc
 import { ProfitBreakdown } from "@/components/ai-accountant/overview/profit-breakdown";
 import { TodoList } from "@/components/ai-accountant/overview/todo-list";
 import { YearChart } from "@/components/ai-accountant/overview/year-chart";
+import { Tile } from "@/components/ai-accountant/look";
+import { overviewQuery } from "@/components/ai-accountant/queries";
 import { LoadFailed, istToday, qs } from "@/components/ai-accountant/shared";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api } from "@/lib/hooks/use-api";
 import type { Overview } from "@/modules/ai-accountant/overview";
 
 const QUICK_QUESTIONS = ["What was my net profit last month?", "How much GST will I owe this month?", "Which COD payments need attention?"];
@@ -34,15 +35,15 @@ function FirstUpdate({ phase }: { phase: UpdatePhase }) {
 
 function AskCard() {
   return (
-    <Card className="h-full">
+    <Card data-tone="violet" className="acct-tint h-full">
       <section aria-labelledby="ask-heading" className="space-y-3 p-4">
-        <h2 id="ask-heading" className="flex items-center gap-2 text-sm font-semibold text-ink">
-          <Sparkles aria-hidden className="size-4 text-brand" /> Ask your accountant
+        <h2 id="ask-heading" className="flex items-center gap-2.5 text-sm font-semibold text-ink">
+          <Tile icon={Sparkles} /> Ask your accountant
         </h2>
         <p className="text-xs text-muted">Answers come only from your books and say when costs are missing.</p>
         <div className="flex flex-col gap-2">
           {QUICK_QUESTIONS.map((q) => (
-            <Link key={q} href={`/dashboard/ai-accountant/assistant${qs({ q })}`} className="flex min-h-10 items-center rounded-xl border border-border px-3 py-2 text-sm text-ink hover:bg-surface-soft">
+            <Link key={q} href={`/dashboard/ai-accountant/assistant${qs({ q })}`} className="acct-hover flex min-h-11 items-center rounded-xl border border-border bg-card px-3 py-2 text-sm text-ink">
               {q}
             </Link>
           ))}
@@ -53,7 +54,7 @@ function AskCard() {
 }
 
 export default function AiAccountantOverviewPage() {
-  const overview = useQuery({ queryKey: ["ai-accountant", "overview"], queryFn: () => api<Overview>("/api/v1/ai-accountant") });
+  const overview = useQuery(overviewQuery<Overview>());
   const { data, isError } = overview;
   const update = useBooksUpdate({ from: data?.lastSyncedAt, failed: isError });
   const unanswered = (update.status ?? data)?.gst.answered === false;
@@ -70,11 +71,14 @@ export default function AiAccountantOverviewPage() {
     }
     if (!data || (!data.lastSyncedAt && update.phase === "loading")) {
       return (
+        <>
         <div className="grid gap-3 md:grid-cols-3">
           {[0, 1, 2].map((index) => (
-            <Skeleton key={index} className="h-36 w-full rounded-2xl" />
+            <Skeleton key={index} className="h-40 w-full rounded-2xl" />
           ))}
         </div>
+        <Skeleton className="h-72 w-full rounded-2xl" />
+        </>
       );
     }
     if (!data.lastSyncedAt) {

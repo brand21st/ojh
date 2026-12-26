@@ -7,6 +7,7 @@ import GstPage from "@/app/(site)/dashboard/ai-accountant/gst/page";
 import { AccountantShell } from "@/components/ai-accountant/shell";
 
 const api = vi.fn();
+vi.mock("next/navigation", async (original) => ({ ...(await original<object>()), useRouter: () => ({ prefetch: () => undefined }) }));
 vi.mock("@/lib/hooks/use-api", async (original) => ({ ...(await original<object>()), api: (...args: unknown[]) => api(...args) }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));

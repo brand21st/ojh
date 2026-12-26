@@ -9,6 +9,8 @@ import {
 } from "@/lib/dashboard/billing-announcement";
 import { organizationHasPaidPlan, pickDashboardTopBanner } from "@/lib/dashboard/top-banner";
 import { getOrganizationEntitlements } from "@/modules/billing/entitlements";
+import { getRequestAuthUser } from "@/lib/supabase/request-auth";
+import { getRequestWorkspaceId } from "@/lib/supabase/request-workspace";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { siteConfig } from "@/lib/site-config";
 
@@ -43,32 +45,24 @@ async function loadAnnouncementPlans(): Promise<AnnouncementPlan[]> {
 async function loadTopAnnouncement() {
   const phase = billingAnnouncementPhase(new Date());
   try {
-    const supabase = await createServerSupabase();
-    const { data: auth } = await supabase.auth.getUser();
-    if (auth.user) {
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("active_organization_id")
-        .eq("id", auth.user.id)
-        .maybeSingle();
-      const organizationId = profile?.active_organization_id as string | null;
-      if (organizationId) {
-        const entitlements = await getOrganizationEntitlements(supabase, organizationId);
-        const banner = pickDashboardTopBanner({
-          phase,
+    const { supabase } = await getRequestAuthUser();
+    const organizationId = await getRequestWorkspaceId();
+    if (organizationId) {
+      const entitlements = await getOrganizationEntitlements(supabase, organizationId);
+      const banner = pickDashboardTopBanner({
+        phase,
+        trialLive: entitlements.trial,
+        trialEnd: entitlements.trialEnd,
+        trialCohort: entitlements.trialCohort,
+        paidPlan: organizationHasPaidPlan({
+          status: entitlements.status,
           trialLive: entitlements.trial,
-          trialEnd: entitlements.trialEnd,
-          trialCohort: entitlements.trialCohort,
-          paidPlan: organizationHasPaidPlan({
-            status: entitlements.status,
-            trialLive: entitlements.trial,
-            coverageEnded: entitlements.coverageEnded,
-          }),
-        });
-        if (banner.kind === "none") return null;
-        if (banner.kind === "trial") {
-          return <TrialStatusBar {...banner.copy} />;
-        }
+          coverageEnded: entitlements.coverageEnded,
+        }),
+      });
+      if (banner.kind === "none") return null;
+      if (banner.kind === "trial") {
+        return <TrialStatusBar {...banner.copy} />;
       }
     }
   } catch {

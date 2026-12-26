@@ -19,6 +19,7 @@ import {
   type ItemFields,
 } from "@/components/ai-accountant/item-cost-edits";
 import { forgetUnsavedNotice, saveItemCosts, tellUnsaved, unsavedRows, updateEdits, useItemCosts, type AppliesFrom } from "@/components/ai-accountant/item-cost-store";
+import { Meter } from "@/components/ai-accountant/look";
 import { td, th } from "@/components/ai-accountant/shared";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -255,8 +256,17 @@ export function ItemCostTable({ owner, items, registered, needsRates, booksFrom,
   if (!rows.length) {
     return <EmptyState icon={PackageOpen} title="Nothing shipped in the last 90 days" description="Products appear here after you book parcels for them. Then you can add what each one costs you." />;
   }
+  const withCost = items.length - missing;
   return (
     <div className={cn("space-y-4", (hasUnsaved || failure) && "pb-28")}>
+      {items.length ? (
+        <div className="acct-tint space-y-2 rounded-2xl border p-4">
+          <p className="text-sm font-medium text-ink">
+            {withCost} of {count(items.length, "product")} {items.length === 1 ? "has" : "have"} a cost
+          </p>
+          <Meter share={withCost / items.length} tone={missing ? undefined : "emerald"} className="h-2" />
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <div className="relative min-w-0 flex-1 basis-60 md:max-w-sm">
           <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
@@ -288,7 +298,7 @@ export function ItemCostTable({ owner, items, registered, needsRates, booksFrom,
 
       {visible.length ? (
         <div className="md:overflow-x-auto md:rounded-xl md:border md:border-border">
-          <table className="w-full text-sm max-md:block">
+          <table className="acct-table w-full text-sm max-md:block">
             <thead className="max-md:sr-only">
               <tr>
                 <th className={th}>Product</th>

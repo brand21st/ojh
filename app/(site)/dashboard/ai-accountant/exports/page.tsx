@@ -3,8 +3,11 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Download } from "lucide-react";
-import { HelpHint, NativeSelect, PeriodPicker, TableShell, td, th, useExport, usePeriod, type ExportKind } from "@/components/ai-accountant/shared";
+import { Download, FileSpreadsheet, History } from "lucide-react";
+import { Tile } from "@/components/ai-accountant/look";
+import { exportsQuery } from "@/components/ai-accountant/queries";
+import { RowsSkeleton } from "@/components/ai-accountant/skeletons";
+import { HelpHint, LoadFailed, NativeSelect, PeriodPicker, TableShell, td, th, useExport, usePeriod, type ExportKind, phoneLine, wide } from "@/components/ai-accountant/shared";
 import { StatusBadge } from "@/components/dashboard/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,7 +36,7 @@ export default function ExportsPage() {
   const choice = KINDS.find((k) => k.kind === kind)!;
   const [format, setFormat] = useState<"CSV" | "XLSX" | "XML">("XLSX");
   const run = useExport();
-  const list = useQuery({ queryKey: ["ai-accountant", "exports", run.data?.id], queryFn: () => api<{ exports: ExportRow[] }>("/api/v1/ai-accountant/exports") });
+  const list = useQuery(exportsQuery<{ exports: ExportRow[] }>(run.data?.id));
   const effectiveFormat = choice.formats.includes(format) ? format : choice.formats[0]!;
   const download = async (id: string) => {
     try {
@@ -48,7 +51,8 @@ export default function ExportsPage() {
     <div className="space-y-4">
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-1">
+          <CardTitle className="flex items-center gap-2">
+            <Tile icon={FileSpreadsheet} />
             Download for your CA or Tally
             <HelpHint label="Tally import">In Tally Prime, use Import → Masters and Vouchers and pick the XML file. Ledgers are created in standard Tally groups.</HelpHint>
           </CardTitle>
@@ -79,27 +83,40 @@ export default function ExportsPage() {
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>Recent exports</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <Tile icon={History} />
+            Recent exports
+          </CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-3">
+          {list.isError ? (
+            <LoadFailed busy={list.isFetching} onRetry={() => void list.refetch()}>
+              Your exports could not be loaded. {list.error.message}
+            </LoadFailed>
+          ) : null}
           <TableShell>
             <thead>
               <tr>
-                <th className={th}>Created</th>
+                <th className={cn(th, wide)}>Created</th>
                 <th className={th}>Report</th>
-                <th className={th}>Period</th>
+                <th className={cn(th, wide)}>Period</th>
                 <th className={th}>Status</th>
                 <th className={th} />
               </tr>
             </thead>
             <tbody>
+              {list.isPending ? <RowsSkeleton columns={5} rows={3} /> : null}
               {(list.data?.exports ?? []).map((row) => (
                 <tr key={row.id}>
-                  <td className={td}>{formatDate(row.created_at, true)}</td>
+                  <td className={cn(td, wide)}>{formatDate(row.created_at, true)}</td>
                   <td className={td}>
                     {KINDS.find((k) => k.kind === row.kind)?.label ?? row.kind} · {row.format}
+                    <span className={phoneLine}>
+                      {row.period_from} to {row.period_to}
+                    </span>
+                    <span className={phoneLine}>Made {formatDate(row.created_at, true)}</span>
                   </td>
-                  <td className={cn(td, "text-xs text-muted")}>
+                  <td className={cn(td, wide, "text-xs text-muted")}>
                     {row.period_from} to {row.period_to}
                   </td>
                   <td className={td}>

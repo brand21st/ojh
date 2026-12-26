@@ -5,11 +5,14 @@ import { useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowRight, RefreshCw } from "lucide-react";
+import { ArrowRight, CalendarRange, KeyRound, Landmark, PackageSearch, Percent, RefreshCw, Sparkles, Zap, type LucideIcon } from "lucide-react";
 import { MISSING_COSTS_HREF, MISSING_RATES_HREF } from "@/components/ai-accountant/features";
+import { Meter, Tile, type Tone } from "@/components/ai-accountant/look";
+import { settingsQuery } from "@/components/ai-accountant/queries";
+import { PageSkeleton } from "@/components/ai-accountant/skeletons";
 import { useQueueUpdate } from "@/components/ai-accountant/overview/books-update";
 import { useAccountantStatus, useReadOnly } from "@/components/ai-accountant/shell";
-import { GST_RATES, HelpHint, NativeSelect, istToday } from "@/components/ai-accountant/shared";
+import { GST_RATES, HelpHint, LoadFailed, NativeSelect, istToday } from "@/components/ai-accountant/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -35,22 +38,24 @@ type Workspace = {
 };
 
 const SECTIONS = [
-  { id: "gst", label: "Business & GST" },
-  { id: "tax", label: "Tax defaults" },
-  { id: "books", label: "Financial year & books" },
-  { id: "products", label: "Product costs" },
-  { id: "automation", label: "Automation" },
-  { id: "assistant", label: "AI assistant" },
-  { id: "access", label: "Plan & access" },
-] as const;
+  { id: "gst", label: "Business & GST", icon: Landmark, tone: "fuchsia" },
+  { id: "tax", label: "Tax defaults", icon: Percent, tone: "orange" },
+  { id: "books", label: "Financial year & books", icon: CalendarRange, tone: "teal" },
+  { id: "products", label: "Product costs", icon: PackageSearch, tone: "blue" },
+  { id: "automation", label: "Automation", icon: Zap, tone: "amber" },
+  { id: "assistant", label: "AI assistant", icon: Sparkles, tone: "violet" },
+  { id: "access", label: "Plan & access", icon: KeyRound, tone: "emerald" },
+] as const satisfies ReadonlyArray<{ id: string; label: string; icon: LucideIcon; tone: Tone }>;
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(2000, i, 1)).toLocaleString("en-IN", { month: "long", timeZone: "UTC" }));
 
-function Section({ id, title, description, children }: { id: string; title: string; description: string; children: ReactNode }) {
+function Section({ id, title, description, children }: { id: (typeof SECTIONS)[number]["id"]; title: string; description: string; children: ReactNode }) {
+  const { icon, tone } = SECTIONS.find((section) => section.id === id)!;
   return (
-    <Card id={id} className="scroll-mt-32">
+    <Card id={id} data-tone={tone} className="scroll-mt-32">
       <CardContent className="grid gap-4 p-5 md:grid-cols-[220px_1fr]">
         <div>
+          <Tile icon={icon} className="mb-2" />
           <h2 className="text-sm font-semibold text-ink">{title}</h2>
           <p className="mt-1 text-xs leading-relaxed text-muted">{description}</p>
         </div>
@@ -87,7 +92,7 @@ function Toggle({ checked, onChange, label, description, disabled }: { checked: 
 
 function LinkRow({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <Link href={href} className="flex items-center justify-between rounded-xl border border-border px-3 py-2.5 text-sm text-ink hover:bg-surface-soft">
+    <Link href={href} className="acct-hover flex min-h-11 items-center justify-between rounded-xl border border-border px-3 py-2.5 text-sm text-ink">
       <span>{children}</span>
       <ArrowRight className="size-4 text-muted" />
     </Link>
@@ -95,8 +100,16 @@ function LinkRow({ href, children }: { href: string; children: ReactNode }) {
 }
 
 export default function AccountingSettingsPage() {
-  const workspace = useQuery({ queryKey: ["ai-accountant", "settings"], queryFn: () => api<Workspace>("/api/v1/ai-accountant/settings") });
-  if (!workspace.data) return <Card className="p-6 text-sm text-muted">{workspace.error?.message ?? "Loading settings…"}</Card>;
+  const workspace = useQuery(settingsQuery<Workspace>());
+  if (!workspace.data) {
+    return workspace.isError ? (
+      <LoadFailed busy={workspace.isFetching} onRetry={() => void workspace.refetch()}>
+        Your settings could not be loaded. {workspace.error.message}
+      </LoadFailed>
+    ) : (
+      <PageSkeleton />
+    );
+  }
   // Keyed so the form re-initialises from fresh server data instead of copying it in an effect.
   return <SettingsForm key={JSON.stringify(workspace.data)} workspace={workspace.data} />;
 }
@@ -162,7 +175,8 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
     <div className="grid gap-4 lg:grid-cols-[200px_1fr]">
       <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto lg:sticky lg:top-32 lg:h-fit lg:flex-col">
         {SECTIONS.map((section) => (
-          <a key={section.id} href={`#${section.id}`} className="shrink-0 rounded-lg px-3 py-1.5 text-sm text-muted hover:bg-surface-soft hover:text-ink">
+          <a key={section.id} href={`#${section.id}`} data-tone={section.tone} className="acct-hover flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-3 text-sm text-muted hover:text-ink lg:min-h-9">
+            <section.icon aria-hidden className="acct-text size-4" />
             {section.label}
           </a>
         ))}
@@ -279,7 +293,7 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
           </ul>
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" size="sm" variant="secondary" disabled={readOnly || update.isPending || status?.gst.answered === false} onClick={() => update.mutate({ quiet: false })}>
-              <RefreshCw className={cn("size-4", update.isPending && "animate-spin")} /> Update now
+              <RefreshCw className={cn("size-4", update.isPending && "motion-safe:animate-spin")} /> Update now
             </Button>
             <span className="text-xs text-muted">{status?.gst.answered === false ? "Answer the GST question above and save it first. " : ""}{status?.lastSyncedAt ? `Last updated ${formatDate(status.lastSyncedAt, true)}` : status ? "Never updated" : ""}</span>
           </div>
@@ -288,9 +302,7 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
         <Section id="assistant" title="AI assistant" description="Questions included with your add-on; a question isn't counted if the AI fails to answer.">
           {status ? (
             <div className="space-y-1.5">
-              <div className="h-2 overflow-hidden rounded-full bg-surface-soft">
-                <div className="h-full bg-brand" style={{ width: `${Math.min(100, (status.quota.used / Math.max(1, status.quota.included)) * 100)}%` }} />
-              </div>
+              <Meter share={status.quota.used / Math.max(1, status.quota.included)} className="h-2" />
               <p className="text-sm text-ink">
                 {status.quota.used} of {status.quota.included} used · resets {status.addon.currentPeriodEnd ? formatDate(status.addon.currentPeriodEnd) : "each billing period"}
               </p>

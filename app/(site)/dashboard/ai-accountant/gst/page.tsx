@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { Landmark, Percent } from "lucide-react";
 import { MISSING_RATES_HREF } from "@/components/ai-accountant/features";
+import { Tile } from "@/components/ai-accountant/look";
 import { PastRates } from "@/components/ai-accountant/past-rates";
 import { useReadOnly } from "@/components/ai-accountant/shell";
 import { ExportButtons, HelpHint, Money, NativeSelect, Notes, TableShell, istToday, td, th } from "@/components/ai-accountant/shared";
@@ -77,7 +79,8 @@ export default function GstPage() {
     <div className="space-y-4">
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-1">
+          <CardTitle className="flex items-center gap-2">
+            <Tile icon={Landmark} />
             GST return drafts
             <HelpHint label="GST returns">GSTR-1 lists your sales invoices; GSTR-3B summarises tax collected, input credit and tax payable. These are drafts for you or your CA to file on the GST portal.</HelpHint>
           </CardTitle>
@@ -98,14 +101,14 @@ export default function GstPage() {
             </NativeSelect>
             <Input aria-label="Year" type="number" className="h-10 w-24" value={year} min={2017} max={2100} onChange={(e) => setYear(Number(e.target.value))} />
             <Button size="sm" disabled={readOnly || generate.isPending} onClick={() => generate.mutate()}>
-              Prepare draft
+              {generate.isPending ? "Preparing…" : "Prepare draft"}
             </Button>
             <ExportButtons kind={type} period={period} />
           </div>
           {draft?.status === "INCOMPLETE" ? (
             <Notes notes={["Add your GSTIN in AI Accountant settings to prepare GST drafts."]} />
           ) : draft ? (
-            <div className="space-y-3">
+            <div className="acct-rise space-y-3">
               <div className="flex items-center gap-2 text-sm">
                 <StatusBadge value={draft.status} />
                 <span className="text-muted">
@@ -151,7 +154,7 @@ export default function GstPage() {
               </TableShell>
               {draft.type === "GSTR1" && draft.b2b?.length ? <p className="text-xs text-muted">{draft.b2b.length} B2B invoices to registered buyers are in the export.</p> : null}
               {draft.type === "GSTR3B" ? (
-                <p className="text-sm font-medium text-ink">
+                <p className="acct-tint rounded-xl border px-4 py-3 text-sm font-medium text-ink">
                   Estimated cash payable: <Money paise={draft.totalCashPaise ?? 0} />
                 </p>
               ) : null}
@@ -163,7 +166,10 @@ export default function GstPage() {
 
       <Card id="rates" className="scroll-mt-32">
         <CardHeader>
-          <CardTitle>GST rates and HSN</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <Tile icon={Percent} />
+            GST rates and HSN
+          </CardTitle>
           <CardDescription>
             Set them for each product in{" "}
             <Link href={MISSING_RATES_HREF} className="font-medium text-brand hover:underline">

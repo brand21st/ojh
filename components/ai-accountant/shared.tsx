@@ -4,10 +4,12 @@ import { useId, useMemo, useState, type ReactNode, type SelectHTMLAttributes } f
 import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Download, Info } from "lucide-react";
+import { ArrowRight, Download, Info, type LucideIcon } from "lucide-react";
+import { Tile, type Tone } from "@/components/ai-accountant/look";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { formatNumber, formatPaise } from "@/lib/format";
 import { api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
@@ -83,9 +85,11 @@ export function PeriodPicker({ value, onChange }: { value: Period; onChange: (pe
         ))}
         <option value="custom">Custom</option>
       </NativeSelect>
-      <Input type="date" aria-label="From" className="h-10 w-auto" value={value.from} max={value.to} onChange={(e) => e.target.value && onChange({ ...value, from: e.target.value })} />
+      <div className="flex items-center gap-2 max-sm:w-full">
+      <Input type="date" aria-label="From" className="h-10 w-auto min-w-0 max-sm:flex-1 max-sm:px-2" value={value.from} max={value.to} onChange={(e) => e.target.value && onChange({ ...value, from: e.target.value })} />
       <span className="text-xs text-muted">to</span>
-      <Input type="date" aria-label="To" className="h-10 w-auto" value={value.to} min={value.from} onChange={(e) => e.target.value && onChange({ ...value, to: e.target.value })} />
+      <Input type="date" aria-label="To" className="h-10 w-auto min-w-0 max-sm:flex-1 max-sm:px-2" value={value.to} min={value.from} onChange={(e) => e.target.value && onChange({ ...value, to: e.target.value })} />
+      </div>
     </div>
   );
 }
@@ -97,23 +101,29 @@ export function qs(params: Record<string, string | number | null | undefined>) {
   return text ? `?${text}` : "";
 }
 
-export function Kpi({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "good" | "bad" | "warn" }) {
+/** One figure. `loading` keeps its place, so that a zero is always a real one. */
+export function Kpi({ label, value, hint, tone, colour, icon, loading }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "good" | "bad" | "warn"; colour?: Tone; icon?: LucideIcon; loading?: boolean }) {
   return (
-    <Card>
-      <CardContent className="space-y-1 p-4">
+    <Card data-tone={colour} className="acct-tint flex items-start gap-3 p-4">
+      {icon ? <Tile icon={icon} className="size-9" /> : null}
+      <div className="min-w-0 space-y-1" aria-busy={loading || undefined}>
         <p className="text-xs font-medium text-muted">{label}</p>
-        <p
-          className={cn(
-            "text-xl font-semibold tabular-nums text-ink",
-            tone === "good" && "text-emerald-600",
-            tone === "bad" && "text-rose-600",
-            tone === "warn" && "text-amber-600"
-          )}
-        >
-          {value}
-        </p>
-        {hint ? <p className="text-xs text-muted">{hint}</p> : null}
-      </CardContent>
+        {loading ? (
+          <Skeleton className="h-7 w-24" />
+        ) : (
+          <p
+            className={cn(
+              "text-xl font-semibold tabular-nums text-ink",
+              tone === "good" && "text-emerald-700 dark:text-emerald-300",
+              tone === "bad" && "text-rose-700 dark:text-rose-300",
+              tone === "warn" && "text-amber-800 dark:text-amber-300"
+            )}
+          >
+            {value}
+          </p>
+        )}
+        {hint && !loading ? <p className="text-xs text-muted">{hint}</p> : null}
+      </div>
     </Card>
   );
 }
@@ -121,7 +131,7 @@ export function Kpi({ label, value, hint, tone }: { label: string; value: ReactN
 export function Money({ paise, className }: { paise: number | null | undefined; className?: string }) {
   const negative = typeof paise === "number" && paise < 0;
   // `|| 0` also turns -0 into 0, which would show as "-₹0.00".
-  return <span className={cn("tabular-nums", negative && "text-rose-600", className)}>{formatPaise(paise || 0)}</span>;
+  return <span className={cn("whitespace-nowrap tabular-nums", negative && "text-rose-600", className)}>{formatPaise(paise || 0)}</span>;
 }
 
 /** An amount whose minus sign is also read out loud. Zero never has one, not even -0. */
@@ -143,8 +153,9 @@ export function countOf(count: number, one: string, many = `${one}s`) {
 
 export function TextLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <Link href={href} className="inline-flex min-h-10 items-center text-sm font-medium text-brand hover:underline">
+    <Link href={href} className="acct-text group inline-flex min-h-11 items-center gap-1 text-sm font-medium hover:underline sm:min-h-10">
       {children}
+      <ArrowRight aria-hidden className="size-3.5 transition-transform duration-200 motion-safe:group-hover:translate-x-0.5" />
     </Link>
   );
 }
@@ -210,13 +221,16 @@ export function ExportButtons({ kind, period, formats = ["XLSX", "CSV"] }: { kin
 export function TableShell({ children }: { children: ReactNode }) {
   return (
     <div className="overflow-x-auto rounded-xl border border-border">
-      <table className="w-full min-w-[560px] text-sm">{children}</table>
+      <table className="acct-table w-full text-sm sm:min-w-[560px]">{children}</table>
     </div>
   );
 }
 
-export const th = "bg-surface-soft px-3 py-2 text-left text-xs font-medium text-muted";
+export const th = "acct-th px-3 py-2 text-left text-xs font-medium text-muted";
 export const td = "border-t border-border px-3 py-2 align-top";
+/** A column that a phone has no room for. Its value goes in a `phoneLine` of the row instead. */
+export const wide = "max-sm:hidden";
+export const phoneLine = "block text-xs font-normal text-muted sm:hidden";
 
 export const CATEGORY_LABELS: Record<string, string> = {
   inventory: "Inventory / stock",
@@ -256,7 +270,7 @@ export function HelpHint({ label, children }: { label: string; children: ReactNo
         aria-describedby={open ? id : undefined}
         onClick={() => setOpen((v) => !v)}
         onBlur={() => setOpen(false)}
-        className="inline-flex size-5 items-center justify-center rounded-full text-muted hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/30"
+        className="acct-hint relative inline-flex size-5 items-center justify-center rounded-full text-muted hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/30"
       >
         <Info className="size-3.5" />
       </button>

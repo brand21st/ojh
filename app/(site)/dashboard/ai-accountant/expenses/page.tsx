@@ -3,7 +3,10 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Paperclip, Plus, Trash2 } from "lucide-react";
+import { ListChecks, Paperclip, PieChart, Plus, ReceiptIndianRupee, Trash2 } from "lucide-react";
+import { Segmented } from "@/components/ai-accountant/look";
+import { spendingQuery } from "@/components/ai-accountant/queries";
+import { RowsSkeleton } from "@/components/ai-accountant/skeletons";
 import { useReadOnly } from "@/components/ai-accountant/shell";
 import {
   CATEGORY_LABELS,
@@ -11,17 +14,19 @@ import {
   GST_RATES,
   HelpHint,
   Kpi,
+  LoadFailed,
   Money,
   NativeSelect,
   PAYMENT_LABELS,
   PeriodPicker,
   TableShell,
   istToday,
-  qs,
   rupeesToPaiseInput,
   td,
   th,
   usePeriod,
+  phoneLine,
+  wide,
 } from "@/components/ai-accountant/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,6 +34,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/hooks/use-api";
+import { formatPaise } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type Expense = { id: string; incurred_on: string; category: string; vendor_name: string | null; amount_paise: number; tax_paise: number; memo: string | null; payment_account_key: string; receipt_path: string | null };
@@ -245,7 +251,7 @@ function ReceiptButton({ resource, id, path, readOnly }: { resource: "expenses" 
         disabled={(!path && readOnly) || upload.isPending}
         onClick={() => (path ? open() : input.current?.click())}
       >
-        <Paperclip className={cn("size-4", path && "text-brand")} />
+        <Paperclip className={cn("size-4", path && "acct-text")} />
       </Button>
     </>
   );
@@ -257,43 +263,48 @@ export default function ExpensesPage() {
   const [tab, setTab] = useState<"expenses" | "purchases">("expenses");
   const [open, setOpen] = useState(false);
   const { period, setPeriod } = usePeriod("this_month");
-  const list = useQuery({
-    queryKey: ["ai-accountant", tab, period.from, period.to],
-    queryFn: () =>
-      api<{ expenses?: Expense[]; purchases?: Purchase[]; count: number; totalPaise: number; itcPaise?: number; byCategory?: Record<string, number> }>(
-        `/api/v1/ai-accountant/${tab}${qs(period)}`
-      ),
-  });
+  const list = useQuery(
+    spendingQuery<{ expenses?: Expense[]; purchases?: Purchase[]; count: number; totalPaise: number; itcPaise?: number; byCategory?: Record<string, number> }>(tab, period)
+  );
   const remove = useMutation({
     mutationFn: (id: string) => api(`/api/v1/ai-accountant/${tab}/${id}`, { method: "DELETE" }),
     onSuccess: () => (toast.success("Removed and reversed in the ledger."), client.invalidateQueries({ queryKey: ["ai-accountant"] })),
     onError: (error: Error) => toast.error(error.message),
   });
   const shown = (tab === "expenses" ? list.data?.expenses : list.data?.purchases)?.length ?? 0;
+  // A dash after a failure: a zero would look like an answer.
+  const figure = (paise: number | undefined) => (paise === undefined ? "—" : <Money paise={paise} />);
   const topCategory = Object.entries(list.data?.byCategory ?? {}).sort((a, b) => b[1] - a[1])[0];
 
   return (
     <div className="space-y-4">
+      {list.isError ? (
+        <LoadFailed busy={list.isFetching} onRetry={() => void list.refetch()}>
+          {tab === "expenses" ? "Your expenses" : "Your purchases"} could not be loaded. {list.error.message}
+        </LoadFailed>
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-3">
-        <Kpi label={tab === "expenses" ? "Expenses in period" : "Purchases in period"} value={<Money paise={list.data?.totalPaise ?? 0} />} />
+        <Kpi label={tab === "expenses" ? "Expenses in period" : "Purchases in period"} icon={ReceiptIndianRupee} loading={list.isPending} value={figure(list.data?.totalPaise)} />
         {tab === "expenses" ? (
-          <Kpi label="Largest category" value={topCategory ? CATEGORY_LABELS[topCategory[0]] ?? topCategory[0] : "—"} hint={topCategory ? <Money paise={topCategory[1]} /> : undefined} />
+          <Kpi label="Largest category" icon={PieChart} colour="violet" loading={list.isPending} value={topCategory ? CATEGORY_LABELS[topCategory[0]] ?? topCategory[0] : "—"} hint={topCategory ? <Money paise={topCategory[1]} /> : undefined} />
         ) : (
-          <Kpi label="Input tax credit" value={<Money paise={list.data?.itcPaise ?? 0} />} hint="From eligible supplier invoices" />
+          <Kpi label="Input tax credit" icon={PieChart} colour="violet" loading={list.isPending} value={figure(list.data?.itcPaise)} hint="From eligible supplier invoices" />
         )}
-        <Kpi label="Entries" value={list.data?.count ?? 0} />
+        <Kpi label="Entries" icon={ListChecks} colour="blue" loading={list.isPending} value={list.data?.count ?? "—"} />
       </div>
       <Card>
         <CardHeader className="gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex gap-1 rounded-xl border border-border p-1">
-              {(["expenses", "purchases"] as const).map((key) => (
-                <button key={key} type="button" onClick={() => setTab(key)} className={cn("rounded-lg px-3 py-1.5 text-sm", tab === key ? "bg-surface-soft font-medium text-ink" : "text-muted hover:text-ink")}>
-                  {key === "expenses" ? "Expenses" : "Purchase invoices"}
-                </button>
-              ))}
-            </div>
-            <div className="flex gap-2">
+            <Segmented
+              label="What to show"
+              value={tab}
+              onChange={setTab}
+              options={[
+                { key: "expenses", label: "Expenses" },
+                { key: "purchases", label: "Purchase invoices" },
+              ]}
+            />
+            <div className="flex flex-wrap gap-2">
               {tab === "expenses" ? <ExportButtons kind="EXPENSES" period={period} /> : null}
               <Button size="sm" disabled={readOnly} onClick={() => setOpen(true)}>
                 <Plus className="size-4" /> {tab === "expenses" ? "Add expense" : "Add purchase"}
@@ -309,38 +320,43 @@ export default function ExpensesPage() {
             <thead>
               {tab === "expenses" ? (
                 <tr>
-                  <th className={th}>Date</th>
+                  <th className={cn(th, wide)}>Date</th>
                   <th className={th}>Category</th>
-                  <th className={th}>Vendor</th>
-                  <th className={th}>Paid from</th>
+                  <th className={cn(th, wide)}>Vendor</th>
+                  <th className={cn(th, wide)}>Paid from</th>
                   <th className={cn(th, "text-right")}>Amount</th>
-                  <th className={cn(th, "text-right")}>GST credit</th>
+                  <th className={cn(th, wide, "text-right")}>GST credit</th>
                   <th className={th} />
                 </tr>
               ) : (
                 <tr>
-                  <th className={th}>Date</th>
+                  <th className={cn(th, wide)}>Date</th>
                   <th className={th}>Supplier</th>
-                  <th className={th}>Invoice</th>
-                  <th className={cn(th, "text-right")}>Taxable</th>
-                  <th className={cn(th, "text-right")}>GST</th>
+                  <th className={cn(th, wide)}>Invoice</th>
+                  <th className={cn(th, wide, "text-right")}>Taxable</th>
+                  <th className={cn(th, wide, "text-right")}>GST</th>
                   <th className={cn(th, "text-right")}>Total</th>
                   <th className={th} />
                 </tr>
               )}
             </thead>
             <tbody>
+              {list.isPending ? <RowsSkeleton columns={7} /> : null}
               {tab === "expenses"
                 ? (list.data?.expenses ?? []).map((row) => (
                     <tr key={row.id}>
-                      <td className={td}>{row.incurred_on}</td>
-                      <td className={td}>{CATEGORY_LABELS[row.category] ?? row.category}</td>
-                      <td className={td}>{row.vendor_name ?? "—"}</td>
-                      <td className={cn(td, "text-xs text-muted")}>{PAYMENT_LABELS[row.payment_account_key] ?? row.payment_account_key}</td>
+                      <td className={cn(td, wide)}>{row.incurred_on}</td>
+                      <td className={td}>
+                        {CATEGORY_LABELS[row.category] ?? row.category}
+                        <span className={phoneLine}>{[row.incurred_on, row.vendor_name, PAYMENT_LABELS[row.payment_account_key] ?? row.payment_account_key].filter(Boolean).join(" · ")}</span>
+                        {row.tax_paise ? <span className={phoneLine}>GST credit {formatPaise(row.tax_paise)}</span> : null}
+                      </td>
+                      <td className={cn(td, wide)}>{row.vendor_name ?? "—"}</td>
+                      <td className={cn(td, wide, "text-xs text-muted")}>{PAYMENT_LABELS[row.payment_account_key] ?? row.payment_account_key}</td>
                       <td className={cn(td, "text-right")}>
                         <Money paise={row.amount_paise} />
                       </td>
-                      <td className={cn(td, "text-right text-muted")}>{row.tax_paise ? <Money paise={row.tax_paise} /> : "—"}</td>
+                      <td className={cn(td, wide, "text-right text-muted")}>{row.tax_paise ? <Money paise={row.tax_paise} /> : "—"}</td>
                       <td className={cn(td, "whitespace-nowrap text-right")}>
                         <ReceiptButton resource="expenses" id={row.id} path={row.receipt_path} readOnly={readOnly} />
                         <Button size="icon-xs" variant="ghost" aria-label="Delete expense" disabled={readOnly || remove.isPending} onClick={() => confirm("Delete this expense? The ledger entry will be reversed.") && remove.mutate(row.id)}>
@@ -351,16 +367,21 @@ export default function ExpensesPage() {
                   ))
                 : (list.data?.purchases ?? []).map((row) => (
                     <tr key={row.id}>
-                      <td className={td}>{row.invoice_date}</td>
+                      <td className={cn(td, wide)}>{row.invoice_date}</td>
                       <td className={td}>
                         {row.vendor_name}
                         {row.gstin ? <span className="block text-xs text-muted">{row.gstin}</span> : null}
+                        <span className={phoneLine}>{[row.invoice_date, row.invoice_number].filter(Boolean).join(" · ")}</span>
+                        <span className={phoneLine}>
+                          Taxable {formatPaise(row.taxable_paise)}, GST {formatPaise(row.cgst_paise + row.sgst_paise + row.igst_paise)}
+                          {row.itc_eligible ? "" : ", no ITC"}
+                        </span>
                       </td>
-                      <td className={td}>{row.invoice_number ?? "—"}</td>
-                      <td className={cn(td, "text-right")}>
+                      <td className={cn(td, wide)}>{row.invoice_number ?? "—"}</td>
+                      <td className={cn(td, wide, "text-right")}>
                         <Money paise={row.taxable_paise} />
                       </td>
-                      <td className={cn(td, "text-right")}>
+                      <td className={cn(td, wide, "text-right")}>
                         <Money paise={row.cgst_paise + row.sgst_paise + row.igst_paise} />
                         {!row.itc_eligible ? <span className="block text-xs text-muted">No ITC</span> : null}
                       </td>

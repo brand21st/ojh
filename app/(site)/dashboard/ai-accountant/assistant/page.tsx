@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Plus, Send, Sparkles, Wrench } from "lucide-react";
+import { Meter, Tile } from "@/components/ai-accountant/look";
+import { books, threadsQuery } from "@/components/ai-accountant/queries";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
@@ -55,13 +57,9 @@ export default function AssistantPage() {
   const setQuestion = (value: string) => setDraft(value);
   const [pending, setPending] = useState<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  const threads = useQuery({
-    queryKey: ["ai-accountant", "threads"],
-    queryFn: () => api<{ threads: Thread[]; quota: Quota }>("/api/v1/ai-accountant/assistant/threads"),
-  });
+  const threads = useQuery(threadsQuery<{ threads: Thread[]; quota: Quota }>());
   const thread = useQuery({
-    queryKey: ["ai-accountant", "thread", threadId],
-    queryFn: () => api<{ messages: Message[] }>(`/api/v1/ai-accountant/assistant/threads/${threadId}`),
+    ...books<{ messages: Message[] }>(["thread", threadId ?? undefined], `/assistant/threads/${threadId}`),
     enabled: Boolean(threadId),
   });
   const ask = useMutation({
@@ -102,9 +100,7 @@ export default function AssistantPage() {
           </Button>
           {quota ? (
             <div className="px-1 py-2">
-              <div className="h-1.5 overflow-hidden rounded-full bg-surface-soft">
-                <div className="h-full bg-brand" style={{ width: `${Math.min(100, (quota.used / Math.max(1, quota.included)) * 100)}%` }} />
-              </div>
+              <Meter share={quota.remaining / Math.max(1, quota.included)} />
               <p className="mt-1 text-xs text-muted">
                 {quota.remaining} of {quota.included} questions left this period
               </p>
@@ -116,7 +112,7 @@ export default function AssistantPage() {
                 key={t.id}
                 type="button"
                 onClick={() => setThreadId(t.id)}
-                className={cn("block w-full truncate rounded-lg px-2 py-1.5 text-left text-sm", threadId === t.id ? "bg-surface-soft text-ink" : "text-muted hover:text-ink")}
+                className={cn("block min-h-10 w-full truncate rounded-lg px-2 text-left text-sm transition-colors", threadId === t.id ? "acct-active font-medium" : "text-muted hover:text-ink")}
               >
                 {t.title || "Untitled"}
               </button>
@@ -130,16 +126,16 @@ export default function AssistantPage() {
           <div className="flex-1 space-y-4 overflow-y-auto">
             {!messages.length && !pending ? (
               <div className="space-y-4 py-6">
-                <div className="flex items-center gap-2 text-ink">
-                  <Sparkles className="size-5 text-brand" />
-                  <p className="font-medium">Ask about your books</p>
+                <div className="flex items-center gap-3 text-ink">
+                  <Tile icon={Sparkles} className="size-10 rounded-xl" />
+                  <p className="text-base font-semibold">Ask about your books</p>
                 </div>
                 <p className="max-w-xl text-sm text-muted">
                   Answers come only from your PostBus ledger, GST drafts, COD reconciliation and expenses. Unverified figures are flagged, and GST answers are drafts to confirm with your CA.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {SUGGESTIONS.map((s) => (
-                    <button key={s} type="button" disabled={exhausted || ask.isPending} onClick={() => submit(s)} className="rounded-full border border-border px-3 py-1.5 text-xs text-ink hover:bg-surface-soft disabled:opacity-50">
+                    <button key={s} type="button" disabled={exhausted || ask.isPending} onClick={() => submit(s)} className="acct-hover min-h-11 rounded-2xl border border-border px-4 py-2 text-left text-sm text-ink disabled:opacity-50 sm:min-h-10">
                       {s}
                     </button>
                   ))}
@@ -147,8 +143,8 @@ export default function AssistantPage() {
               </div>
             ) : null}
             {messages.map((message) => (
-              <div key={message.id} className={cn("flex", message.role === "user" ? "justify-end" : "justify-start")}>
-                <div className={cn("max-w-[85%] rounded-2xl px-4 py-2.5 text-sm", message.role === "user" ? "bg-brand text-white" : "border border-border bg-card text-ink")}>
+              <div key={message.id} className={cn("acct-rise flex", message.role === "user" ? "justify-end" : "justify-start")}>
+                <div className={cn("max-w-[85%] rounded-2xl px-4 py-2.5 text-sm", message.role === "user" ? "acct-tile" : "acct-tint border text-ink")}>
                   <p className="whitespace-pre-wrap">{message.content?.text}</p>
                   {message.role === "assistant" && message.tool_calls?.length ? (
                     <div className="mt-2 flex flex-wrap gap-1">
@@ -166,10 +162,17 @@ export default function AssistantPage() {
             {pending ? (
               <>
                 <div className="flex justify-end">
-                  <div className="max-w-[85%] rounded-2xl bg-brand px-4 py-2.5 text-sm text-white">{pending}</div>
+                  <div className="acct-tile acct-rise max-w-[85%] rounded-2xl px-4 py-2.5 text-sm">{pending}</div>
                 </div>
                 <div className="flex justify-start">
-                  <div className="rounded-2xl border border-border px-4 py-2.5 text-sm text-muted">Checking your books…</div>
+                  <div role="status" className="acct-tint acct-rise flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-sm text-muted">
+                    Checking your books
+                    <span aria-hidden className="flex gap-1">
+                      {[0, 1, 2].map((dot) => (
+                        <span key={dot} className="acct-dot acct-fill size-1.5 rounded-full" />
+                      ))}
+                    </span>
+                  </div>
                 </div>
               </>
             ) : null}

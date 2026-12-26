@@ -1,6 +1,8 @@
 import { useId, type ReactNode } from "react";
+import { Landmark, TrendingDown, TrendingUp, Truck, type LucideIcon } from "lucide-react";
 import { MISSING_COSTS_HREF, MISSING_RATES_HREF } from "@/components/ai-accountant/features";
 import { gstHint } from "@/components/ai-accountant/gst-hint";
+import { Meter, Tile, type Tone } from "@/components/ai-accountant/look";
 import { Amount, TextLink, countOf } from "@/components/ai-accountant/shared";
 import { Card } from "@/components/ui/card";
 import { formatNumber, formatPaise } from "@/lib/format";
@@ -12,15 +14,18 @@ const SETTINGS = "/dashboard/ai-accountant/settings#gst";
 const COD = "/dashboard/ai-accountant/cod";
 
 /** One question answered: an amount (left out when it is not known), how complete it is and what to do about it. */
-function AnswerCard({ title, paise, children }: { title: string; paise?: number; children: ReactNode }) {
+function AnswerCard({ title, icon, tone, paise, children }: { title: string; icon: LucideIcon; tone: Tone; paise?: number; children: ReactNode }) {
   const id = useId();
   return (
-    <Card>
+    <Card data-tone={tone} className="acct-tint">
       <article aria-labelledby={id} className="flex h-full flex-col gap-1 p-4 text-sm text-muted">
-        <h3 id={id} className="font-medium text-ink">
-          {title}
-        </h3>
-        {paise === undefined ? null : <Amount paise={paise} className="text-2xl font-semibold tracking-tight text-ink" />}
+        <div className="mb-1 flex items-center gap-2.5">
+          <Tile icon={icon} />
+          <h3 id={id} className="font-medium text-ink">
+            {title}
+          </h3>
+        </div>
+        {paise === undefined ? null : <Amount paise={paise} className="text-3xl font-semibold tracking-tight tabular-nums text-ink [overflow-wrap:anywhere]" />}
         {children}
       </article>
     </Card>
@@ -28,7 +33,7 @@ function AnswerCard({ title, paise, children }: { title: string; paise?: number;
 }
 
 function Warning({ children }: { children: ReactNode }) {
-  return <p className="font-medium text-amber-700 dark:text-amber-300">{children}</p>;
+  return <p className="font-medium text-amber-800 dark:text-amber-300">{children}</p>;
 }
 
 const codLinkText = (canEdit: boolean) => (canEdit ? "Upload payment report" : "See COD");
@@ -39,9 +44,10 @@ function ProfitCard({ pnl, ordersUntaxed, codWaiting, canEdit }: { pnl: Overview
   const loss = pnl.netProfitPaise < 0;
   const { orders, costed } = pnl.coverage;
   return (
-    <AnswerCard title={loss ? "Loss so far" : "Profit so far"} paise={pnl.netProfitPaise}>
+    <AnswerCard title={loss ? "Loss so far" : "Profit so far"} icon={loss ? TrendingDown : TrendingUp} tone={loss ? "rose" : "emerald"} paise={pnl.netProfitPaise}>
       {costed < orders ? (
         <>
+          <Meter share={costed / orders} className="my-1.5" />
           <Warning>
             Costs missing for {formatNumber(orders - costed)} of {formatNumber(orders)} orders
           </Warning>
@@ -69,11 +75,16 @@ function ProfitCard({ pnl, ordersUntaxed, codWaiting, canEdit }: { pnl: Overview
 
 function CodCard({ cod, canEdit }: { cod: Overview["cod"]; canEdit: boolean }) {
   return (
-    <AnswerCard title="COD still with India Post" paise={cod.totalPaise}>
+    <AnswerCard title="COD still with India Post" icon={Truck} tone="amber" paise={cod.totalPaise}>
       {cod.parcels ? (
         <>
           <p>Not matched to a payment report yet</p>
-          {cod.over30Paise > 0 ? <Warning>{formatPaise(cod.over30Paise)} is over 30 days old</Warning> : null}
+          {cod.over30Paise > 0 ? (
+            <>
+              <Meter share={cod.over30Paise / cod.totalPaise} className="my-1.5" />
+              <Warning>{formatPaise(cod.over30Paise)} is over 30 days old</Warning>
+            </>
+          ) : null}
           <TextLink href={COD}>{codLinkText(canEdit)}</TextLink>
         </>
       ) : (
@@ -84,15 +95,15 @@ function CodCard({ cod, canEdit }: { cod: Overview["cod"]; canEdit: boolean }) {
 }
 
 function GstCard({ gst, gstin, canEdit }: { gst: Overview["gst"]; gstin: string | null | undefined; canEdit: boolean }) {
-  const title = "Keep aside for GST";
+  const head = { title: "Keep aside for GST", icon: Landmark, tone: "violet" } as const;
   const hint = gstHint(gst, gstin);
   if (gst.registered === null || (gst.registered && gst.payablePaise === null && gstin === null)) {
     const ask = gst.registered === null ? "Tell us if you have a GSTIN" : hint;
-    return <AnswerCard title={title}>{canEdit ? <TextLink href={SETTINGS}>{ask}</TextLink> : <p>{gst.registered === null ? hint : "The GSTIN is not added yet"}</p>}</AnswerCard>;
+    return <AnswerCard {...head}>{canEdit ? <TextLink href={SETTINGS}>{ask}</TextLink> : <p>{gst.registered === null ? hint : "The GSTIN is not added yet"}</p>}</AnswerCard>;
   }
   if (!gst.registered || gst.payablePaise === null) {
     return (
-      <AnswerCard title={title}>
+      <AnswerCard {...head}>
         <p>{hint}</p>
       </AnswerCard>
     );
@@ -100,7 +111,7 @@ function GstCard({ gst, gstin, canEdit }: { gst: Overview["gst"]; gstin: string 
   // An order that lacks both is counted here only.
   const noState = gst.ordersLeftOut - gst.ordersMissingRate;
   return (
-    <AnswerCard title={title} paise={gst.payablePaise}>
+    <AnswerCard {...head} paise={gst.payablePaise}>
       {gst.ordersLeftOut ? <Warning>{hint}</Warning> : <p>{hint}</p>}
       {gst.ordersMissingRate ? (
         <>

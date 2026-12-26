@@ -1,11 +1,14 @@
 "use client";
 
-import { Fragment, createContext, useContext, useState, type ReactNode } from "react";
+import "./accountant.css";
+import { Fragment, createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
-import { BookOpen, Calculator, CheckCircle2, Circle, Settings2 } from "lucide-react";
-import { FEATURES, FEATURE_GROUPS, GLOSSARY, SETUP_STEP_COPY, featureFor } from "@/components/ai-accountant/features";
+import { usePathname, useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { BookOpen, CheckCircle2, Circle, Settings2 } from "lucide-react";
+import { FEATURES, FEATURE_GROUPS, GLOSSARY, SETUP_STEP_COPY, featureFor, type Feature } from "@/components/ai-accountant/features";
+import { Meter, Tile } from "@/components/ai-accountant/look";
+import { warmTab } from "@/components/ai-accountant/queries";
 import { SideSheet } from "@/components/dashboard/side-sheet";
 import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/format";
@@ -86,6 +89,7 @@ function GuideSheet({ open, onClose, status }: { open: boolean; onClose: () => v
             <h3 className="font-semibold text-ink">
               Setup · {status.setup.done} of {status.setup.total} done
             </h3>
+            <Meter share={status.setup.done / status.setup.total} tone="emerald" />
             {status.setup.steps.map((step) => {
               const copy = SETUP_STEP_COPY[step.key]!;
               return (
@@ -104,8 +108,8 @@ function GuideSheet({ open, onClose, status }: { open: boolean; onClose: () => v
           <section key={group} className="space-y-2">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{group}</h3>
             {FEATURES.filter((f) => f.group === group).map((feature) => (
-              <Link key={feature.key} href={feature.href} onClick={onClose} className="flex gap-3 rounded-xl border border-border p-3 hover:bg-surface-soft">
-                <feature.icon className="mt-0.5 size-4 shrink-0 text-brand" />
+              <Link key={feature.key} href={feature.href} onClick={onClose} data-tone={feature.tone} className="acct-hover flex gap-3 rounded-xl border border-border p-3">
+                <Tile icon={feature.icon} />
                 <span className="min-w-0 space-y-1">
                   <span className="block font-medium text-ink">{feature.label}</span>
                   <span className="block text-muted">{feature.summary}</span>
@@ -135,24 +139,50 @@ function GuideSheet({ open, onClose, status }: { open: boolean; onClose: () => v
   );
 }
 
+/** Loads a tab when the pointer rests on it or it gets the focus, so that it is ready by the click. */
+function useWarmTab() {
+  const client = useQueryClient();
+  const router = useRouter();
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const leave = () => clearTimeout(timer.current);
+  const enter = (feature: Feature) => {
+    leave();
+    // Passing over the tabs on the way to something else loads nothing.
+    timer.current = setTimeout(() => {
+      router.prefetch(feature.href);
+      void warmTab(client, feature.key);
+    }, 80);
+  };
+  return (feature: Feature) => ({ onPointerEnter: () => enter(feature), onFocus: () => enter(feature), onPointerLeave: leave, onBlur: leave });
+}
+
 export function AccountantShell({ accessMode, children }: { accessMode: AccessMode; children: ReactNode }) {
   const pathname = usePathname();
   const [guideOpen, setGuideOpen] = useState(false);
   const status = useAccountantStatus().data;
   const current = featureFor(pathname);
   const periodEnd = status?.addon.currentPeriodEnd;
+  const warm = useWarmTab();
+  const tabs = useRef<HTMLElement>(null);
+
+  // On a phone the open tab can be outside the part of the row that shows.
+  useEffect(() => {
+    const row = tabs.current;
+    const tab = row?.querySelector<HTMLElement>("[aria-current]");
+    if (row && tab && row.scrollWidth > row.clientWidth) row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+    // The counts on the tabs arrive with the status and move the tabs along.
+  }, [current.key, status]);
 
   return (
     <AccessContext.Provider value={accessMode}>
-      <div className="space-y-4">
-        <header className="flex flex-wrap items-center justify-between gap-3">
+      <div data-tone={current.tone} className="space-y-4">
+        <header className="acct-tint flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3 sm:p-4">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-soft text-brand">
-              <Calculator className="size-5" />
-            </div>
+            <Tile key={current.key} icon={current.icon} className="size-11 rounded-xl" />
             <div className="min-w-0">
               <h1 className="text-xl font-semibold leading-tight text-ink sm:text-2xl">AI Accountant</h1>
-              <p className="truncate text-xs text-muted sm:text-sm">{current.summary}</p>
+              <p className="line-clamp-2 text-xs text-muted sm:text-sm">{current.summary}</p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -166,14 +196,14 @@ export function AccountantShell({ accessMode, children }: { accessMode: AccessMo
                 {status.quota.remaining}/{status.quota.included} AI questions left
               </Chip>
             ) : null}
-            <Button size="xs" variant="secondary" className="h-10 sm:h-8" onClick={() => setGuideOpen(true)}>
+            <Button size="xs" variant="secondary" className="h-11 sm:h-9" onClick={() => setGuideOpen(true)}>
               <BookOpen className="size-3.5" /> Guide
             </Button>
             <Link
               href="/dashboard/ai-accountant/settings"
               aria-label="AI Accountant settings"
               title="Settings"
-              className="flex size-10 items-center justify-center rounded-[var(--radius-input)] sm:size-8 border border-border bg-card text-muted hover:text-ink"
+              className="flex size-11 items-center justify-center rounded-[var(--radius-input)] sm:size-9 border border-border bg-card text-muted hover:text-ink"
             >
               <Settings2 className="size-4" />
             </Link>
@@ -187,6 +217,7 @@ export function AccountantShell({ accessMode, children }: { accessMode: AccessMo
         ) : null}
 
         <nav
+          ref={tabs}
           aria-label="AI Accountant sections"
           className="sticky top-16 z-20 -mx-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-b border-border bg-surface/90 px-1 py-1.5 backdrop-blur supports-[backdrop-filter]:bg-surface/75"
         >
@@ -202,12 +233,14 @@ export function AccountantShell({ accessMode, children }: { accessMode: AccessMo
                     href={item.href}
                     aria-current={active ? "page" : undefined}
                     title={item.summary}
+                    data-tone={item.tone}
+                    {...warm(item)}
                     className={cn(
-                      "flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors sm:min-h-0",
-                      active ? "bg-surface-soft font-medium text-ink" : "text-muted hover:bg-surface-soft/60 hover:text-ink"
+                      "relative flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors sm:min-h-9",
+                      active ? "acct-active font-medium" : "text-muted hover:bg-surface-soft/60 hover:text-ink"
                     )}
                   >
-                    <item.icon className={cn("size-4", active && "text-brand")} />
+                    <item.icon aria-hidden className="acct-text size-4" />
                     {item.label}
                     {badge ? (
                       <span
@@ -219,13 +252,14 @@ export function AccountantShell({ accessMode, children }: { accessMode: AccessMo
                         {badge}
                       </span>
                     ) : null}
+                    {active ? <span aria-hidden className="acct-fill acct-grow absolute inset-x-2.5 bottom-0 h-0.5 rounded-full" /> : null}
                   </Link>
                 );
               })}
             </Fragment>
           ))}
         </nav>
-        {children}
+        <div className="acct-page">{children}</div>
       </div>
       <GuideSheet open={guideOpen} onClose={() => setGuideOpen(false)} status={status} />
     </AccessContext.Provider>
