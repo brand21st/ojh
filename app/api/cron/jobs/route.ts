@@ -108,6 +108,16 @@ export async function POST(request: NextRequest) {
         });
       }
     }
+    if (hasAdminClient() && (!jobTypes || jobTypes.includes("label-generation"))) {
+      try {
+        const { requeueStuckLabelJobs } = await import("@/modules/labels/requeue");
+        await requeueStuckLabelJobs(createAdminClient());
+      } catch (labelError) {
+        logError("label.requeue_failed", {
+          message: labelError instanceof Error ? labelError.message : "Label requeue failed.",
+        });
+      }
+    }
     let recovery: { enabled: boolean; recovered: number; skipped: number } | { error: string } = {
       enabled: false,
       recovered: 0,
