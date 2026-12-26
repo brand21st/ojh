@@ -6,7 +6,7 @@ import { logError } from "@/lib/logger";
 import { ensureChartOfAccounts } from "@/modules/ai-accountant/chart";
 import { loadBooksContext } from "@/modules/ai-accountant/books-context";
 import { fetchAll, fetchAllIn } from "@/lib/supabase/fetch-all";
-import { collectCorrections, collectEntries, logProblems, type Collected } from "@/modules/ai-accountant/ledger/collect";
+import { collectCorrections, collectEntries, logProblems, TAX_EVENT, type Collected } from "@/modules/ai-accountant/ledger/collect";
 import { assertBalanced, type PostingEntry, type PostingLine } from "@/modules/ai-accountant/ledger/posting-rules";
 import { istDate } from "@/modules/ai-accountant/period";
 
@@ -136,7 +136,7 @@ export async function postEntries(
 
 /**
  * Brings the books up to date for a date range: sales, postage, product costs, COD remittances and
- * PostBus payments, then returns and corrections of cost and missing GST worked out from what was really posted.
+ * PostBus payments, then returns and corrections of cost and GST worked out from what was really posted.
  * Safe to repeat: each source posts at most once. Throws when a read or a whole batch fails.
  */
 export async function syncLedger(
@@ -237,17 +237,40 @@ function assertRead(error: { message: string } | null) {
   if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not read the journal. Please try again.");
 }
 
+/** The GST added to or corrected on a sale is part of it, so it is reversed with it. The day is that of the sale's reversal. */
+async function reverseTaxFixes(supabase: SupabaseClient, organizationId: string, sale: { id: string; source_id: string }, userId: string, entryDate: string) {
+  const { data: fixes, error } = await supabase
+    .from("journal_entries")
+    .select("id, source_event")
+    .eq("organization_id", organizationId)
+    .eq("source_type", "order")
+    .eq("source_id", sale.source_id);
+  assertRead(error);
+  const ids = (fixes ?? []).filter((row) => TAX_EVENT.test(row.source_event ?? "")).map((row) => row.id as string);
+  if (!ids.length) return;
+  const { data: reversals, error: reversalsError } = await supabase
+    .from("journal_entries")
+    .select("reversal_of, entry_date")
+    .eq("organization_id", organizationId)
+    .in("reversal_of", [sale.id, ...ids]);
+  assertRead(reversalsError);
+  const done = new Map((reversals ?? []).map((row) => [row.reversal_of as string, row.entry_date as string]));
+  for (const id of ids) if (!done.has(id)) await reverseEntry(supabase, organizationId, id, userId, done.get(sale.id) ?? entryDate);
+}
+
 /** Posts a mirror entry, dated today unless told otherwise. The original stays posted; reports net to zero. */
 export async function reverseEntry(supabase: SupabaseClient, organizationId: string, entryId: string, userId: string, entryDate = istDate()) {
   const { data: entry, error: entryError } = await supabase
     .from("journal_entries")
-    .select("id, memo, status, source_type")
+    .select("id, memo, status, source_type, source_id, source_event")
     .eq("organization_id", organizationId)
     .eq("id", entryId)
     .maybeSingle();
   assertRead(entryError);
   if (!entry) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Journal entry not found.");
   if (entry.source_type === "reversal") throw new AppError(ERROR_CODES.CONFLICT, "A reversal cannot be reversed.");
+  // Before the sale: if one fails, the sale can still be reversed again.
+  if (entry.source_type === "order" && entry.source_event === "sale") await reverseTaxFixes(supabase, organizationId, entry, userId, entryDate);
   const { data: lines, error: linesError } = await supabase
     .from("journal_lines")
     .select("debit_paise, credit_paise, memo, party, gst_component, ledger_accounts(code)")

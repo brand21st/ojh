@@ -31,7 +31,7 @@ async function saleGstPaise(supabase: SupabaseClient, organizationId: string, ct
   if (inBooks) return postedPaise;
   // Until the seller says whether GST applies, the store's tax is not counted as profit.
   if (!ctx.gstRegistered && channelTaxPaise > 0 && !(await loadGstAnswered(supabase, organizationId))) return channelTaxPaise;
-  return gstTotal(saleGst(ctx, rateFor, order, lines, soldOn, addressId ? states.get(addressId) ?? null : null));
+  return gstTotal(saleGst(ctx, rateFor, order, lines, soldOn, addressId ? states.get(addressId) ?? null : null).gst);
 }
 
 /**

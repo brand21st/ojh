@@ -121,6 +121,26 @@ describe("runLedgerUpdate", () => {
       expect(w.settings()).toMatchObject({ last_synced_at: after, update_state: { state: "idle" } });
     });
 
+    it.each([
+      ["after the last update", "2026-12-01"],
+      ["in the future", "2027-01-10"],
+      ["today", TODAY],
+    ])("days before the books start are not open, with a start %s", async (_name, start) => {
+      for (const before of ["2026-10-26T06:30:00Z", null]) {
+        const w = workspace([], { settings: { last_synced_at: before, books_start_date: start, update_state: { state: "idle", gst: null } } });
+        w.tables.organization_entitlements = [{ id: "ent", organization_id: ORG, addon_slug: "ai-accountant", status: "ACTIVE", current_period_end: new Date(NOW + 24 * HOUR).toISOString() }];
+        const scan = () => enqueueDueLedgerSyncJobs(w.supabase, new Date(NOW));
+        expect(await scan()).toEqual({ queued: 1 });
+        const job = w.withStatus("QUEUED")[0]!;
+        Object.assign(job, { status: "RUNNING", locked_at: ago(0) });
+        await w.run(job.id as string);
+        expect(w.settings().last_synced_at).toBe(ago(0));
+        // Gone, so that only the date can hold the next one back.
+        w.tables.background_jobs!.length = 0;
+        expect(await scan()).toEqual({ queued: 0 });
+      }
+    });
+
     it("counts from where the first of several jobs began", async () => {
       monthMs = 250_000;
       const w = workspace([jobRow("a", { progress: { from: "2026-11-01", to: TODAY } })]);
@@ -627,10 +647,10 @@ describe("enqueueDueLedgerSyncJobs", () => {
     expect(await enqueue(later)).toEqual({ queued: 1 });
   });
 
-  it("only the latest job counts as a failure", async () => {
-    const failed = jobRow("a", { status: "FAILED", created_at: ago(3 * HOUR), updated_at: ago(2 * HOUR) });
-    const db = due([settingsRow()], [failed, jobRow("b", { status: "SUCCEEDED", created_at: ago(HOUR), updated_at: ago(HOUR) })]);
-    expect(await enqueue(db)).toEqual({ queued: 1 });
+  it("waits 20 hours after an update that finished, whatever date it left", async () => {
+    const done = (hours: number) => jobRow("a", { status: "SUCCEEDED", created_at: ago(30 * HOUR), updated_at: ago(hours * HOUR) });
+    expect(await enqueue(due([settingsRow()], [done(19)]))).toEqual({ queued: 0 });
+    expect(await enqueue(due([settingsRow()], [done(21)]))).toEqual({ queued: 1 });
   });
 
   it("covers more than 1,000 workspaces", async () => {

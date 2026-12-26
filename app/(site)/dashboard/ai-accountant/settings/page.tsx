@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -20,6 +21,7 @@ import { cn } from "@/lib/utils";
 type Workspace = {
   settings: {
     gst_registered: boolean | null;
+    gst_registered_from: string | null;
     tax_inclusive: boolean;
     fiscal_year_start_month: number;
     default_rate_bps: number | null;
@@ -103,7 +105,8 @@ function initialForm(workspace: Workspace) {
   return {
     /** Null until the seller has answered. */
     gstRegistered: s?.gst_registered ?? null,
-    gstRegisteredFrom: istToday(),
+    /** Empty: always. After a saved No there are sales without GST, so it starts today. */
+    gstRegisteredFrom: s?.gst_registered === false ? istToday() : (s?.gst_registered_from ?? ""),
     gstin: r?.gstin ?? "",
     legalName: r?.legal_name ?? "",
     taxInclusive: s?.tax_inclusive ?? true,
@@ -120,10 +123,10 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
   const client = useQueryClient();
   const status = useAccountantStatus().data;
   const initial = initialForm(workspace);
-  const [form, setForm] = useState(initial);
+  // The Yes of the question on the Overview leads here. It is saved with the GSTIN.
+  const choseYes = useSearchParams()?.get("gst") === "yes" && initial.gstRegistered === null;
+  const [form, setForm] = useState(choseYes ? { ...initial, gstRegistered: true } : initial);
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-  // Their earlier sales had no GST, so it matters since when it is charged.
-  const newlyRegistered = initial.gstRegistered === false && form.gstRegistered === true;
   const gstinValid = !form.gstRegistered || /^[0-9]{2}[A-Z0-9]{13}$/.test(form.gstin);
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
 
@@ -133,7 +136,7 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
         method: "PATCH",
         body: JSON.stringify({
           gstRegistered: form.gstRegistered ?? undefined,
-          gstRegisteredFrom: newlyRegistered ? form.gstRegisteredFrom : undefined,
+          gstRegisteredFrom: form.gstRegistered ? form.gstRegisteredFrom || null : undefined,
           gstin: form.gstRegistered ? form.gstin : undefined,
           legalName: form.legalName || undefined,
           taxInclusive: form.taxInclusive,
@@ -183,11 +186,13 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
               <Field id="gstin" label="GSTIN" hint={!gstinValid ? "Enter the 15-character GSTIN." : "Your state is read from the first two digits."}>
                 <Input id="gstin" value={form.gstin} maxLength={15} aria-invalid={!gstinValid} onChange={(e) => set({ gstin: e.target.value.toUpperCase().trim() })} />
               </Field>
-              {newlyRegistered ? (
-                <Field id="gst-from" label="Charging GST from" hint="Sales before this date stay without GST.">
-                  <Input id="gst-from" type="date" value={form.gstRegisteredFrom} onChange={(e) => set({ gstRegisteredFrom: e.target.value })} />
-                </Field>
-              ) : null}
+              <Field
+                id="gst-from"
+                label="Charging GST from"
+                hint="Sales before this date have no GST. Leave it empty if all your sales have GST. A later date does not take out GST that is already in your books."
+              >
+                <Input id="gst-from" type="date" value={form.gstRegisteredFrom} onChange={(e) => set({ gstRegisteredFrom: e.target.value })} />
+              </Field>
               <Field id="legal" label="Legal name">
                 <Input id="legal" value={form.legalName} maxLength={160} onChange={(e) => set({ legalName: e.target.value })} />
               </Field>
@@ -304,7 +309,7 @@ function SettingsForm({ workspace }: { workspace: Workspace }) {
             <Button size="sm" variant="ghost" onClick={() => setForm(initial)}>
               Discard
             </Button>
-            <Button size="sm" disabled={readOnly || save.isPending || !gstinValid || (newlyRegistered && !form.gstRegisteredFrom)} onClick={() => save.mutate()}>
+            <Button size="sm" disabled={readOnly || save.isPending || !gstinValid} onClick={() => save.mutate()}>
               Save settings
             </Button>
           </div>

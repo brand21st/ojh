@@ -150,6 +150,20 @@ describe("an order's GST is the same in the books and the GST draft", () => {
   });
 });
 
+it("an earlier day of charging GST adds it to the sales in between, and a later one removes nothing", async () => {
+  const s = seller({ default_rate_bps: 1800, gst_registered_from: "2026-12-20" });
+  s.sell("a", booked("2026-12-10"));
+  s.sell("b", booked("2026-12-22"));
+  await s.sync();
+  await s.same(DECEMBER, 18000);
+  s.settings.gst_registered_from = null;
+  expect(await s.sync()).toMatchObject({ posted: 1 });
+  await s.same(DECEMBER, 36000);
+  s.settings.gst_registered_from = "2026-12-20";
+  expect(await s.sync()).toMatchObject({ posted: 0 });
+  expect((await s.gst(DECEMBER)).books).toEqual({ cgstPaise: 18000, sgstPaise: 18000, igstPaise: 0 });
+});
+
 describe("GST added to a sale posted without it", () => {
   it("moves the tax out of the sale on its own date, once", async () => {
     const s = seller();
@@ -277,6 +291,158 @@ describe("GST added to a sale posted without it", () => {
     expect(await s.sync()).toMatchObject({ posted: 1100, failed: 0 });
     await s.same(DECEMBER, 1100 * 18000);
   }, 60_000);
+});
+
+describe("the store's tax, once the seller's own rate is known", () => {
+  /** Posted with the store's tax of ₹90, then the seller sets a rate. */
+  async function late(settings: Row = {}, extra: Row = {}) {
+    const s = seller(settings);
+    s.sell("a", booked("2026-11-20"), { tax_amount: "90.00", ...extra });
+    await s.sync(NOVEMBER);
+    return s;
+  }
+
+  it.each([
+    ["higher", 1800, 18000, [["sales", 9000, 0, null], ["gst_output_cgst", 0, 4500, "CGST"], ["gst_output_sgst", 0, 4500, "SGST"]]],
+    ["lower", 500, 5619, [["sales", 0, 3381, null], ["gst_output_cgst", 1691, 0, "CGST"], ["gst_output_sgst", 1690, 0, "SGST"]]],
+    ["0%", 0, 0, [["sales", 0, 9000, null], ["gst_output_cgst", 4500, 0, "CGST"], ["gst_output_sgst", 4500, 0, "SGST"]]],
+  ])("is corrected once to a %s rate, on the day of the sale", async (_name, bps, total, lines) => {
+    const s = await late();
+    expect((await s.gst(NOVEMBER)).books).toEqual({ cgstPaise: 4500, sgstPaise: 4500, igstPaise: 0 });
+    s.settings.default_rate_bps = bps;
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 1, failed: 0 });
+    expect(s.find("a", "tax_fix_1")).toMatchObject({ entry_date: "2026-11-20" });
+    expect(s.lines("a", "tax_fix_1")).toEqual(lines);
+    await s.same(NOVEMBER, total);
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 0, failed: 0 });
+    s.settings.default_rate_bps = 1200;
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 0, failed: 0 });
+    await expect(s.same(NOVEMBER)).rejects.toThrow();
+  });
+
+  it("counts as the seller's rate also when the store had it right", async () => {
+    const s = await late({}, { tax_amount: "180.00" });
+    s.settings.default_rate_bps = 1800;
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 1, failed: 0 });
+    await s.same(NOVEMBER, 18000);
+    s.settings.default_rate_bps = 500;
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 0, failed: 0 });
+  });
+
+  it("is never confused with GST of the seller's rates that happens to be as much", async () => {
+    const s = seller({ default_rate_bps: 1800 });
+    s.sell("a", booked("2026-11-20"), { tax_amount: "180.00" });
+    await s.sync(NOVEMBER);
+    s.settings.default_rate_bps = 500;
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 0, failed: 0 });
+  });
+
+  it("waits until every item has a rate", async () => {
+    const s = seller();
+    s.sell("a", booked("2026-11-20"), { tax_amount: "90.00" }, [{}, { sku: "MUG" }]);
+    await s.sync(NOVEMBER);
+    s.rate("tee", 1800);
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 0 });
+    s.rate("mug", 1800);
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 1 });
+    await s.same(NOVEMBER, 18000);
+  });
+
+  it("is also corrected when it came in by a correction, or between states", async () => {
+    const s = await late({ gst_registered: false });
+    s.settings.gst_registered = true;
+    await s.sync(NOVEMBER);
+    s.settings.default_rate_bps = 1800;
+    // The store's tax was split as inside Kerala; the parcel goes to Goa.
+    s.tables.orders![0]!.shipping_address_id = "goa";
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 1, failed: 0 });
+    expect(s.find("a", "tax_fix_2")).toBeDefined();
+    await s.same(NOVEMBER, 18000);
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 0, failed: 0 });
+  });
+
+  it.each([1800, 500])("ends as the sale would have been posted at %i, also when shipping gave some", async (bps) => {
+    const amounts = { total_amount: "1000.00", shipping_amount: "900.00", tax_amount: "130.00" };
+    const s = await late({}, amounts);
+    const early = seller({ default_rate_bps: bps });
+    early.sell("a", booked("2026-11-20"), amounts);
+    await early.sync(NOVEMBER);
+    s.settings.default_rate_bps = bps;
+    await s.sync(NOVEMBER);
+    for (const key of ["sales", "shipping_income", "gst_output_cgst", "gst_output_sgst"]) expect(s.balance(key), key).toBe(early.balance(key));
+  });
+
+  it("stays for returned orders, entries reversed by hand and sales before the registration", async () => {
+    const s = seller();
+    for (const id of ["back", "sale", "fixed", "early"]) s.sell(id, booked(id === "early" ? "2026-11-02" : "2026-11-20", id === "back" ? returned("2026-11-25") : {}), { tax_amount: "90.00" });
+    await s.sync(NOVEMBER);
+    await s.reverse("sale", "sale");
+    s.settings.gst_registered_from = "2026-11-10";
+    s.settings.default_rate_bps = 1800;
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 1, failed: 0 });
+    await s.reverse("fixed", "tax_fix_1");
+    expect(await s.sync(NOVEMBER)).toMatchObject({ posted: 0, failed: 0 });
+  });
+
+  it("a return mirrors the sale with its correction", async () => {
+    const s = await late();
+    s.settings.default_rate_bps = 500;
+    await s.sync(NOVEMBER);
+    Object.assign(s.parcel("a-p0"), returned("2026-12-05"));
+    await s.sync();
+    await s.same(NOVEMBER, 5619);
+    await s.same(DECEMBER, -5619);
+    expect(s.lines("a", "rto")).toEqual([["accounts_receivable", 0, 118000, null], ["sales_returns", 112381, 0, null], ["gst_output_cgst", 2809, 0, "CGST"], ["gst_output_sgst", 2810, 0, "SGST"]]);
+  });
+});
+
+describe("reversing a sale by hand", () => {
+  it("takes its added tax out too, on the same day, and nothing else", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-20T06:30:00Z"));
+    const s = seller();
+    s.setCosts(["2000-01-01", 5000]);
+    s.sell("a", booked("2026-12-10"), { tax_amount: "90.00" });
+    await s.sync();
+    s.rate("tee", 1800);
+    await s.sync();
+    await s.reverse("a", "sale");
+    const reversals = () => s.tables.journal_entries!.filter((row) => row.source_type === "reversal");
+    expect(reversals().map((row) => row.reversal_of).sort()).toEqual([s.find("a", "sale")!.id, s.find("a", "tax_fix_1")!.id].sort());
+    expect(new Set(reversals().map((row) => row.entry_date))).toEqual(new Set(["2026-12-20"]));
+    for (const key of ["gst_output_cgst", "gst_output_sgst", "accounts_receivable", "sales"]) expect(s.balance(key), key).toBe(0);
+    expect(s.balance("cogs")).toBe(5000);
+    expect(await s.sync()).toMatchObject({ posted: 0, failed: 0 });
+  });
+
+  it("leaves a tax correction that was reversed before as it is, and does not take the sale out with it", async () => {
+    const s = seller();
+    s.sell("a", booked("2026-12-10"));
+    await s.sync();
+    s.rate("tee", 1800);
+    await s.sync();
+    await s.reverse("a", "tax_fix_1");
+    expect(s.balance("sales")).toBe(-118000);
+    await s.reverse("a", "sale");
+    expect(s.tables.journal_entries!.filter((row) => row.source_type === "reversal")).toHaveLength(2);
+    expect(s.balance("sales")).toBe(0);
+  });
+
+  it("still takes the tax out when the sale was reversed first, on the day of that", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-20T06:30:00Z"));
+    const s = seller();
+    s.sell("a", booked("2026-12-10"));
+    await s.sync();
+    s.rate("tee", 1800);
+    await s.sync();
+    await s.reverse("a", "sale");
+    const fix = s.find("a", "tax_fix_1")!.id;
+    s.tables.journal_entries = s.tables.journal_entries!.filter((row) => row.reversal_of !== fix);
+    vi.setSystemTime(new Date("2026-12-24T06:30:00Z"));
+    await s.reverse("a", "sale");
+    expect(s.tables.journal_entries!.find((row) => row.reversal_of === fix)).toMatchObject({ entry_date: "2026-12-20" });
+  });
 });
 
 it("a registered seller from the first visit to books that agree with the GST drafts", async () => {

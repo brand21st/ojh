@@ -26,6 +26,9 @@ export type PostingEntry = {
 
 export type GstSplit = { cgstPaise: number; sgstPaise: number; igstPaise: number };
 
+/** Marks GST that is the store's own figure, not worked out from the seller's rates. Never reword it: posted lines carry it. */
+export const STORE_TAX = "GST from your store";
+
 export const ZERO_GST: GstSplit = { cgstPaise: 0, sgstPaise: 0, igstPaise: 0 };
 
 function dr(accountKey: string, paise: number, extra?: Partial<PostingLine>): PostingLine {
@@ -95,12 +98,13 @@ export function assertBalanced(entry: PostingEntry): PostingEntry {
   return { ...entry, lines };
 }
 
-function gstLines(prefix: "gst_output" | "gst_input", split: GstSplit, side: "D" | "C"): PostingLine[] {
+function gstLines(prefix: "gst_output" | "gst_input", split: GstSplit, side: "D" | "C", memo?: string): PostingLine[] {
   const make = side === "D" ? dr : cr;
+  const extra = memo ? { memo } : {};
   return [
-    make(`${prefix}_cgst`, split.cgstPaise, { gstComponent: "CGST" }),
-    make(`${prefix}_sgst`, split.sgstPaise, { gstComponent: "SGST" }),
-    make(`${prefix}_igst`, split.igstPaise, { gstComponent: "IGST" }),
+    make(`${prefix}_cgst`, split.cgstPaise, { ...extra, gstComponent: "CGST" }),
+    make(`${prefix}_sgst`, split.sgstPaise, { ...extra, gstComponent: "SGST" }),
+    make(`${prefix}_igst`, split.igstPaise, { ...extra, gstComponent: "IGST" }),
   ];
 }
 
@@ -114,6 +118,8 @@ export type OrderSaleInput = {
   codPaise: number;
   /** Output GST on this sale. Zero when the merchant is not GST registered. */
   gst: GstSplit;
+  /** The GST is the store's own figure, because the seller has no rate for every item. */
+  fromStore?: boolean;
   customer?: string | null;
 };
 
@@ -141,7 +147,7 @@ export function orderSaleEntry(input: OrderSaleInput): PostingEntry {
       dr("accounts_receivable", input.totalPaise - codPaise, { party }),
       cr("sales", salesPaise),
       cr("shipping_income", shippingPaise),
-      ...gstLines("gst_output", input.gst, "C"),
+      ...gstLines("gst_output", input.gst, "C", input.fromStore ? STORE_TAX : undefined),
     ],
   });
 }
@@ -159,26 +165,54 @@ export type TaxFixInput = {
   /** The posted sale with earlier corrections. */
   lines: PostingLine[];
   gst: GstSplit;
+  fromStore?: boolean;
+  /** What the customer paid for shipping. */
+  shippingPaise: number;
   fixNumber: number;
 };
 
 /**
- * Takes GST out of a sale that was posted without it, so that the books end as if the sale had been
- * posted with it. Null when the order has GST already: that is never worked out again.
+ * Adds GST to a sale posted without it, or replaces the store's GST by that of the seller's rates, so
+ * that the books end as if the sale had been posted with it. Null when there is nothing to add, or
+ * when the order has GST from the seller's rates already: that is never worked out again.
  */
 export function taxFixEntry(input: TaxFixInput): PostingEntry | null {
-  const outputPaise = input.lines.filter((line) => line.accountKey.startsWith("gst_output_")).reduce((sum, line) => sum + line.creditPaise - line.debitPaise, 0);
-  const taxPaise = gstTotal(input.gst);
-  if (outputPaise !== 0 || taxPaise === 0) return null;
-  const salesPaise = Math.min(taxPaise, creditOf(input.lines, "sales"));
-  if (taxPaise - salesPaise > creditOf(input.lines, "shipping_income")) throw new Error(`Order ${input.orderNumber} tax exceeds its total.`);
+  const posted = input.lines.filter((line) => line.accountKey.startsWith("gst_output_"));
+  if (posted.length ? input.fromStore || posted.some((line) => line.memo !== STORE_TAX) : gstTotal(input.gst) === 0) return null;
+  const change = {
+    cgstPaise: input.gst.cgstPaise - creditOf(posted, "gst_output_cgst"),
+    sgstPaise: input.gst.sgstPaise - creditOf(posted, "gst_output_sgst"),
+    igstPaise: input.gst.igstPaise - creditOf(posted, "gst_output_igst"),
+  };
+  const only = (sign: 1 | -1): GstSplit => ({
+    cgstPaise: Math.max(0, sign * change.cgstPaise),
+    sgstPaise: Math.max(0, sign * change.sgstPaise),
+    igstPaise: Math.max(0, sign * change.igstPaise),
+  });
+  const salesPaise = creditOf(input.lines, "sales");
+  const shippingPaise = creditOf(input.lines, "shipping_income");
+  const morePaise = gstTotal(change);
+  const lines: PostingLine[] = [];
+  if (morePaise > 0) {
+    const fromSales = Math.min(morePaise, salesPaise);
+    if (morePaise - fromSales > shippingPaise) throw new Error(`Order ${input.orderNumber} tax exceeds its total.`);
+    lines.push(dr("sales", fromSales), dr("shipping_income", morePaise - fromSales));
+  } else {
+    // Shipping gave some of the tax only when nothing was left of the sales, so it gets that back first.
+    const toShipping = salesPaise > 0 ? 0 : Math.min(-morePaise, Math.max(0, input.shippingPaise - shippingPaise));
+    lines.push(cr("sales", -morePaise - toShipping), cr("shipping_income", toShipping));
+  }
+  lines.push(...gstLines("gst_output", only(-1), "D"), ...gstLines("gst_output", only(1), "C", input.fromStore ? STORE_TAX : undefined));
+  // The store had it right. Taking the tax out and in again records that it is now the seller's own.
+  const isSame = !change.cgstPaise && !change.sgstPaise && !change.igstPaise;
+  if (isSame) lines.push(...gstLines("gst_output", input.gst, "D"), ...gstLines("gst_output", input.gst, "C"));
   return assertBalanced({
     sourceType: "order",
     sourceId: input.orderId,
     sourceEvent: `tax_fix_${input.fixNumber}`,
     entryDate: input.entryDate,
-    memo: `GST added ${input.orderNumber}`,
-    lines: [dr("sales", salesPaise), dr("shipping_income", taxPaise - salesPaise), ...gstLines("gst_output", input.gst, "C")],
+    memo: `GST ${isSame ? "confirmed" : posted.length ? "corrected" : "added"} ${input.orderNumber}`,
+    lines,
   });
 }
 
@@ -207,6 +241,8 @@ export function returnFromPosted(sale: { orderId: string; orderNumber: string; l
     lines: netLines(
       reversalLines(sale.lines).map((line) => ({
         ...line,
+        // It may now be the store's GST and the seller's together.
+        memo: null,
         accountKey: line.accountKey === "sales" || line.accountKey === "shipping_income" ? "sales_returns" : line.accountKey,
       }))
     ),

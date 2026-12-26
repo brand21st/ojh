@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api } from "@/lib/hooks/use-api";
 
-/** Nothing is added to the books before this is answered: the tax of a posted sale is not changed afterwards. */
+/** Nothing is added to the books before this is answered: a sale posted without GST would be wrong. */
 export function GstQuestion({ hasFigures, canEdit }: { hasFigures: boolean; canEdit: boolean }) {
   const client = useQueryClient();
   const no = useMutation({
@@ -31,7 +31,7 @@ export function GstQuestion({ hasFigures, canEdit }: { hasFigures: boolean; canE
             <Button variant="secondary" className="h-10 min-w-24" disabled={no.isPending} onClick={() => no.mutate()}>
               No
             </Button>
-            <Link href="/dashboard/ai-accountant/settings#gst" className={buttonVariants({ variant: "secondary", className: "h-10 min-w-24" })}>
+            <Link href="/dashboard/ai-accountant/settings?gst=yes#gst" className={buttonVariants({ variant: "secondary", className: "h-10 min-w-24" })}>
               Yes
             </Link>
           </div>

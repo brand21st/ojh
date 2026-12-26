@@ -95,7 +95,7 @@ export function saleGst(ctx: BooksContext, rateFor: RateFor, order: OrderAmounts
     rateFor,
     placeOfSupply,
     isReturn: false,
-  }).gst;
+  });
 }
 
 /** Sales with their product cost, and postage, recognised at booking. */
@@ -156,6 +156,7 @@ async function collectSales(supabase: SupabaseClient, organizationId: string, ct
       const shippingPaise = paiseFromNumeric(order.shipping_amount);
       const addressId = shipment.shipping_address_id ?? order.shipping_address_id;
       const orderNumber = order.order_number ?? order.id;
+      const { gst, fromStore } = saleGst(ctx, rateFor, order, itemLines.get(order.id) ?? [], date, addressId ? states.get(addressId) ?? null : null);
       const sale = orderSaleEntry({
         orderId: order.id,
         orderNumber,
@@ -163,7 +164,8 @@ async function collectSales(supabase: SupabaseClient, organizationId: string, ct
         totalPaise,
         shippingPaise,
         codPaise: String(shipment.payment_mode).toUpperCase() === "COD" ? paiseFromNumeric(shipment.cod_amount) : 0,
-        gst: saleGst(ctx, rateFor, order, itemLines.get(order.id) ?? [], date, addressId ? states.get(addressId) ?? null : null),
+        gst,
+        fromStore,
       });
       const posted = books.get(order.id) ?? [];
       const postedSale = posted.find((entry) => entry.event === "sale");
@@ -341,7 +343,7 @@ export async function collectCorrections(supabase: SupabaseClient, organizationI
   type Posted = { orderId: string; sale: BookEntry; costs: BookEntry[]; taxes: BookEntry[] };
   const returns: Array<Posted & { date: string }> = [];
   const costed: Array<Posted & { date: string }> = [];
-  /** Orders that may still need GST. One that is coming back needs it first, so that both months are right. */
+  /** Orders that may still need GST, or that of the seller's rates in place of the store's. One that is coming back needs it first, so that both months are right. */
   const taxable: Posted[] = [];
   for (const orderId of orderIds) {
     const posted = books.get(orderId) ?? [];
@@ -373,16 +375,17 @@ export async function collectCorrections(supabase: SupabaseClient, organizationI
   const orderNumber = (orderId: string) => orders.get(orderId)?.order_number ?? orderId;
   const addressOf = (orderId: string) => sentParcels(parcels.get(orderId) ?? [])[0]?.shipping_address_id ?? orders.get(orderId)?.shipping_address_id;
   const states = await loadStates(supabase, organizationId, taxable.map((order) => addressOf(order.orderId)));
-  const untaxed = taxable.flatMap((posted) => {
+  const toTax = taxable.flatMap((posted) => {
     const order = orders.get(posted.orderId);
     if (!order) return [];
-    const gst = saleGst(ctx, rateFor, order, itemLines.get(posted.orderId) ?? [], posted.sale.date, states.get(addressOf(posted.orderId) ?? "") ?? null);
-    return gstTotal(gst) > 0 ? [{ ...posted, gst }] : [];
+    const { gst, fromStore } = saleGst(ctx, rateFor, order, itemLines.get(posted.orderId) ?? [], posted.sale.date, states.get(addressOf(posted.orderId) ?? "") ?? null);
+    // A rate of 0% may still have to replace the store's tax.
+    return gstTotal(gst) > 0 || !fromStore ? [{ ...posted, gst, fromStore, shippingPaise: paiseFromNumeric(order.shipping_amount) }] : [];
   });
 
   const postedLines = await loadPostedLines(supabase, organizationId, [
     ...new Set([
-      ...[...returns, ...untaxed].flatMap((order) => [order.sale.id, ...order.taxes.map((entry) => entry.id)]),
+      ...[...returns, ...toTax].flatMap((order) => [order.sale.id, ...order.taxes.map((entry) => entry.id)]),
       ...[...returns, ...costed].flatMap((order) => order.costs.map((entry) => entry.id)),
     ]),
   ]);
@@ -401,9 +404,9 @@ export async function collectCorrections(supabase: SupabaseClient, organizationI
   const list = entryList(organizationId);
   list.add(() => shortfalls);
   const addedTax = new Map<string, PostingLine[]>();
-  for (const { orderId, sale, taxes, gst } of untaxed) {
+  for (const { orderId, sale, taxes, gst, fromStore, shippingPaise } of toTax) {
     list.add(() => {
-      const fix = taxFixEntry({ orderId, orderNumber: orderNumber(orderId), entryDate: sale.date, lines: linesOf([sale, ...taxes]), gst, fixNumber: nextFix(TAX_EVENT, taxes) });
+      const fix = taxFixEntry({ orderId, orderNumber: orderNumber(orderId), entryDate: sale.date, lines: linesOf([sale, ...taxes]), gst, fromStore, shippingPaise, fixNumber: nextFix(TAX_EVENT, taxes) });
       if (fix) addedTax.set(orderId, fix.lines);
       return fix ? [fix] : [];
     });

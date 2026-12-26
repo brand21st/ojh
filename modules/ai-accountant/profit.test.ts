@@ -66,6 +66,21 @@ describe("the GST of one order", () => {
     expect(await late.profit()).toMatchObject({ completeness: "ACTUAL", gstPaise: 18_000, contributionPaise: late.inBooks() });
   });
 
+  it("follows the correction of the store's tax", async () => {
+    const s = shop({ settings: { default_rate_bps: null }, order: { tax_amount: "56.00" } });
+    await s.sync(DECEMBER);
+    expect(await s.profit()).toMatchObject({ gstPaise: 5600, contributionPaise: s.inBooks() });
+    s.setRate(1800);
+    await s.sync(DECEMBER);
+    expect(await s.profit()).toMatchObject({ gstPaise: 18_000, contributionPaise: s.inBooks() });
+    const free = shop({ settings: { default_rate_bps: null }, order: { tax_amount: "56.00" } });
+    await free.sync(DECEMBER);
+    free.setRate(0);
+    await free.sync(DECEMBER);
+    free.setRate(1800);
+    expect(await free.profit()).toMatchObject({ gstPaise: 0, contributionPaise: free.inBooks() });
+  });
+
   it("is the store's tax when there is no rate", async () => {
     const s = shop({ settings: { default_rate_bps: null }, order: { tax_amount: "56.00" } });
     expect(await s.profit()).toMatchObject({ completeness: "ACTUAL", gstPaise: 5600, revenueExTaxPaise: 112_400 });

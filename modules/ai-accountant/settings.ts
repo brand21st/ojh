@@ -10,8 +10,8 @@ export const settingsSchema = z.object({
   taxInclusive: z.boolean().optional(),
   fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
   gstRegistered: z.boolean().optional(),
-  /** Counted only when a saved No becomes Yes. */
-  gstRegisteredFrom: z.string().refine(isIsoDate, "Enter a valid date.").optional(),
+  /** Null: always. Not sent, it stays, or is today when a saved No becomes Yes. */
+  gstRegisteredFrom: z.string().refine(isIsoDate, "Enter a valid date.").nullable().optional(),
   gstin: z.string().trim().max(15).optional(),
   legalName: z.string().trim().max(160).optional(),
   costsAcknowledged: z.boolean().optional(),
@@ -28,6 +28,7 @@ export async function loadAccountingWorkspace(supabase: SupabaseClient, organiza
       .select("*")
       .eq("organization_id", organizationId)
       .order("effective_from", { ascending: false })
+      .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
     supabase.from("accounting_item_costs").select("item_key").eq("organization_id", organizationId).limit(1),
@@ -57,6 +58,7 @@ async function resolveGstin(supabase: SupabaseClient, organizationId: string, se
     .select("gstin")
     .eq("organization_id", organizationId)
     .order("effective_from", { ascending: false })
+    .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
   if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not check your GSTIN. Please try again.");
@@ -82,16 +84,19 @@ export async function saveAccountingSettings(
   if (body.defaultHsn !== undefined) patch.default_hsn = body.defaultHsn;
   if (body.booksStartDate !== undefined) patch.books_start_date = body.booksStartDate;
 
+  if (body.gstRegisteredFrom !== undefined && body.gstRegistered !== false) patch.gst_registered_from = body.gstRegisteredFrom;
+
   // Yes is worth nothing without a GSTIN, so that is checked and stored before any setting.
   if (body.gstRegistered) {
     const { gstin, state, isNew } = await resolveGstin(supabase, organizationId, body.gstin);
     const stored = await supabase.from("accounting_settings").select("gst_registered").eq("organization_id", organizationId).maybeSingle();
     if (stored.error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not read your settings. Please try again.");
     // Someone who said No before has sales that carried no GST.
-    if (stored.data?.gst_registered === false) patch.gst_registered_from = body.gstRegisteredFrom ?? istDate();
+    if (stored.data?.gst_registered === false && body.gstRegisteredFrom === undefined) patch.gst_registered_from = istDate();
     if (isNew) {
+      // The latest counts, also when the same GSTIN was already saved today.
       const { error } = await supabase.from("gst_registrations").upsert(
-        { organization_id: organizationId, gstin, legal_name: body.legalName ?? null, state_code: state, effective_from: istDate() },
+        { organization_id: organizationId, gstin, legal_name: body.legalName ?? null, state_code: state, effective_from: istDate(), created_at: new Date().toISOString() },
         { onConflict: "organization_id,gstin,effective_from" }
       );
       if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not save your GSTIN. Please try again.");

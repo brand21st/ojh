@@ -24,7 +24,7 @@ export function gstAnswered(settings: { gst_registered: boolean | null } | null 
 export async function loadGstAnswered(supabase: SupabaseClient, organizationId: string) {
   const [settings, registration] = await Promise.all([
     supabase.from("accounting_settings").select("gst_registered").eq("organization_id", organizationId).maybeSingle(),
-    supabase.from("gst_registrations").select("gstin").eq("organization_id", organizationId).order("effective_from", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("gst_registrations").select("gstin").eq("organization_id", organizationId).order("effective_from", { ascending: false }).order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const error = settings.error ?? registration.error;
   if (error) throw new Error(error.message, { cause: error });
@@ -39,6 +39,7 @@ export async function loadBooksContext(supabase: SupabaseClient, organizationId:
       .select("gstin, state_code")
       .eq("organization_id", organizationId)
       .order("effective_from", { ascending: false })
+      .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
   ]);

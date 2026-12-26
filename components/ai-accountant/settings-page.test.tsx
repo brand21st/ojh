@@ -6,12 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "@/app/(site)/dashboard/ai-accountant/settings/page";
 
 const api = vi.fn();
+const navigation = vi.hoisted(() => ({ query: "" }));
+vi.mock("next/navigation", async (original) => ({ ...(await original<object>()), useSearchParams: () => new URLSearchParams(navigation.query) }));
 vi.mock("@/lib/hooks/use-api", async (original) => ({ ...(await original<object>()), api: (...args: unknown[]) => api(...args) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 
 const GSTIN = "32ABCDE1234F1Z5";
 let answer: boolean | null;
 let gstin: string | null;
+let from: string | null;
 let saves: Array<Record<string, unknown>>;
 let client: QueryClient;
 let host: HTMLDivElement;
@@ -46,12 +49,14 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-12-24T19:00:00Z"));
   answer = null;
   gstin = null;
+  from = null;
+  navigation.query = "";
   saves = [];
   api.mockReset();
   api.mockImplementation(async (path: string, init?: RequestInit) => {
     if (init?.method === "PATCH") return void saves.push(JSON.parse(String(init.body)));
     if (path.endsWith("/settings")) {
-      return { settings: { gst_registered: answer, tax_inclusive: true, fiscal_year_start_month: 4, default_rate_bps: null, default_hsn: null, books_start_date: null, costs_acknowledged: false }, registration: gstin ? { gstin, legal_name: null } : null };
+      return { settings: { gst_registered: answer, gst_registered_from: from, tax_inclusive: true, fiscal_year_start_month: 4, default_rate_bps: null, default_hsn: null, books_start_date: null, costs_acknowledged: false }, registration: gstin ? { gstin, legal_name: null } : null };
     }
     return {
       gst: { registered: answer, answered: answer === false || Boolean(answer && gstin), gstin, needsItemRates: false }, update: { state: "idle" }, lastSyncedAt: null,
@@ -85,15 +90,13 @@ describe("the GST answer in Settings", () => {
     expect(await save()).toMatchObject({ gstRegistered: false });
   });
 
-  it("a first Yes needs a GSTIN and asks for no date", async () => {
+  it("a first Yes needs a GSTIN and charges GST always unless a day is given", async () => {
     await open();
     await press("Yes");
     expect(button("Save settings")!.disabled).toBe(true);
-    expect(field("Charging GST from")).toBeUndefined();
+    expect(input("Charging GST from")!.value).toBe("");
     await type("GSTIN", GSTIN);
-    const sent = await save();
-    expect(sent).toMatchObject({ gstRegistered: true, gstin: GSTIN });
-    expect(sent).not.toHaveProperty("gstRegisteredFrom");
+    expect(await save()).toMatchObject({ gstRegistered: true, gstin: GSTIN, gstRegisteredFrom: null });
   });
 
   it("a saved No turned into Yes asks since when, today at first", async () => {
@@ -108,12 +111,43 @@ describe("the GST answer in Settings", () => {
     expect(await save()).toMatchObject({ gstRegistered: true, gstRegisteredFrom: "2026-12-01" });
   });
 
-  it("a saved Yes asks for no date", async () => {
-    answer = true;
+  it("the day can be cleared when a No was a mistake", async () => {
+    answer = false;
     gstin = GSTIN;
     await open();
+    await press("Yes");
+    await type("Charging GST from", "");
+    expect(await save()).toMatchObject({ gstRegistered: true, gstRegisteredFrom: null });
+  });
+
+  it("the link from the overview question chooses Yes, and only Save saves it", async () => {
+    navigation.query = "gst=yes";
+    await open();
     expect(input("Yes")!.checked).toBe(true);
-    expect(field("Charging GST from")).toBeUndefined();
+    expect(input("GSTIN")).not.toBeNull();
+    expect(saves).toEqual([]);
+    await act(async () => button("Discard")!.click());
+    expect(input("Yes")!.checked).toBe(false);
+  });
+
+  it("the link does not change an answer that is saved", async () => {
+    navigation.query = "gst=yes";
+    answer = false;
+    await open();
+    expect(input("No")!.checked).toBe(true);
+    expect(button("Save settings")).toBeUndefined();
+  });
+
+  it("a saved Yes shows since when and lets it be changed", async () => {
+    answer = true;
+    gstin = GSTIN;
+    from = "2026-12-20";
+    await open();
+    expect(input("Yes")!.checked).toBe(true);
+    expect(input("Charging GST from")!.value).toBe("2026-12-20");
+    expect(host.textContent).toContain("A later date does not take out GST that is already in your books.");
+    await type("Charging GST from", "2026-10-01");
+    expect(await save()).toMatchObject({ gstRegistered: true, gstRegisteredFrom: "2026-10-01" });
     expect(button("Update now")!.disabled).toBe(false);
   });
 });

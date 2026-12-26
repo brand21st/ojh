@@ -24,7 +24,8 @@ function dailyStart(books: { last_synced_at: string | null; books_start_date: st
 
 /**
  * Queues one update per org with a live AI Accountant add-on whose books were not updated in
- * 20 hours. After a failed update it waits 20 hours. An org that has not said if GST applies has none.
+ * 20 hours. It waits 20 hours after an update that finished or failed, whatever date that left.
+ * An org that has not said if GST applies has none.
  */
 export async function enqueueDueLedgerSyncJobs(supabase: SupabaseClient, now = new Date()) {
   const entitlements = await fetchAll<{ organization_id: string; status: string; current_period_end: string | null }>((from, to) =>
@@ -63,16 +64,15 @@ export async function enqueueDueLedgerSyncJobs(supabase: SupabaseClient, now = n
     if (!gstAnswered(books.get(organizationId), withGstin.get(organizationId))) return false;
     return !busy.has(organizationId) && !(last && now.getTime() - new Date(last).getTime() < RESYNC_AFTER_MS);
   });
-  // A failed job's last change is its failure.
+  // The last change of a job that ended is its end.
   const recent = await fetchAllIn<JobRow>(due, (ids, from, to) =>
-    jobs().gte("updated_at", recently).in("organization_id", ids).order("created_at").order("id").range(from, to)
+    jobs().in("status", ["SUCCEEDED", "FAILED"]).gte("updated_at", recently).in("organization_id", ids).order("id").range(from, to)
   );
-  // Oldest first, so the last one in is the latest.
-  const latestStatus = new Map(recent.map((row) => [row.organization_id, row.status]));
+  const justEnded = new Set(recent.map((row) => row.organization_id));
   const today = istDate(now);
   let queued = 0;
   for (const organizationId of due) {
-    if (latestStatus.get(organizationId) === "FAILED") continue;
+    if (justEnded.has(organizationId)) continue;
     try {
       await createUpdateJob(supabase, { organizationId, from: dailyStart(books.get(organizationId), today), to: today });
       queued += 1;

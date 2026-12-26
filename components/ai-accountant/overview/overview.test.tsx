@@ -582,7 +582,7 @@ describe("before the seller has said if GST applies", () => {
     expect(text()).not.toContain("₹0");
     expect(text()).not.toContain("Bringing in your orders");
     expect(button("Update now")).toBeUndefined();
-    expect(link("Yes", region(QUESTION)!)).toBe("/dashboard/ai-accountant/settings#gst");
+    expect(link("Yes", region(QUESTION)!)).toBe("/dashboard/ai-accountant/settings?gst=yes#gst");
     const before = api.mock.calls.length;
     await settle(120_000);
     expect(api.mock.calls.length).toBe(before);

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadBooksContext } from "@/modules/ai-accountant/books-context";
 import { fakeDb, type Row } from "@/modules/ai-accountant/fake-db.testkit";
 import { loadAccountingWorkspace, saveAccountingSettings } from "@/modules/ai-accountant/settings";
 
@@ -55,17 +56,35 @@ describe("the GST answer", () => {
 });
 
 describe("charging GST from", () => {
-  it("is always for a first Yes, whatever is sent", async () => {
+  it("is always for a first Yes, unless a day is given", async () => {
     const s = shop({ gst_registered: null });
-    await s.save({ gstRegistered: true, gstin: GSTIN, gstRegisteredFrom: "2026-12-01" });
+    await s.save({ gstRegistered: true, gstin: GSTIN });
     expect(s.stored()!.gst_registered_from ?? null).toBeNull();
+    const given = shop({ gst_registered: null });
+    await given.save({ gstRegistered: true, gstin: GSTIN, gstRegisteredFrom: "2026-12-01" });
+    expect(given.stored()).toMatchObject({ gst_registered_from: "2026-12-01" });
   });
 
-  it("is the given day after a saved No, or today in India, and stays", async () => {
+  it("can be changed and cleared later, and each time all books are updated", async () => {
+    const s = shop({ gst_registered: true, gst_registered_from: "2026-12-20", books_start_date: "2026-05-01" }, [registered]);
+    for (const day of ["2026-10-01", null]) {
+      s.tables.background_jobs = [];
+      await s.save({ gstRegistered: true, gstRegisteredFrom: day });
+      expect(s.stored()!.gst_registered_from).toBe(day);
+      expect(s.tables.background_jobs).toMatchObject([{ status: "QUEUED", progress: { from: "2026-05-01", to: "2026-12-25" } }]);
+    }
+    // A mistaken No, put right.
+    await s.save({ gstRegistered: false, gstRegisteredFrom: "2026-10-01" });
+    expect(s.stored()!.gst_registered_from).toBeNull();
+    await s.save({ gstRegistered: true, gstRegisteredFrom: null });
+    expect(s.stored()).toMatchObject({ gst_registered: true, gst_registered_from: null });
+  });
+
+  it("is the given day after a saved No, or today in India, and stays when not sent", async () => {
     const given = shop({ gst_registered: false });
     await given.save({ gstRegistered: true, gstin: GSTIN, gstRegisteredFrom: "2026-10-01" });
     expect(given.stored()).toMatchObject({ gst_registered: true, gst_registered_from: "2026-10-01" });
-    await given.save({ gstRegistered: true, gstin: GSTIN, gstRegisteredFrom: "2026-11-11", taxInclusive: false });
+    await given.save({ gstRegistered: true, gstin: GSTIN, taxInclusive: false });
     expect(given.stored()).toMatchObject({ tax_inclusive: false, gst_registered_from: "2026-10-01" });
 
     const today = shop({ gst_registered: false });
@@ -77,5 +96,29 @@ describe("charging GST from", () => {
     const s = shop({ gst_registered: false });
     await expect(s.save({ gstRegistered: true, gstin: GSTIN, gstRegisteredFrom: "2026-13-45" })).rejects.toThrow();
     expect(s.stored()).toEqual({ organization_id: ORG, gst_registered: false });
+  });
+});
+
+describe("two GSTINs saved on the same day", () => {
+  const second = "29AAAAA0000A1Z5";
+  it.each([false, true])("the one saved last counts, stored first: %s", async (last) => {
+    const rows: Row[] = [
+      { ...registered, effective_from: "2026-12-25", created_at: "2026-12-25T01:00:00Z" },
+      { ...registered, gstin: second, state_code: "29", effective_from: "2026-12-25", created_at: "2026-12-25T02:00:00Z" },
+    ];
+    const s = shop({ gst_registered: true }, last ? rows.reverse() : rows);
+    expect((await loadAccountingWorkspace(s.supabase, ORG)).registration).toMatchObject({ gstin: second });
+    expect(await loadBooksContext(s.supabase, ORG)).toMatchObject({ merchantState: "29" });
+    await s.save({ gstRegistered: true });
+    expect(s.tables.gst_registrations).toHaveLength(2);
+  });
+
+  it("also when it is one that was saved before", async () => {
+    const s = shop({ gst_registered: null });
+    for (const gstin of [GSTIN, second, GSTIN]) {
+      vi.setSystemTime(Date.now() + 60_000);
+      await s.save({ gstRegistered: true, gstin });
+      expect((await loadAccountingWorkspace(s.supabase, ORG)).registration).toMatchObject({ gstin });
+    }
   });
 });

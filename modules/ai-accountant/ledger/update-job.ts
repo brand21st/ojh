@@ -111,10 +111,12 @@ export function booksStart(booksStartDate: string | null | undefined, today: str
 
 /**
  * Until when the books are complete after a job: now, or the end of its last day. Null when that is
- * no news: the job left days open since the last update, or did not get as far.
+ * no news: the job left days open since the last update, or did not get as far. Days before the
+ * books start are never open; no job looks at them.
  */
 function coveredUntil(job: { start: string; to: string }, last: string | null | undefined, booksStartDate: string | null | undefined, finished: Date) {
-  const openFrom = last ? istDate(last) : booksStart(booksStartDate, istDate(finished));
+  const booksFrom = booksStart(booksStartDate, istDate(finished));
+  const openFrom = last && !(booksStartDate && booksStartDate > istDate(last)) ? istDate(last) : booksFrom;
   if (job.start > openFrom) return null;
   const until = new Date(Math.min(finished.getTime(), Date.parse(istDayEndExclusiveUtc(job.to)) - 1)).toISOString();
   return last && Date.parse(until) <= Date.parse(last) ? null : until;
