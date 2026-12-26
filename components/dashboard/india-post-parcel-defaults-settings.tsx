@@ -30,7 +30,8 @@ export function IndiaPostParcelDefaultsSettings() {
   const [weightGrams, setWeightGrams] = useState("");
 
   const parcelData = indiaPost.data;
-  const [appliedParcel, setAppliedParcel] = useState(parcelData);
+  // Starts empty, not with the query data: settings already in the cache must still fill the form.
+  const [appliedParcel, setAppliedParcel] = useState<typeof parcelData>(undefined);
   if (parcelData && parcelData !== appliedParcel) {
     setAppliedParcel(parcelData);
     setLengthCm(asInput(parcelData.defaultLengthCm ?? parcelData.default_length_cm));

@@ -94,7 +94,8 @@ export function PoliciesSettings() {
   });
 
   const policyData = query.data;
-  const [appliedPolicies, setAppliedPolicies] = useState(policyData);
+  // Starts empty, not with the query data: settings already in the cache must still fill the form.
+  const [appliedPolicies, setAppliedPolicies] = useState<typeof policyData>(undefined);
   if (policyData && policyData !== appliedPolicies) {
     setAppliedPolicies(policyData);
     setDrafts({

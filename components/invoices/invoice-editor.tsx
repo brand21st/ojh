@@ -130,7 +130,8 @@ export function InvoiceEditor() {
   });
 
   const invoiceSettings = settings.data;
-  const [appliedInvoice, setAppliedInvoice] = useState(invoiceSettings);
+  // Starts empty, not with the query data: settings already in the cache must still fill the form.
+  const [appliedInvoice, setAppliedInvoice] = useState<typeof invoiceSettings>(undefined);
   if (invoiceSettings && invoiceSettings !== appliedInvoice) {
     setAppliedInvoice(invoiceSettings);
     setAppearance(parseInvoiceAppearance(invoiceSettings.appearance));
