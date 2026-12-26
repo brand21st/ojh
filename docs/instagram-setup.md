@@ -85,6 +85,8 @@ The OpenRouter key is set in the PostBus admin settings, not here. The number of
 
 Do not change this order.
 
+The release branch is `release/instagram-on-cd1bf27`: Instagram joined with what was live on 26 December 2026 (`cd1bf27`). **[Developer]** Before step 2, check in Coolify which version is live. If it is a newer one, join that in first and run the tests again, or the release takes other people's work off the site.
+
 1. **[Owner]** **Read and approve the privacy text** (`/privacy`, section 5, and `/instagram-data`) before anything is released. It promises that phone numbers, emails, long numbers and postal addresses are removed before text goes to the AI, so the code that does this must be in the same release. It also says what is kept about people who comment, and for how long.
 2. **[Developer]** **Back up the database.** Check that the backup finished.
 3. **[Developer]** **Check the size of the `notifications` table on production** before 094000 is applied. Deleting an account's data searches it by `entity_id`, and that column has no index. If the table is large (hundreds of thousands of rows or more), ask a developer to add the index first.
@@ -113,7 +115,7 @@ Do not change this order.
    | `20261227110000_instagram_analytics.sql` | The numbers of campaigns and of the whole account | The Campaigns and Analytics tabs fail |
    | `20261227120000_instagram_stories.sql` | The link to a story that mentions the shop, a guard against two automatic answers to one message, the way a reply is asked for again, one rule for each story and one for mentions, and the name "Story" in the chat list | No chat can be opened, messages that a customer unsends stay in PostBus, story mentions are not handled, one message can get two answers, nothing can be saved in the Stories tab, and a customer who writes on while the AI is thinking waits minutes for an answer |
 
-   **Do not use an automatic "push new migrations" for these files.** The live database already has two later ones, `20261227150000` and `20261227160000`. An automatic push looks at the numbers, so it may refuse our files or skip them. Apply them by hand as described here, and check afterwards that each one was applied.
+   **Do not use an automatic "push new migrations" for these files.** The live database already has four later ones: `20261227150000`, `20261227160000`, `20261227180000` and `20261228090000`. An automatic push looks at the numbers, so it may refuse our files or skip them. Apply them by hand as described here, and check afterwards that each one was applied.
 
    **If an earlier Instagram migration is ever run again, run `20261227100000` and `20261227120000` again after it.** They replace some functions of the earlier files, and the old ones would come back. Running them twice does no harm.
 
@@ -143,7 +145,7 @@ It should print `200` and four numbers. It picks up missed events, comments and 
 
 **If PostBus moves to Vercel:** the servers stay in India, as decided for all of PostBus. There the address of this job may run for 60 seconds at most, and a slow comment can need longer. It is then cut in the middle and shown as "not confirmed". Nobody gets two DMs, but that person may get none.
 
-**[Developer]** **Wallet, every 5 minutes** (`*/5 * * * *`). `POST /api/cron/wallet` must be scheduled **before any workspace pays for replies from its wallet**. It releases customers' money that was held for work that never finished. There is no script for it in the repository. This command should do it:
+**[Developer]** **Wallet, every 5 minutes** (`*/5 * * * *`). `POST /api/cron/wallet` must be scheduled **before any workspace pays for replies from its wallet**. It releases customers' money that was held for work that never finished. On 26 December 2026 this job was still switched off on purpose, so the **[Owner]** decides first. Free replies do not need it. There is no script for it in the repository. This command should do it:
 
 ```
 node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/cron/wallet',{method:'POST',headers:{authorization:'Bearer '+process.env.CRON_SECRET}}).then(async r=>{console.log(r.status,await r.text());process.exit(r.ok?0:1)})"

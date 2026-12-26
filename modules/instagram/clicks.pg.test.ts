@@ -93,7 +93,7 @@ beforeAll(async () => {
       add column source text, add column order_number text, add column customer_id uuid, add column shipping_address_id uuid, add column billing_address_id uuid,
       add column fulfillment_status text, add column metadata jsonb not null default '{}';
     alter table customers add column id uuid primary key default gen_random_uuid(), add column name text, add column phone text, add column email text;
-    alter table addresses add column id uuid primary key default gen_random_uuid(), add column customer_id uuid, add column kind text, add column name text, add column phone text,
+    alter table addresses add column id uuid primary key default gen_random_uuid(), add column customer_id uuid, add column kind text, add column name text, add column phone text, add column line3 text,
       add column line1 text, add column line2 text, add column city text, add column state text, add column pincode text, add column country text;
     create table profiles (id uuid primary key);
     create table audit_logs (id bigserial primary key, organization_id uuid, actor_id uuid, action text, entity_type text, entity_id text, after jsonb);
