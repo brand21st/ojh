@@ -16,6 +16,13 @@ import 'documents/documents_api.dart';
 import 'documents/documents_screen.dart';
 import 'documents/pdf_screen.dart';
 import 'intro/intro_screen.dart';
+import 'inventory/inventory_api.dart';
+import 'inventory/inventory_screen.dart';
+import 'money/billing_screen.dart';
+import 'money/money_api.dart';
+import 'money/payments.dart';
+import 'money/wallet_screen.dart';
+import 'more/more_screen.dart';
 import 'orders/live_sync.dart';
 import 'orders/models.dart';
 import 'orders/new_order/new_order_api.dart';
@@ -23,7 +30,11 @@ import 'orders/new_order/new_order_screen.dart';
 import 'orders/order_screen.dart';
 import 'orders/orders_api.dart';
 import 'orders/orders_screen.dart';
+import 'packing/packing_api.dart';
+import 'packing/packing_screen.dart';
 import 'status/india_post_status.dart';
+import 'tracking/tracking_api.dart';
+import 'tracking/tracking_screen.dart';
 
 class PostBusApp extends StatefulWidget {
   const PostBusApp({super.key, required this.session, required this.alerts, required this.prefs});
@@ -52,10 +63,7 @@ class _PostBusAppState extends State<PostBusApp> {
     darkTheme: buildTheme(Brightness.dark),
     // The phone's own bars show the app behind them, on screens with no top bar too.
     builder: (context, child) {
-      return AnnotatedRegion<SystemUiOverlayStyle>(
-        value: systemBars(Theme.of(context).brightness),
-        child: child!,
-      );
+      return AnnotatedRegion<SystemUiOverlayStyle>(value: systemBars(Theme.of(context).brightness), child: child!);
     },
     home: ListenableBuilder(
       listenable: session,
@@ -118,6 +126,8 @@ class _HomeShellState extends State<HomeShell> {
     prefs: widget.prefs,
     notify: (notice) => widget.alerts.showIndiaPost(notice.title, notice.body),
   );
+  late final _money = MoneyApi(widget.session.api);
+  late final _payments = Payments(widget.session.api, const RazorpayCheckout());
   int _page = 0;
 
   // The documents load on the first visit, not at every start.
@@ -192,6 +202,8 @@ class _HomeShellState extends State<HomeShell> {
         api: _newOrder,
         workspace: widget.session.workspace!,
         banner: IndiaPostBanner(_indiaPost),
+        money: _money,
+        payments: _payments,
         // An alert may have opened another order on top meanwhile; leave that one open.
         onCreated: (id, problem) => form.isCurrent
             ? _navigator.pushReplacement(_orderRoute(id, problem: problem))
@@ -229,6 +241,31 @@ class _HomeShellState extends State<HomeShell> {
   void _showTab(OrderTab tab) {
     _ordersKey.currentState?.showTab(tab);
     setState(() => _page = 1);
+  }
+
+  void _open(MorePage page) {
+    final permissions = widget.session.workspace!.permissions;
+    if (page == MorePage.settings) return _openSettings();
+    _navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => switch (page) {
+          MorePage.wallet => WalletScreen(money: _money, payments: _payments),
+          MorePage.billing => BillingScreen(money: _money, payments: _payments, permissions: permissions),
+          MorePage.tracking => TrackingScreen(
+            tracking: TrackingApi(widget.session.api),
+            changes: _live.changes,
+            canRefresh: permissions.contains('shipments.write'),
+            onOpenOrder: permissions.contains('orders.read') ? _openOrder : null,
+            banner: IndiaPostBanner(_indiaPost),
+          ),
+          MorePage.packing => PackingScreen(packing: PackingApi(widget.session.api)),
+          _ => InventoryScreen(
+            inventory: InventoryApi(widget.session.api),
+            canChange: permissions.contains('products.write'),
+          ),
+        },
+      ),
+    );
   }
 
   void _openSettings() => _navigator.push(
@@ -281,6 +318,7 @@ class _HomeShellState extends State<HomeShell> {
               )
             else
               const SizedBox.shrink(),
+            MoreScreen(permissions: widget.session.workspace!.permissions, onOpen: _open, banner: _banner),
           ],
         ),
         bottomNavigationBar: DecoratedBox(
@@ -307,6 +345,7 @@ class _HomeShellState extends State<HomeShell> {
                 selectedIcon: Icon(Icons.description),
                 label: 'Documents',
               ),
+              NavigationDestination(icon: Icon(Icons.menu), label: 'More'),
             ],
           ),
         ),

@@ -3,8 +3,6 @@ import '../models.dart';
 import '../orders_api.dart';
 import 'draft.dart';
 
-typedef Json = Map<String, dynamic>;
-
 /// A created order, and why its box, service or booking did not follow.
 typedef Created = ({String id, String? problem});
 typedef Service = ({String code, String label});

@@ -2,8 +2,6 @@ import 'dart:typed_data';
 
 import '../core/api_client.dart';
 
-typedef Json = Map<String, dynamic>;
-
 class DocumentPage<T> {
   const DocumentPage(this.items, this.total);
   final List<T> items;

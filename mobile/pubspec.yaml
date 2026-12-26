@@ -49,6 +49,8 @@ dependencies:
   printing: ^5.14.3
   # Used by printing. 4.11.0 calls a function that archive 4.0.9 does not have.
   image: '>=4.8.0 <4.11.0'
+  razorpay_flutter: ^1.4.7
+  mobile_scanner: ^7.5.1
 
 dev_dependencies:
   flutter_test:

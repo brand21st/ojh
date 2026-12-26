@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+typedef Json = Map<String, dynamic>;
+
 class ApiException implements Exception {
   ApiException(this.message, {this.status = 0, this.code, this.details});
 

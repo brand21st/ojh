@@ -9,11 +9,27 @@ import 'documents_api.dart';
 
 /// A pull-to-refresh list that loads more as it is scrolled and reloads when [changes] fires.
 class PagedList<T> extends StatefulWidget {
-  const PagedList({super.key, required this.load, required this.row, required this.empty, required this.changes});
+  const PagedList({
+    super.key,
+    required this.load,
+    required this.row,
+    required this.empty,
+    required this.changes,
+    this.emptyIcon = Icons.description_outlined,
+    this.header,
+    this.onRefresh,
+  });
   final Future<DocumentPage<T>> Function(int page) load;
   final Widget Function(T item) row;
   final String empty;
   final Stream<void> changes;
+  final IconData emptyIcon;
+
+  /// Scrolls away above the rows, and shows while they load.
+  final Widget? header;
+
+  /// Reloads what [header] shows when the list is pulled down.
+  final Future<void> Function()? onRefresh;
 
   @override
   State<PagedList<T>> createState() => _PagedListState<T>();
@@ -86,7 +102,8 @@ class _PagedListState<T> extends State<PagedList<T>> with AutomaticKeepAliveClie
   Widget build(BuildContext context) {
     super.build(context);
     final items = _items;
-    if (items == null) {
+    final header = widget.header;
+    if (items == null && header == null) {
       return Center(
         child: _error == null
             ? const SkeletonList(height: 88)
@@ -94,23 +111,30 @@ class _PagedListState<T> extends State<PagedList<T>> with AutomaticKeepAliveClie
       );
     }
     return RefreshIndicator(
-      onRefresh: _refresh,
+      onRefresh: () => Future.wait([_refresh(), ?widget.onRefresh?.call()]),
       child: ListView(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         children: [
-          if (_error != null)
+          if (header != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: header),
+          if (items == null && _error != null)
+            Notice(_error!, icon: Icons.cloud_off, onRetry: _refresh)
+          else if (items == null)
+            for (var row = 0; row < 4; row++)
+              const Padding(padding: EdgeInsets.only(bottom: 12), child: Skeleton(height: 88))
+          else if (_error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ),
-          if (items.isEmpty)
+          if (items != null && items.isEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 80),
-              child: Notice(widget.empty, icon: Icons.description_outlined),
+              padding: EdgeInsets.only(top: header == null ? 80 : 16),
+              child: Notice(widget.empty, icon: widget.emptyIcon),
             ),
-          for (final item in items) Padding(padding: const EdgeInsets.only(bottom: 12), child: widget.row(item)),
+          for (final item in items ?? <T>[])
+            Padding(padding: const EdgeInsets.only(bottom: 12), child: widget.row(item)),
         ],
       ),
     );
@@ -172,6 +196,7 @@ class DocumentTile extends StatelessWidget {
                       Row(
                         children: [
                           Expanded(child: Text(detail, style: theme.textTheme.bodySmall)),
+                          if (trailing != null) const SizedBox(width: 12),
                           if (trailing != null)
                             Text(
                               trailing!,

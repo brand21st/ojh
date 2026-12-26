@@ -156,7 +156,13 @@ class ProductImage extends StatelessWidget {
       child: SizedBox.square(
         dimension: 44,
         child: url?.startsWith('https://') == true
-            ? Image.network(url!, fit: BoxFit.cover, cacheWidth: 132, errorBuilder: (_, _, _) => empty)
+            ? Image.network(
+                url!,
+                fit: BoxFit.cover,
+                cacheWidth: 132,
+                frameBuilder: (_, photo, frame, _) => frame == null ? empty : photo,
+                errorBuilder: (_, _, _) => empty,
+              )
             : empty,
       ),
     );

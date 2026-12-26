@@ -4,6 +4,9 @@ import 'package:uuid/uuid.dart';
 import '../../auth/session.dart';
 import '../../core/api_client.dart';
 import '../../core/ui.dart';
+import '../../money/money_api.dart';
+import '../../money/payments.dart';
+import '../../money/top_up.dart';
 import '../address_fields.dart';
 import '../box_picker.dart';
 import '../edit_sheets.dart';
@@ -15,13 +18,25 @@ import 'new_order_api.dart';
 import 'product_picker.dart';
 
 class NewOrderScreen extends StatefulWidget {
-  const NewOrderScreen({super.key, required this.api, required this.workspace, required this.onCreated, this.banner});
+  const NewOrderScreen({
+    super.key,
+    required this.api,
+    required this.workspace,
+    required this.onCreated,
+    this.banner,
+    this.money,
+    this.payments,
+  });
   static const routeName = 'new-order';
 
   final NewOrderApi api;
   final Workspace workspace;
   final void Function(String orderId, String? problem) onCreated;
   final Widget? banner;
+
+  /// Show the AI credits left and take a payment for more.
+  final MoneyApi? money;
+  final Payments? payments;
 
   @override
   State<NewOrderScreen> createState() => _NewOrderScreenState();
@@ -78,6 +93,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       ..address = _address.value
       ..amountPaid = num.tryParse(_paid.text) ?? 0
       ..extraCod = num.tryParse(_extra.text) ?? 0;
+  }
+
+  Future<void> _topUp(AiCredits credits) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final paid = await topUpCredits(context, money: widget.money!, payments: widget.payments!, credits: credits);
+    if (mounted) tellPaid(context, paid, credits.fromWallet ? 'Wallet recharged.' : 'AI credits added.');
   }
 
   Future<void> _addItem() async {
@@ -246,6 +267,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       children: [
         AiAddressCard(
           read: widget.api.readAddress,
+          credits: widget.workspace.permissions.contains('orders.read') ? widget.money?.credits : null,
+          onTopUp:
+              widget.money != null && widget.payments != null && widget.workspace.permissions.contains('org.billing')
+              ? _topUp
+              : null,
           onFound: (found) => _unknown || _sending ? null : _address.fill(found),
         ),
         const SizedBox(height: 12),
