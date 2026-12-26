@@ -7,13 +7,15 @@ import { paiseFromNumeric } from "@/modules/ai-accountant/money";
 import { istDate, istDayEndExclusiveUtc, istDayStartUtc } from "@/modules/ai-accountant/period";
 
 const COD_DECIDED = ["RECONCILED", "WRITTEN_OFF"];
+const DUPLICATE = "duplicate_remittance";
 
 type Numeric = string | number | null;
 export type CodDecision = { rowId: string; orderId: string | null; status: string; expectedPaise: number | null; entryDate: string; article: string; reportedPaise: number; netPaise: number; commissionPaise: number };
 
-type ReconRow = { id: string; report_row_id: string; order_id: string | null; status: string; expected_cod: Numeric; created_at: string };
+type RowOfParcel = { report_row_id: string; shipment_id: string | null; reason: string | null };
+type ReconRow = RowOfParcel & { id: string; order_id: string | null; status: string; expected_cod: Numeric; created_at: string };
 type ReportRow = { id: string; article_barcode: string; delivered_on: string | null; cod_amount: Numeric; commission_amount: Numeric; net_amount: Numeric };
-export const RECON_COLUMNS = "id, report_row_id, order_id, status, expected_cod, created_at";
+export const RECON_COLUMNS = "id, report_row_id, shipment_id, order_id, status, reason, expected_cod, created_at";
 export const REPORT_ROW_COLUMNS = "id, article_barcode, delivered_on, cod_amount, commission_amount, net_amount";
 
 export function toDecision(recon: ReconRow, row: ReportRow, status = recon.status): CodDecision {
@@ -30,7 +32,83 @@ export function toDecision(recon: ReconRow, row: ReportRow, status = recon.statu
   };
 }
 
-/** Rows that came in during the period or were decided in it. A decision can come months after its report. */
+/**
+ * The rows, of those given, that report a payment already recorded for their parcel; by report row
+ * id. Writing one off puts nothing in the books. The payment is recorded when it is posted, or will
+ * be by the next update: for an accepted row always, of two written-off rows for the one decided
+ * first. A payment the seller reversed by hand is not recorded.
+ */
+export async function findDuplicateRows(supabase: SupabaseClient, organizationId: string, rows: RowOfParcel[]): Promise<Set<string>> {
+  const duplicates = new Set(rows.filter((row) => row.reason === DUPLICATE).map((row) => row.report_row_id));
+  const open = rows.filter((row) => row.shipment_id && !duplicates.has(row.report_row_id));
+  type Decided = RowOfParcel & { shipment_id: string; status: string; created_at: string; resolved_at: string | null };
+  const decided = await fetchAllIn<Decided>(open.map((row) => row.shipment_id!), (ids, from, to) =>
+    supabase
+      .from("cod_reconciliations")
+      .select("report_row_id, shipment_id, status, reason, created_at, resolved_at")
+      .eq("organization_id", organizationId)
+      .in("status", COD_DECIDED)
+      .in("shipment_id", ids)
+      .order("id")
+      .range(from, to)
+  );
+  const byParcel = new Map<string, Decided[]>();
+  for (const row of decided) byParcel.set(row.shipment_id, [...(byParcel.get(row.shipment_id) ?? []), row]);
+  const shared = open.filter((row) => byParcel.get(row.shipment_id!)?.some((other) => other.report_row_id !== row.report_row_id));
+  if (!shared.length) return duplicates;
+  const rowIds = [...new Set(shared.flatMap((row) => byParcel.get(row.shipment_id!)!.map((other) => other.report_row_id)))];
+  const [entries, amounts] = await Promise.all([
+    loadSourceEntries(supabase, organizationId, "cod_report_row", rowIds),
+    fetchAllIn<Pick<ReportRow, "id" | "net_amount" | "commission_amount">>(rowIds, (ids, from, to) =>
+      supabase.from("cod_report_rows").select("id, net_amount, commission_amount").eq("organization_id", organizationId).in("id", ids).order("id").range(from, to)
+    ),
+  ]);
+  const pays = new Set(
+    amounts
+      .filter((row) => paidPaise({ netPaise: paiseFromNumeric(row.net_amount), commissionPaise: paiseFromNumeric(row.commission_amount) }))
+      .map((row) => row.id)
+  );
+  const remittance = (rowId: string) => entries.get(rowId)?.find((entry) => entry.event === "remittance");
+  const isPosted = (rowId: string) => remittance(rowId)?.reversed === false;
+  const decidedAt = (row: Decided) => new Date(row.resolved_at ?? row.created_at).getTime();
+  const isBefore = (a: Decided, b: Decided) => decidedAt(a) - decidedAt(b) < 0 || (decidedAt(a) === decidedAt(b) && a.report_row_id < b.report_row_id);
+  for (const { report_row_id: rowId, shipment_id: shipmentId } of shared) {
+    if (isPosted(rowId)) continue;
+    const parcel = byParcel.get(shipmentId!)!;
+    // Undefined while the row has no decision: every decided one came before it.
+    const own = parcel.find((row) => row.report_row_id === rowId);
+    const recorded = parcel.some((other) => {
+      if (other.report_row_id === rowId) return false;
+      if (remittance(other.report_row_id)) return isPosted(other.report_row_id);
+      if (!pays.has(other.report_row_id)) return false;
+      return other.status === "RECONCILED" || (other.reason !== DUPLICATE && (!own || isBefore(other, own)));
+    });
+    if (recorded) duplicates.add(rowId);
+  }
+  return duplicates;
+}
+
+/** The rows without the written-off ones that report a payment already recorded. */
+async function withoutIgnored<T extends RowOfParcel & { status: string }>(supabase: SupabaseClient, organizationId: string, rows: T[]): Promise<T[]> {
+  const writtenOff = rows.filter((row) => row.status === "WRITTEN_OFF");
+  if (!writtenOff.length) return rows;
+  const duplicates = await findDuplicateRows(supabase, organizationId, writtenOff);
+  return rows.filter((row) => row.status !== "WRITTEN_OFF" || !duplicates.has(row.report_row_id));
+}
+
+/** The decisions of these rows that put something in the books. */
+async function toDecisions(supabase: SupabaseClient, organizationId: string, recons: ReconRow[]): Promise<CodDecision[]> {
+  const kept = new Map((await withoutIgnored(supabase, organizationId, recons)).map((row) => [row.report_row_id, row]));
+  const rows = await fetchAllIn<ReportRow>([...kept.keys()], (ids, from, to) =>
+    supabase.from("cod_report_rows").select(REPORT_ROW_COLUMNS).eq("organization_id", organizationId).in("id", ids).order("id").range(from, to)
+  );
+  return rows.map((row) => toDecision(kept.get(row.id)!, row));
+}
+
+/**
+ * Rows that came in during the period or were decided in it. A decision can come months after its
+ * report. Written-off duplicates are left out.
+ */
 export async function loadCodDecisions(supabase: SupabaseClient, organizationId: string, period: { from: string; to: string }): Promise<CodDecision[]> {
   const inPeriod = (column: "created_at" | "resolved_at") =>
     fetchAll<ReconRow>((from, to) =>
@@ -45,10 +123,16 @@ export async function loadCodDecisions(supabase: SupabaseClient, organizationId:
         .range(from, to)
     );
   const recons = new Map([...(await inPeriod("created_at")), ...(await inPeriod("resolved_at"))].map((row) => [row.report_row_id, row]));
-  const rows = await fetchAllIn<ReportRow>([...recons.keys()], (ids, from, to) =>
-    supabase.from("cod_report_rows").select(REPORT_ROW_COLUMNS).eq("organization_id", organizationId).in("id", ids).order("id").range(from, to)
+  return toDecisions(supabase, organizationId, [...recons.values()]);
+}
+
+/** Fees India Post kept of the payments of some parcels. */
+export async function codCommission(supabase: SupabaseClient, organizationId: string, shipmentIds: string[]): Promise<number> {
+  const recons = await fetchAllIn<ReconRow>(shipmentIds, (ids, from, to) =>
+    supabase.from("cod_reconciliations").select(RECON_COLUMNS).eq("organization_id", organizationId).in("status", COD_DECIDED).in("shipment_id", ids).order("id").range(from, to)
   );
-  return rows.map((row) => toDecision(recons.get(row.id)!, row));
+  const decisions = await toDecisions(supabase, organizationId, recons);
+  return decisions.filter(paidPaise).reduce((sum, row) => sum + row.commissionPaise, 0);
 }
 
 /** What India Post paid for a parcel, with the fee it kept. */

@@ -26,7 +26,7 @@ import { istDate, istDayEndExclusiveUtc, istDayStartUtc } from "@/modules/ai-acc
 
 export const NOT_DISPATCHED = new Set(["DRAFT", "VALIDATING", "QUEUED", "BOOKING", "FAILED", "CANCELLED", "RECOVERY_REQUIRED"]);
 const COST_EVENT = /^cogs(?:_fix_(\d+))?$/;
-const TAX_EVENT = /^tax_fix_(\d+)$/;
+export const TAX_EVENT = /^tax_fix_(\d+)$/;
 
 type Numeric = string | number | null;
 type Period = { from: string; to: string };
@@ -57,7 +57,7 @@ function entryList(organizationId: string) {
   };
 }
 
-type OrderAmounts = {
+export type OrderAmounts = {
   id: string;
   order_number: string | null;
   total_amount: Numeric;
@@ -79,7 +79,7 @@ function loadOrderAmounts(supabase: SupabaseClient, organizationId: string, orde
 }
 
 /** Output GST of a sale, by the same rules as the GST drafts. */
-function saleGst(ctx: BooksContext, rateFor: RateFor, order: OrderAmounts, lines: OrderLine[], soldOn: string, placeOfSupply: string | null) {
+export function saleGst(ctx: BooksContext, rateFor: RateFor, order: OrderAmounts, lines: OrderLine[], soldOn: string, placeOfSupply: string | null) {
   return orderGst(ctx, {
     order: {
       id: order.id,

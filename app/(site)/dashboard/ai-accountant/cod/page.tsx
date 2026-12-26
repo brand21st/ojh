@@ -30,6 +30,7 @@ type Recon = {
   id: string;
   status: string;
   reason: string | null;
+  payment_recorded: boolean;
   expected_cod: number | null;
   reported_cod: number | null;
   variance: number | null;
@@ -91,6 +92,7 @@ function ResolveDialog({ row, onClose }: { row: Recon | null; onClose: () => voi
   const client = useQueryClient();
   const [status, setStatus] = useState("RECONCILED");
   const [note, setNote] = useState("");
+  const recorded = Boolean(row?.payment_recorded);
   const resolve = useMutation({
     mutationFn: () => api(`/api/v1/ai-accountant/cod/reconciliations/${row!.id}/resolve`, { method: "POST", body: JSON.stringify({ status, note }) }),
     onSuccess: () => {
@@ -108,9 +110,14 @@ function ResolveDialog({ row, onClose }: { row: Recon | null; onClose: () => voi
           <DialogTitle>Resolve {row?.cod_report_rows?.article_barcode}</DialogTitle>
           <DialogDescription>{row?.reason ? REASONS[row.reason] ?? titleCase(row.reason) : null}</DialogDescription>
         </DialogHeader>
+        {recorded ? (
+          <p className="text-sm">
+            The payment for this parcel is already recorded. Writing this row off ignores it, so nothing is added to your books. Accepting it records a second payment.
+          </p>
+        ) : null}
         <NativeSelect aria-label="Decision" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="RECONCILED">Accept what India Post paid</option>
-          <option value="WRITTEN_OFF">Write off: record what was paid, the rest as lost</option>
+          <option value="RECONCILED">{recorded ? "Accept: record a second payment" : "Accept what India Post paid"}</option>
+          <option value="WRITTEN_OFF">{recorded ? "Write off: ignore this row" : "Write off: record what was paid, the rest as lost"}</option>
           <option value="UNMATCHED">Leave unmatched</option>
         </NativeSelect>
         <Input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Reason, e.g. India Post deducted damage claim" />

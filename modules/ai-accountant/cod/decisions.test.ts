@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resolveReconciliation } from "@/modules/ai-accountant/cod/ingest";
+import { listCodReports, resolveReconciliation } from "@/modules/ai-accountant/cod/ingest";
 import type { Row } from "@/modules/ai-accountant/fake-db.testkit";
 import { booked, books, NOON, ORG, returned } from "@/modules/ai-accountant/ledger/books.testkit";
 
@@ -145,6 +145,107 @@ describe("a decided COD row", () => {
     s.report("r1", 0);
     await s.decide("r1", "WRITTEN_OFF");
     expect(s.balance("cod_shortfall")).toBe(0);
+  });
+});
+
+describe("writing off a COD row whose payment is already recorded", () => {
+  const PAID = [117_000, 1000, 0, 0];
+
+  it.each([
+    ["marked as a duplicate", { reason: "duplicate_remittance" }],
+    ["of a parcel that is already paid", {}],
+  ])("posts nothing for a row %s", async (_name, extra) => {
+    const s = shop();
+    await s.sync(NOVEMBER);
+    s.report("r1", 1180);
+    await s.decide("r1", "RECONCILED");
+    // The second report says less, so without the rule it would also be a loss.
+    s.report("r2", 500, extra);
+    await s.decide("r2", "WRITTEN_OFF");
+    expect(s.events("r2")).toEqual([]);
+    expect(s.money()).toEqual(PAID);
+    expect((await s.sync(NOVEMBER)).posted).toBe(0);
+    expect(s.money()).toEqual(PAID);
+  });
+
+  it("keeps the loss of a first row that was short", async () => {
+    const s = shop();
+    await s.sync(NOVEMBER);
+    s.report("r1", 1000);
+    await s.decide("r1", "WRITTEN_OFF");
+    s.report("r2", 700);
+    await s.decide("r2", "WRITTEN_OFF");
+    await s.sync(NOVEMBER);
+    expect(s.money()).toEqual([99_000, 1000, 18_000, 0]);
+  });
+
+  it("an update ignores duplicates that were written off, whichever row it reads first", async () => {
+    // By reason; by an accepted row; by the row decided first. The duplicate has the lower id.
+    const s = shop();
+    s.report("r1", 500, { status: "WRITTEN_OFF", resolved_at: `2026-11-16${NOON}` });
+    s.report("r2", 1000, { status: "WRITTEN_OFF", resolved_at: `2026-11-15${NOON}` });
+    s.report("r3", 1180, { status: "WRITTEN_OFF", reason: "duplicate_remittance", resolved_at: `2026-11-14${NOON}` });
+    await s.sync(NOVEMBER);
+    expect([s.events("r1"), s.events("r3")]).toEqual([[], []]);
+    expect(s.money()).toEqual([99_000, 1000, 18_000, 0]);
+    expect((await s.sync(NOVEMBER)).posted).toBe(0);
+
+    const accepted = shop();
+    accepted.report("r1", 500, { status: "WRITTEN_OFF" });
+    accepted.report("r2", 1180, { status: "RECONCILED", created_at: `2026-11-13${NOON}` });
+    await accepted.sync(NOVEMBER);
+    expect(accepted.money()).toEqual(PAID);
+  });
+
+  it("an update ignores a duplicate of a row from another month", async () => {
+    const s = shop();
+    s.report("r1", 1180, { status: "RECONCILED" });
+    await s.sync(NOVEMBER);
+    s.report("r2", 1180, { status: "WRITTEN_OFF", created_at: `2026-12-03${NOON}` });
+    await s.sync({ from: "2026-12-01", to: "2026-12-31" });
+    expect(s.money()).toEqual(PAID);
+  });
+
+  it("records it when the first payment was reversed by hand, or belongs to another parcel", async () => {
+    const s = shop();
+    await s.sync(NOVEMBER);
+    s.report("r1", 1180);
+    await s.decide("r1", "RECONCILED");
+    await s.reverse("r1", "remittance");
+    s.report("r2", 1180);
+    await s.decide("r2", "WRITTEN_OFF");
+    expect(s.money()).toEqual(PAID);
+
+    const two = shop();
+    two.report("r1", 500, { status: "RECONCILED", shipment_id: "a-p1" });
+    two.report("r2", 680);
+    await two.decide("r2", "WRITTEN_OFF");
+    expect(two.events("r2")).toContain("remittance");
+  });
+
+  it("a second row that is accepted still records a second payment", async () => {
+    const s = shop();
+    await s.sync(NOVEMBER);
+    s.report("r1", 1180);
+    await s.decide("r1", "RECONCILED");
+    s.report("r2", 1180, { reason: "duplicate_remittance" });
+    await s.decide("r2", "RECONCILED");
+    expect(s.events("r2")).toEqual(["remittance"]);
+  });
+
+  it("the list says for which rows the payment is already recorded", async () => {
+    const s = shop();
+    s.tables.cod_reports = [];
+    await s.sync(NOVEMBER);
+    s.report("r1", 1180);
+    await s.decide("r1", "RECONCILED");
+    s.report("r2", 500);
+    s.report("r3", 500, { reason: "duplicate_remittance" }, null);
+    s.report("r4", 500, {}, null);
+    const flags = async () => Object.fromEntries((await listCodReports(s.supabase, ORG)).reconciliations.map((row) => [row.id, row.payment_recorded]));
+    expect(await flags()).toEqual({ "rec-r1": false, "rec-r2": true, "rec-r3": true, "rec-r4": false });
+    s.control.failRead = "journal_entries";
+    await expect(flags()).rejects.toThrow("database is down");
   });
 });
 

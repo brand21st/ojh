@@ -110,7 +110,9 @@ export const ASSISTANT_TOOLS = {
     },
   }),
   get_order_profit: tool({
-    description: "Contribution margin for one order by its order number: revenue ex-tax minus product cost, postage and COD commission.",
+    description: "Contribution margin for one order by its order number: revenue without GST, minus product cost, postage, COD commission and COD that India Post did not pay. " +
+      "`missing` names what is not known yet: missing_product_cost, or missing_gst_rate when the seller charges GST but the order has no GST rate and no tax from the store. " +
+      "`returned` means the parcel came back: there is no sale, and the result is what was spent on it.",
     schema: z.object({ order_number: z.string().trim().min(1).max(40) }).strict(),
     parameters: { type: "object", properties: { order_number: { type: "string" } }, required: ["order_number"], additionalProperties: false },
     run: ({ supabase, organizationId: org }, args) => orderContribution(supabase, org, { orderNumber: args.order_number }),

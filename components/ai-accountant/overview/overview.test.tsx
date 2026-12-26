@@ -830,6 +830,19 @@ describe("the COD page", () => {
     expect(text()).toContain("These rows could not be loaded.");
   });
 
+  it.each([true, false])("says what each decision does when the payment is already recorded: %s", async (recorded) => {
+    const row = { id: "r1", status: "NEEDS_REVIEW", reason: recorded ? "duplicate_remittance" : "short_remittance", payment_recorded: recorded, expected_cod: 1, reported_cod: 1, variance: 0, resolution_note: null, cod_report_rows: { article_barcode: "EK123456789IN", delivered_on: null, net_amount: 1 } };
+    api.mockImplementation(async (path: string) => (path === COD ? { ...cod, reconciliations: [row] } : path === STATUS ? status : me));
+    await open(<CodPage />);
+    await click("Resolve");
+    const dialog = text(document.querySelector('[role="dialog"]')!);
+    const check = recorded ? expect(dialog) : expect(dialog).not;
+    check.toContain("The payment for this parcel is already recorded.");
+    check.toContain("Write off: ignore this row");
+    check.toContain("Accept: record a second payment");
+    if (!recorded) expect(dialog).toContain("Write off: record what was paid, the rest as lost");
+  });
+
   it("never shows ₹0 when it cannot be loaded", async () => {
     api.mockImplementation(async (path: string) => { if (path === COD) throw new Error("Server is busy."); return path === STATUS ? status : me; });
     await open(<CodPage />);

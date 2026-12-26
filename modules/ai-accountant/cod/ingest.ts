@@ -9,7 +9,7 @@ import { ensureChartOfAccounts } from "@/modules/ai-accountant/chart";
 import { parseCodFile, type CodColumnMap, type CodExtractedRow } from "@/modules/ai-accountant/cod/parse";
 import { countReconciliations } from "@/modules/ai-accountant/cod/outstanding";
 import { logProblems } from "@/modules/ai-accountant/ledger/collect";
-import { collectShortfalls, RECON_COLUMNS, remittanceOf, REPORT_ROW_COLUMNS, toDecision } from "@/modules/ai-accountant/ledger/cod-decisions";
+import { collectShortfalls, findDuplicateRows, RECON_COLUMNS, remittanceOf, REPORT_ROW_COLUMNS, toDecision } from "@/modules/ai-accountant/ledger/cod-decisions";
 import type { PostingEntry } from "@/modules/ai-accountant/ledger/posting-rules";
 import { queueUpdateAfterSave } from "@/modules/ai-accountant/ledger/update-job";
 import { postEntries } from "@/modules/ai-accountant/ledger/post";
@@ -328,9 +328,12 @@ export async function ingestCodReport(
 
 const RECONCILIATION_STATUSES = ["RECONCILED", "NEEDS_REVIEW", "UNMATCHED", "WRITTEN_OFF"];
 const RECONCILIATION_COLUMNS =
-  "id, status, expected_cod, reported_cod, variance, reason, shipment_id, order_id, resolution_note, created_at, cod_report_rows(article_barcode, delivered_on, commission_amount, net_amount)";
+  "id, report_row_id, status, expected_cod, reported_cod, variance, reason, shipment_id, order_id, resolution_note, created_at, cod_report_rows(article_barcode, delivered_on, commission_amount, net_amount)";
 
-/** The latest 50 reports and 200 rows, and a count of all rows by status. */
+/**
+ * The latest 50 reports and 200 rows, and a count of all rows by status. `payment_recorded`: writing
+ * the row off ignores it, because its parcel's payment is already recorded.
+ */
 export async function listCodReports(supabase: SupabaseClient, organizationId: string, statuses?: string[]) {
   let recon = supabase
     .from("cod_reconciliations")
@@ -351,7 +354,9 @@ export async function listCodReports(supabase: SupabaseClient, organizationId: s
   ]);
   assertDone(reports.error ?? rows.error);
   const summary: Record<string, number> = Object.fromEntries(RECONCILIATION_STATUSES.map((status, i) => [status, counts[i]!]));
-  return { reports: reports.data ?? [], reconciliations: rows.data ?? [], summary };
+  const listed = rows.data ?? [];
+  const duplicates = await findDuplicateRows(supabase, organizationId, listed.filter((row) => row.status !== "RECONCILED"));
+  return { reports: reports.data ?? [], reconciliations: listed.map((row) => ({ ...row, payment_recorded: duplicates.has(row.report_row_id) })), summary };
 }
 
 /** Every reconciliation row, newest first. */
@@ -374,7 +379,7 @@ export const resolveSchema = z.object({
 
 /**
  * Manual decision on a review-queue row. Accepting and writing off post what India Post paid, and
- * what it did not pay as a cost.
+ * what it did not pay as a cost. Writing off a payment that is already recorded posts nothing.
  */
 export async function resolveReconciliation(
   supabase: SupabaseClient,
@@ -416,6 +421,7 @@ export async function resolveReconciliation(
   if (body.status !== "UNMATCHED") {
     const decision = toDecision(recon, row, body.status);
     const posted = await postCodEntries(supabase, organizationId, async () => {
+      if (body.status === "WRITTEN_OFF" && (await findDuplicateRows(supabase, organizationId, [recon])).size) return [];
       const remittance = remittanceOf(decision);
       return [...(remittance ? [remittance] : []), ...(await collectShortfalls(supabase, organizationId, [decision]))];
     });
