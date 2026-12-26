@@ -24,7 +24,7 @@ import { NotStored, create, isOver, read, sameVersion, send, update } from "@/co
 import { DmPreview } from "@/components/instagram/dm-preview";
 import type { LeaveGuard } from "@/components/instagram/leave-guard";
 import { PostPicker } from "@/components/instagram/post-picker";
-import { INSTAGRAM_QUERY, LoadError, Notice, errorText, refusal, type InstagramConnection } from "@/components/instagram/shared";
+import { Count, FieldError, INSTAGRAM_QUERY, LoadError, Notice, errorText, refusal, type InstagramConnection } from "@/components/instagram/shared";
 import { WordInput } from "@/components/instagram/word-input";
 import { ProductPicker } from "@/components/store-builder/product-picker";
 import { Button } from "@/components/ui/button";
@@ -38,7 +38,6 @@ import type { InstagramView } from "@/lib/api/v1/instagram";
 import { ApiError, api } from "@/lib/hooks/use-api";
 import { useMe } from "@/lib/hooks/use-me";
 import { dropUnsavedCampaign, keepUnsavedCampaign, readUnsavedCampaign, unsavedCampaignKey } from "@/lib/unsaved-campaigns";
-import { cn } from "@/lib/utils";
 import type { CampaignDetail, CampaignRow, PostView } from "@/modules/instagram/campaign-dashboard";
 import { LIMITS, campaignStatus, sharePost, type CampaignInput } from "@/modules/instagram/campaign-rules";
 import type { ChosenProduct } from "@/modules/instagram/products";
@@ -59,23 +58,6 @@ function Section({ title, help, children }: { title: string; help?: string; chil
       <CardContent className="space-y-4">{children}</CardContent>
     </Card>
   );
-}
-
-function FieldError({ id, children }: { id: string; children?: string }) {
-  return children ? (
-    <p id={id} data-field-error tabIndex={-1} className="text-sm text-error outline-none dark:text-red-400">
-      {children}
-    </p>
-  ) : null;
-}
-
-/** Only near the end of the space. */
-function Count({ used, max }: { used: number; max: number }) {
-  return used >= max * 0.8 ? (
-    <span className={cn("block text-right text-xs tabular-nums text-muted", used > max && "text-error dark:text-red-400")}>
-      {used} / {max}
-    </span>
-  ) : null;
 }
 
 function Choice({ name, checked, disabled, title, text, onChange }: { name: string; checked: boolean; disabled?: boolean; title: string; text?: string; onChange: () => void }) {

@@ -57,31 +57,43 @@ async function savedPosts(admin: SupabaseClient, organizationId: string, connect
   });
 }
 
-const loginNeeded = () =>
-  new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "Instagram asks you to log in again before PostBus can show your posts.", { reason: "reconnect" });
+type Shown = "posts" | "stories";
 
-function postsError(error: InstagramError) {
-  if (error.kind === "auth") return loginNeeded();
+const loginNeeded = (what: Shown) =>
+  new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, `Instagram asks you to log in again before PostBus can show your ${what}.`, { reason: "reconnect" });
+
+function readError(error: InstagramError, what: Shown) {
+  if (error.kind === "auth") return loginNeeded(what);
   if (error.kind === "rate_limit") return new AppError(ERROR_CODES.RATE_LIMITED, "Instagram is busy with your account. Wait a few minutes, then try again.");
-  return new AppError(ERROR_CODES.PROVIDER_ERROR, "Instagram did not show your posts just now. Try again in a minute.");
+  return new AppError(ERROR_CODES.PROVIDER_ERROR, `Instagram did not show your ${what} just now. Try again in a minute.`);
+}
+
+/** Reads something of the account for a screen. A failure is an AppError in plain words. */
+export async function readAccount<T>(admin: SupabaseClient, conn: Connection, what: Shown, read: (token: string) => Promise<T>): Promise<T> {
+  const token = await loadToken(admin, conn.id);
+  if (!token) throw loginNeeded(what);
+  try {
+    return await read(token);
+  } catch (error) {
+    if (!(error instanceof InstagramError)) throw error;
+    logError(`instagram.${what}_not_listed`, { organizationId: conn.organizationId, connectionId: conn.id, kind: error.kind, code: error.code });
+    // A limit is met only for reading, so messages do not wait for it. A bare code 10 is a missing permission, not a lost login.
+    if (error.kind === "auth" && error.code !== 10) await reactTo(admin, conn, token, error);
+    throw readError(error, what);
+  }
+}
+
+/** The connected account, or the refusal that every screen shows. */
+export async function connectedAccount(admin: SupabaseClient, organizationId: string): Promise<Connection> {
+  const conn = await loadConnection(admin, organizationId);
+  if (!conn || conn.status === "DISCONNECTED") throw new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "Connect an Instagram account first.");
+  return conn;
 }
 
 /** One page of the account's posts, the newest first. `after` is `next` of the page before. */
 export async function mediaPage(admin: SupabaseClient, organizationId: string, after?: string): Promise<MediaPage> {
-  const conn = await loadConnection(admin, organizationId);
-  if (!conn || conn.status === "DISCONNECTED") throw new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, "Connect an Instagram account first.");
-  const token = await loadToken(admin, conn.id);
-  if (!token) throw loginNeeded();
-  let page: Awaited<ReturnType<typeof listPosts>>;
-  try {
-    page = await listPosts(token, conn.igUserId, after);
-  } catch (error) {
-    if (!(error instanceof InstagramError)) throw error;
-    logError("instagram.posts_not_listed", { organizationId, connectionId: conn.id, kind: error.kind, code: error.code });
-    // A limit is met only for reading, so messages do not wait for it. A bare code 10 is a missing permission, not a lost login.
-    if (error.kind === "auth" && error.code !== 10) await reactTo(admin, conn, token, error);
-    throw postsError(error);
-  }
+  const conn = await connectedAccount(admin, organizationId);
+  const page = await readAccount(admin, conn, "posts", (token) => listPosts(token, conn.igUserId, after));
   await savePosts(admin, conn, page.posts);
   // Read back: it may know a caption that Instagram did not give this time.
   return { posts: await savedPosts(admin, organizationId, conn.id, page.posts.map(({ id }) => id)), next: page.next };

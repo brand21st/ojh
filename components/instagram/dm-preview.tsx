@@ -16,6 +16,16 @@ function linesOf(products: ChosenProduct[]): Line[] {
   return [...cards.values()].map(({ name, price }) => ({ name: name ?? "", price: price ?? "" }));
 }
 
+export function Bubble({ text }: { text: string }) {
+  return (
+    <div className="rounded-2xl bg-surface-soft p-4">
+      <p dir="auto" className="w-fit max-w-full whitespace-pre-wrap rounded-2xl rounded-bl-md border border-border bg-card px-3.5 py-2.5 text-sm text-foreground [overflow-wrap:anywhere]">
+        {text}
+      </p>
+    </div>
+  );
+}
+
 /** The DM as a customer gets it. The links are text only: a tap on a real one is counted as a customer's. */
 export function DmPreview({ message, products, missing }: { message: string; products: ChosenProduct[] | "ai"; missing?: "loading" | "failed" }) {
   const lines = products === "ai" ? EXAMPLES : linesOf(products);
@@ -29,11 +39,7 @@ export function DmPreview({ message, products, missing }: { message: string; pro
   };
   return (
     <section aria-label="Preview of the DM" className="space-y-3">
-      <div className="rounded-2xl bg-surface-soft p-4">
-        <p dir="auto" className="w-fit max-w-full whitespace-pre-wrap rounded-2xl rounded-bl-md border border-border bg-card px-3.5 py-2.5 text-sm text-foreground [overflow-wrap:anywhere]">
-          {text}
-        </p>
-      </div>
+      <Bubble text={text} />
       <p className="text-xs text-muted">{note()}</p>
     </section>
   );

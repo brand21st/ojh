@@ -1,6 +1,6 @@
 # Instagram automation: setup, release and test guide
 
-This guide covers stage 1 (direct messages, AI replies, product cards and Buy now links) and stage 2 (campaigns: a DM with products for people who comment on chosen posts, and the numbers of posts and campaigns). They are released together.
+This guide covers stage 1 (direct messages, AI replies, product cards and Buy now links), stage 2 (campaigns: a DM with products for people who comment on chosen posts, and the numbers of posts and campaigns) and stage 3 (stories: products for people who reply to a story, and a thank-you for people who mention the shop in theirs). They are released together.
 
 Each fact about Meta is marked:
 
@@ -51,14 +51,14 @@ PostBus asks for these four at every login. **[Owner]** adds all four to the app
 
 | Permission | What PostBus does with it | If the seller leaves it off |
 |---|---|---|
-| `instagram_business_basic` | Reads the account's name and type, and shows its posts and reels to choose from | Connecting is refused |
+| `instagram_business_basic` | Reads the account's name and type, and shows its posts, reels and live stories to choose from | Connecting is refused |
 | `instagram_business_manage_messages` | Receives and answers messages, and sends the DMs | Connecting is refused |
 | `instagram_business_manage_comments` | Receives comments on the posts, and writes the public reply under a comment | Connecting is refused |
 | `instagram_business_manage_insights` | Reads views, reach, likes, comments, saves and shares of the posts | Everything works, but these numbers show "Not shared" |
 
 Meta also ties the event that shows a seller's own replies to the comments permission **[Assumed]** (test 3).
 
-A seller who left the last one off can add it later by logging in again. **Disconnect** and then **Connect Instagram** always works, but it turns AI replies and campaign replies off, so turn both on again after it. The Analytics tab also has a **Reconnect** button, which leaves both on. It shows only when a post with campaign activity misses a number.
+A seller who left the last one off can add it later by logging in again. **Disconnect** and then **Connect Instagram** always works, but it turns AI replies, campaign replies and story replies off, so turn them on again after it. The Analytics tab also has a **Reconnect** button, which leaves them on. It shows only when a post with campaign activity misses a number.
 
 ## 2. Server settings
 
@@ -111,11 +111,11 @@ Do not change this order.
    | `20261227096000_instagram_admin.sql` | Saving free replies | The admin card shows the numbers but cannot save |
    | `20261227100000_instagram_campaigns.sql` | Campaigns, their DMs, posts and post numbers | Connecting fails, chats are not answered, and the minute job does not work |
    | `20261227110000_instagram_analytics.sql` | The numbers of campaigns and of the whole account | The Campaigns and Analytics tabs fail |
-   | `20261227120000_instagram_stories.sql` | The link to a story that mentions the shop, a guard against two automatic answers to one message, and the way a reply is asked for again | Messages that a customer unsends stay in PostBus, story mentions are not handled, one message can get two answers, and a customer who writes on while the AI is thinking waits minutes for an answer |
+   | `20261227120000_instagram_stories.sql` | The link to a story that mentions the shop, a guard against two automatic answers to one message, the way a reply is asked for again, one rule for each story and one for mentions, and the name "Story" in the chat list | Messages that a customer unsends stay in PostBus, story mentions are not handled, one message can get two answers, nothing can be saved in the Stories tab, and a customer who writes on while the AI is thinking waits minutes for an answer |
 
    **Do not use an automatic "push new migrations" for these files.** The live database already has two later ones, `20261227150000` and `20261227160000`. An automatic push looks at the numbers, so it may refuse our files or skip them. Apply them by hand as described here, and check afterwards that each one was applied.
 
-   **If an earlier Instagram migration is ever run again, run `20261227100000` again after it.** It replaces some functions of the earlier files, and the old ones would come back. Running it twice does no harm.
+   **If an earlier Instagram migration is ever run again, run `20261227100000` and `20261227120000` again after it.** They replace some functions of the earlier files, and the old ones would come back. Running them twice does no harm.
 
    **After a large number of rows was loaded at once** (a restored copy or test data), run this, or the reports can be slow until the database does it by itself:
 
@@ -158,6 +158,7 @@ node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/cron/wallet',{
 An **[Owner]** can do all of this in Coolify and PostBus.
 
 - **Only campaigns, one workspace:** the seller opens Instagram, Campaigns, and turns **Campaign replies** off. All campaigns of that shop stop at once, and chats go on. Comments made while it is off are never answered. There is no such switch for all workspaces together.
+- **Only stories, one workspace:** the seller opens Instagram, Stories, and turns **Story replies** off. Linked products, "Thank you!" and the mention message stop at once. AI still answers written replies to a story, if AI replies are on. Mentions made while it is off are never answered.
 - **One workspace:** take its id out of `INSTAGRAM_ORG_ALLOWLIST` and restart. Messages and comments that come in after that are not saved. The seller can also switch the AI off or disconnect.
 - **Everyone:** set `INSTAGRAM_ENABLED=false` and restart. The webhook then answers 404. Meta repeats events for up to 36 hours **[Meta]**, so a short stop loses little. If the address fails for long, Meta may switch the webhook off: check it in the dashboard before you switch on again.
 - **Leave the minute job running.** While switched off it only deletes old data, which was promised to sellers and customers.
@@ -225,7 +226,7 @@ Use an account that you own, a second account as the customer, and a test worksp
 34. **[Developer]** Two orders at once on one tap, on a real local Postgres (not PGlite, which has one connection). Only one is counted.
 35. **[Developer]** Two copies of the minute job at once, and two events of one chat at once, on the same local Postgres. One reply goes out.
 36. **[Developer]** Product search speed on the hosted database. In PGlite it took 78 to 863 ms with 5,000 products.
-37. **[Developer]** Known gap: if the server stops at the exact moment of sending, the customer may get no reply. We chose this over sending twice. If it stops between the text and the cards, the cards are not sent later.
+37. **[Developer]** Known gap: if the server stops at the exact moment of sending, the customer may get no reply. We chose this over sending twice. If it stops between the text and the cards of an AI reply, the cards are not sent later. For products linked to a story they are sent later.
 
 ### Team and billing
 
@@ -260,6 +261,21 @@ A person gets one DM per post in 24 hours, across all campaigns. So use another 
 61. **[Owner]** An operator sees the campaigns and their numbers but cannot create, change or stop one. A viewer sees none of it.
 62. **[Owner]** Compare the numbers in the Campaigns and Analytics tabs with what you did in these tests. Under DMed and Tapped in the campaign list a person counts once, however often they commented.
 63. **[Owner]** **DMs that did not go out.** After a DM that Instagram refused, for example in test 45, look at the campaign while it is not ended. Expected: "Some DMs did not go out", with the number of the last 7 days and "Instagram refused them, or sending them failed." The number also holds DMs that waited longer than 7 days and those that failed 5 times. A DM that is "not confirmed" is not counted there, because it may have arrived.
+
+### Stories
+
+Turn **Story replies** on in the Stories tab first. A person gets the products of a story once, so use another story or another customer account for each test.
+
+64. **[Developer]** **Can PostBus read the stories?** Post a story and open the Stories tab. Expected: it shows with its picture and the time left. **[Assumed]** Meta describes the list of stories for this login, but nobody has tried it. If the tab says that Instagram did not show the stories, note the code in the log line `instagram.stories_not_listed`.
+65. **[Developer]** **Is the story's id the same?** Link a product to the story and reply to it with "Price?" from the customer account. Expected: "Here are the details from our store:" and the product card. **[Assumed]** that a reply carries the story's id at all, and that it is the id from the list. If the AI answers instead, or nobody does, compare the two ids in the database: the one in `instagram_rules` and the one in the event.
+66. **[Owner]** Reply to the same story again with a question. Expected: no second card. The AI answers, if AI replies are on. Then reply from another account: it gets the card.
+67. **[Owner]** Reply with only an emoji to a story without linked products. Expected: "Thank you!", once for that story. Reply to it with a question: the AI answers.
+68. **[Developer]** Use the quick reactions under a story in the Instagram app. Do they arrive as a message with the emoji, or as a reaction? **[Assumed]** as a message. A reaction gets no answer.
+69. **[Owner]** **Mention.** Save a mention message with a coupon in the Stories tab, and mention the shop in a story of the customer account. Expected: the message and the coupon line, and in Chats "Mentioned you in their story." with **View story**. Mention the shop again: no second message for 24 hours.
+70. **[Developer]** **The link of a mention.** Press View story at once and again after the story has ended. Expected: it opens, and later it does not. **[Assumed]** Note what the link shows, and whether Meta sends one when the customer's account is private.
+71. **[Owner]** **A busy story.** Reply to one story from as many accounts as you have within a minute. Expected: each gets one text and one set of cards. If Instagram's limit is met, the Stories tab says until when DMs wait, and they go out after that.
+72. **[Owner]** **A highlight.** Keep a story with a linked product in a highlight and reply to it there, within 24 hours and again, from another account, more than 48 hours after you linked the product. Expected: the product the first time, and the AI the second time. **[Assumed]** that a reply to a highlight carries the same story id.
+73. **[Owner]** Sold out: set the stock of the only linked product to zero and reply. Expected: no card, and the AI answers. The Stories tab says that the product cannot be bought now. An operator does not see the Stories tab.
 
 ## 7. Scoring the answers
 
@@ -362,19 +378,19 @@ Copy these into the form.
 
 > PostBus is a shipping and online store service for small shops in India. A shop owner connects their own Instagram professional account to PostBus.
 >
-> How we use it: we read the account's id, username and account type, to show which account is connected and to accept professional accounts only. We also read the account's own posts and reels (link, picture, caption and date), so that the owner can choose the posts for which commenters get a message with products. If the owner lets the AI choose the products, it chooses them by the caption. The caption also tells the AI what a post is about when a person answers the message.
+> How we use it: we read the account's id, username and account type, to show which account is connected and to accept professional accounts only. We also read the account's own posts and reels (link, picture, caption and date), so that the owner can choose the posts for which commenters get a message with products, and its live stories (link, picture and date), so that the owner can choose products for people who reply to a story. If the owner lets the AI choose the products, it chooses them by the caption. The caption also tells the AI what a post is about when a person answers the message.
 >
 > Why we need it: without it the owner cannot see which account is connected and cannot choose posts.
 >
-> What the person sees: the Instagram login, then the account's username at the top of the Instagram page in PostBus. Under Campaigns, New campaign, they see their posts and reels as pictures and tick the ones they want.
+> What the person sees: the Instagram login, then the account's username at the top of the Instagram page in PostBus. Under Campaigns, New campaign, they see their posts and reels as pictures and tick the ones they want. Under Stories they see their live stories and link products to them.
 
 **`instagram_business_manage_messages`**
 
-> How we use it: when a customer writes to the shop on Instagram, PostBus shows the message to the shop's team and can answer it. We also read the customer's username and name and show them to the team, so that they know who is writing. If the owner turns on AI replies, an AI answers from the shop's own products, prices and policies, and can send product cards with a Buy now button that opens the shop's online store. For this, the latest messages of the chat are sent to an outside AI provider. Phone numbers, email addresses, long numbers and postal addresses that we recognise are removed first. The team can also answer by hand. When a person comments on a post that the owner has chosen, PostBus sends that person one message with the chosen products.
+> How we use it: when a customer writes to the shop on Instagram, PostBus shows the message to the shop's team and can answer it. We also read the customer's username and name and show them to the team, so that they know who is writing. If the owner turns on AI replies, an AI answers from the shop's own products, prices and policies, and can send product cards with a Buy now button that opens the shop's online store. For this, the latest messages of the chat are sent to an outside AI provider. Phone numbers, email addresses, long numbers and postal addresses that we recognise are removed first. The team can also answer by hand. When a person comments on a post that the owner has chosen, PostBus sends that person one message with the chosen products. When a person replies to a story of the shop, PostBus can send the products that the owner linked to that story. When a person mentions the shop in their own story, PostBus can send a thank-you message with a coupon, at most once in 24 hours. For a mention we keep the link to the story, never a copy of it.
 >
 > Why we need it: small shops get many questions about price and stock in messages, and lose orders when they answer late.
 >
-> What the person sees: the customer gets the answer in Instagram. The first AI reply begins with "Hi! I'm [SHOP NAME]'s automated assistant." If the customer asks for a person, the reply is "I'll ask the shop to reply here.", the AI stops in that chat, and the team sees it marked "Needs you". The team can turn the AI off for one chat or for the whole shop. PostBus sends messages only to people who wrote to the shop or commented on its post.
+> What the person sees: the customer gets the answer in Instagram. The first AI reply begins with "Hi! I'm [SHOP NAME]'s automated assistant." If the customer asks for a person, the reply is "I'll ask the shop to reply here.", the AI stops in that chat, and the team sees it marked "Needs you". The team can turn the AI off for one chat or for the whole shop. PostBus sends messages only to people who wrote to the shop, replied to its story, mentioned it in their story, or commented on its post.
 
 **`instagram_business_manage_comments`**
 
@@ -404,7 +420,7 @@ Record in this order. Do not cut between the steps, so that the reviewer can see
 6. **`instagram_business_manage_messages`.** In PostBus open **Overview** and turn on **AI replies**. On the second phone, answer the DM with a question, such as "Do you have it in blue?". Show the AI reply with its first line about the automated assistant, and the product card if one comes. If none comes, ask "Show me your products". Tap **Buy now** and show the product in the store.
 7. On the second phone, write "I want to talk to a person". Show the reply, and in PostBus the chat marked "Needs you". Answer it by hand from PostBus and show the answer on the phone.
 8. **`instagram_business_manage_insights`.** Open **Analytics** and show the results. Scroll down to the table **Your posts on Instagram** and show the views, reach, likes, comments, saves and shares. Then open **Campaigns** and the campaign from two days before. Show its DMs, taps and orders, and scroll down to the same table.
-9. **How the seller stops it.** In **Campaigns**, turn off **Campaign replies**. In **Overview**, turn off **AI replies**. Then press **Disconnect** and confirm.
+9. **How the seller stops it.** In **Campaigns**, turn off **Campaign replies**. In **Stories**, turn off **Story replies** if it is on. In **Overview**, turn off **AI replies**. Then press **Disconnect** and confirm.
 
 ### Notes for the reviewer
 
@@ -426,6 +442,7 @@ If the reviewer connects an account of their own to this workspace, yours must b
 - The labels in Meta's dashboard and review form may have changed.
 - Everything marked "check on Meta's page" in part 8.
 - Campaigns were never tried with a real Instagram account. Tests 41 to 63 do that.
+- Stories were never tried with one either. Tests 64 to 73 do that. The most important are 64 and 65: without them no linked product can be sent.
 
 ## 10. When someone asks by email for their data to be deleted
 

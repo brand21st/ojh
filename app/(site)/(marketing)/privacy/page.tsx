@@ -89,7 +89,8 @@ export default function PrivacyPage() {
                 messages sent to and from the shop, comments on its posts, and replies and mentions in
                 stories. We also read the Instagram username and name of people who message the shop,
                 and the username of people who comment. For photos and voice notes we keep only the
-                fact that one was sent.
+                fact that one was sent. When someone mentions the shop in their story, we keep the
+                link to that story, never a copy of it.
               </li>
               <li>
                 <strong>The shop&apos;s posts.</strong> We save the link, the picture&apos;s address,

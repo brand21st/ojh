@@ -15,6 +15,7 @@ import { Chats } from "@/components/instagram/chats";
 import { useLeaveGuard } from "@/components/instagram/leave-guard";
 import { Overview } from "@/components/instagram/overview";
 import { ConnectButton, INSTAGRAM_QUERY, InstagramStatus, LoadError, Notice, putInCache, type InstagramConnection } from "@/components/instagram/shared";
+import { NO_STORY_DRAFT, StoryRules, type StoryDraft } from "@/components/instagram/story-rules";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -117,7 +118,7 @@ function ConnectPanel({ canManage }: { canManage: boolean }) {
         {canManage ? (
           <>
             <ConnectButton />
-            <p className="text-xs text-muted">Nothing is sent until you turn on AI replies or campaign replies, or launch a campaign.</p>
+            <p className="text-xs text-muted">Nothing is sent until you turn on AI replies, campaign replies or story replies, or launch a campaign.</p>
           </>
         ) : (
           <p className="text-muted">Ask an owner or admin of this workspace to connect Instagram.</p>
@@ -152,7 +153,7 @@ function DisconnectButton({ username }: { username: string | null }) {
             <DialogDescription>
               PostBus stops answering at once, and new messages no longer arrive here. Your existing chats stay. If you
               connect a different account, they are hidden until you connect this one again. Campaigns stop too. After you connect
-              again, turn on campaign replies and AI replies again.
+              again, turn on AI replies, campaign replies and story replies again.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -174,6 +175,7 @@ function DisconnectButton({ username }: { username: string | null }) {
 const TABS = [
   { value: "overview", label: "Overview", manage: false },
   { value: "campaigns", label: "Campaigns", manage: false },
+  { value: "stories", label: "Stories", manage: true },
   { value: "analytics", label: "Analytics", manage: false },
   { value: "chats", label: "Chats", manage: false },
   { value: "settings", label: "AI settings", manage: true },
@@ -192,6 +194,7 @@ export function InstagramPage() {
   const [outcome, setOutcome] = useState(() => params.get("instagram"));
   // Kept here, so that looking at another tab does not lose what was typed.
   const [draft, setDraft] = useState<Draft>({});
+  const [storyDraft, setStoryDraft] = useState<StoryDraft>(NO_STORY_DRAFT);
   const guard = useLeaveGuard(params.toString());
 
   function go(changes: Record<string, string | null>, how: "push" | "replace" = "replace") {
@@ -310,6 +313,9 @@ export function InstagramPage() {
               onOpen={(id, how, editing) => go({ campaign: id, edit: editing ? "1" : null }, how)}
               guard={guard}
             />
+          </TabsContent>
+          <TabsContent value="stories">
+            <StoryRules view={view} connection={connection} draft={storyDraft} setDraft={setStoryDraft} guard={guard} />
           </TabsContent>
           <TabsContent value="analytics">
             <Analytics

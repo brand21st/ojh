@@ -6,7 +6,10 @@ import { ImageOff, Loader2, TriangleAlert, type LucideIcon } from "lucide-react"
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { ApiError, api } from "@/lib/hooks/use-api";
 import { cn } from "@/lib/utils";
 import type { InstagramView } from "@/lib/api/v1/instagram";
@@ -25,7 +28,7 @@ export async function putInCache<T>(queryClient: QueryClient, queryKey: string[]
   queryClient.setQueryData<T>(queryKey, change as never);
 }
 
-export const saveSettings = (body: Partial<Pick<InstagramConnection, "aiOn" | "commentsOn" | "tone" | "shopFacts" | "couponIds">>) =>
+export const saveSettings = (body: Partial<Pick<InstagramConnection, "aiOn" | "commentsOn" | "storiesOn" | "tone" | "shopFacts" | "couponIds">>) =>
   api<InstagramView>("/api/v1/instagram/settings", { method: "PATCH", body: JSON.stringify(body) });
 
 /** What the server added to its refusal, for the screen and not for the seller. */
@@ -157,6 +160,48 @@ export function Confirm({
         <DialogFooter>{safe ? [yes, no] : [no, yes]}</DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+export function FieldError({ id, children }: { id: string; children?: string }) {
+  return children ? (
+    <p id={id} data-field-error tabIndex={-1} className="text-sm text-error outline-none dark:text-red-400">
+      {children}
+    </p>
+  ) : null;
+}
+
+/** Only near the end of the space. */
+export function Count({ used, max }: { used: number; max: number }) {
+  return used >= max * 0.8 ? (
+    <span className={cn("block text-right text-xs tabular-nums text-muted", used > max && "text-error dark:text-red-400")}>
+      {used} / {max}
+    </span>
+  ) : null;
+}
+
+/** A switch for the whole shop, with what it does now. */
+export function SwitchCard({ id, title, text, on, busy, canManage, onChange }: { id: string; title: string; text: string; on: boolean; busy: boolean; canManage: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <Card>
+      <CardHeader className="flex-row items-center justify-between gap-4">
+        <div className="min-w-0 space-y-1.5">
+          <CardTitle as="h2">
+            <Label htmlFor={id} className="text-base font-semibold">
+              {title}
+            </Label>
+          </CardTitle>
+          <CardDescription>{text}</CardDescription>
+        </div>
+        {canManage ? (
+          <span className="flex min-h-11 shrink-0 items-center">
+            <Switch id={id} className="relative after:absolute after:-inset-2.5" checked={on} disabled={busy} onCheckedChange={onChange} />
+          </span>
+        ) : (
+          <span className="shrink-0 text-sm font-medium">{on ? "On" : "Off"}</span>
+        )}
+      </CardHeader>
+    </Card>
   );
 }
 

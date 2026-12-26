@@ -26,7 +26,7 @@ const MEDIA: Record<string, string> = { photo: "Photo", voice: "Voice note", sto
 function previewText({ preview }: ChatListItem) {
   if (!preview) return "Message removed";
   const text = preview.text ?? (preview.media ? (MEDIA[preview.media] ?? MEDIA.other) : "Product cards");
-  return preview.sender === "customer" ? text : `${{ ai: "AI", rule: "Campaign", seller: "You" }[preview.sender]}: ${text}`;
+  return preview.sender === "customer" ? text : `${{ ai: "AI", rule: "Campaign", story: "Story", seller: "You" }[preview.sender]}: ${text}`;
 }
 
 function ChatRow({ chat, open, onOpen }: { chat: ChatListItem; open: boolean; onOpen: () => void }) {

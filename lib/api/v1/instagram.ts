@@ -30,6 +30,8 @@ import {
 import { CHAT_FILTERS, changeAiState, currentPause, listChats, readThread, sendSellerReply, tryReply } from "@/modules/instagram/dashboard";
 import { isInstagramOpenForOrg } from "@/modules/instagram/flags";
 import { chosenProducts, storeReady } from "@/modules/instagram/products";
+import { INACTIVE_COUPON, linkStory, saveMention, storiesView } from "@/modules/instagram/story-dashboard";
+import { storyLinkSchema, storyMentionSchema } from "@/modules/instagram/rules";
 import { instagramStats } from "@/modules/instagram/stats";
 import { freeRepliesLeft, replyBilling } from "@/modules/instagram/usage";
 import { couponWindowState, type CouponStatus } from "@/modules/storefront/coupons/engine";
@@ -123,7 +125,7 @@ async function assertActiveCoupons(db: SupabaseClient, organizationId: string, i
     (row) => couponWindowState({ status: row.status as CouponStatus, startsAt: row.starts_at, endsAt: row.ends_at }) === "ACTIVE"
   );
   if (active.length !== ids.length) {
-    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Choose only coupons that are active now.");
+    throw new AppError(ERROR_CODES.VALIDATION_ERROR, INACTIVE_COUPON);
   }
 }
 
@@ -276,6 +278,10 @@ export async function handleInstagramRoutes(request: NextRequest, ctx: TenantCon
   if (key === "GET instagram/chats") {
     return listChats(db, ctx.organizationId, { filter: filterSchema.parse(params.get("filter") ?? undefined), before: params.get("before") });
   }
+
+  if (key === "GET instagram/stories") return storiesView(db, ctx.organizationId);
+  if (key === "PUT instagram/stories/link") return linkStory(db, ctx.organizationId, storyLinkSchema.parse(await readBody(request)));
+  if (key === "PUT instagram/stories/mention") return saveMention(db, ctx.organizationId, storyMentionSchema.parse(await readBody(request)));
 
   if (slugs[1] === "campaigns") return handleCampaigns(request, db, ctx, slugs.slice(2));
   if (key === "GET instagram/media") return mediaPage(db, ctx.organizationId, afterSchema.parse(params.get("after") || undefined));

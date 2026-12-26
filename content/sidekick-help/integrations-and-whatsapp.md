@@ -1,7 +1,7 @@
 # Integrations and WhatsApp
 
 > DRAFT — needs PostBus team review
-> Covers: connect Shopify, connect WooCommerce, Google Sheets import, Razorpay, Cashfree, online payments, API key, developer API, ChatGPT, Claude, AI apps, webhooks, Instagram, Instagram campaigns, comments to DM, WhatsApp notifications, VaChat, WATI, Support Center, customer WhatsApp chats, integration locked
+> Covers: connect Shopify, connect WooCommerce, Google Sheets import, Razorpay, Cashfree, online payments, API key, developer API, ChatGPT, Claude, AI apps, webhooks, Instagram, Instagram campaigns, comments to DM, Instagram stories, story replies, story mentions, WhatsApp notifications, VaChat, WATI, Support Center, customer WhatsApp chats, integration locked
 
 Only **owners and admins** see [Integrations](/dashboard/integrations). Shopify, WooCommerce, India Post and Wati can be locked by plan; which plan includes what: Ask the PostBus team. India Post setup is in the "Setting up India Post and booking" help page.
 
@@ -70,6 +70,17 @@ Owners and admins can connect Instagram and make campaigns:
 - It did go out: people who do not follow you find it in their message requests.
 
 **Where are the results?** **Campaigns** shows DMs, taps, orders and sales of each campaign. Click one for its posts and days. An ended campaign cannot be changed. If it ends while you edit it, click **Save as a new campaign**. **Analytics** shows all of Instagram for 7, 30 or 90 days. Orders and sales are an estimate. If views and reach say "Not shared", reconnect and leave every permission on.
+
+## Instagram stories (replies and mentions)
+
+Connect Instagram first, as above. Then owners and admins open **Stories** in [Instagram](/dashboard/integrations/instagram) and turn on **Story replies**:
+
+- **Your live stories**: click **Link products** on a story and choose up to 3. Who replies to that story gets them in a DM, once. A story lasts 24 hours, so link products again for the next one. A new story missing? Click **Load again**.
+- **When someone mentions you in their story**: write a message, choose a coupon if you like, and click **Save message**. A person gets it once in 24 hours.
+
+A reply to a story without linked products is answered by AI, if **AI replies** is on. A reply that is only an emoji gets "Thank you!". These messages are free; AI replies are not.
+
+**Why were no products sent?** **Story replies** is off, the products are sold out or hidden, your Mini Store is not published, your plan has ended, this person got them already, or you linked them more than 48 hours ago.
 
 ## Razorpay and Cashfree (payments on your Mini Store)
 

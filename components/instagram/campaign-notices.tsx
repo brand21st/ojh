@@ -13,13 +13,15 @@ import { meCan } from "@/lib/permissions/me";
 
 /** What stops campaigns, on the list and on a campaign that should be sending. */
 
-export function useRepliesSwitch() {
+const SWITCHES = { commentsOn: "Campaign replies", storiesOn: "Story replies" };
+
+export function useRepliesSwitch(name: keyof typeof SWITCHES = "commentsOn") {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (on: boolean) => saveSettings({ commentsOn: on }),
+    mutationFn: (on: boolean) => saveSettings({ [name]: on }),
     onSuccess: async (next) => {
       await putInCache(queryClient, INSTAGRAM_QUERY.queryKey, next);
-      toast.success(next.connection?.commentsOn ? "Campaign replies are on." : "Campaign replies are off.");
+      toast.success(`${SWITCHES[name]} are ${next.connection?.[name] ? "on" : "off"}.`);
     },
     onError: (error) => {
       toast.error(errorText(error));

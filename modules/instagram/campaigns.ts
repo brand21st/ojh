@@ -176,7 +176,7 @@ function checkEnd(endsAt: string | null) {
   if (endsAt && Date.parse(endsAt) <= Date.now()) throw invalid("The end is in the past. Choose a later time.", "endsAt");
 }
 
-async function checkOwnProducts(admin: SupabaseClient, organizationId: string, products: CampaignInput["products"]) {
+export async function checkOwnProducts(admin: SupabaseClient, organizationId: string, products: CampaignInput["products"]) {
   if (products.mode === "ai") return;
   const found = unwrap<Array<{ id: string }>>(
     "check the products",

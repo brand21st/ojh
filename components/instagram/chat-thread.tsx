@@ -19,7 +19,7 @@ import type { AiState, SendStatus } from "@/modules/instagram/types";
 const MAX_BYTES = 1000;
 const encoder = new TextEncoder();
 
-const SENDER = { ai: "AI", rule: "Campaign", seller: "Seller" };
+const SENDER = { ai: "AI", rule: "Campaign", story: "Story", seller: "Seller" };
 const MEDIA: Record<string, string> = {
   photo: "Sent a photo. Open it in the Instagram app.",
   voice: "Sent a voice note. Play it in the Instagram app.",
@@ -33,7 +33,7 @@ const STATUS: Partial<Record<SendStatus, string>> = {
 };
 
 function Message({ message }: { message: ChatMessageView }) {
-  const { sender, text, media, cards, status } = message;
+  const { sender, text, media, mentionUrl, cards, status } = message;
   const mine = sender !== "customer";
   const empty = !text && !media && !cards?.length;
   return (
@@ -49,6 +49,16 @@ function Message({ message }: { message: ChatMessageView }) {
           )}
         >
           {text ?? (media ? (mine ? "Sent something from the Instagram app." : (MEDIA[media] ?? MEDIA.other)) : "This message was removed.")}
+        </p>
+      ) : null}
+      {mentionUrl ? (
+        <p className="px-1 text-xs text-muted">
+          <a href={mentionUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-brand underline underline-offset-4 max-sm:min-h-11 dark:text-red-400">
+            View story
+            <ExternalLink aria-hidden className="size-3.5" />
+            <span className="sr-only">(opens a new tab)</span>
+          </a>{" "}
+          This link stops working when the story ends.
         </p>
       ) : null}
       <p className={cn("flex flex-wrap items-center gap-x-1.5 px-1 text-xs text-muted", mine && "justify-end")}>

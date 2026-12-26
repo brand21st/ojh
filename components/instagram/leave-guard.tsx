@@ -62,7 +62,7 @@ export function useLeaveGuard(address: string): LeaveGuard {
   const dialog = leaving ? (
     <Confirm
       title="Leave without saving?"
-      text="Your changes to this campaign are not saved. If you leave now, they are lost."
+      text="Your changes are not saved. If you leave now, they are lost."
       action="Leave"
       cancel="Stay"
       safe

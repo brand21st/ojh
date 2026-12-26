@@ -31,6 +31,7 @@ import { instagramMenu, instagramNotificationHref } from "@/modules/instagram/me
 import { ORG, OTHER_ORG, addCoupon, addProduct, createShopDb, pretendMeta, resetShops, scriptedChat } from "@/modules/instagram/reply.testkit";
 
 const ASHA = "40000000-0000-4000-8000-0000000000a1";
+const NOBODY = "40000000-0000-4000-8000-0000000000ff";
 const COUPON = (n: number) => `50000000-0000-4000-8000-00000000000${n}`;
 const ROUTES = [
   ["GET", "instagram"], ["POST", "instagram/connect"], ["POST", "instagram/disconnect"], ["PATCH", "instagram/settings"], ["POST", "instagram/try"],
@@ -38,6 +39,7 @@ const ROUTES = [
   ["GET", "instagram/campaigns"], ["POST", "instagram/campaigns"], ["GET", `instagram/campaigns/${ASHA}`], ["PATCH", `instagram/campaigns/${ASHA}`], ["DELETE", `instagram/campaigns/${ASHA}`],
   ["POST", `instagram/campaigns/${ASHA}/launch`], ["GET", "instagram/media"], ["GET", "instagram/products"],
   ["GET", `instagram/campaigns/${ASHA}/report`], ["GET", "instagram/analytics"], ["GET", "instagram/analytics/export"],
+  ["GET", "instagram/stories"], ["PUT", "instagram/stories/link"], ["PUT", "instagram/stories/mention"],
 ] as const;
 let pg: PGlite;
 let admin: SupabaseClient;
@@ -91,6 +93,21 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+/** Meta's answers to a request for posts, in order. */
+function pretendPosts(...answers: Array<Record<string, unknown> | "offline">) {
+  const asked: URL[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(new URL(url));
+    const answer = answers.shift();
+    if (!answer || answer === "offline") throw new TypeError("offline");
+    return new Response(JSON.stringify(answer), { status: answer.error ? 400 : 200 });
+  });
+  return asked;
+}
+const metaPost = (id: string, over: Record<string, unknown> = {}) => ({
+  id, permalink: `https://www.instagram.com/reel/${id}/`, media_type: "VIDEO", thumbnail_url: `https://cdn.test/${id}.jpg`, caption: `About ${id}`, timestamp: "2026-12-20T10:00:00+0000", ...over,
 });
 
 describe("Instagram API", () => {
@@ -161,6 +178,7 @@ describe("Instagram API", () => {
     }
     for (const [method, path] of [
       ["POST", "instagram"], ["POST", "instagram/connect"], ["POST", "instagram/disconnect"], ["PATCH", "instagram/settings"], ["POST", "instagram/try"],
+      ["GET", "instagram/stories"], ["PUT", "instagram/stories/link"], ["PUT", "instagram/stories/mention"],
       ["GET", "instagram/media"], ["GET", "instagram/products"], ["POST", "instagram/campaigns"], ["PATCH", "instagram/campaigns/1"], ["DELETE", "instagram/campaigns/1"],
       ...["launch", "pause", "resume", "end", "archive"].map((action) => ["POST", `instagram/campaigns/1/${action}`]),
     ]) {
@@ -508,7 +526,6 @@ describe("campaigns", () => {
   type Detail = { id: string; status: string; updatedAt: string; current: boolean; chosenPosts: Array<Record<string, unknown>>; chosenProducts: Array<Record<string, unknown>> };
   type Row = { id: string; name: string; status: string; current: boolean; products: { total: number; notForSale: string[] } | null };
   type View = { campaigns: Row[]; repliesWaitUntil: string | null };
-  const NOBODY = "40000000-0000-4000-8000-0000000000ff";
   let kurta: string;
   const input = (over: Record<string, unknown> = {}) => ({
     name: "Onam sarees", posts: ["p1"], words: ["price"], products: { mode: "pick", ids: [kurta] }, message: "Here it is", publicReplies: [], startsAt: null, endsAt: null, ...over,
@@ -520,20 +537,6 @@ describe("campaigns", () => {
     return (await call("POST", `instagram/campaigns/${id}/${action}`, action === "launch" ? { updatedAt: saved?.at ?? new Date().toISOString() } : undefined, ctx)) as Detail;
   };
   const campaigns = async (query = "", ctx = operator()) => (await call("GET", `instagram/campaigns${query}`, undefined, ctx)) as View;
-  /** Meta's answers to a request for posts, in order. */
-  function pretendPosts(...answers: Array<Record<string, unknown> | "offline">) {
-    const asked: URL[] = [];
-    vi.stubGlobal("fetch", async (url: string) => {
-      asked.push(new URL(url));
-      const answer = answers.shift();
-      if (!answer || answer === "offline") throw new TypeError("offline");
-      return new Response(JSON.stringify(answer), { status: answer.error ? 400 : 200 });
-    });
-    return asked;
-  }
-  const metaPost = (id: string, over: Record<string, unknown> = {}) => ({
-    id, permalink: `https://www.instagram.com/reel/${id}/`, media_type: "VIDEO", thumbnail_url: `https://cdn.test/${id}.jpg`, caption: `About ${id}`, timestamp: "2026-12-20T10:00:00+0000", ...over,
-  });
   beforeEach(async () => {
     [{ id: kurta }] = await rows<{ id: string }>("select id from products where name = 'Cotton Kurta'");
   });
@@ -807,4 +810,161 @@ describe("the menu and the bell", () => {
     vi.stubEnv("INSTAGRAM_ORG_ALLOWLIST", OTHER_ORG);
     expect(instagramNotificationHref({ type: "instagram.reconnect_needed", entity_type: "instagram_connection", entity_id: "x" }, member())).toBeNull();
   });
+});
+
+describe("stories", () => {
+  type View = {
+    stories: Array<{ id: string; postedAt: string | null; thumbnailUrl: string | null; products: Array<{ id: string; name: string; state: string }> }> | null;
+    storiesError: { message: string; reconnect: boolean } | null;
+    mention: { on: boolean; message: string; couponId: string | null } | null;
+    coupons: Array<{ id: string; code: string; text: string }>;
+    repliesWaitUntil: string | null;
+  };
+  const read = async (ctx = member()) => (await call("GET", "instagram/stories", undefined, ctx)) as View;
+  const live = (...ids: string[]) => ({ data: ids.map((id, index) => metaPost(id, { media_type: "IMAGE", thumbnail_url: undefined, media_url: `https://cdn.test/${id}.jpg`, timestamp: `2026-12-25T1${index}:00:00+0000` })) });
+  const link = (storyId: string, productIds: string[], ctx = member()) => call("PUT", "instagram/stories/link", { storyId, productIds }, ctx);
+  const mention = (body: Record<string, unknown>, ctx = member()) => call("PUT", "instagram/stories/mention", { on: true, message: "Thanks!", couponId: null, ...body }, ctx);
+  const rules = () => rows<{ organization_id: string; kind: string; enabled: boolean; config: Record<string, unknown> }>("select organization_id, kind, enabled, config from instagram_rules order by created_at");
+  let kurta: string;
+  beforeEach(async () => {
+    [{ id: kurta }] = await rows<{ id: string }>("select id from products where name = 'Cotton Kurta'");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  it("lists live stories, newest first, with their linked products", async () => {
+    const soldOut = await addProduct(pg, "Red Saree", { stock: 0 });
+    const asked = pretendPosts(live("s1", "s2"), live("s1", "s2"));
+    await link("s1", [kurta, soldOut]);
+    const view = await read();
+    expect(asked.map(({ pathname }) => pathname.split("/").at(-1))).toEqual(["stories", "stories"]);
+    expect(view).toMatchObject({ storiesError: null, mention: null, coupons: [], repliesWaitUntil: null });
+    expect(view.stories).toMatchObject([
+      { id: "s2", postedAt: "2026-12-25T11:00:00.000Z", thumbnailUrl: "https://cdn.test/s2.jpg", products: [] },
+      { id: "s1", products: [{ id: kurta, name: "Cotton Kurta", state: "for_sale" }, { id: soldOut, state: "sold_out" }] },
+    ]);
+    expect(JSON.stringify(view)).not.toContain("token-");
+  });
+
+  it("links up to 3 products to a story, and none removes the link", async () => {
+    const more = [await addProduct(pg, "A"), await addProduct(pg, "B"), await addProduct(pg, "C")];
+    pretendPosts(...Array.from({ length: 6 }, () => live("s1")));
+    expect(await link("s1", [kurta, more[0], more[1]])).toMatchObject({ products: [{ id: kurta }, { id: more[0] }, { id: more[1] }] });
+    await expect(link("s1", [kurta, ...more])).rejects.toMatchObject({ name: "ZodError" });
+    await link("s1", [more[2], more[2]]);
+    expect(await rules()).toEqual([{ organization_id: ORG, kind: "story_reply", enabled: true, config: { storyId: "s1", productIds: [more[2]] } }]);
+    expect(await link("s1", [])).toEqual({ products: [] });
+    expect(await rules()).toEqual([]);
+  });
+
+  it("refuses another account's story, another workspace's product and a story that cannot be checked", async () => {
+    const [{ id: theirs }] = await rows<{ id: string }>("select id from products where name = 'Rival Kurta'");
+    pretendPosts(live("s1"), live("s1"), "offline");
+    await expect(link("other", [kurta])).rejects.toMatchObject({ status: 409, message: "This story is not live any more. Load your stories again." });
+    await expect(link("s1", [theirs])).rejects.toMatchObject({ status: 422, details: { field: "products" } });
+    await expect(link("s1", [NOBODY])).rejects.toMatchObject({ status: 422 });
+    await expect(link("s1", [kurta])).rejects.toMatchObject({ status: 422, message: "Instagram did not show your stories just now. Try again in a minute." });
+    expect(await rules()).toEqual([]);
+    // Taking a link away does not wait for Instagram.
+    expect(await link("s1", [])).toEqual({ products: [] });
+  });
+
+  it("saves the mention message, and changes it", async () => {
+    const id = await addCoupon(pg, "ONAM10", { first_order_only: true });
+    expect(await mention({ message: "  Thanks for the mention! ", couponId: id })).toEqual({ on: true, message: "Thanks for the mention!", couponId: id });
+    await mention({ on: false, message: "Thank you!" });
+    expect(await rules()).toEqual([{ organization_id: ORG, kind: "story_mention", enabled: false, config: { message: "Thank you!", couponId: null } }]);
+    pretendPosts(live());
+    // The line is the one a customer gets.
+    expect(await read()).toMatchObject({ stories: [], mention: { on: false, message: "Thank you!", couponId: null }, coupons: [{ id, code: "ONAM10", text: expect.stringMatching(/^Coupon ONAM10: .*10%.*\(first order only\)$/) }] });
+    await expect(mention({ message: " " })).rejects.toMatchObject({ name: "ZodError" });
+    await expect(mention({ message: "x".repeat(301) })).rejects.toMatchObject({ name: "ZodError" });
+  });
+
+  it("refuses a coupon from another workspace, or one that does not work now", async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    for (const id of [await addCoupon(pg, "RIVAL", { organization_id: OTHER_ORG }), await addCoupon(pg, "OLD", { ends_at: past }), await addCoupon(pg, "PAUSED", { status: "PAUSED" }), NOBODY]) {
+      await expect(mention({ couponId: id })).rejects.toMatchObject({ status: 422, message: "Choose only coupons that are active now.", details: { field: "couponId" } });
+    }
+    expect(await rules()).toEqual([]);
+    pretendPosts(live());
+    expect((await read()).coupons).toEqual([]);
+  });
+
+  it("refuses a message that does not fit in one DM with its coupon", async () => {
+    const couponId = await addCoupon(pg, "ONAM10");
+    const long = "ക്ഷ".repeat(100);
+    await expect(mention({ message: `${long} hi`.slice(0, 300) })).resolves.toMatchObject({ couponId: null });
+    const emoji = "😀".repeat(150);
+    await expect(mention({ message: emoji })).resolves.toMatchObject({ on: true });
+    const wide = "ക".repeat(300);
+    expect(new TextEncoder().encode(wide).length).toBe(900);
+    const bigCoupon = await addCoupon(pg, "C".repeat(30), { first_order_only: true, prepaid_only: true, max_discount: 200, min_order_amount: 999 });
+    await expect(mention({ message: wide, couponId: bigCoupon })).rejects.toMatchObject({ status: 422, details: { field: "message" }, message: "This message is too long for one Instagram DM together with the coupon. Make it shorter." });
+    await expect(mention({ message: wide, couponId })).resolves.toMatchObject({ couponId });
+  });
+
+  it("still gives the rest when Instagram cannot be read, and never its words", async () => {
+    await mention({});
+    await pg.exec("update instagram_connections set send_after = now() + interval '10 minutes'");
+    pretendPosts("offline", { error: { code: 4 } }, { error: { code: 190, message: "secret detail token-1784" } });
+    const offline = await read();
+    expect(offline).toMatchObject({ stories: null, storiesError: { message: "Instagram did not show your stories just now. Try again in a minute.", reconnect: false }, mention: { message: "Thanks!" } });
+    expect(Date.parse(offline.repliesWaitUntil!)).toBeGreaterThan(Date.now());
+    expect((await read()).storiesError).toMatchObject({ message: expect.stringContaining("busy"), reconnect: false });
+    const lost = await read();
+    expect(lost.storiesError).toEqual({ message: "Instagram asks you to log in again before PostBus can show your stories.", reconnect: true });
+    expect(JSON.stringify(lost)).not.toMatch(/secret|token-/);
+    expect(await row()).toMatchObject({ status: "RECONNECT_NEEDED" });
+  });
+
+  it("keeps a link of more than 48 hours out of the answer", async () => {
+    pretendPosts(live("s1"), live("s1"));
+    await link("s1", [kurta]);
+    await pg.exec("update instagram_rules set created_at = now() - interval '49 hours'");
+    expect((await read()).stories).toMatchObject([{ id: "s1", products: [] }]);
+  });
+
+  it("is only for members who may change integrations, each for their own workspace", async () => {
+    for (const ctx of [operator(), member(["orders.read"])]) {
+      await expect(read(ctx)).rejects.toMatchObject({ status: 403 });
+      await expect(link("s1", [], ctx)).rejects.toMatchObject({ status: 403 });
+      await expect(mention({}, ctx)).rejects.toMatchObject({ status: 403 });
+    }
+    await mention({ message: "Rival" }, member(undefined, OTHER_ORG));
+    pretendPosts(live("s1"), live("s1"));
+    await link("s1", [kurta]);
+    expect((await read()).mention).toBeNull();
+    expect((await rules()).map(({ organization_id }) => organization_id)).toEqual([OTHER_ORG, ORG]);
+  });
+
+  it("saves nothing without a connected account, or while its data is being deleted", async () => {
+    await pg.query("update instagram_connections set deletion_code = 'abc' where organization_id = $1", [ORG]);
+    await expect(mention({})).rejects.toMatchObject({ status: 409 });
+    await pg.exec("update instagram_connections set status = 'DISCONNECTED'");
+    await expect(mention({})).rejects.toMatchObject({ message: "Connect an Instagram account first." });
+    await expect(link("s1", [])).rejects.toMatchObject({ message: "Connect an Instagram account first." });
+    await expect(read()).rejects.toMatchObject({ message: "Connect an Instagram account first." });
+    expect(await rules()).toEqual([]);
+    expect(await call("GET", "instagram/stories/link").catch(() => null)).toBeNull();
+  });
+});
+
+it("calls the messages of story rules Story, and links the story of a mention", async () => {
+  const id = await newChat(ORG, "story-fan");
+  await says(id, "customer", "x", { ago: 5000 });
+  await pg.query("update instagram_messages set text = null, media = 'story_mention', mention_url = 'https://lookaside.fbsbx.com/x' where chat_id = $1", [id]);
+  const send = (sendKey: string) => beginSend(admin, { organizationId: ORG, chatId: id, sender: "rule", text: "Hi", cards: null, sendKey });
+  await send("campaign:1");
+  const preview = async () => (await list()).items.find((chat) => chat.id === id)?.preview?.sender;
+  expect(await preview()).toBe("rule");
+  await send(`mention:${ASHA}`);
+  expect(await preview()).toBe("story");
+  await send(`story:${id}:s1:products:cards`);
+  const thread = async () => ((await call("GET", `instagram/chats/${id}`)) as { messages: Array<{ sender: string; mentionUrl: string | null }> }).messages;
+  expect((await thread()).map(({ sender, mentionUrl }) => [sender, mentionUrl])).toEqual([["customer", "https://lookaside.fbsbx.com/x"], ["rule", null], ["story", null], ["story", null]]);
+  expect(JSON.stringify(await thread())).not.toContain("send_key");
+  for (const bad of ["javascript:alert(1)", "http://insecure.test/x", "nonsense"]) {
+    await pg.query("update instagram_messages set mention_url = $1 where media is not null", [bad]);
+    expect((await thread())[0].mentionUrl).toBeNull();
+  }
 });

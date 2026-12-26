@@ -8,6 +8,7 @@ import { loadConnection, type Connection } from "@/modules/instagram/connection"
 import { unwrap } from "@/modules/instagram/db";
 import { buildCards } from "@/modules/instagram/products";
 import { CARDS_LINE, HANDOVER_LINE, sendToCustomer, writeReply } from "@/modules/instagram/reply";
+import { isStoryKey } from "@/modules/instagram/stories";
 import type { AiState, SendStatus, Sender } from "@/modules/instagram/types";
 import { causeIsGone } from "@/modules/instagram/usage";
 
@@ -32,6 +33,9 @@ const notFound = () => new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "This chat w
 export const CHAT_FILTERS = ["all", "needs_you", "waiting"] as const;
 export type ChatFilter = (typeof CHAT_FILTERS)[number];
 
+/** "story": sent by a story rule. "rule": by a campaign. */
+export type ShownSender = Sender | "story";
+
 export type ChatSummary = {
   id: string;
   name: string | null;
@@ -43,14 +47,16 @@ export type ChatSummary = {
 export type ChatListItem = ChatSummary & {
   /** The customer wrote last. */
   waiting: boolean;
-  preview: { sender: Sender; text: string | null; media: string | null } | null;
+  preview: { sender: ShownSender; text: string | null; media: string | null } | null;
 };
 export type ChatList = { items: ChatListItem[]; next: string | null };
 export type ChatMessageView = {
   id: string;
-  sender: Sender;
+  sender: ShownSender;
   text: string | null;
   media: string | null;
+  /** The story that mentions the shop. Instagram ends the link with the story. */
+  mentionUrl: string | null;
   cards: Array<Pick<Card, "title" | "subtitle" | "imageUrl">> | null;
   status: SendStatus;
   createdAt: string;
@@ -73,7 +79,7 @@ type ChatRow = {
   last_message_at: string | null;
   window_ends_at: string | null;
 };
-type ListRow = ChatRow & { preview_sender: Sender | null; preview_text: string | null; preview_media: string | null; waiting: boolean };
+type ListRow = ChatRow & { preview_sender: ShownSender | null; preview_text: string | null; preview_media: string | null; waiting: boolean };
 
 const summary = (row: ChatRow): ChatSummary => ({
   id: row.id,
@@ -134,7 +140,20 @@ async function readChat(admin: SupabaseClient, organizationId: string, chatId: s
   return row;
 }
 
-type MessageRow = { id: string; sender: Sender; text: string | null; media: string | null; cards: Card[] | null; send_status: SendStatus; created_at: string };
+type MessageRow = {
+  id: string;
+  sender: Sender;
+  text: string | null;
+  media: string | null;
+  mention_url: string | null;
+  cards: Card[] | null;
+  send_key: string | null;
+  send_status: SendStatus;
+  created_at: string;
+};
+
+/** The link comes from outside, and becomes one that the seller can press. */
+const httpsOnly = (url: string | null) => (url && URL.parse(url)?.protocol === "https:" ? url : null);
 
 export async function readThread(admin: SupabaseClient, organizationId: string, chatId: string): Promise<ChatDetail> {
   const chat = await readChat(admin, organizationId, chatId);
@@ -142,7 +161,7 @@ export async function readThread(admin: SupabaseClient, organizationId: string, 
     loadConnection(admin, organizationId),
     admin
       .from("instagram_messages")
-      .select("id, sender, text, media, cards, send_status, created_at")
+      .select("id, sender, text, media, mention_url, cards, send_key, send_status, created_at")
       .eq("organization_id", organizationId)
       .eq("chat_id", chatId)
       .order("created_at", { ascending: false })
@@ -157,9 +176,10 @@ export async function readThread(admin: SupabaseClient, organizationId: string, 
       .reverse()
       .map((row) => ({
         id: row.id,
-        sender: row.sender,
+        sender: row.sender === "rule" && isStoryKey(row.send_key) ? "story" : row.sender,
         text: row.text,
         media: row.media,
+        mentionUrl: httpsOnly(row.mention_url),
         // Without the link: a tap here would count as a customer's.
         cards: row.cards?.map(({ title, subtitle, imageUrl }) => ({ title, subtitle, imageUrl })) ?? null,
         status: row.send_status === "sending" && Date.now() - time(row.created_at) > SEND_MS ? "unknown" : row.send_status,

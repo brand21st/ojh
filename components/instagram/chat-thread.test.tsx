@@ -104,6 +104,25 @@ it("labels messages AI, Campaign and Seller, and locks the box when the window i
   expect(host.querySelector('a[href="https://www.instagram.com/direct/inbox/"]')).not.toBeNull();
 });
 
+it("calls a story rule's message Story, and opens the story of a mention in a new tab", async () => {
+  const mentionUrl = "https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=99";
+  await show({
+    messages: [
+      message("m1", "customer", null, { media: "story_mention", mentionUrl }),
+      message("m2", "story", "Thanks for the mention!"),
+      message("m3", "customer", null, { media: "story_mention", mentionUrl: null }),
+    ] as unknown as ChatDetail["messages"],
+  });
+  const [first, second, third] = [...host.querySelectorAll("li")];
+  const link = first.querySelector("a")!;
+  expect([link.href, link.target, link.rel]).toEqual([mentionUrl, "_blank", "noopener noreferrer"]);
+  expect(first.textContent).toContain("View story");
+  expect(first.textContent).toContain("This link stops working when the story ends.");
+  expect(second.textContent).toContain("Story");
+  expect(second.textContent).not.toContain("Campaign");
+  expect(third.querySelector("a")).toBeNull();
+});
+
 it("locks the box when Instagram is not connected, or the chat belongs to an old account", async () => {
   await show({}, { ...connection, status: "RECONNECT_NEEDED" });
   expect(box()).toBeNull();

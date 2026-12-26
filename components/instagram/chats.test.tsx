@@ -55,11 +55,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("says who wrote the last message, and names a campaign's DM", async () => {
+it("says who wrote the last message, and names a campaign's DM and a story's", async () => {
   const last = (sender: string) => ({ ...chat(sender, 50), preview: { sender, text: "Hello", media: null } });
-  server.chats = [last("rule"), { ...last("seller"), lastMessageAt: at(49) }];
+  server.chats = [last("rule"), last("story"), { ...last("seller"), lastMessageAt: at(49) }];
   await pass(10_100);
   expect(host.textContent).toContain("Campaign: Hello");
+  expect(host.textContent).toContain("Story: Hello");
   expect(host.textContent).toContain("You: Hello");
 });
 

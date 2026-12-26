@@ -9,14 +9,12 @@ import { CampaignProblems, useRepliesSwitch } from "@/components/instagram/campa
 import { Defined } from "@/components/instagram/defined";
 import type { LeaveGuard } from "@/components/instagram/leave-guard";
 import { MEANING, rupees } from "@/components/instagram/results";
-import { LoadError, NotRefreshing, type InstagramConnection } from "@/components/instagram/shared";
+import { LoadError, NotRefreshing, SwitchCard, type InstagramConnection } from "@/components/instagram/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import type { InstagramView } from "@/lib/api/v1/instagram";
 import { formatNumber } from "@/lib/format";
 import { ApiError, api } from "@/lib/hooks/use-api";
@@ -40,33 +38,15 @@ function RepliesSwitch({ on, until, canManage }: { on: boolean; /** What keeps e
   const turn = useRepliesSwitch();
   const doing = until ? `On, but no DM goes out until ${until}.` : "On. Running campaigns answer comments with a DM.";
   return (
-    <Card>
-      <CardHeader className="flex-row items-center justify-between gap-4">
-        <div className="min-w-0 space-y-1.5">
-          <CardTitle as="h2">
-            <Label htmlFor="instagram-campaigns" className="text-base font-semibold">
-              Campaign replies
-            </Label>
-          </CardTitle>
-          <CardDescription>
-            {!on ? `Off. No campaign answers comments. ${NEVER_LATER}` : `${doing}${canManage ? ` Turn this off to stop all campaigns at once. ${NEVER_LATER}` : ""}`}
-          </CardDescription>
-        </div>
-        {canManage ? (
-          <span className="flex min-h-11 shrink-0 items-center">
-            <Switch
-              id="instagram-campaigns"
-              className="relative after:absolute after:-inset-2.5"
-              checked={turn.isPending ? turn.variables : on}
-              disabled={turn.isPending}
-              onCheckedChange={(next) => turn.mutate(next)}
-            />
-          </span>
-        ) : (
-          <span className="shrink-0 text-sm font-medium">{on ? "On" : "Off"}</span>
-        )}
-      </CardHeader>
-    </Card>
+    <SwitchCard
+      id="instagram-campaigns"
+      title="Campaign replies"
+      text={!on ? `Off. No campaign answers comments. ${NEVER_LATER}` : `${doing}${canManage ? ` Turn this off to stop all campaigns at once. ${NEVER_LATER}` : ""}`}
+      on={turn.isPending ? turn.variables : on}
+      busy={turn.isPending}
+      canManage={canManage}
+      onChange={turn.mutate}
+    />
   );
 }
 

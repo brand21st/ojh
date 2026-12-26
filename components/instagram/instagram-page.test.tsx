@@ -69,7 +69,7 @@ afterEach(async () => {
 
 it("shows the numbers, the free replies and no tab that does nothing yet", async () => {
   await show(<InstagramPage />);
-  expect(tabs()).toEqual(["Overview", "Campaigns", "Analytics", "Chats", "AI settings"]);
+  expect(tabs()).toEqual(["Overview", "Campaigns", "Stories", "Analytics", "Chats", "AI settings"]);
   expect(host.textContent).toContain("Free replies left: 80 of 100");
   expect(host.textContent).toContain("₹1,499");
 });
@@ -103,7 +103,7 @@ it("says after a disconnect question how the old chats come back", async () => {
   await show(<InstagramPage />);
   await act(async () => [...host.querySelectorAll("button")].find((item) => item.textContent === "Disconnect")!.click());
   expect(document.body.textContent).toContain("Your existing chats stay. If you connect a different account, they are hidden until you connect this one again.");
-  expect(document.body.textContent).toContain("Campaigns stop too. After you connect again, turn on campaign replies and AI replies again.");
+  expect(document.body.textContent).toContain("Campaigns stop too. After you connect again, turn on AI replies, campaign replies and story replies again.");
 });
 
 it.each([
@@ -224,6 +224,6 @@ it("hides the card from a member who may not open Instagram chats", async () => 
 it("does not promise before connecting that only AI replies send something", async () => {
   state.view = { ...view, connection: null };
   await show(<InstagramPage />);
-  expect(host.textContent).toContain("Nothing is sent until you turn on AI replies or campaign replies, or launch a campaign.");
+  expect(host.textContent).toContain("Nothing is sent until you turn on AI replies, campaign replies or story replies, or launch a campaign.");
   expect(host.textContent).toContain("comment on your posts");
 });
