@@ -259,6 +259,32 @@ export function codRemittanceEntry(input: CodRemittanceInput): PostingEntry {
   });
 }
 
+/** COD that India Post did not pay and that is no longer expected. */
+export function codShortfallEntry(input: { reportRowId: string; article: string; entryDate: string; amountPaise: number }): PostingEntry {
+  assertPaise("COD shortfall", input.amountPaise);
+  return assertBalanced({
+    sourceType: "cod_report_row",
+    sourceId: input.reportRowId,
+    sourceEvent: "shortfall",
+    entryDate: input.entryDate,
+    memo: `COD not paid ${input.article}`,
+    lines: [dr("cod_shortfall", input.amountPaise, { party: "India Post" }), cr("cod_receivable", input.amountPaise, { party: "India Post" })],
+  });
+}
+
+/** Takes the loss back when the order comes back after all. */
+export function codLossReturnedEntry(input: { orderId: string; orderNumber: string; entryDate: string; amountPaise: number }): PostingEntry {
+  assertPaise("COD shortfall", input.amountPaise);
+  return assertBalanced({
+    sourceType: "order",
+    sourceId: input.orderId,
+    sourceEvent: "rto_shortfall",
+    entryDate: input.entryDate,
+    memo: `COD loss taken back ${input.orderNumber}`,
+    lines: [dr("cod_receivable", input.amountPaise, { party: "India Post" }), cr("cod_shortfall", input.amountPaise, { party: "India Post" })],
+  });
+}
+
 export type ExpenseInput = {
   expenseId: string;
   entryDate: string;

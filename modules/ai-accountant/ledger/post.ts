@@ -237,8 +237,8 @@ function assertRead(error: { message: string } | null) {
   if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not read the journal. Please try again.");
 }
 
-/** Posts a mirror entry. The original stays posted; reports net to zero. */
-export async function reverseEntry(supabase: SupabaseClient, organizationId: string, entryId: string, userId: string) {
+/** Posts a mirror entry, dated today unless told otherwise. The original stays posted; reports net to zero. */
+export async function reverseEntry(supabase: SupabaseClient, organizationId: string, entryId: string, userId: string, entryDate = istDate()) {
   const { data: entry, error: entryError } = await supabase
     .from("journal_entries")
     .select("id, memo, status, source_type")
@@ -261,7 +261,7 @@ export async function reverseEntry(supabase: SupabaseClient, organizationId: str
       source_type: "reversal",
       source_id: entryId,
       source_event: "reverse",
-      entry_date: istDate(),
+      entry_date: entryDate,
       created_by: userId,
       reversal_of: entryId,
     },
@@ -332,7 +332,10 @@ export async function listJournal(
   return { entries: data ?? [], total: count ?? 0, page, pageSize };
 }
 
-/** Reverses every not-yet-reversed entry for a source (used when an expense is edited or deleted). */
+/**
+ * Reverses every not-yet-reversed entry for a source, on the day of that entry (used when an expense
+ * is edited or deleted). It then leaves nothing behind in its own month and nothing in this one.
+ */
 export async function reverseSourceEntries(
   supabase: SupabaseClient,
   organizationId: string,
@@ -342,7 +345,7 @@ export async function reverseSourceEntries(
 ) {
   const { data: entries, error: entriesError } = await supabase
     .from("journal_entries")
-    .select("id")
+    .select("id, entry_date")
     .eq("organization_id", organizationId)
     .eq("source_type", sourceType)
     .eq("source_id", sourceId);
@@ -357,9 +360,9 @@ export async function reverseSourceEntries(
   assertRead(reversedError);
   const done = new Set((reversed ?? []).map((row) => row.reversal_of as string));
   let count = 0;
-  for (const id of ids) {
+  for (const { id, entry_date } of entries ?? []) {
     if (done.has(id)) continue;
-    await reverseEntry(supabase, organizationId, id, userId);
+    await reverseEntry(supabase, organizationId, id, userId, entry_date);
     count += 1;
   }
   return count;

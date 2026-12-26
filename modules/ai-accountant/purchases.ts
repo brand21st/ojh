@@ -127,7 +127,7 @@ async function persistAndPost(
   try {
     await postEntry(supabase, organizationId, entry);
   } catch (error) {
-    if (!existingId) await supabase.from("purchase_invoices").update({ deleted_at: new Date().toISOString() }).eq("id", id);
+    if (!existingId) await supabase.from("purchase_invoices").update({ deleted_at: new Date().toISOString() }).eq("organization_id", organizationId).eq("id", id);
     throw error;
   }
   return id;
@@ -148,12 +148,13 @@ export async function createPurchase(supabase: SupabaseClient, organizationId: s
 }
 
 async function assertPurchase(supabase: SupabaseClient, organizationId: string, id: string) {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("purchase_invoices")
     .select("id, deleted_at")
     .eq("organization_id", organizationId)
     .eq("id", id)
     .maybeSingle();
+  if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not read the purchase. Please try again.");
   if (!data || data.deleted_at) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Purchase not found.");
 }
 

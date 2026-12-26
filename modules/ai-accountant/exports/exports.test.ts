@@ -40,6 +40,7 @@ describe("Tally XML", () => {
     expect(tallyGroup({ name: "x", type: "LIABILITY", key: "gst_output_igst" })).toBe("Duties & Taxes");
     expect(tallyGroup({ name: "x", type: "EXPENSE", key: "rent" })).toBe("Indirect Expenses");
     expect(tallyGroup({ name: "x", type: "EXPENSE", key: "shipping_expense" })).toBe("Direct Expenses");
+    expect(tallyGroup({ name: "x", type: "EXPENSE", key: "cod_shortfall" })).toBe("Direct Expenses");
   });
 });
 

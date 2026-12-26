@@ -30,7 +30,7 @@ function books(settings: Row = {}, fail?: (call: { table: string; kind: string }
     {
       accounting_settings: [{ organization_id: ORG, gst_registered: true, default_rate_bps: null, last_synced_at: "2026-12-31T00:40:00Z", update_state: gst("2027-01"), ...settings }],
       accounting_account_totals: [
-        total("sales", 0, 1000), total("cogs", 300), total("shipping_expense", 100), total("cod_commission", 20), total("packaging", 30), total("rent", 50),
+        total("sales", 0, 1000), total("cogs", 300), total("shipping_expense", 100), total("cod_commission", 20), total("cod_shortfall", 25), total("packaging", 30), total("rent", 50),
       ],
       accounting_cost_coverage: [{ orders: 3, costed: 1 }],
       accounting_cod_outstanding: [{ bucket: "30+", parcels: 2, amount_paise: 900 }],
@@ -50,7 +50,7 @@ describe("loadOverview", () => {
       period: { from: "2027-01-01", to: "2027-01-31", label: expect.stringContaining("2027") },
       lastSyncedAt: "2026-12-31T00:40:00Z",
       pnl: {
-        revenuePaise: 1000, productCostPaise: 300, postagePaise: 100, codFeesPaise: 20, otherCostPaise: 80, netProfitPaise: 500,
+        revenuePaise: 1000, productCostPaise: 300, postagePaise: 100, codFeesPaise: 20, codUnpaidPaise: 25, otherCostPaise: 80, netProfitPaise: 475,
         coverage: { orders: 3, costed: 1 },
         completeness: "INCOMPLETE",
         notes: [
@@ -135,7 +135,7 @@ describe("reports", () => {
   });
 
   it("cash flow carries the same warning with its profit", async () => {
-    expect(await cashflow(books().supabase, ORG, year)).toMatchObject({ netProfitPaise: 500, completeness: "INCOMPLETE", notes: [expect.stringContaining("2 of 3")] });
+    expect(await cashflow(books().supabase, ORG, year)).toMatchObject({ netProfitPaise: 475, completeness: "INCOMPLETE", notes: [expect.stringContaining("2 of 3")] });
   });
 });
 

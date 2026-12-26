@@ -9,7 +9,8 @@ import { ensureChartOfAccounts } from "@/modules/ai-accountant/chart";
 import { parseCodFile, type CodColumnMap, type CodExtractedRow } from "@/modules/ai-accountant/cod/parse";
 import { countReconciliations } from "@/modules/ai-accountant/cod/outstanding";
 import { logProblems } from "@/modules/ai-accountant/ledger/collect";
-import { codRemittanceEntry, type PostingEntry } from "@/modules/ai-accountant/ledger/posting-rules";
+import { collectShortfalls, RECON_COLUMNS, remittanceOf, REPORT_ROW_COLUMNS, toDecision } from "@/modules/ai-accountant/ledger/cod-decisions";
+import type { PostingEntry } from "@/modules/ai-accountant/ledger/posting-rules";
 import { queueUpdateAfterSave } from "@/modules/ai-accountant/ledger/update-job";
 import { postEntries } from "@/modules/ai-accountant/ledger/post";
 import { paiseFromNumeric } from "@/modules/ai-accountant/money";
@@ -65,28 +66,28 @@ export function classifyRow(row: CodExtractedRow, shipment: ShipmentMatch | null
 
 type Remittance = { rowId: string; row: CodExtractedRow; fallbackDate: string };
 
-/** Best effort: the books update posts whatever is missing for reconciled rows. True when nothing is. */
-async function postRemittances(supabase: SupabaseClient, organizationId: string, remittances: Remittance[]): Promise<boolean> {
+/** Money of the rows of a new report that match exactly. */
+function remittanceEntries(organizationId: string, remittances: Remittance[]) {
   const entries: PostingEntry[] = [];
   const problems: string[] = [];
   for (const { rowId, row, fallbackDate } of remittances) {
-    if (row.netAmountPaise + row.commissionPaise <= 0) continue;
     try {
-      entries.push(
-        codRemittanceEntry({
-          reportRowId: rowId,
-          article: row.articleBarcode,
-          entryDate: row.deliveredOn ?? fallbackDate,
-          netPaise: Math.max(0, row.netAmountPaise),
-          commissionPaise: row.commissionPaise,
-        })
-      );
+      const entry = remittanceOf({ rowId, article: row.articleBarcode, entryDate: row.deliveredOn ?? fallbackDate, netPaise: row.netAmountPaise, commissionPaise: row.commissionPaise });
+      if (entry) entries.push(entry);
     } catch (error) {
       problems.push(error instanceof Error ? error.message : "unknown");
     }
   }
+  logProblems("ai_accountant.cod_post_failed", organizationId, problems);
+  return entries;
+}
+
+/** Best effort: the books update posts whatever is missing for decided rows. True when nothing is. */
+async function postCodEntries(supabase: SupabaseClient, organizationId: string, make: () => PostingEntry[] | Promise<PostingEntry[]>): Promise<boolean> {
+  const problems: string[] = [];
   let refused = 0;
   try {
+    const entries = await make();
     await ensureChartOfAccounts(supabase, organizationId);
     // It logs the entries the database refuses itself.
     refused = (await postEntries(supabase, organizationId, entries)).failed;
@@ -298,7 +299,7 @@ export async function ingestCodReport(
   const matched = remittances.length;
 
   // Money goes last. From here on the report is kept, whatever fails.
-  if (matched) await postRemittances(supabase, organizationId, remittances);
+  if (matched) await postCodEntries(supabase, organizationId, () => remittanceEntries(organizationId, remittances));
   const { error: totalsError } = await supabase
     .from("cod_reports")
     .update({ matched_count: matched, ...(unique.length && matched === unique.length ? { status: "RECONCILED" } : {}) })
@@ -371,7 +372,10 @@ export const resolveSchema = z.object({
   note: z.string().trim().min(3).max(500),
 });
 
-/** Manual decision on a review-queue row. Reconciling posts the remittance. */
+/**
+ * Manual decision on a review-queue row. Accepting and writing off post what India Post paid, and
+ * what it did not pay as a cost.
+ */
 export async function resolveReconciliation(
   supabase: SupabaseClient,
   organizationId: string,
@@ -382,7 +386,7 @@ export async function resolveReconciliation(
   const body = resolveSchema.parse(raw);
   const { data: recon, error: reconError } = await supabase
     .from("cod_reconciliations")
-    .select("id, report_row_id, created_at")
+    .select(RECON_COLUMNS)
     .eq("organization_id", organizationId)
     .eq("id", id)
     .maybeSingle();
@@ -390,7 +394,7 @@ export async function resolveReconciliation(
   if (!recon) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Reconciliation row not found.");
   const { data: row, error: rowError } = await supabase
     .from("cod_report_rows")
-    .select("id, article_barcode, delivered_on, cod_amount, commission_amount, net_amount")
+    .select(REPORT_ROW_COLUMNS)
     .eq("organization_id", organizationId)
     .eq("id", recon.report_row_id)
     .single();
@@ -404,26 +408,19 @@ export async function resolveReconciliation(
     .eq("organization_id", organizationId)
     .eq("id", id)
     .neq("status", "RECONCILED")
+    // Its money is in the books, so it cannot go back to having no decision.
+    .neq("status", body.status === "UNMATCHED" ? "WRITTEN_OFF" : "RECONCILED")
     .select("id");
   if (updateError) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not save your decision. Please try again.");
-  if (!changed?.length) throw new AppError(ERROR_CODES.CONFLICT, "This row is already reconciled.");
-  if (body.status === "RECONCILED") {
-    const createdOn = istDate(recon.created_at as string);
-    const posted = await postRemittances(supabase, organizationId, [
-      {
-        rowId: row.id,
-        row: {
-          articleBarcode: row.article_barcode,
-          deliveredOn: row.delivered_on,
-          codAmountPaise: paiseFromNumeric(row.cod_amount),
-          commissionPaise: paiseFromNumeric(row.commission_amount),
-          netAmountPaise: paiseFromNumeric(row.net_amount),
-        },
-        fallbackDate: createdOn,
-      },
-    ]);
+  if (!changed?.length) throw new AppError(ERROR_CODES.CONFLICT, body.status === "UNMATCHED" ? "This row is already accepted or written off." : "This row is already reconciled.");
+  if (body.status !== "UNMATCHED") {
+    const decision = toDecision(recon, row, body.status);
+    const posted = await postCodEntries(supabase, organizationId, async () => {
+      const remittance = remittanceOf(decision);
+      return [...(remittance ? [remittance] : []), ...(await collectShortfalls(supabase, organizationId, [decision]))];
+    });
     // An update finds the row by the day it was created, which the daily one may no longer reach.
-    if (!posted) await queueUpdateAfterSave(supabase, organizationId, { userId, from: createdOn });
+    if (!posted) await queueUpdateAfterSave(supabase, organizationId, { userId, from: istDate(recon.created_at) });
   }
   await writeAccountingAudit(supabase, {
     organizationId,

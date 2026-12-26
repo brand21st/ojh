@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { logError, logInfo } from "@/lib/logger";
 import { fetchAll } from "@/lib/supabase/fetch-all";
 import { loadGstAnswered } from "@/modules/ai-accountant/books-context";
-import { addDays, fiscalYearPeriod, isIsoDate, istDate, monthPeriod } from "@/modules/ai-accountant/period";
+import { addDays, fiscalYearPeriod, isIsoDate, istDate, istDayEndExclusiveUtc, monthPeriod } from "@/modules/ai-accountant/period";
 import { createBackgroundJob } from "@/modules/jobs/service";
 
 export const UPDATE_JOB_TYPE = "accounting-rebuild";
@@ -40,8 +40,8 @@ export type UpdateState = {
   gst?: GstEstimate | null;
 };
 
-/** What a job still has to do (`from` moves on after each month) and the totals so far. */
-type UpdateProgress = { from: string; to: string; posted: number; failed: number; startedAt?: string; through?: string };
+/** What a job still has to do (`from` moves on after each month, `start` stays) and the totals so far. */
+type UpdateProgress = { from: string; to: string; start: string; posted: number; failed: number; startedAt?: string; through?: string };
 
 /**
  * `finished`: this job's part is done. `stepped_aside`: another update of the workspace is
@@ -85,10 +85,17 @@ export function parseUpdateState(raw: unknown): UpdateState {
   return parsed;
 }
 
+/** Whether an update by this code has ever finished. Only a finish saves the GST estimate, or that there is none. */
+export function everFinished(updateState: unknown) {
+  return parseUpdateState(updateState).gst !== undefined;
+}
+
 export function readUpdateProgress(raw: unknown, today = istDate()): UpdateProgress {
-  const { from, to, posted, failed, startedAt, through } = asRecord(raw);
+  const { from, to, start, posted, failed, startedAt, through } = asRecord(raw);
+  const next = isIsoDate(from) ? from : fiscalYearPeriod(today).from;
   return {
-    from: isIsoDate(from) ? from : fiscalYearPeriod(today).from,
+    from: next,
+    start: isIsoDate(start) && start < next ? start : next,
     to: isIsoDate(to) ? to : today,
     posted: isCount(posted) ? posted : 0,
     failed: isCount(failed) ? failed : 0,
@@ -102,6 +109,17 @@ export function booksStart(booksStartDate: string | null | undefined, today: str
   return booksStartDate ?? fiscalYearPeriod(today).from;
 }
 
+/**
+ * Until when the books are complete after a job: now, or the end of its last day. Null when that is
+ * no news: the job left days open since the last update, or did not get as far.
+ */
+function coveredUntil(job: { start: string; to: string }, last: string | null | undefined, booksStartDate: string | null | undefined, finished: Date) {
+  const openFrom = last ? istDate(last) : booksStart(booksStartDate, istDate(finished));
+  if (job.start > openFrom) return null;
+  const until = new Date(Math.min(finished.getTime(), Date.parse(istDayEndExclusiveUtc(job.to)) - 1)).toISOString();
+  return last && Date.parse(until) <= Date.parse(last) ? null : until;
+}
+
 function assertDone(error: { message: string } | null) {
   if (error) throw new Error(error.message, { cause: error });
 }
@@ -109,7 +127,7 @@ function assertDone(error: { message: string } | null) {
 async function loadSettings(supabase: SupabaseClient, organizationId: string) {
   const { data, error } = await supabase
     .from("accounting_settings")
-    .select("books_start_date, update_state")
+    .select("books_start_date, last_synced_at, update_state")
     .eq("organization_id", organizationId)
     .maybeSingle();
   assertDone(error);
@@ -238,6 +256,7 @@ export async function runLedgerUpdate(
   const progress: UpdateProgress = {
     from: job.from,
     to,
+    start: job.start ?? job.from,
     posted: job.posted ?? 0,
     failed: job.failed ?? 0,
     startedAt: job.startedAt ?? new Date(begun).toISOString(),
@@ -290,8 +309,10 @@ export async function runLedgerUpdate(
     const ended: UpdateState = (await hasOtherUnfinishedUpdate(supabase, job))
       ? { state: "queued", queuedAt: finished.toISOString(), through: progress.through, posted: progress.posted, failed: progress.failed }
       : shown("idle");
+    const settings = await loadSettings(supabase, organizationId);
+    const syncedAt = coveredUntil(progress, settings?.last_synced_at, settings?.books_start_date, finished);
     if (!(await claim.renew())) return lost();
-    await saveUpdateState(supabase, organizationId, { ...ended, gst }, { last_synced_at: finished.toISOString() });
+    await saveUpdateState(supabase, organizationId, { ...ended, gst }, syncedAt ? { last_synced_at: syncedAt } : {});
     return { next: null, outcome: "finished" };
   } catch (error) {
     // The caller marks the job as failed when this throws, so only throw while the job is still

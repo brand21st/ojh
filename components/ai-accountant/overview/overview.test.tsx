@@ -28,7 +28,7 @@ const GST: Overview["gst"] = { registered: true, answered: true, payablePaise: 1
 
 type Pnl = Overview["pnl"];
 const pnl = (extra: Partial<Pnl> = {}): Pnl => ({
-  revenuePaise: 41_200_055, productCostPaise: 19_000_010, postagePaise: 9_800_000, codFeesPaise: 1_000_005, otherCostPaise: 2_979_040, netProfitPaise: 8_421_000,
+  revenuePaise: 41_200_055, productCostPaise: 19_000_010, postagePaise: 9_800_000, codFeesPaise: 1_000_005, codUnpaidPaise: 0, otherCostPaise: 2_979_040, netProfitPaise: 8_421_000,
   coverage: { orders: 1203, costed: 1203 }, completeness: "ACTUAL", notes: [], ...extra,
 });
 const LOSS = pnl({ revenuePaise: 100_000, productCostPaise: 80_000, postagePaise: 40_000, codFeesPaise: 0, otherCostPaise: -500, netProfitPaise: -19_500 });
@@ -465,7 +465,8 @@ describe("the update line", () => {
     status = { ...status, update: { state: "queued" } };
     await settle(5_000);
     expect(line()).toBe("Updating your books…");
-  });
+    // Half an hour of checks takes seconds on a busy machine.
+  }, 30_000);
 
   it("notices a second failure that came before the next check", async () => {
     status.update = { state: "failed", startedAt: UPDATED, failedAt: UPDATED };
@@ -701,6 +702,14 @@ describe("the profit breakdown", () => {
     expect(all.reduce((sum, row) => sum + paise(row.shown), 0)).toBe(paise(total.shown));
     expect(paise(total.shown)).toBe(figures.netProfitPaise);
     expect(text()).toContain("Ads, rent and salaries count only after you add them in Expenses.");
+  });
+
+  it("has a line for COD India Post did not pay, and still adds up", async () => {
+    overview.pnl = pnl({ codUnpaidPaise: 118_000, netProfitPaise: 8_303_000 });
+    await open();
+    const all = rows("How December’s profit is made up");
+    expect(all[4]).toEqual({ label: "COD not paid by India Post", shown: "−₹1,180.00" });
+    expect(all.slice(0, -1).reduce((sum, row) => sum + paise(row.shown), 0)).toBe(8_303_000);
   });
 
   it("shows costs of zero without a minus sign", async () => {

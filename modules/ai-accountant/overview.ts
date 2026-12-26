@@ -25,6 +25,7 @@ export async function loadOverview(supabase: SupabaseClient, organizationId: str
   const productCostPaise = costOf("cogs");
   const postagePaise = costOf("shipping_expense");
   const codFeesPaise = costOf("cod_commission");
+  const codUnpaidPaise = costOf("cod_shortfall");
 
   const registered: boolean | null = settings?.gst_registered ?? null;
   // Worked out by the last update, so it may be from an earlier month.
@@ -39,7 +40,8 @@ export async function loadOverview(supabase: SupabaseClient, organizationId: str
       productCostPaise,
       postagePaise,
       codFeesPaise,
-      otherCostPaise: pnl.directCostPaise + pnl.operatingPaise - productCostPaise - postagePaise - codFeesPaise,
+      codUnpaidPaise,
+      otherCostPaise: pnl.directCostPaise + pnl.operatingPaise - productCostPaise - postagePaise - codFeesPaise - codUnpaidPaise,
       netProfitPaise: pnl.netProfitPaise,
       coverage: pnl.coverage,
       completeness: pnl.completeness,

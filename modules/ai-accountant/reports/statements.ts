@@ -56,7 +56,7 @@ export function buildTrialBalance(rows: AccountTotal[]) {
   return { accounts, debitPaise, creditPaise, balanced: debitPaise === creditPaise };
 }
 
-const DIRECT_COST_KEYS = new Set(["cogs", "shipping_expense", "cod_commission", "packaging"]);
+const DIRECT_COST_KEYS = new Set(["cogs", "shipping_expense", "cod_commission", "cod_shortfall", "packaging"]);
 
 /** Completeness and notes come from `coverage`; without it the profit is never called complete. */
 export function buildProfitAndLoss(rows: AccountTotal[], coverage?: CostCoverage) {

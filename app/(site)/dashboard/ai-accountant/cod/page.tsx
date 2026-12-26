@@ -109,8 +109,8 @@ function ResolveDialog({ row, onClose }: { row: Recon | null; onClose: () => voi
           <DialogDescription>{row?.reason ? REASONS[row.reason] ?? titleCase(row.reason) : null}</DialogDescription>
         </DialogHeader>
         <NativeSelect aria-label="Decision" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="RECONCILED">Accept the remitted amount (posts to ledger)</option>
-          <option value="WRITTEN_OFF">Write off — will not be collected</option>
+          <option value="RECONCILED">Accept what India Post paid</option>
+          <option value="WRITTEN_OFF">Write off: record what was paid, the rest as lost</option>
           <option value="UNMATCHED">Leave unmatched</option>
         </NativeSelect>
         <Input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Reason, e.g. India Post deducted damage claim" />

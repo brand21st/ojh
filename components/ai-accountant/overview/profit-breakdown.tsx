@@ -13,6 +13,7 @@ export function ProfitBreakdown({ month, pnl, codWaiting }: { month: string; pnl
     { label: "Product cost", paise: -pnl.productCostPaise, missing, unknown: missing > 0 && !pnl.productCostPaise ? "Not added yet" : null },
     { label: "Postage", paise: -pnl.postagePaise },
     { label: "COD fees", paise: -pnl.codFeesPaise, unknown: codWaiting && !pnl.codFeesPaise ? "Not known yet" : null },
+    ...(pnl.codUnpaidPaise ? [{ label: "COD not paid by India Post", paise: -pnl.codUnpaidPaise }] : []),
     { label: "Other costs", paise: -pnl.otherCostPaise },
   ];
   const cell = "py-2 text-right tabular-nums";

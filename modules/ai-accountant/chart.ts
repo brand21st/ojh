@@ -30,6 +30,7 @@ export const DEFAULT_CHART: readonly SystemAccount[] = [
   { key: "cogs", code: "5000", name: "Cost of goods sold", type: "EXPENSE" },
   { key: "shipping_expense", code: "5100", name: "India Post shipping", type: "EXPENSE" },
   { key: "cod_commission", code: "5110", name: "India Post COD commission", type: "EXPENSE" },
+  { key: "cod_shortfall", code: "5120", name: "COD not paid by India Post", type: "EXPENSE" },
   { key: "platform_fees", code: "5200", name: "PostBus subscription and add-ons", type: "EXPENSE" },
   { key: "ai_credits", code: "5210", name: "PostBus AI credits", type: "EXPENSE" },
   { key: "packaging", code: "5300", name: "Packaging", type: "EXPENSE" },

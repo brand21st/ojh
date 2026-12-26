@@ -131,10 +131,10 @@ export async function createExpense(supabase: SupabaseClient, organizationId: st
     taxPaise = await postExpense(supabase, organizationId, data.id, body, String(Date.parse(data.updated_at)));
   } catch (error) {
     // Keep books and the expense list consistent: an unposted expense is withdrawn.
-    await supabase.from("expenses").update({ deleted_at: new Date().toISOString() }).eq("id", data.id);
+    await supabase.from("expenses").update({ deleted_at: new Date().toISOString() }).eq("organization_id", organizationId).eq("id", data.id);
     throw error;
   }
-  if (taxPaise) await supabase.from("expenses").update({ tax_paise: taxPaise }).eq("id", data.id);
+  if (taxPaise) await supabase.from("expenses").update({ tax_paise: taxPaise }).eq("organization_id", organizationId).eq("id", data.id);
   await writeAccountingAudit(supabase, {
     organizationId,
     actorId: userId,
@@ -147,12 +147,13 @@ export async function createExpense(supabase: SupabaseClient, organizationId: st
 }
 
 async function loadExpense(supabase: SupabaseClient, organizationId: string, id: string) {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("expenses")
     .select("id, deleted_at")
     .eq("organization_id", organizationId)
     .eq("id", id)
     .maybeSingle();
+  if (error) throw new AppError(ERROR_CODES.JOB_FAILED, "Could not read the expense. Please try again.");
   if (!data || data.deleted_at) throw new AppError(ERROR_CODES.RESOURCE_NOT_FOUND, "Expense not found.");
   return data;
 }

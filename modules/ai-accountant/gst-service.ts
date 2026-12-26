@@ -5,7 +5,8 @@ import { fetchAll, fetchAllIn } from "@/lib/supabase/fetch-all";
 import { loadBooksContext, type BooksContext } from "@/modules/ai-accountant/books-context";
 import { buildGstr1, buildGstr3b, type CreditLedger, type SupplyLine } from "@/modules/ai-accountant/gst-returns";
 import { loadOrderLines } from "@/modules/ai-accountant/items";
-import { loadOrderEntries, loadPeriodParcels, returnDate, sentParcels } from "@/modules/ai-accountant/ledger/collect";
+import { loadSourceEntries } from "@/modules/ai-accountant/ledger/entries";
+import { loadPeriodParcels, returnDate, sentParcels } from "@/modules/ai-accountant/ledger/collect";
 import { gstTotal } from "@/modules/ai-accountant/ledger/posting-rules";
 import { paiseFromNumeric } from "@/modules/ai-accountant/money";
 import { loadRates, loadStates, orderGst } from "@/modules/ai-accountant/order-gst";
@@ -53,7 +54,7 @@ async function supplyLinesForMonth(supabase: SupabaseClient, organizationId: str
     month,
     await ordersReturnedInBooks(supabase, organizationId, month)
   );
-  const books = await loadOrderEntries(supabase, organizationId, orderIds);
+  const books = await loadSourceEntries(supabase, organizationId, "order", orderIds);
   const inMonth = (date: string) => date >= month.from && date <= month.to;
   const events: Array<{ orderId: string; date: string; soldOn: string; addressId: string | null; isReturn: boolean }> = [];
   for (const orderId of orderIds) {

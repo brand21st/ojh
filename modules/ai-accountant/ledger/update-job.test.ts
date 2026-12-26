@@ -107,6 +107,33 @@ describe("runLedgerUpdate", () => {
     expect(JSON.stringify(w.settings())).not.toContain("Asha");
   });
 
+  describe("the updated time says what the job covered", () => {
+    it.each([
+      ["a job that waited since the day before ends at that day", { from: "2026-12-01", to: "2026-12-24" }, OLD, "2026-12-24T18:29:59.999Z"],
+      ["a job that leaves days open does not close them", { from: "2026-12-22", to: TODAY }, OLD, OLD],
+      ["a job from the day of the last update leaves none open", { from: "2026-12-20", to: TODAY }, OLD, ago(0)],
+      ["it never goes back", { from: "2026-12-01", to: "2026-12-10" }, OLD, OLD],
+      ["a part of the year is not a first update", { from: "2026-12-01", to: TODAY }, null, null],
+      ["a first update from the start of the year is", { from: "2026-04-01", to: TODAY }, null, ago(0)],
+    ])("%s", async (_name, progress, before, after) => {
+      const w = workspace([jobRow("a", { progress })], { settings: { last_synced_at: before } });
+      await w.run("a");
+      expect(w.settings()).toMatchObject({ last_synced_at: after, update_state: { state: "idle" } });
+    });
+
+    it("counts from where the first of several jobs began", async () => {
+      monthMs = 250_000;
+      const w = workspace([jobRow("a", { progress: { from: "2026-11-01", to: TODAY } })]);
+      await w.run("a");
+      const next = w.withStatus("QUEUED")[0]!;
+      w.job("a").status = "SUCCEEDED";
+      Object.assign(next, { status: "RUNNING", locked_at: new Date(clock).toISOString() });
+      Object.assign(w.settings(), { last_synced_at: "2026-11-10T00:00:00Z" });
+      await w.run(next.id as string);
+      expect(w.settings().last_synced_at).toBe(new Date(clock).toISOString());
+    });
+  });
+
   it("a failed GST estimate fails the update without redoing the months", async () => {
     const w = workspace([jobRow("a", { progress: { from: "2026-12-01", to: TODAY } })]);
     computeGstReturn.mockRejectedValueOnce(new Error("down"));
@@ -570,9 +597,18 @@ describe("enqueueDueLedgerSyncJobs", () => {
     ["before the books start", { last_synced_at: "2026-10-26T06:30:00Z", books_start_date: "2026-10-01" }, "2026-10-01"],
     ["well after the books start", { last_synced_at: "2026-10-26T06:30:00Z", books_start_date: "2026-04-01" }, "2026-09-21"],
   ])("goes back 35 days from a last update %s", async (_name, settings, from) => {
-    const db = due([settingsRow(settings)]);
+    const db = due([settingsRow({ update_state: { state: "idle", gst: null }, ...settings })]);
     await enqueue(db);
     expect(queuedFrom(db)).toEqual([from]);
+  });
+
+  it.each([
+    ["never ran the new update", {}],
+    ["failed its first one", { state: "failed", failedAt: ago(21 * HOUR) }],
+  ])("goes back to the start for books that %s, whenever they were last updated", async (_name, state) => {
+    const db = due([settingsRow({ last_synced_at: ago(21 * HOUR), update_state: state })]);
+    await enqueue(db);
+    expect(queuedFrom(db)).toEqual(["2026-04-01"]);
   });
 
   it("runs once a day", async () => {
