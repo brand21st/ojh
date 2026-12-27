@@ -9,7 +9,12 @@ type Actor = Pick<TenantContext, "userId" | "organizationId">;
  * Service role only: the table holds push tokens, and a phone that changes hands must move from the
  * old user to the new one. Callers pass the signed-in user's own ctx.
  */
-export async function registerDevice(admin: SupabaseClient, ctx: Actor, input: RegisterDeviceInput) {
+export async function registerDevice(
+  admin: SupabaseClient,
+  ctx: Actor,
+  input: RegisterDeviceInput,
+  sessionId: string | null
+) {
   if (input.pushToken) {
     // Reinstalling keeps the token but makes a new device id.
     const { error } = await admin
@@ -23,6 +28,8 @@ export async function registerDevice(admin: SupabaseClient, ctx: Actor, input: R
     {
       device_id: input.deviceId,
       user_id: ctx.userId,
+      // The database removes the phone when this sign-in ends.
+      session_id: sessionId,
       organization_id: ctx.organizationId,
       platform: input.platform,
       push_token: input.pushToken ?? null,

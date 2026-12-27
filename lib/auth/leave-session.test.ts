@@ -31,6 +31,11 @@ describe("signOutTo", () => {
     expect(calls).toEqual(["signOut", "load /login"]);
   });
 
+  it("signs out this browser only, so the seller's phone stays signed in", async () => {
+    await signOutTo("/login");
+    expect(signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+  });
+
   it.each([
     ["the request rejects", () => signOut.mockRejectedValue(new Error("offline"))],
     ["Supabase returns an error", () => signOut.mockResolvedValue({ error: { message: "500" } })],

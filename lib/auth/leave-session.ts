@@ -29,10 +29,13 @@ function endSession() {
   }
 }
 
-/** The only way to sign out in the browser. Leaves the page even when the request fails. */
+/**
+ * The only way to sign out in the browser. Leaves the page even when the request fails.
+ * Ends this browser's sign-in only: Supabase's default ends every one, the mobile app's included.
+ */
 export async function signOutTo(href: string) {
   try {
-    await createClient().auth.signOut();
+    await createClient().auth.signOut({ scope: "local" });
   } catch {
     // Still leave: the cached data must not stay on screen.
   }
