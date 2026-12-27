@@ -3,15 +3,17 @@ import { IntentPage } from "@/components/marketing/intent-page";
 import { marketingMetadata } from "@/lib/seo/metadata";
 
 const description =
-  "Generate and manage India Post shipping labels and barcode allocation in PostBus after preparing shipments with your existing India Post Customer ID.";
+  "Create and print India Post shipping labels with barcodes from your Shopify, WooCommerce or manual orders, one at a time or many together as one PDF.";
 
 export const metadata: Metadata = marketingMetadata({
-  title: "Print India Post Shipping Labels with Barcode",
+  title: "India Post Shipping Label Generator with Barcode",
   description,
   path: "/india-post-shipping-label",
   keywords: [
     "India Post shipping label",
     "India Post shipping label generator",
+    "India Post label generator",
+    "India Post label format",
     "India Post label printing",
     "India Post shipment booking software",
   ],
@@ -40,7 +42,7 @@ export default function IndiaPostShippingLabelPage() {
   return (
     <IntentPage
       eyebrow="Shipping labels"
-      title="Generate India Post shipping labels in your booking workflow"
+      title="India Post shipping label generator for online orders"
       description={description}
       directAnswer="PostBus generates shipping labels as part of the India Post shipment workflow. Merchants prepare the order, use the barcode range connected to their existing Customer ID, complete booking and produce the label from the same workspace."
       path="/india-post-shipping-label"

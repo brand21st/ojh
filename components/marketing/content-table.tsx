@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils";
+
 /** Comparison or price table. The first cell of each row is its heading. */
 export type ContentTableData = {
   title: string;
@@ -17,7 +19,7 @@ export function ContentTable({ table }: { table: Omit<ContentTableData, "intro">
         tabIndex={0}
         className="mt-6 overflow-x-auto rounded-[22px] border border-border"
       >
-        <table className="w-full min-w-[560px] text-left text-sm">
+        <table className={cn("w-full text-left text-sm", table.columns.length > 2 && "min-w-[560px]")}>
           <thead className="bg-surface text-ink">
             <tr>
               {table.columns.map((column) => (

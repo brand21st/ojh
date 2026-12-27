@@ -80,6 +80,7 @@ export default function ChooseToolGuide() {
             "India Post lets business customers connect their own systems. Its onboarding document describes a request raised through the India Post sales team, with your Customer ID, the services you use and the public IP address of your server. You then work through test tasks with CEPT, India Post's technology centre.",
             "After that you still need labels, error handling and tracking updates, and someone to fix things when the API changes. That is worth it for a large business. For most stores it costs more than buying a tool.",
           ],
+          link: { href: "/india-post-api-integration", label: "India Post API integration, step by step" },
         },
         {
           id: "questions",

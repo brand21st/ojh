@@ -22,7 +22,8 @@ type GuideSection = {
   tables?: readonly Omit<ContentTableData, "intro">[];
   /** Text shown after the bullets and tables. */
   after?: string;
-  link?: { href: string; label: string };
+  /** Set `download` for a file in `public`. */
+  link?: { href: string; label: string; download?: boolean };
 };
 
 const dateFormat = new Intl.DateTimeFormat("en-IN", { dateStyle: "long", timeZone: "UTC" });
@@ -138,7 +139,15 @@ export function GuideArticle({
               {section.after ? (
                 <p className="mt-6 leading-relaxed text-zinc-700">{section.after}</p>
               ) : null}
-              {section.link ? (
+              {section.link?.download ? (
+                <a
+                  href={section.link.href}
+                  download
+                  className={cn(buttonVariants({ variant: "primary", size: "lg" }), "mt-6 rounded-full")}
+                >
+                  {section.link.label}
+                </a>
+              ) : section.link ? (
                 <Link
                   href={section.link.href}
                   className="mt-4 inline-block font-semibold text-brand hover:underline"

@@ -23,6 +23,10 @@ const faqs = [
     a: "Yes. PostBus keeps India Post AWB status and shipment history beside the order in the shipping dashboard.",
   },
   {
+    q: "What does Item Kept on Hold mean?",
+    a: "The parcel is at the delivery post office but was not handed over, often because the door was locked or the buyer was away. Contact the buyer quickly. India Post normally keeps it for seven days before returning it.",
+  },
+  {
     q: "What is an AWB in PostBus?",
     a: "The AWB is the shipment tracking identifier associated with a booked India Post consignment. PostBus uses it to organize tracking updates with the order.",
   },
@@ -88,6 +92,11 @@ export default function IndiaPostTrackingPage() {
       ]}
       faqs={faqs}
       relatedLinks={[
+        {
+          href: "/guides/india-post-tracking-status-meaning",
+          label: "India Post tracking status meaning",
+          description: "What on hold, door locked and returned mean, and what to do.",
+        },
         {
           href: "/india-post-shipping",
           label: "India Post shipping management",

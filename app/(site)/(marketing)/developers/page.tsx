@@ -3,7 +3,7 @@ import { CardLink, DocsHeader, DocsSection, InlineCode, Note } from "@/app/(site
 import { marketingMetadata } from "@/lib/seo/metadata";
 
 export const metadata: Metadata = marketingMetadata({
-  title: "PostBus Merchant API",
+  title: "India Post Booking and Label API for Developers",
   description: "REST API and signed webhooks for India Post shipping. One contract for CRM, ERP, Sheets, and custom apps.",
   path: "/developers",
 });

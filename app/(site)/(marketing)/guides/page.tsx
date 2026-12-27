@@ -35,6 +35,26 @@ const groups = [
     ],
   },
   {
+    title: "Booking and delivery",
+    links: [
+      {
+        href: "/guides/india-post-bulk-booking-excel",
+        label: "India Post bulk booking Excel format",
+        description: "Free sample file, what goes in each column, and mistakes to avoid.",
+      },
+      {
+        href: "/guides/india-post-tracking-status-meaning",
+        label: "India Post tracking status meaning",
+        description: "On hold, door locked, addressee absent and returned, and what to do next.",
+      },
+      {
+        href: "/india-post-api-integration",
+        label: "India Post API integration",
+        description: "How to get API access, and how to connect without building it yourself.",
+      },
+    ],
+  },
+  {
     title: "Tools and store setup",
     links: [
       {

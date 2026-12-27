@@ -14,6 +14,7 @@ export const metadata: Metadata = marketingMetadata({
     "what is customer ID in India Post",
     "India Post Contract ID",
     "India Post contractual customer",
+    "India Post contractual customer registration",
     "India Post bulk customer registration",
   ],
 });
@@ -22,6 +23,10 @@ const faqs = [
   {
     q: "What is a Customer ID in India Post?",
     a: "It is the 10-digit number India Post gives your account. India Post uses it to link your bookings, contracts and bills to your business.",
+  },
+  {
+    q: "How do I register as an India Post contractual customer?",
+    a: "Apply at your local postal division as a bulk or contractual customer. Take your identity and address documents, choose the services and how you will pay, and sign the agreement. India Post then gives you the Customer ID and Contract IDs.",
   },
   {
     q: "Is a Customer ID the same as a Contract ID?",

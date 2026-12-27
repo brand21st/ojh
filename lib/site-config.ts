@@ -46,6 +46,7 @@ export const footerLinks = {
     { label: "Pricing", href: "/pricing" },
     { label: "Shopify integration", href: "/shopify-india-post" },
     { label: "WooCommerce integration", href: "/woocommerce-india-post" },
+    { label: "India Post API integration", href: "/india-post-api-integration" },
     { label: "Print Agent download", href: "/print-agent" },
     { label: "Developers", href: "/developers" },
   ],
@@ -56,6 +57,8 @@ export const footerLinks = {
     { label: "Parcel tracking", href: "/india-post-tracking" },
     { label: "Parcel rates 2026", href: "/guides/india-post-parcel-rates" },
     { label: "COD charges", href: "/guides/india-post-cod-charges" },
+    { label: "Bulk booking Excel", href: "/guides/india-post-bulk-booking-excel" },
+    { label: "Tracking status meaning", href: "/guides/india-post-tracking-status-meaning" },
     { label: "All guides", href: "/guides" },
   ],
   company: [
