@@ -75,6 +75,11 @@ export function cachedOfficeLookup(provider: OfficeLookup): OfficeLookup {
   };
 }
 
+/** The shop's settings work, but not for a receiver at the shop's own post office PIN. Other orders can be booked. */
+export function isReceiverAtOwnOffice(error: unknown) {
+  return Boolean((error as { receiverAtOwnOffice?: boolean } | null)?.receiverAtOwnOffice);
+}
+
 export async function resolveIndiaPostOrigin(
   provider: OfficeLookup,
   connection: IndiaPostOfficeConnection,
@@ -135,7 +140,7 @@ export async function resolveIndiaPostOrigin(
       new Error(
         `India Post origin pin ${pincode} matched the receiver pin. Set the booking office pincode to the origin office, not the receiver.`
       ),
-      { code: "VALIDATION_ERROR" }
+      { code: "VALIDATION_ERROR", receiverAtOwnOffice: true }
     );
   }
   return {

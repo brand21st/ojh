@@ -11,7 +11,7 @@ import { effectiveIndiaPostBookingBatchSize } from "@/modules/india-post/bulk-co
 import { candidatesFromQueuedShipments, enqueueIndiaPostBulkPlan, planIndiaPostBulkWork } from "@/modules/india-post/bulk-engine";
 import { parseIndiaPostBookingWorkbook } from "@/modules/india-post/excel-ingest";
 import { indiaPostMobile } from "@/modules/india-post/endpoints";
-import { resolveIndiaPostOrigin } from "@/modules/india-post/origin";
+import { cachedOfficeLookup, indiaPostSixDigitPin, isReceiverAtOwnOffice, resolveIndiaPostOrigin } from "@/modules/india-post/origin";
 import { indiaPostFromRow } from "@/modules/india-post/provider";
 import { resolveOrderBookingService } from "@/modules/india-post/booking-service";
 import { resolveDefaultServiceCode, savedParcelContracts } from "@/modules/india-post/contracts";
@@ -172,13 +172,10 @@ export async function validateOrdersForBooking(
   const contractByService = new Map((contracts ?? []).map((row) => [row.service_code as string, row.contract_id as string]));
 
   const sender = organizationLabelSender(store.org, store.pickup, store.shop?.shop_name);
-  const provider = indiaPostFromRow(store.connection);
-  const destSample =
-    (orders?.[0] as { shipping_address?: { pincode?: string } } | undefined)?.shipping_address?.pincode ?? "";
-  let origin: { officeId: string; pincode: string; city: string; state: string } | null = null;
-  try {
-    origin = await resolveIndiaPostOrigin(
-      provider,
+  const offices = cachedOfficeLookup(indiaPostFromRow(store.connection));
+  const originFor = (receiverPin: string) =>
+    resolveIndiaPostOrigin(
+      offices,
       store.connection,
       {
         ...store.pickup,
@@ -186,8 +183,27 @@ export async function validateOrdersForBooking(
         city: sender.city || store.pickup?.city,
         state: sender.state || store.pickup?.state,
       },
-      destSample
+      receiverPin
     );
+  // Only a receiver at one of the shop's own PINs can clash with its post office, so only those are looked up.
+  const ownPins = new Set(
+    [store.pickup?.pincode, store.connection.pickup_office_pincode, store.connection.pickup_dropoff_office_pincode]
+      .map((pin) => indiaPostSixDigitPin(pin))
+      .filter(Boolean)
+  );
+  const clashesWithOwnOffice = async (receiverPin: string) => {
+    if (!ownPins.has(receiverPin)) return false;
+    try {
+      await originFor(receiverPin);
+      return false;
+    } catch (error) {
+      return isReceiverAtOwnOffice(error);
+    }
+  };
+  let origin: { officeId: string; pincode: string; city: string; state: string } | null = null;
+  try {
+    // The shop's own settings, checked without any receiver: one order must not decide for the others.
+    origin = await originFor("");
   } catch (error) {
     const message = error instanceof Error ? error.message : "Pickup office is not configured.";
     const issues: ValidationIssue[] = ids.map((id) => ({
@@ -355,6 +371,19 @@ export async function validateOrdersForBooking(
       parcelDefaultsFromConnection(store.connection)
     );
     const rowIssues = validateIndiaPostArticle(draft);
+    const receiverPin = indiaPostSixDigitPin(address?.pincode);
+    if (await clashesWithOwnOffice(receiverPin)) {
+      rowIssues.push({
+        orderId: order.id,
+        orderNumber: order.order_number,
+        barcode: "",
+        field: "receiver_pincode",
+        value: receiverPin,
+        error: `This order goes to your own post office PIN ${receiverPin}, but your business PIN is ${origin.pincode}. Save your booking office again on Integrations → India Post, then try again.`,
+        status: "Failed",
+        category: "BOOKING",
+      });
+    }
     if (draft.barcode) {
       const key = draft.barcode.toUpperCase();
       if (barcodes.has(key)) {
