@@ -18,12 +18,23 @@ export function indiaDay(at: number) {
   return dayKey.format(at);
 }
 
+/** Whole days left in India's calendar, or null once the time has passed. */
+export function daysUntilEnd(endsAt: string | null | undefined, now: number) {
+  const end = endsAt ? Date.parse(endsAt) : NaN;
+  if (!Number.isFinite(end) || end <= now) return null;
+  return Math.round((Date.parse(indiaDay(end)) - Date.parse(indiaDay(now))) / 86_400_000);
+}
+
+export function planEndsSoon(endsAt: string | null | undefined, now: number) {
+  const days = daysUntilEnd(endsAt, now);
+  return days !== null && days <= PLAN_ENDING_DAYS;
+}
+
 export function planEndingCopy(input: { planName?: string | null; ending?: PlanEnding | null; now: number }) {
   const { ending, now } = input;
-  const end = ending ? Date.parse(ending.endsAt) : NaN;
-  if (!ending || !Number.isFinite(end) || end <= now) return null;
-  const days = Math.round((Date.parse(indiaDay(end)) - Date.parse(indiaDay(now))) / 86_400_000);
-  if (days > PLAN_ENDING_DAYS) return null;
+  const days = daysUntilEnd(ending?.endsAt, now);
+  if (!ending || days === null || days > PLAN_ENDING_DAYS) return null;
+  const end = Date.parse(ending.endsAt);
 
   const when = days === 0 ? `today at ${clock.format(end)}` : days === 1 ? "tomorrow" : `in ${days} days`;
   const date = longDate.format(end);

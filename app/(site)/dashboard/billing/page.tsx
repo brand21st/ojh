@@ -181,7 +181,7 @@ export default function BillingPage() {
           autopay_start_at: data.autopay?.startAt,
         }))
   );
-  const payByHand = Boolean(data?.autopay?.available && !data.autopay.on);
+  const payByHand = Boolean((data?.autopay?.available || data?.autopay?.byHand) && !data.autopay.on);
 
   return (
     <div className="space-y-6">
@@ -321,7 +321,8 @@ export default function BillingPage() {
               subscriptionStatus={data?.subscription?.status}
               coverageEnded={coverageEnded}
               inclusiveLabel={plans.data?.gstInclusiveLabel === true}
-              autopay={data?.autopay?.on ? "on" : data?.autopay?.available ? "offer" : "off"}
+              autopay={data?.autopay?.on ? "on" : data?.autopay?.available ? "offer" : data?.autopay?.byHand ? "by-hand" : "off"}
+              canPayNext={data?.autopay?.canPayNext}
             />
           </div>
 

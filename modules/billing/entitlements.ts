@@ -10,6 +10,8 @@ import {
   type SubscriptionRow,
 } from "@/modules/billing/subscriptions";
 import { trialIsLive } from "@/modules/billing/trial-policy";
+import { paysByHand } from "@/modules/billing/pays-by-hand";
+import { planEndsSoon } from "@/modules/billing/plan-ending";
 import { planEndingFor, subscriptionCoverageEnded } from "@/modules/billing/usage";
 
 export const FEATURE = {
@@ -256,6 +258,11 @@ export async function getOrganizationEntitlements(
     features: mapped?.features ?? [],
     slug: mapped?.slug,
   });
+  const planEnding = planEndingFor(live, { monthlyOffered: autopayEnabled() });
+  // Only looked up while the reminder shows, because this runs on almost every request.
+  if (planEnding?.canStartMonthly && planEndsSoon(planEnding.endsAt, Date.now()) && (await paysByHand(supabase, organizationId))) {
+    planEnding.canStartMonthly = false;
+  }
   return {
     features,
     trial,
@@ -265,7 +272,7 @@ export async function getOrganizationEntitlements(
     trialEnd: live?.trial_end ?? live?.current_period_end ?? null,
     trialCohort: live?.trial_cohort ?? null,
     coverageEnded,
-    planEnding: planEndingFor(live, { monthlyOffered: autopayEnabled() }),
+    planEnding,
   };
 }
 

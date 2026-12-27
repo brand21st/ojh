@@ -18,6 +18,8 @@ import {
 } from "@/modules/billing/subscriptions";
 import { autopayEnabled, confirmAutopay, startAutopay, stopOrganizationAutopay } from "@/modules/billing/autopay";
 import { autopayIsOn } from "@/modules/billing/autopay-state";
+import { paysByHand } from "@/modules/billing/pays-by-hand";
+import { planEndsSoon } from "@/modules/billing/plan-ending";
 import { getQuotaSnapshot, subscriptionCoverageEnded } from "@/modules/billing/usage";
 import { NEW_TRIAL_DAYS } from "@/modules/billing/trial-policy";
 import { gstInclusiveLabelEnabled } from "@/modules/billing/inclusive-tax";
@@ -89,6 +91,7 @@ export async function handleBillingRoutes(
       : null;
     const razorpay = await getRazorpayConfig();
     const catalog = await listActivePlans(supabase);
+    const byHand = !subscription?.shopify_subscription_id && !autopayIsOn(subscription) && (await paysByHand(supabase, ctx.organizationId));
     const mapped = plan ? mapPlan(plan) : null;
     const coverageEnded = subscription ? subscriptionCoverageEnded(subscription) : false;
     const trialLive = mapped && subscription?.status === "TRIAL" && !coverageEnded;
@@ -121,7 +124,9 @@ export async function handleBillingRoutes(
           }
         : null,
       autopay: {
-        available: autopayEnabled() && Boolean(razorpay.keyId && razorpay.keySecret) && !subscription?.shopify_subscription_id,
+        available: autopayEnabled() && Boolean(razorpay.keyId && razorpay.keySecret) && !subscription?.shopify_subscription_id && !byHand,
+        byHand,
+        canPayNext: byHand && subscription?.status === "ACTIVE" && planEndsSoon(subscription.current_period_end, Date.now()),
         on: autopayIsOn(subscription),
         status: subscription?.autopay_status ?? null,
         planName: catalog.find((item) => item.id === subscription?.autopay_plan_id)?.name ?? null,

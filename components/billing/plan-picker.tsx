@@ -32,6 +32,7 @@ export function PlanPicker({
   coverageEnded = false,
   inclusiveLabel = false,
   autopay = "off",
+  canPayNext = false,
 }: {
   plans: PublicPlan[];
   cycle: "monthly" | "yearly";
@@ -42,8 +43,10 @@ export function PlanPicker({
   subscriptionStatus?: string | null;
   coverageEnded?: boolean;
   inclusiveLabel?: boolean;
-  /** "offer": monthly plans can renew by themselves. "on": already approved, so nothing here may charge again. */
-  autopay?: "off" | "offer" | "on";
+  /** "by-hand": paid one period at a time. "offer": monthly plans can renew by themselves. "on": already approved, so nothing here may charge again. */
+  autopay?: "off" | "offer" | "on" | "by-hand";
+  /** The current plan ends soon, so its next period can be paid now. */
+  canPayNext?: boolean;
 }) {
   const hasCurrent = Boolean(currentPlanId || currentPlanSlug) && !coverageEnded;
   const currentPaise =
@@ -134,10 +137,12 @@ export function PlanPicker({
                 <CheckoutButton
                   planId={plan.id}
                   billingCycle={cycle}
-                  disabled={paidCurrent}
+                  disabled={paidCurrent && !canPayNext}
                   label={
                     paidCurrent
-                      ? "Current plan"
+                      ? canPayNext
+                        ? `Pay for next ${cycle === "yearly" ? "year" : "month"}`
+                        : "Current plan"
                       : isCurrent && coverageEnded
                         ? `Renew ${plan.name}`
                         : isCurrent && trial
@@ -156,9 +161,9 @@ export function PlanPicker({
                   Start Free Trial
                 </Link>
               )}
-              {cta === "checkout" && autopay === "offer" && hasCurrent && !trial && !paidCurrent ? (
+              {cta === "checkout" && (autopay === "offer" || autopay === "by-hand") && hasCurrent && !trial && (!paidCurrent || canPayNext) ? (
                 <p className="mt-2 text-center text-xs text-muted">
-                  {cycle === "yearly" ? "Paying now" : "Paying for one month now"} keeps your unused days
+                  {cycle === "yearly" || autopay === "by-hand" ? "Paying now" : "Paying for one month now"} keeps your unused days
                   {plan.monthlyPricePaise > currentPaise ? ", adjusted to this plan's price." : "."}
                 </p>
               ) : null}

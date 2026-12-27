@@ -54,6 +54,7 @@ function fakeDb(tables: Record<string, Row[]>) {
         eq: (column: string, value: unknown) => where((row) => (row[column] ?? null) === value),
         is: (column: string) => where((row) => row[column] == null),
         not: (column: string) => where((row) => row[column] != null),
+        lt: (column: string, value: string) => where((row) => String(row[column]) < value),
         in: (column: string, values: unknown[]) => where((row) => values.includes(row[column])),
         update(next: Row) {
           patch = next;
@@ -135,6 +136,12 @@ describe("turning autopay on", () => {
   it("does nothing while the switch is off", async () => {
     vi.stubEnv("POSTBUS_AUTOPAY_ENABLED", "false");
     await expect(startAutopay(fakeDb(tables), start)).rejects.toThrow(/not available/i);
+    expect(razorpay.createRazorpaySubscription).not.toHaveBeenCalled();
+  });
+
+  it("is refused for customers who paid for a plan before renewals existed", async () => {
+    tables.payments = [{ organization_id: ORG, status: "CAPTURED", plan_id: "pro", created_at: "2026-12-01T10:00:00.000Z" }];
+    await expect(startAutopay(fakeDb(tables), start)).rejects.toThrow(/one period at a time/);
     expect(razorpay.createRazorpaySubscription).not.toHaveBeenCalled();
   });
 

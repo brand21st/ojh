@@ -13,6 +13,7 @@ import {
   type PlanRow,
   type SubscriptionRow,
 } from "@/modules/billing/subscriptions";
+import { paysByHand } from "@/modules/billing/pays-by-hand";
 import { subscriptionCoverageEnded } from "@/modules/billing/usage";
 import {
   cancelRazorpaySubscription,
@@ -101,6 +102,9 @@ export async function startAutopay(
   let row = await latestSubscription(supabase, input.organizationId);
   if (autopayIsOn(row)) {
     throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Monthly payments are already on. Stop them first to choose another plan.");
+  }
+  if (await paysByHand(supabase, input.organizationId)) {
+    throw new AppError(ERROR_CODES.VALIDATION_ERROR, "Your plan is paid one period at a time. Reload Billing to pay for the next one.");
   }
   if (row?.status === "PAUSED") {
     throw new AppError(ERROR_CODES.FORBIDDEN, "This subscription was paused by PostBus support. Contact support to resume it.");

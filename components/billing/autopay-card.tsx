@@ -9,6 +9,10 @@ import { api } from "@/lib/hooks/use-api";
 
 export type AutopayInfo = {
   available: boolean;
+  /** Paid for a plan before monthly renewal existed, so each period is paid one at a time. */
+  byHand?: boolean;
+  /** The plan paid by hand ends within a week, so the next period can be paid now. */
+  canPayNext?: boolean;
   on: boolean;
   status: string | null;
   planName: string | null;
