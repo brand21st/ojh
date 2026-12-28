@@ -6,10 +6,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/hooks/use-api";
 import { useIndiaPost } from "@/lib/hooks/use-india-post";
 import { useMe } from "@/lib/hooks/use-me";
+import { meCan } from "@/lib/permissions/me";
 import {
   hasLocalIndiaPostOnboardingDismissed,
   markLocalIndiaPostOnboardingDismissed,
   shouldShowIndiaPostConnectBanner,
+  shouldShowIndiaPostLoginBanner,
   shouldShowIndiaPostOnboardingModal,
 } from "@/lib/dashboard/india-post-onboarding";
 import type { MeResponse } from "@/types/api";
@@ -53,6 +55,9 @@ export function useIndiaPostOnboarding() {
     pathname,
   });
 
+  const showLoginBanner = shouldShowIndiaPostLoginBanner({ lastError: indiaPost.data?.lastError, pathname });
+  const canLogIn = meCan(me.data, "integrations.manage");
+
   const dismiss = useCallback(async () => {
     if (userId) markLocalIndiaPostOnboardingDismissed(userId);
     setLocalDismissed(true);
@@ -74,5 +79,5 @@ export function useIndiaPostOnboarding() {
     }
   }, [queryClient, userId]);
 
-  return { showModal, showBanner, dismiss };
+  return { showModal, showBanner, showLoginBanner, canLogIn, dismiss };
 }
