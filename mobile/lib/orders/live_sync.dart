@@ -4,7 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../alerts/alert_service.dart';
-import 'models.dart';
+import '../alerts/open_app_alerts.dart';
 import 'orders_api.dart';
 
 /// Listens to the workspace's orders. [changes] fires (at most every half second) when anything about
@@ -17,10 +17,14 @@ class LiveSync with WidgetsBindingObserver {
   final AlertService alerts;
   final _changes = StreamController<void>.broadcast();
   final connected = ValueNotifier<bool>(false);
-  final _newOrderIds = <String>{};
+  late final _openAlerts = OpenAppAlerts(
+    load: orders.get,
+    showOrders: alerts.showOrders,
+    showPush: alerts.showPush,
+  );
+  StreamSubscription<PushAlert>? _pushed;
   RealtimeChannel? _channel;
   Timer? _changeTimer;
-  Timer? _alertTimer;
   bool _onScreen = true;
   bool _closed = false;
 
@@ -28,6 +32,7 @@ class LiveSync with WidgetsBindingObserver {
 
   void start() {
     WidgetsBinding.instance.addObserver(this);
+    _pushed = alerts.pushed.listen(_openAlerts.push);
     final mine = PostgresChangeFilter(
       type: PostgresChangeFilterType.eq,
       column: 'organization_id',
@@ -83,31 +88,15 @@ class LiveSync with WidgetsBindingObserver {
     if (orderId == null) return;
     // Push reaches phones where the app is not on screen; alerting here too would sound twice.
     if (!_onScreen && alerts.pushStarted) return;
-    _newOrderIds.add(orderId);
-    // Orders that land together share one sound.
-    _alertTimer ??= Timer(const Duration(milliseconds: 1500), () async {
-      _alertTimer = null;
-      final ids = _newOrderIds.toList();
-      _newOrderIds.clear();
-      final loaded = <Order>[];
-      for (final id in ids.take(4)) {
-        try {
-          loaded.add(await orders.get(id));
-        } catch (_) {
-          // Not readable by this member, or offline.
-        }
-      }
-      if (loaded.isEmpty || _closed) return;
-      if (ids.length > 4) loaded.addAll(List.filled(ids.length - 4, loaded.last));
-      await alerts.showOrders(loaded);
-    });
+    _openAlerts.live(orderId);
   }
 
   Future<void> close() async {
     _closed = true;
     WidgetsBinding.instance.removeObserver(this);
     _changeTimer?.cancel();
-    _alertTimer?.cancel();
+    unawaited(_pushed?.cancel());
+    _openAlerts.close();
     final channel = _channel;
     if (channel != null) await Supabase.instance.client.removeChannel(channel);
     await _changes.close();

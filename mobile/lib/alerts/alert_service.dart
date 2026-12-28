@@ -14,6 +14,7 @@ import '../core/config.dart';
 import '../core/theme.dart';
 import '../orders/models.dart';
 import 'alert_settings.dart';
+import 'open_app_alerts.dart';
 
 /// Shows new order alerts and registers this phone for push.
 ///
@@ -26,6 +27,7 @@ class AlertService {
   final AlertSettings settings;
   final _plugin = FlutterLocalNotificationsPlugin();
   final _opened = StreamController<String?>.broadcast();
+  final _pushed = StreamController<PushAlert>.broadcast();
   StreamSubscription<String>? _tokenChanges;
   int _nextId = 1;
   bool _pushStarted = false;
@@ -34,6 +36,9 @@ class AlertService {
 
   /// Tapped alerts: an order id, or null for a group.
   Stream<String?> get opened => _opened.stream;
+
+  /// Pushes that arrive while the app is open. The phone does not show those by itself.
+  Stream<PushAlert> get pushed => _pushed.stream;
 
   /// Set when a tap started the app. Read once.
   ({String? orderId})? launchAlert;
@@ -78,7 +83,10 @@ class AlertService {
   static FirebaseOptions? get _firebaseOptions {
     final apiKey = Platform.isIOS ? AppConfig.firebaseApiKeyIos : AppConfig.firebaseApiKeyAndroid;
     final appId = Platform.isIOS ? AppConfig.firebaseAppIdIos : AppConfig.firebaseAppIdAndroid;
-    if (apiKey == '' || appId == '' || AppConfig.firebaseProjectId == '' || AppConfig.firebaseSenderId == '') {
+    if (apiKey == '' ||
+        appId == '' ||
+        AppConfig.firebaseProjectId == '' ||
+        AppConfig.firebaseSenderId == '') {
       return null;
     }
     return FirebaseOptions(
@@ -94,7 +102,19 @@ class AlertService {
     if (options == null) return;
     try {
       await Firebase.initializeApp(options: options);
-      FirebaseMessaging.onMessageOpenedApp.listen((message) => _opened.add(_orderId(message.data['orderId'])));
+      FirebaseMessaging.onMessageOpenedApp.listen(
+        (message) => _opened.add(_orderId(message.data['orderId'])),
+      );
+      FirebaseMessaging.onMessage.listen((message) {
+        final title = message.notification?.title;
+        if (message.data['type'] != 'new_order' || title == null) return;
+        _pushed.add((
+          title: title,
+          body: message.notification?.body ?? '',
+          orderId: _orderId(message.data['orderId']),
+          count: int.tryParse('${message.data['count']}') ?? 1,
+        ));
+      });
       final first = await FirebaseMessaging.instance.getInitialMessage();
       if (first != null) launchAlert = (orderId: _orderId(first.data['orderId']));
       _pushStarted = true;
@@ -143,7 +163,10 @@ class AlertService {
     return _show('New order ${order.number}', body, order.id);
   }
 
-  Future<void> showTest() => _show('New order #1042', 'This is a test. A real order looks and sounds like this.', null);
+  Future<void> showPush(PushAlert push) => _show(push.title, push.body, push.orderId);
+
+  Future<void> showTest() =>
+      _show('New order #1042', 'This is a test. A real order looks and sounds like this.', null);
 
   static const _statusChannel = AndroidNotificationChannel(
     'india_post_status',
