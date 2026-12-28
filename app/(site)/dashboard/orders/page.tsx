@@ -27,6 +27,7 @@ import { BookingErrorCell, BookingErrorDialog, type FinalErrorStatus } from "@/c
 import type { ErrorQuickAction } from "@/modules/orders/error-facts";
 import { OrderDimensionBadge } from "@/components/orders/order-dimension-badge";
 import { ShopifyPaymentConfirm } from "@/components/orders/shopify-payment-confirm";
+import { IndiaPostSetupBox } from "@/components/orders/india-post-setup-box";
 import { BulkIndiaPostBooking } from "@/components/bookings/bulk-india-post-booking";
 import { AddToQueueButton } from "@/components/booking-queue/add-to-queue-button";
 import { DataTable, type DataTableColumn } from "@/components/dashboard/data-table";
@@ -330,7 +331,11 @@ export default function OrdersPage() {
     queryFn: () => api<IndiaPostConfig>("/api/v1/integrations/india-post"),
     staleTime: 60_000,
   });
-  const lowBarcodes = useMemo(() => lowBarcodeServices(indiaPost.data), [indiaPost.data]);
+  // A range with none left is listed in the setup box instead.
+  const lowBarcodes = useMemo(
+    () => lowBarcodeServices(indiaPost.data).filter((service) => service.left > 0),
+    [indiaPost.data]
+  );
   const barcodeWarningDismissed = useRef(false);
   const [barcodeWarningOpen, setBarcodeWarningOpen] = useState(false);
   useEffect(() => {
@@ -1080,6 +1085,7 @@ export default function OrdersPage() {
 
   return (
     <div className="min-w-0 space-y-3">
+      <IndiaPostSetupBox config={indiaPost.data} />
       <PageHeader
         title="Orders"
         description={description}

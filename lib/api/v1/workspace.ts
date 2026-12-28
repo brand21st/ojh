@@ -1,6 +1,8 @@
 import type { NextRequest } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TenantContext } from "@/lib/api/context";
+import { INDIA_POST_INTEGRATION_HREF } from "@/lib/dashboard/india-post-onboarding";
+import { INDIA_POST_LOGIN_NOTIFICATION } from "@/modules/india-post/login-failure";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { orIlike } from "@/lib/api/filters";
 import { searchPhoneNeedles } from "@/lib/phone/india-whatsapp";
@@ -186,11 +188,13 @@ export async function handleWorkspaceRoutes(
         href:
           item.type === "labels.barcode_and_packing_ready"
             ? "/dashboard/labels"
-            : item.type === "tracking.host_live"
-              ? "/dashboard/tracking"
-              : item.entity_type === "order" && item.entity_id
-                ? `/dashboard/orders/${item.entity_id}`
-                : instagramNotificationHref(item, ctx),
+            : item.type === INDIA_POST_LOGIN_NOTIFICATION
+              ? INDIA_POST_INTEGRATION_HREF
+              : item.type === "tracking.host_live"
+                ? "/dashboard/tracking"
+                : item.entity_type === "order" && item.entity_id
+                  ? `/dashboard/orders/${item.entity_id}`
+                  : instagramNotificationHref(item, ctx),
       })),
     };
   }

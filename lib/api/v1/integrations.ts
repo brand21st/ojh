@@ -696,10 +696,21 @@ export async function handleIntegrationRoutes(
       .select("*")
       .eq("organization_id", ctx.organizationId)
       .maybeSingle();
-    const ranges = await listActiveBarcodeRanges(supabase, ctx.organizationId);
-    const contracts = await listContracts(supabase, ctx.organizationId);
+    const [ranges, contracts, { data: pickupAddress }] = await Promise.all([
+      listActiveBarcodeRanges(supabase, ctx.organizationId),
+      listContracts(supabase, ctx.organizationId),
+      // The same row booking reads when no office is saved on the connection.
+      supabase
+        .from("pickup_locations")
+        .select("office_id")
+        .eq("organization_id", ctx.organizationId)
+        .order("is_default", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
     const range = primaryActiveBarcodeRange(ranges);
     return {
+      pickupAddressHasOffice: Boolean(String(pickupAddress?.office_id ?? "").trim()),
       environment: data?.environment ?? DEFAULT_PROVIDER_ENVIRONMENT,
       status: data?.status ?? "NOT_CONNECTED",
       bulkCustomerId: data?.bulk_customer_id,

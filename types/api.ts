@@ -1014,6 +1014,8 @@ export type IndiaPostConfig = {
   eventsWebhookUrl?: string;
   events_webhook_url?: string;
   contracts?: IndiaPostContract[];
+  /** The default pickup address has its own India Post office, which booking falls back to. */
+  pickupAddressHasOffice?: boolean;
   defaultServiceCode?: string;
   bookingServiceOverride?: string | null;
   defaultLengthCm?: number | null;
