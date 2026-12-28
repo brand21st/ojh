@@ -165,8 +165,8 @@ export default function CodChargesGuide() {
       relatedLinks={[
         {
           href: "/guides/india-post-parcel-rates",
-          label: "India Post parcel rates 2026",
-          description: "Retail and contract prices for both parcel services.",
+          label: "India Post parcel charges per kg",
+          description: "Every weight at 2026 prices, with a free calculator.",
         },
         {
           href: "/india-post-customer-id",

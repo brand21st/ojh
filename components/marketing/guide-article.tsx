@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { ContentTable, type ContentTableData } from "@/components/marketing/content-table";
 import { SeoFaq } from "@/components/marketing/seo-faq";
@@ -35,6 +36,7 @@ export function GuideArticle({
   published,
   updated,
   directAnswer,
+  tool,
   sections,
   sources,
   faqs,
@@ -48,6 +50,8 @@ export function GuideArticle({
   /** YYYY-MM-DD. Change it only when the figures or advice change. */
   updated: string;
   directAnswer: string;
+  /** An interactive tool, shown before the contents list. */
+  tool?: { id: string; title: string; intro: string; content: ReactNode };
   sections: readonly GuideSection[];
   sources: readonly { label: string; href: string }[];
   faqs: readonly FaqEntry[];
@@ -99,6 +103,14 @@ export function GuideArticle({
             <h2 className="text-lg font-bold text-ink">The short answer</h2>
             <p className="mt-2 leading-relaxed text-zinc-700">{directAnswer}</p>
           </div>
+
+          {tool ? (
+            <section id={tool.id} className="mt-10 scroll-mt-24">
+              <h2 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">{tool.title}</h2>
+              <p className="mt-3 leading-relaxed text-zinc-700">{tool.intro}</p>
+              {tool.content}
+            </section>
+          ) : null}
 
           <nav aria-label="In this guide" className="mt-8 rounded-[24px] border border-border p-6 sm:p-7">
             <h2 className="text-lg font-bold text-ink">In this guide</h2>

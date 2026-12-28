@@ -55,7 +55,7 @@ export const footerLinks = {
     { label: "Customer ID guide", href: "/india-post-customer-id" },
     { label: "Shipping labels", href: "/india-post-shipping-label" },
     { label: "Parcel tracking", href: "/india-post-tracking" },
-    { label: "Parcel rates 2026", href: "/guides/india-post-parcel-rates" },
+    { label: "Parcel charges per kg", href: "/guides/india-post-parcel-rates" },
     { label: "COD charges", href: "/guides/india-post-cod-charges" },
     { label: "Bulk booking Excel", href: "/guides/india-post-bulk-booking-excel" },
     { label: "Tracking status meaning", href: "/guides/india-post-tracking-status-meaning" },

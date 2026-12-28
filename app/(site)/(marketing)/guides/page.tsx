@@ -24,8 +24,8 @@ const groups = [
       },
       {
         href: "/guides/india-post-parcel-rates",
-        label: "India Post parcel rates 2026",
-        description: "Retail and contract prices for both parcel services, with worked examples.",
+        label: "India Post parcel charges per kg",
+        description: "2026 prices for every weight, at the counter and on a contract, with a free calculator.",
       },
       {
         href: "/guides/india-post-cod-charges",

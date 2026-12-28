@@ -11,7 +11,7 @@ export const publicRoutes = [
   { path: "/india-post-shipping-label", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-12-28" },
   { path: "/india-post-tracking", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-12-28" },
   { path: "/guides", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-12-28" },
-  { path: "/guides/india-post-parcel-rates", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-12-23" },
+  { path: "/guides/india-post-parcel-rates", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-12-28" },
   { path: "/guides/india-post-cod-charges", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-12-23" },
   { path: "/guides/india-post-bulk-booking-excel", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-12-28" },
   { path: "/guides/india-post-tracking-status-meaning", changeFrequency: "monthly", priority: 0.7, lastModified: "2026-12-28" },

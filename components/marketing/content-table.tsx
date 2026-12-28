@@ -7,6 +7,8 @@ export type ContentTableData = {
   columns: readonly string[];
   rows: readonly (readonly string[])[];
   note?: string;
+  /** For short cells: fits a phone screen without sideways scrolling. */
+  compact?: boolean;
 };
 
 /** Scrolls sideways on small screens, so the page itself never does. */
@@ -19,7 +21,7 @@ export function ContentTable({ table }: { table: Omit<ContentTableData, "intro">
         tabIndex={0}
         className="mt-6 overflow-x-auto rounded-[22px] border border-border"
       >
-        <table className={cn("w-full text-left text-sm", table.columns.length > 2 && "min-w-[560px]")}>
+        <table className={cn("w-full text-left text-sm", table.columns.length > 2 && !table.compact && "min-w-[560px]")}>
           <thead className="bg-surface text-ink">
             <tr>
               {table.columns.map((column) => (

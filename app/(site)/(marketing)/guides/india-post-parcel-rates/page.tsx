@@ -1,31 +1,61 @@
 import type { Metadata } from "next";
 import { GuideArticle } from "@/components/marketing/guide-article";
+import { ParcelChargeCalculator } from "@/components/marketing/parcel-charge-calculator";
+import {
+  PARCEL_DISTANCES,
+  parcelCharge,
+  parcelRateRows,
+} from "@/lib/marketing/india-post-parcel-rates";
 import { marketingMetadata } from "@/lib/seo/metadata";
 
 const path = "/guides/india-post-parcel-rates";
 const description =
-  "India Post parcel charges from 1 August 2026: retail and contract prices by weight and distance, volumetric weight, discounts and worked examples.";
+  "Sending 1 kg to another state costs ₹114 by India Post Parcel or ₹143 by Speed Post Parcel. See every weight, and work out your price with box size.";
 
 export const metadata: Metadata = marketingMetadata({
-  title: "India Post Parcel Rates 2026: Retail vs Contract",
+  title: "India Post Parcel Charges Per Kg 2026: Calculator",
   description,
   path,
   keywords: [
+    "India Post parcel charges per kg",
+    "India Post parcel rates per kg",
+    "post office parcel charges",
+    "India Post courier charges",
+    "1 kg parcel price India Post",
+    "5 kg parcel cost India Post",
     "India Post parcel rates 2026",
-    "India Post parcel charges",
-    "India Post contract rates",
-    "Speed Post Parcel rates",
-    "India Post volumetric weight",
-    "India Post business parcel rates",
+    "India Post contractual parcel charges",
   ],
 });
 
-const columns = ["Weight", "Local", "Within state", "Zone or metro", "Other states"] as const;
+const columns = ["Weight", ...PARCEL_DISTANCES];
+
+const OTHER_STATES = PARCEL_DISTANCES.indexOf("Other states");
+const rupees = new Intl.NumberFormat("en-IN");
+/** Counter prices to another state, for the weights people look up most. */
+const perKgRows = [0.5, 1, 2, 3, 5, 10, 15, 20].map((kg) => [
+  kg < 1 ? `${kg * 1000} g` : `${kg} kg`,
+  ...(["indiaPostRetail", "speedPostRetail"] as const).map(
+    (key) => `₹${rupees.format(parcelCharge(key, OTHER_STATES, kg * 1000))}`
+  ),
+]);
 
 const faqs = [
   {
     q: "What does India Post charge for a 1 kg parcel?",
     a: "To another state, before GST: ₹114 by India Post Parcel or ₹143 by Speed Post Parcel at retail prices, and ₹57 or ₹71 on a contract. Local and within-state parcels cost less.",
+  },
+  {
+    q: "How much does a 5 kg parcel cost by India Post?",
+    a: "To another state, before GST: ₹515 by India Post Parcel or ₹686 by Speed Post Parcel at the counter. Within the same state it is ₹324 or ₹361.",
+  },
+  {
+    q: "Can I send a 15 kg or 20 kg parcel by India Post?",
+    a: "Yes, India Post takes parcels up to 35 kg. By India Post Parcel to another state, 15 kg costs ₹1,415 and 20 kg costs ₹1,865 at the counter, before GST.",
+  },
+  {
+    q: "How are India Post parcel charges calculated?",
+    a: "By weight, distance and service. India Post compares the actual weight with the volumetric weight of the box, and charges for the higher one. GST and any extra services are added on top.",
   },
   {
     q: "Do India Post parcel rates include GST?",
@@ -52,13 +82,89 @@ const faqs = [
 export default function ParcelRatesGuide() {
   return (
     <GuideArticle
-      title="India Post parcel rates 2026: retail and contract prices"
+      title="India Post parcel charges per kg in 2026, with calculator"
       description={description}
       path={path}
       published="2026-12-23"
-      updated="2026-12-23"
-      directAnswer="A 500 g parcel to another state costs ₹72 by India Post Parcel at the counter and ₹35 on a contract. Speed Post Parcel, the faster service, costs ₹90 and ₹47. These rates apply from 1 August 2026 and exclude GST. Bulky boxes are charged on size instead of weight."
+      updated="2026-12-28"
+      directAnswer="At the post office counter, a 1 kg parcel to another state costs ₹114 by India Post Parcel or ₹143 by Speed Post Parcel. A 500 g parcel costs ₹72 or ₹90, and a 5 kg parcel ₹515 or ₹686. Sellers with an India Post contract pay about half. Prices are from 1 August 2026 and do not include GST."
+      tool={{
+        id: "calculator",
+        title: "Parcel charge calculator",
+        intro: "Enter the weight and where the parcel is going. Add the box size to see if it raises the price.",
+        content: <ParcelChargeCalculator />,
+      }}
       sections={[
+        {
+          id: "per-kg",
+          title: "India Post parcel charges per kg",
+          paragraphs: [
+            "India Post does not charge one flat price per kg. The price goes up in steps, and above 5 kg you pay a fixed amount for each extra kg. These are counter prices to another state, before GST. Parcels within your own state cost less.",
+          ],
+          tables: [
+            {
+              title: "Cost to another state",
+              compact: true,
+              columns: ["Weight", "India Post Parcel", "Speed Post Parcel"],
+              rows: perKgRows,
+              note: "For a weight in between, use the next step up. A 1.2 kg parcel pays the 1 to 1.5 kg price.",
+            },
+          ],
+        },
+        {
+          id: "retail-rates",
+          title: "Post office counter rates (retail)",
+          paragraphs: [
+            "Anyone can pay these rates without an agreement. Prices are in rupees per parcel, before GST.",
+          ],
+          tables: [
+            {
+              title: "India Post Parcel, retail",
+              columns,
+              rows: parcelRateRows("indiaPostRetail"),
+            },
+            {
+              title: "Speed Post Parcel, retail",
+              columns,
+              rows: parcelRateRows("speedPostRetail"),
+            },
+          ],
+          after:
+            "Speed Post also has a walk-in discount for one sender's bookings in a day: 5% from ₹2,000 to ₹1 lakh, and 10% above that.",
+        },
+        {
+          id: "contract-rates",
+          title: "Contract rates for sellers",
+          paragraphs: [
+            "You pay these rates after you sign an agreement with India Post and get a Customer ID and a Contract ID. Prices are in rupees per parcel, before GST.",
+          ],
+          tables: [
+            {
+              title: "India Post Parcel, contract",
+              columns,
+              rows: parcelRateRows("indiaPostContract"),
+            },
+            {
+              title: "Speed Post Parcel, contract",
+              columns,
+              rows: parcelRateRows("speedPostContract"),
+            },
+          ],
+          link: { href: "/india-post-customer-id", label: "How to get a Customer ID and contract" },
+        },
+        {
+          id: "volumetric-weight",
+          title: "Why a light box can cost more",
+          paragraphs: [
+            "India Post charges for the higher of actual weight and volumetric weight. Since December 2025 the formula for all domestic parcels is length × width × height in centimetres, divided by 5,000. There is no longer an exemption for small boxes.",
+            "Take an 800 g parcel in a 30 × 25 × 15 cm box. The volumetric weight is 11,250 ÷ 5,000 = 2.25 kg, so you pay the 2 to 3 kg rate. On contract India Post Parcel to another state, that is ₹145 instead of ₹57.",
+          ],
+          bullets: [
+            "Measure the packed box, not the product",
+            "Use the smallest box that protects the item",
+            "Use a flat mailer for clothes when you can",
+          ],
+        },
         {
           id: "two-services",
           title: "The two services sellers use",
@@ -78,96 +184,6 @@ export default function ParcelRatesGuide() {
               ],
               note: "These are India Post's own averages, not a guarantee. Delivery through a branch office takes one more day.",
             },
-          ],
-        },
-        {
-          id: "contract-rates",
-          title: "Contract rates",
-          paragraphs: [
-            "You pay these rates after you sign an agreement with India Post and get a Customer ID and a Contract ID. Prices are in rupees per parcel, before GST.",
-          ],
-          tables: [
-            {
-              title: "India Post Parcel, contract",
-              columns,
-              rows: [
-                ["Up to 500 g", "27", "31", "34", "35"],
-                ["501 g to 1 kg", "31", "44", "51", "57"],
-                ["1 to 1.5 kg", "36", "58", "70", "80"],
-                ["1.5 to 2 kg", "45", "80", "100", "115"],
-                ["2 to 3 kg", "57", "100", "125", "145"],
-                ["3 to 4 kg", "69", "120", "150", "175"],
-                ["4 to 5 kg", "81", "140", "175", "205"],
-                ["Each extra kg", "15", "20", "25", "30"],
-              ],
-            },
-            {
-              title: "Speed Post Parcel, contract",
-              columns,
-              rows: [
-                ["Up to 500 g", "28", "36", "40", "47"],
-                ["501 g to 1 kg", "31", "49", "65", "71"],
-                ["1 to 1.5 kg", "36", "64", "110", "150"],
-                ["1.5 to 2 kg", "45", "89", "140", "190"],
-                ["2 to 3 kg", "57", "111", "190", "250"],
-                ["3 to 4 kg", "69", "133", "235", "305"],
-                ["4 to 5 kg", "81", "156", "275", "350"],
-                ["Each extra kg", "15", "25", "60", "65"],
-              ],
-            },
-          ],
-          link: { href: "/india-post-customer-id", label: "How to get a Customer ID and contract" },
-        },
-        {
-          id: "retail-rates",
-          title: "Retail rates at the counter",
-          paragraphs: [
-            "Anyone can pay these rates without an agreement. Prices are in rupees per parcel, before GST.",
-          ],
-          tables: [
-            {
-              title: "India Post Parcel, retail",
-              columns,
-              rows: [
-                ["Up to 500 g", "28", "65", "70", "72"],
-                ["501 g to 1 kg", "48", "91", "106", "114"],
-                ["1 to 1.5 kg", "60", "117", "142", "171"],
-                ["1.5 to 2 kg", "87", "160", "198", "239"],
-                ["2 to 3 kg", "116", "219", "277", "337"],
-                ["3 to 4 kg", "145", "268", "344", "420"],
-                ["4 to 5 kg", "174", "324", "420", "515"],
-                ["Each extra kg", "30", "50", "70", "90"],
-              ],
-            },
-            {
-              title: "Speed Post Parcel, retail",
-              columns,
-              rows: [
-                ["Up to 500 g", "28", "76", "82", "90"],
-                ["501 g to 1 kg", "48", "101", "137", "143"],
-                ["1 to 1.5 kg", "60", "130", "182", "228"],
-                ["1.5 to 2 kg", "87", "178", "254", "319"],
-                ["2 to 3 kg", "116", "243", "355", "450"],
-                ["3 to 4 kg", "145", "298", "441", "560"],
-                ["4 to 5 kg", "174", "361", "539", "686"],
-                ["Each extra kg", "35", "60", "95", "120"],
-              ],
-            },
-          ],
-          after:
-            "Speed Post also has a walk-in discount for one sender's bookings in a day: 5% from ₹2,000 to ₹1 lakh, and 10% above that.",
-        },
-        {
-          id: "volumetric-weight",
-          title: "Why a light box can cost more",
-          paragraphs: [
-            "India Post charges for the higher of actual weight and volumetric weight. Since December 2025 the formula for all domestic parcels is length × width × height in centimetres, divided by 5,000. There is no longer an exemption for small boxes.",
-            "Take an 800 g parcel in a 30 × 25 × 15 cm box. The volumetric weight is 11,250 ÷ 5,000 = 2.25 kg, so you pay the 2 to 3 kg rate. On contract India Post Parcel to another state, that is ₹145 instead of ₹57.",
-          ],
-          bullets: [
-            "Measure the packed box, not the product",
-            "Use the smallest box that protects the item",
-            "Use a flat mailer for clothes when you can",
           ],
         },
         {
