@@ -6,6 +6,7 @@ import { drawBarcode } from "@/modules/invoices/pdf";
 import { indiaPostVolumetricWeightGrams } from "@/modules/india-post/endpoints";
 import { cachedOfficeLookup, resolveIndiaPostOrigin } from "@/modules/india-post/origin";
 import { indiaPostFromRow } from "@/modules/india-post/provider";
+import { recordIndiaPostLoginFailure } from "@/modules/india-post/login-failure";
 import { persistIndiaPostTokens } from "@/modules/india-post/session";
 import { articleIdFromShipment } from "@/modules/labels/india-post-barcode-image";
 import { organizationLabelSender } from "@/modules/organizations/label-sender";
@@ -116,7 +117,10 @@ async function resolveOffices(
 ) {
   try {
     const provider = indiaPostFromRow(connection as Parameters<typeof indiaPostFromRow>[0]);
-    const session = await provider.ensureSession();
+    const session = await provider.ensureSession().catch(async (error) => {
+      await recordIndiaPostLoginFailure(supabase, connection, error);
+      throw error;
+    });
     if (!session.reused && session.tokens) {
       await persistIndiaPostTokens(supabase, connection as Parameters<typeof persistIndiaPostTokens>[1], session.tokens);
     }

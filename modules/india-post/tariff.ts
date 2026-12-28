@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { decryptSecret } from "@/lib/security/crypto";
+import { recordIndiaPostLoginFailure } from "@/modules/india-post/login-failure";
 import { persistIndiaPostTokens, withProcessSessionLock } from "@/modules/india-post/session";
 import { IndiaPostProvider } from "@/modules/india-post/provider";
 import { withIndiaPostSessionLock } from "@/modules/india-post/session-lock";
@@ -24,7 +25,7 @@ export type TariffConnection = ConstructorParameters<typeof IndiaPostProvider>[0
   pickup_office_pincode?: string | null; pickup_dropoff_office_pincode?: string | null;
   default_length_cm?: number | null; default_width_cm?: number | null; default_height_cm?: number | null; default_weight_grams?: number | null;
 };
-const CONNECTION_COLUMNS = "id,organization_id,environment,status,encrypted_username,encrypted_password,encrypted_access_token,encrypted_refresh_token,encrypted_id_token,expires_at,refresh_expires_at,pickup_office_pincode,pickup_dropoff_office_pincode,default_length_cm,default_width_cm,default_height_cm,default_weight_grams";
+const CONNECTION_COLUMNS = "id,organization_id,environment,status,encrypted_username,encrypted_password,encrypted_access_token,encrypted_refresh_token,encrypted_id_token,expires_at,refresh_expires_at,last_refreshed_at,last_error,pickup_office_pincode,pickup_dropoff_office_pincode,default_length_cm,default_width_cm,default_height_cm,default_weight_grams";
 export async function loadTariffConnection(db: SupabaseClient, organizationId: string): Promise<TariffConnection> {
   const { data, error } = await db.from("india_post_connections").select(CONNECTION_COLUMNS).eq("organization_id", organizationId).maybeSingle();
   if (error) throw tariffError("INTERNAL_ERROR", "Unable to load India Post settings.");
@@ -97,7 +98,10 @@ export async function tariffSession(db: SupabaseClient, organizationId: string, 
     const provider = new IndiaPostProvider(connection);
     let session: Awaited<ReturnType<IndiaPostProvider["ensureSession"]>>;
     try { session = await provider.ensureSession(); }
-    catch { throw tariffError("INDIA_POST_AUTH_FAILED", "India Post authentication failed. Check your connection settings."); }
+    catch (error) {
+      await recordIndiaPostLoginFailure(db, connection, error);
+      throw tariffError("INDIA_POST_AUTH_FAILED", "India Post authentication failed. Check your connection settings.");
+    }
     if (!session.access_token || (session.tokens && (!Number.isFinite(session.tokens.expires_in) || session.tokens.expires_in <= 60))) throw tariffError("INDIA_POST_AUTH_FAILED", "India Post returned an invalid authentication session.");
     if (session.tokens) {
       try {

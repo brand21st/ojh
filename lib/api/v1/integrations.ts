@@ -7,6 +7,8 @@ import { logError } from "@/lib/logger";
 import { encryptSecret, maskSecret } from "@/lib/security/crypto";
 import type { IndiaPostOffice } from "@/modules/india-post/endpoints";
 import { indiaPostOfficeToApiRow, indiaPostOfficesForSelection } from "@/modules/india-post/endpoints";
+import { isIndiaPostLoginError } from "@/modules/india-post/login-auth";
+import { recordIndiaPostLoginFailure } from "@/modules/india-post/login-failure";
 import { indiaPostFromRow } from "@/modules/india-post/provider";
 import { indiaPostWebhookUrls } from "@/modules/india-post/webhook-urls";
 import {
@@ -1161,6 +1163,10 @@ export async function handleIntegrationRoutes(
       status = connected?.status ?? "CONNECTED";
     } catch (err) {
       lastError = err instanceof Error ? err.message : "India Post login failed.";
+      // An outage or rate limit says nothing about the seller's password.
+      if (isIndiaPostLoginError(err) && (err.status === 429 || Number(err.status) >= 500)) {
+        lastError = "India Post did not respond. Please try again in a few minutes.";
+      }
       await supabase
         .from("india_post_connections")
         .update({ status: "PENDING", last_error: lastError })
@@ -1228,7 +1234,11 @@ export async function handleIntegrationRoutes(
       .eq("organization_id", ctx.organizationId)
       .maybeSingle();
     const provider = indiaPostFromRow(data);
-    const tokens = await provider.login();
+    const tokens = await provider.login().catch(async (error) => {
+      if (!isIndiaPostLoginError(error)) throw error;
+      await recordIndiaPostLoginFailure(supabase, data, error);
+      throw new AppError(ERROR_CODES.INTEGRATION_NOT_CONNECTED, error.message);
+    });
     await supabase
       .from("india_post_connections")
       .update({

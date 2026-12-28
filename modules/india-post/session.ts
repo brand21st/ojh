@@ -1,12 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { bookingLockUnavailableError } from "@/modules/india-post/booking-lock";
+import { recordIndiaPostLoginFailure } from "@/modules/india-post/login-failure";
 import { indiaPostFromRow } from "@/modules/india-post/provider";
 import { indiaPostSessionPersistPatch, type IndiaPostSessionTokens } from "@/modules/india-post/session-tokens";
 import { withIndiaPostSessionLock } from "@/modules/india-post/session-lock";
 
 const sessionTails = new Map<string, Promise<void>>();
 const CONNECTION_SESSION_COLUMNS =
-  "id,organization_id,environment,status,encrypted_username,encrypted_password,encrypted_access_token,encrypted_refresh_token,encrypted_id_token,expires_at,refresh_expires_at,bulk_customer_id,contract_id,pickup_dropoff_office_id";
+  "id,organization_id,environment,status,encrypted_username,encrypted_password,encrypted_access_token,encrypted_refresh_token,encrypted_id_token,expires_at,refresh_expires_at,bulk_customer_id,contract_id,pickup_dropoff_office_id,last_refreshed_at,last_error";
 
 export async function persistIndiaPostTokens(
   supabase: SupabaseClient,
@@ -97,7 +98,13 @@ async function persistSessionFromConnection(
     if (data) row = { ...connection, ...data } as typeof row;
   }
   const provider = indiaPostFromRow(row);
-  const session = await provider.ensureSession();
+  let session: Awaited<ReturnType<typeof provider.ensureSession>>;
+  try {
+    session = await provider.ensureSession();
+  } catch (error) {
+    await recordIndiaPostLoginFailure(supabase, row, error);
+    throw error;
+  }
   if (session.tokens && typeof supabase.from === "function") {
     await persistIndiaPostTokens(
       supabase,

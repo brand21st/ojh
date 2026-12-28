@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
+import { recordIndiaPostLoginFailure } from "@/modules/india-post/login-failure";
 import { persistIndiaPostTokens } from "@/modules/india-post/session";
 import { indiaPostFromRow } from "@/modules/india-post/provider";
 import {
@@ -81,7 +82,10 @@ export async function fetchOfficialIndiaPostLabelPdf(
 
   const sender = organizationLabelSender(org, pickup, shop?.shop_name);
   const provider = indiaPostFromRow(connection);
-  const session = await provider.ensureSession();
+  const session = await provider.ensureSession().catch(async (error) => {
+    await recordIndiaPostLoginFailure(supabase, connection, error);
+    throw error;
+  });
   if (!session.reused && session.tokens) {
     await persistIndiaPostTokens(supabase, connection, session.tokens);
   }

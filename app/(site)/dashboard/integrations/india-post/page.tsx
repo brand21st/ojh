@@ -5,9 +5,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { IndiaPostLogo } from "@/components/brand/india-post-logo";
 import { IndiaPostGuideBanner } from "@/components/integrations/india-post-guide-banner";
+import { IndiaPostLoginNotice } from "@/components/integrations/india-post-login-notice";
 import { IndiaPostWatchTutorialLink } from "@/components/integrations/india-post-watch-tutorial-link";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { StatusBadge } from "@/components/dashboard/status-badge";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -27,6 +29,7 @@ import {
 } from "@/modules/india-post/barcode";
 import { api } from "@/lib/hooks/use-api";
 import { INDIA_POST_QUERY_KEY, useIndiaPost } from "@/lib/hooks/use-india-post";
+import { indiaPostLoginProblem } from "@/lib/dashboard/india-post-login-problem";
 import { cn } from "@/lib/utils";
 import { AlertTriangle, Check, Copy, Eye, EyeOff, MapPin } from "lucide-react";
 import { IndiaPostOfficeFinder, type IndiaPostOfficeRow } from "@/components/integrations/india-post-office-finder";
@@ -168,6 +171,7 @@ export default function IndiaPostPage() {
   const prodConfigured = Boolean(config?.prodConfigured);
   const productionBlocked = !prodConfigured;
   const lastError = config?.lastError || config?.last_error;
+  const loginProblem = indiaPostLoginProblem(lastError);
   const lastVerified = config?.lastVerifiedAt ?? config?.last_verified_at;
   const bookingWebhookUrl = withReadableWebhookId(
     config?.bookingWebhookUrl ?? config?.booking_webhook_url ?? "",
@@ -586,8 +590,23 @@ export default function IndiaPostPage() {
       queryClient.invalidateQueries({ queryKey: INDIA_POST_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ["integrations"] });
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => {
+      toast.error(error.message);
+      // A refused login is saved on the connection; load it so the page asks for a new login.
+      queryClient.invalidateQueries({ queryKey: INDIA_POST_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["integrations"] });
+    },
   });
+
+  function startLoginAgain() {
+    setReplaceSecrets(true);
+    // The password field is on the page only after this update.
+    window.setTimeout(() => {
+      const card = document.getElementById("india-post-connection");
+      card?.scrollIntoView({ behavior: "smooth", block: "start" });
+      card?.querySelector<HTMLInputElement>('input[autocomplete="new-password"]')?.focus({ preventScroll: true });
+    }, 0);
+  }
 
   const loggedIn =
     hasSecrets || config?.status === "CONNECTED" || config?.status === "PENDING";
@@ -832,7 +851,11 @@ export default function IndiaPostPage() {
         actions={
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <IndiaPostWatchTutorialLink />
-            <StatusBadge value={config?.status ?? "NOT_CONNECTED"} />
+            {loginProblem === "refused" || loginProblem === "blocked" ? (
+              <Badge variant="error">{loginProblem === "refused" ? "Log in again" : "Login blocked"}</Badge>
+            ) : (
+              <StatusBadge value={config?.status ?? "NOT_CONNECTED"} />
+            )}
             <Button
               type="button"
               size="sm"
@@ -846,6 +869,16 @@ export default function IndiaPostPage() {
           </div>
         }
       />
+
+      {loginProblem ? (
+        <IndiaPostLoginNotice
+          problem={loginProblem}
+          detail={lastError}
+          busy={login.isPending}
+          onLogin={startLoginAgain}
+          onCheck={() => login.mutate(form)}
+        />
+      ) : null}
 
       <IndiaPostGuideBanner selectedService={form.defaultServiceCode} />
 
@@ -902,14 +935,6 @@ export default function IndiaPostPage() {
           {productionBlocked ? (
             <p className="rounded-xl border border-border bg-surface-soft px-3 py-2 text-sm text-muted sm:col-span-2">
               Live booking is not ready yet.
-            </p>
-          ) : null}
-          {lastError ? (
-            <p
-              role="alert"
-              className="rounded-xl border border-error/20 bg-error/5 px-3 py-2 text-sm text-error sm:col-span-2"
-            >
-              {lastError}
             </p>
           ) : null}
         </CardContent>

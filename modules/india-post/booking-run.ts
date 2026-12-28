@@ -29,6 +29,7 @@ import {
 } from "@/modules/india-post/booking-idempotency";
 import { cachedOfficeLookup, resolveIndiaPostOrigin } from "@/modules/india-post/origin";
 import { indiaPostFromRow } from "@/modules/india-post/provider";
+import { recordIndiaPostLoginFailure } from "@/modules/india-post/login-failure";
 import { persistIndiaPostTokens } from "@/modules/india-post/session";
 import { organizationLabelSender } from "@/modules/organizations/label-sender";
 import { DEFAULT_INDIA_POST_SERVICE } from "@/types/domain";
@@ -579,6 +580,7 @@ async function runIndiaPostBookingAttempt(
   try {
     session = await provider.ensureSession();
   } catch (error) {
+    await recordIndiaPostLoginFailure(supabase, connection, error);
     throw tagPrePostBookingError(error);
   }
   if (!session.reused && session.tokens) {

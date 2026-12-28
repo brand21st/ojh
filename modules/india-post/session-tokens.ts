@@ -54,10 +54,12 @@ export function refreshTokenStillValid(
 }
 
 export function indiaPostSessionPersistPatch(tokens: IndiaPostSessionTokens) {
-  const patch: Record<string, string> = {
+  const patch: Record<string, string | null> = {
     encrypted_access_token: encryptSecret(tokens.access_token),
     expires_at: new Date(Date.now() + tokens.expires_in * 1000).toISOString(),
     last_refreshed_at: new Date().toISOString(),
+    // India Post accepted this login, so an older refusal no longer applies.
+    last_error: null,
   };
   if (tokens.refresh_token) patch.encrypted_refresh_token = encryptSecret(tokens.refresh_token);
   if (tokens.id_token) patch.encrypted_id_token = encryptSecret(tokens.id_token);
