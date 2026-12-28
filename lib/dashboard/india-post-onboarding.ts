@@ -1,3 +1,4 @@
+import { indiaPostLoginProblem } from "@/lib/dashboard/india-post-login-problem";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 
@@ -61,6 +62,12 @@ export function shouldShowIndiaPostConnectBanner(input: {
   if (!input.hasOrganization) return false;
   if (input.pathname === "/dashboard/integrations/india-post") return false;
   return !isIndiaPostConnected(input.status);
+}
+
+/** The India Post page has its own message, so the banner stays off there. */
+export function shouldShowIndiaPostLoginBanner(input: { lastError?: string | null; pathname: string }) {
+  if (input.pathname === "/dashboard/integrations/india-post") return false;
+  return indiaPostLoginProblem(input.lastError) === "refused";
 }
 
 export async function dismissIndiaPostOnboardingForUser(supabase: SupabaseClient, userId: string) {
