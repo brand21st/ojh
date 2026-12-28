@@ -4,31 +4,24 @@ import type { IndiaPostLoginProblem } from "@/lib/dashboard/india-post-login-pro
 
 const COPY: Record<IndiaPostLoginProblem, { title: string; body: string; action: string }> = {
   refused: {
-    title: "Log in to India Post again",
-    body: "India Post did not accept your saved login. Your password may have changed. Parcels can't be booked until you log in again.",
+    title: "Please log in to India Post again",
+    body: "Log out, then log in again to keep booking parcels. If it still doesn't work, contact India Post.",
     action: "Log in again",
   },
-  blocked: {
-    title: "India Post has blocked this login",
-    body: "A new password will not fix this. Ask India Post to turn your account's login back on, then check it here.",
-    action: "Check login",
-  },
   unreachable: {
-    title: "Your India Post login could not be checked",
-    body: "India Post did not respond properly. Your login may be fine. Wait a few minutes, then check again.",
+    title: "India Post is not responding",
+    body: "Please wait a few minutes, then check your login again.",
     action: "Check login",
   },
 };
 
 export function IndiaPostLoginNotice({
   problem,
-  detail,
   busy,
   onLogin,
   onCheck,
 }: {
   problem: IndiaPostLoginProblem;
-  detail?: string | null;
   busy?: boolean;
   onLogin: () => void;
   onCheck: () => void;
@@ -44,7 +37,6 @@ export function IndiaPostLoginNotice({
         <div className="min-w-0 space-y-0.5">
           <p className="text-sm font-semibold">{copy.title}</p>
           <p className="text-sm">{copy.body}</p>
-          {detail && problem !== "unreachable" ? <p className="break-words text-xs opacity-80">{detail}</p> : null}
         </div>
       </div>
       <Button

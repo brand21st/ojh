@@ -851,8 +851,8 @@ export default function IndiaPostPage() {
         actions={
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <IndiaPostWatchTutorialLink />
-            {loginProblem === "refused" || loginProblem === "blocked" ? (
-              <Badge variant="error">{loginProblem === "refused" ? "Log in again" : "Login blocked"}</Badge>
+            {loginProblem === "refused" ? (
+              <Badge variant="error">Log in again</Badge>
             ) : (
               <StatusBadge value={config?.status ?? "NOT_CONNECTED"} />
             )}
@@ -873,7 +873,6 @@ export default function IndiaPostPage() {
       {loginProblem ? (
         <IndiaPostLoginNotice
           problem={loginProblem}
-          detail={lastError}
           busy={login.isPending}
           onLogin={startLoginAgain}
           onCheck={() => login.mutate(form)}

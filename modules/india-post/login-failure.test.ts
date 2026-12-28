@@ -84,7 +84,7 @@ describe("indiaPostLoginProblem", () => {
     ["", null],
     [REFUSED, "refused"],
     ["India Post authentication failed.", "refused"],
-    ["India Post authentication failed. India Post said: Realm not enabled", "blocked"],
+    ["India Post authentication failed. India Post said: Realm not enabled", "refused"],
     ["fetch failed", "unreachable"],
   ])("%s -> %s", (message, expected) => expect(indiaPostLoginProblem(message)).toBe(expected));
 });

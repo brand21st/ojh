@@ -52,7 +52,7 @@ it("shows Connected and no prompt when the login works", async () => {
 
 it("asks for a new login when India Post refused the saved one, and opens the password field", async () => {
   await open("India Post authentication failed. India Post said: Invalid user credentials");
-  expect(alert()?.textContent).toContain("Log in to India Post again");
+  expect(alert()?.textContent).toContain("Please log in to India Post again");
   expect(host.textContent).not.toContain("Connected");
   expect(passwordField()).toBeNull();
   await act(async () => {
@@ -63,9 +63,9 @@ it("asks for a new login when India Post refused the saved one, and opens the pa
   expect(document.activeElement).toBe(passwordField());
 });
 
-it("does not ask for a new password when India Post switched the login off", async () => {
-  await open("India Post authentication failed. India Post said: Realm not enabled");
-  expect(alert()?.textContent).toContain("India Post has blocked this login");
+it("only offers to check the login when India Post did not respond", async () => {
+  await open("fetch failed");
+  expect(alert()?.textContent).toContain("India Post is not responding");
   await act(async () => alert()!.querySelector("button")!.click());
   expect(passwordField()).toBeNull();
   expect(verifyCalls()).toHaveLength(1);
