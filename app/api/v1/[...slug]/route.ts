@@ -9,6 +9,7 @@ const dispatch = apiRouteWithContext<{ slug: string[] }>(async (request, context
 export const maxDuration = 120;
 
 export const GET = dispatch;
+export const HEAD = dispatch;
 export const POST = dispatch;
 export const PATCH = dispatch;
 export const PUT = dispatch;

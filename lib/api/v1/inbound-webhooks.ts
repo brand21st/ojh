@@ -33,6 +33,10 @@ export async function handleInboundWebhook(request: NextRequest, path: string) {
   const method = request.method;
   const indiaPostWebhook = parseIndiaPostWebhookPath(path);
 
+  if (indiaPostWebhook && (method === "GET" || method === "HEAD" || method === "OPTIONS")) {
+    return { ok: true };
+  }
+
   if (indiaPostWebhook && method === "POST") {
     const raw = await request.text();
     const { createWebhookInboxClient } = await import("@/lib/supabase/admin");
