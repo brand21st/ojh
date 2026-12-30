@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useRef } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ import {
   INDIA_POST_ADDRESS_LINE_TOO_LONG,
 } from "@/components/address/address-line-input";
 import { PincodeLocationHint } from "@/components/address/pincode-location-hint";
+import { useIndiaPostPincodeLookup } from "@/components/address/india-post-pincode-autofill";
 import { IndiaWhatsappField } from "@/components/auth/india-whatsapp-field";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
@@ -28,7 +29,6 @@ import { IndiaFlag } from "@/components/ui/india-flag";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DEFAULT_INDIAN_STATE, INDIAN_STATE_OPTIONS, INDIAN_STATES } from "@/lib/indian-states";
-import type { IndiaPostDirectoryLookup } from "@/lib/india-post/pincode-directory";
 import { api } from "@/lib/hooks/use-api";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
 import { INDIA_POST_ADDRESS_LINE_MAX } from "@/modules/india-post/spec";
@@ -94,6 +94,9 @@ export function EditShippingAddressDialog({
     if (!open) return;
     form.reset(valuesFromAddress(address));
   }, [address, form, open]);
+
+  const pincodeValue = useWatch({ control: form.control, name: "pincode" });
+  const shippingPin = useIndiaPostPincodeLookup(pincodeValue);
 
   const save = useMutation({
     mutationFn: (body: FormValues) =>
@@ -217,7 +220,7 @@ export function EditShippingAddressDialog({
             <Button type="button" variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" size="sm" disabled={save.isPending}>
+            <Button type="submit" size="sm" disabled={save.isPending || shippingPin.blocksAction}>
               Save address
             </Button>
           </DialogFooter>
@@ -235,20 +238,9 @@ function PincodeLookup({
   setValue: ReturnType<typeof useForm<FormValues>>["setValue"];
 }) {
   const value = useWatch({ control, name: "pincode" });
-  const pincode = String(value ?? "").replace(/\D/g, "");
-  const ready = /^[1-9][0-9]{5}$/.test(pincode);
+  const { ready, pincode, office, hint } = useIndiaPostPincodeLookup(String(value ?? ""));
   const filledFor = useRef("");
-  const lookup = useQuery({
-    queryKey: ["india-post", "directory", pincode],
-    queryFn: () =>
-      api<IndiaPostDirectoryLookup>(`/api/v1/auth/pincode?pincode=${encodeURIComponent(pincode)}`),
-    enabled: ready,
-    staleTime: Infinity,
-    gcTime: 30 * 60 * 1000,
-    retry: false,
-  });
 
-  const office = lookup.data?.offices?.[0];
   useEffect(() => {
     if (!office || filledFor.current === pincode) return;
     filledFor.current = pincode;
@@ -260,19 +252,7 @@ function PincodeLookup({
 
   if (!ready) return null;
 
-  return (
-    <PincodeLocationHint
-      loading={lookup.isPending}
-      error={
-        lookup.isError
-          ? lookup.error instanceof Error
-            ? lookup.error.message
-            : "Could not look up this pincode."
-          : null
-      }
-      offices={lookup.data?.offices}
-    />
-  );
+  return <PincodeLocationHint loading={hint.loading} error={hint.error} offices={hint.offices} />;
 }
 
 function Field({

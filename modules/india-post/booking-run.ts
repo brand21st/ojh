@@ -13,6 +13,7 @@ import {
 } from "@/modules/india-post/booking-apply";
 import { indiaPostBookingServiceCode, indiaPostMobile } from "@/modules/india-post/endpoints";
 import type { StoredShippingFields } from "@/modules/shopify/shipping-contact";
+import { lookupIndiaPostPincodeDirectory } from "@/lib/india-post/pincode-directory";
 import {
   assessPrebookingAddress,
   isIndiaPostAddressError,
@@ -704,7 +705,6 @@ async function runIndiaPostBookingAttempt(
       }
     }
 
-    // The address goes to India Post as entered. India Post decides whether the PIN is serviceable.
     const address = shipment.addresses as StoredShippingFields | null;
     if (!address) {
       const message = "Missing shipping address. Add the shipping address before India Post booking.";
@@ -790,6 +790,22 @@ async function runIndiaPostBookingAttempt(
       address.line2 = fitted.line2;
       address.line3 = fitted.line3;
       previewIssues = validateIndiaPostArticle(articleDraft());
+    }
+    const pinLookup = await lookupIndiaPostPincodeDirectory(String(address.pincode ?? destPincode), {
+      searchPostOffices: (pin) => provider.searchPostOffices(pin),
+    });
+    if (pinLookup.status !== "verified") {
+      const retryable = pinLookup.status === "unavailable";
+      const message = retryable
+        ? "India Post PIN verification is temporarily unavailable. Retry booking."
+        : "PIN code was not found by India Post. Correct it before booking.";
+      const code = retryable ? "PRE_POST_TRANSIENT" : "VALIDATION_ERROR";
+      await markShipmentBookingFailed(supabase, shipment.id, message, code, input.organizationId);
+      if (!failedIds.includes(shipment.id)) failedIds.push(shipment.id);
+      if (pending.length === 1) {
+        throw tagPrePostBookingError(Object.assign(new Error(message), { code }));
+      }
+      continue;
     }
     if (previewIssues.length) {
       const message = previewIssues.map((issue) => issue.error).filter(Boolean).join(" ") || "Validation failed.";

@@ -1,11 +1,37 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { PincodeLocationHint } from "@/components/address/pincode-location-hint";
 import { api } from "@/lib/hooks/use-api";
-import type { IndiaPostDirectoryLookup } from "@/lib/india-post/pincode-directory";
+import type { IndiaPostDirectoryLookup, PincodeLookupStatus } from "@/lib/india-post/pincode-directory";
 import { listedIndianState } from "@/lib/indian-states";
+
+const UNAVAILABLE_PIN_MESSAGE = "Could not verify this PIN. Try again.";
+
+export function pincodeLocationFromLookup(lookup: {
+  isPending: boolean;
+  isError: boolean;
+  error: unknown;
+  data?: Pick<IndiaPostDirectoryLookup, "offices" | "status"> | null;
+}) {
+  const status = lookup.data?.status;
+  const unavailable = lookup.isError || status === "unavailable";
+  return {
+    loading: lookup.isPending,
+    error: unavailable ? UNAVAILABLE_PIN_MESSAGE : null,
+    offices: unavailable ? undefined : lookup.data?.offices,
+  };
+}
+
+export function pincodeLookupBlocksAction(
+  ready: boolean,
+  lookup: Pick<UseQueryResult<Pick<IndiaPostDirectoryLookup, "status">>, "isPending" | "isFetching" | "isError" | "data">
+) {
+  if (!ready) return false;
+  if (lookup.isPending || lookup.isFetching || lookup.isError) return true;
+  return lookup.data?.status !== "verified";
+}
 
 export function useIndiaPostPincodeLookup(rawPincode: string) {
   const pincode = String(rawPincode ?? "").replace(/\D/g, "").slice(0, 6);
@@ -20,13 +46,18 @@ export function useIndiaPostPincodeLookup(rawPincode: string) {
     retry: false,
   });
   const office = lookup.data?.offices?.[0];
+  const status: PincodeLookupStatus | undefined = lookup.data?.status;
   return {
     ready,
     pincode,
     lookup,
     office,
+    status,
+    verified: status === "verified",
+    blocksAction: pincodeLookupBlocksAction(ready, lookup),
     city: office?.city.trim() ?? "",
     state: listedIndianState(office?.state ?? ""),
+    hint: pincodeLocationFromLookup(lookup),
   };
 }
 
@@ -39,7 +70,7 @@ export function IndiaPostPincodeAutofill({
   fillKey?: string;
   onFill: (next: { city: string; state: string }) => void;
 }) {
-  const { ready, pincode: digits, lookup, city, state } = useIndiaPostPincodeLookup(pincode);
+  const { ready, pincode: digits, city, state, hint } = useIndiaPostPincodeLookup(pincode);
   const filledFor = useRef("");
 
   useEffect(() => {
@@ -56,17 +87,5 @@ export function IndiaPostPincodeAutofill({
 
   if (!ready) return null;
 
-  return (
-    <PincodeLocationHint
-      loading={lookup.isPending}
-      error={
-        lookup.isError
-          ? lookup.error instanceof Error
-            ? lookup.error.message
-            : "Could not look up this PIN code."
-          : null
-      }
-      offices={lookup.data?.offices}
-    />
-  );
+  return <PincodeLocationHint loading={hint.loading} error={hint.error} offices={hint.offices} />;
 }

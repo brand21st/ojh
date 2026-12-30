@@ -7,7 +7,15 @@ export default defineConfig({
     // Its own default is http://localhost:3000, where a dev server can be running.
     environmentOptions: { happyDOM: { url: "http://tests.invalid" } },
     setupFiles: ["./tests/network-guard.ts"],
-    exclude: ["**/node_modules/**", "**/.next/**", "**/.next-verify/**", "**/dist/**", "**/.kilo/**", "**/.worktrees/**"],
+    exclude: [
+      "**/node_modules/**",
+      "**/.next/**",
+      "**/.next-verify/**",
+      "**/dist/**",
+      "**/.kilo/**",
+      "**/.worktrees/**",
+      "**/.claude/worktrees/**",
+    ],
   },
   resolve: {
     alias: {

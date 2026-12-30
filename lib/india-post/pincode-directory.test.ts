@@ -1,10 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  indiaPostDirectoryOfficesFromFallbackResponse,
-  indiaPostDirectoryOfficesFromResponse,
-  lookupIndiaPostPincodeDirectory,
-  lookupPincodeStates,
-} from "./pincode-directory";
+import { lookupIndiaPostPincodeDirectory } from "./pincode-directory";
 
 const sample = [
   {
@@ -25,25 +20,13 @@ const sample = [
   },
 ];
 
-describe("indiaPostDirectoryOfficesFromResponse", () => {
-  it("maps District as city and drops duplicate offices", () => {
-    expect(indiaPostDirectoryOfficesFromResponse(sample)).toEqual([
-      { name: "Bangalore G.P.O.", city: "Bengaluru", state: "Karnataka" },
-    ]);
-  });
-
-  it("returns no offices when the PIN is unknown", () => {
-    expect(indiaPostDirectoryOfficesFromResponse([{ Status: "Error", PostOffice: null }])).toEqual([]);
-  });
-});
-
 describe("lookupIndiaPostPincodeDirectory", () => {
-  it("calls the India Post PIN directory for a 6-digit PIN", async () => {
+  it("calls the postal PIN directory for a 6-digit PIN", async () => {
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => sample,
     });
-    const result = await lookupIndiaPostPincodeDirectory("560001", fetchImpl as unknown as typeof fetch);
+    const result = await lookupIndiaPostPincodeDirectory("560001", { fetchImpl: fetchImpl as unknown as typeof fetch });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(fetchImpl).toHaveBeenCalledWith(
       "https://api.postalpincode.in/pincode/560001",
@@ -51,99 +34,95 @@ describe("lookupIndiaPostPincodeDirectory", () => {
     );
     expect(result).toEqual({
       pincode: "560001",
+      status: "verified",
       offices: [{ name: "Bangalore G.P.O.", city: "Bengaluru", state: "Karnataka" }],
     });
   });
 
   it("does not call the directory for an incomplete PIN", async () => {
     const fetchImpl = vi.fn();
-    const result = await lookupIndiaPostPincodeDirectory("56001", fetchImpl as unknown as typeof fetch);
+    const result = await lookupIndiaPostPincodeDirectory("56001", { fetchImpl: fetchImpl as unknown as typeof fetch });
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(result).toEqual({ pincode: "56001", offices: [] });
+    expect(result).toEqual({ pincode: "56001", offices: [], status: "invalid" });
   });
 
-  it("falls back when postalpincode.in has no records for a real PIN", async () => {
-    const fetchImpl = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => [{ Message: "No records found", Status: "Error", PostOffice: null }],
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          success: true,
-          data: {
-            pincode: "673323",
-            post_offices: [
-              {
-                office_name: "Modakkallur Bo",
-                district: "Kozhikode",
-                state: "Kerala",
-                office_type: "BO",
-              },
-              {
-                office_name: "Ulliyeri So",
-                district: "Kozhikode",
-                state: "Kerala",
-                office_type: "PO",
-              },
-            ],
-          },
-        }),
-      });
+  it("falls back to India Post pincode-search when postalpincode.in has no records", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [{ Message: "No records found", Status: "Error", PostOffice: null }],
+    });
+    const searchPostOffices = vi.fn().mockResolvedValue([
+      { office_name: "Modakkallur", city_name: "Kozhikode", state_name: "Kerala" },
+      { office_name: "Ulliyeri", city_name: "Kozhikode", state_name: "Kerala" },
+    ]);
 
-    const result = await lookupIndiaPostPincodeDirectory("673323", fetchImpl as unknown as typeof fetch);
+    const result = await lookupIndiaPostPincodeDirectory("673323", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      searchPostOffices,
+    });
 
-    expect(fetchImpl).toHaveBeenNthCalledWith(
-      1,
+    expect(fetchImpl).toHaveBeenCalledWith(
       "https://api.postalpincode.in/pincode/673323",
-      expect.objectContaining({ cache: "no-store", headers: { Accept: "application/json" } })
+      expect.objectContaining({ cache: "no-store" })
     );
-    expect(fetchImpl).toHaveBeenNthCalledWith(
-      2,
-      "https://api.pincodeapi.in/api/v1/pincode/673323",
-      expect.objectContaining({ cache: "no-store", headers: { Accept: "application/json" } })
-    );
+    expect(searchPostOffices).toHaveBeenCalledWith("673323");
     expect(result).toEqual({
       pincode: "673323",
+      status: "verified",
       offices: [
-        { name: "Ulliyeri So", city: "Kozhikode", state: "Kerala" },
-        { name: "Modakkallur Bo", city: "Kozhikode", state: "Kerala" },
+        { name: "Modakkallur", city: "Kozhikode", state: "Kerala" },
+        { name: "Ulliyeri", city: "Kozhikode", state: "Kerala" },
       ],
     });
   });
-});
 
-describe("indiaPostDirectoryOfficesFromFallbackResponse", () => {
-  it("maps district as city and lists the sub office first", () => {
-    expect(
-      indiaPostDirectoryOfficesFromFallbackResponse({
-        success: true,
-        data: {
-          post_offices: [
-            { office_name: "Oravil Bo", district: "Kozhikode", state: "Kerala", office_type: "BO" },
-            { office_name: "Ulliyeri So", district: "Kozhikode", state: "Kerala", office_type: "PO" },
-          ],
-        },
-      })
-    ).toEqual([
-      { name: "Ulliyeri So", city: "Kozhikode", state: "Kerala" },
-      { name: "Oravil Bo", city: "Kozhikode", state: "Kerala" },
+  it("uses India Post pincode-search when postalpincode.in rejects the request", async () => {
+    const fetchImpl = vi.fn().mockRejectedValue(new Error("fetch failed"));
+    const searchPostOffices = vi.fn().mockResolvedValue([
+      { office_name: "New Delhi GPO", city_name: "New Delhi", state_name: "Delhi" },
     ]);
+
+    const result = await lookupIndiaPostPincodeDirectory("110001", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      searchPostOffices,
+    });
+
+    expect(searchPostOffices).toHaveBeenCalledWith("110001");
+    expect(result).toEqual({
+      pincode: "110001",
+      status: "verified",
+      offices: [{ name: "New Delhi GPO", city: "New Delhi", state: "Delhi" }],
+    });
   });
-});
 
-describe("lookupPincodeStates", () => {
-  const reply = (body: unknown, ok = true) =>
-    vi.fn(async () => ({ ok, json: async () => body })) as unknown as typeof fetch;
+  it("marks a PIN invalid when both sources return no offices", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [{ Message: "No records found", Status: "Error", PostOffice: null }],
+    });
+    const searchPostOffices = vi.fn().mockResolvedValue([]);
+    const result = await lookupIndiaPostPincodeDirectory("999999", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      searchPostOffices,
+    });
+    expect(result).toEqual({ pincode: "999999", offices: [], status: "invalid" });
+  });
 
-  it("returns the states, none for an unknown PIN, and null when there is no real answer", async () => {
-    expect(await lookupPincodeStates("560001", reply(sample))).toEqual(["Karnataka"]);
-    expect(await lookupPincodeStates("999999", reply([{ Status: "Error", Message: "No records found", PostOffice: null }]))).toEqual([]);
-    expect(await lookupPincodeStates("560001", reply([{ Status: "Error", Message: "Too many requests" }]))).toBeNull();
-    expect(await lookupPincodeStates("560001", reply(sample, false))).toBeNull();
-    const broken = vi.fn(async () => Promise.reject(new Error("down"))) as unknown as typeof fetch;
-    expect(await lookupPincodeStates("560001", broken)).toBeNull();
+  it("marks lookup unavailable when postalpincode.in fails and India Post is not available", async () => {
+    const fetchImpl = vi.fn().mockRejectedValue(new Error("fetch failed"));
+    const result = await lookupIndiaPostPincodeDirectory("110001", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    expect(result).toEqual({ pincode: "110001", offices: [], status: "unavailable" });
+  });
+
+  it("marks lookup unavailable when India Post fallback throws after a primary miss", async () => {
+    const fetchImpl = vi.fn().mockRejectedValue(new Error("fetch failed"));
+    const searchPostOffices = vi.fn().mockRejectedValue(new Error("timeout"));
+    const result = await lookupIndiaPostPincodeDirectory("110001", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      searchPostOffices,
+    });
+    expect(result.status).toBe("unavailable");
   });
 });

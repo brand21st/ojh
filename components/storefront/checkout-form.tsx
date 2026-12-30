@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { CouponField, type QuoteCoupon } from "./coupon-field";
 import { FastCheckoutDetails, checkoutSchema, rememberBuyerPhone, rememberedBuyerPhone, useFastCheckout, type CheckoutValues } from "./fast-checkout";
+import { usePublicOrderPincodeLookup } from "./store-pincode-lookup";
 import { StoreImage } from "@/components/storefront/store-image";
 import type { CartLine, StoreProduct } from "@/components/storefront/store-types";
 import { api } from "@/lib/hooks/use-api";
@@ -280,6 +281,9 @@ export function CheckoutForm({
     if (errors.phone) onStepChange("details");
   });
 
+  const checkoutPincode = useWatch({ control: form.control, name: "pincode" });
+  const pinLookup = usePublicOrderPincodeLookup(apiRef, checkoutPincode ?? "");
+  const pinBlocksSubmit = pinLookup.blocksAction;
   const placing = submitting || form.formState.isSubmitting;
   const rootError = quote.error?.message ?? form.formState.errors.root?.message;
 
@@ -631,7 +635,7 @@ export function CheckoutForm({
                 type="submit"
                 className="flex h-12 min-w-40 items-center justify-center gap-2 rounded-2xl px-6 text-sm font-bold transition hover:brightness-95 disabled:bg-zinc-200 disabled:text-zinc-500"
                 style={submitting || !cart.length ? undefined : onAccent(accent)}
-                disabled={placing || !cart.length || preview || quote.isFetching || quote.isError || !quote.data || (!prepaid && !cod)}
+                disabled={placing || pinBlocksSubmit || !cart.length || preview || quote.isFetching || quote.isError || !quote.data || (!prepaid && !cod)}
               >
                 {submitting ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Lock className="size-4" aria-hidden />}
                 {submitting

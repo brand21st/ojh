@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { lookupIndiaPostPincodeDirectory } from "@/lib/india-post/pincode-directory";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
+import { indiaPostFromRow } from "@/modules/india-post/provider";
 import { hashSecret } from "@/lib/security/crypto";
 import {
   CUSTOMER_ORDER_LINK_TOKEN,
@@ -146,6 +147,7 @@ export type PublicPincodeOffice = {
 export type PublicPincodeLookup = {
   pincode: string;
   offices: PublicPincodeOffice[];
+  status: "verified" | "invalid" | "unavailable";
 };
 
 export async function lookupPublicOrderLinkPincode(
@@ -161,7 +163,23 @@ export async function lookupPublicOrderLinkPincode(
   const row = await findLink(supabase, ref);
   if (!row || row.status !== "ACTIVE") invalidLink();
 
-  return lookupIndiaPostPincodeDirectory(pincode);
+  const { data } = await supabase
+    .from("india_post_connections")
+    .select("*")
+    .eq("organization_id", row.organization_id)
+    .maybeSingle();
+
+  const searchPostOffices =
+    data?.encrypted_username && data?.encrypted_password
+      ? async (pin: string) => indiaPostFromRow(data).searchPostOffices(pin)
+      : undefined;
+
+  const lookup = await lookupIndiaPostPincodeDirectory(pincode, { searchPostOffices });
+  return {
+    pincode: lookup.pincode,
+    status: lookup.status,
+    offices: lookup.offices,
+  };
 }
 
 function catalogOnHand(row: { inventory_balances?: unknown }) {

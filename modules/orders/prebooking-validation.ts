@@ -3,11 +3,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError, logInfo } from "@/lib/logger";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
+import {
+  lookupIndiaPostPincodeDirectory,
+  type DirectoryOfficeSearch,
+} from "@/lib/india-post/pincode-directory";
 import { wrapIndiaPostAddressLines } from "@/modules/india-post/address-lines";
 import {
   classifyStoredShippingAddress,
   validationPatchFromClassification,
   type AddressIssue,
+  type AddressValidationStatus,
   type StoredShippingFields,
 } from "@/modules/shopify/shipping-contact";
 
@@ -198,15 +203,41 @@ export async function refreshAddressPrebooking(
   input: {
     organizationId: string;
     address: StoredShippingFields;
+    searchPostOffices?: DirectoryOfficeSearch;
   }
 ) {
   const assessed = assessPrebookingAddress(input.address);
+  let status: AddressValidationStatus = assessed.status;
+  const issues: AddressIssue[] = [...assessed.issues];
+  const pin = collapse(assessed.address.pincode);
+  if (status !== "INVALID" && /^[1-9][0-9]{5}$/.test(pin)) {
+    const lookup = await lookupIndiaPostPincodeDirectory(pin, {
+      searchPostOffices: input.searchPostOffices,
+    });
+    if (lookup.status === "unavailable") {
+      status = "VALIDATION_UNAVAILABLE";
+      issues.push({
+        code: "pin_unavailable",
+        field: "pincode",
+        message: "India Post PIN verification is temporarily unavailable. Retry the address check.",
+        blocking: true,
+      });
+    } else if (lookup.status !== "verified") {
+      status = "INVALID";
+      issues.push({
+        code: "pin_not_found",
+        field: "pincode",
+        message: "PIN code was not found by India Post.",
+        blocking: true,
+      });
+    }
+  }
   const linesChanged =
     collapse(assessed.address.line1) !== collapse(input.address.line1) ||
     collapse(assessed.address.line2) !== collapse(input.address.line2) ||
     collapse(assessed.address.line3) !== collapse(input.address.line3);
   const patch = {
-    ...validationPatchFromClassification(assessed, "prebooking"),
+    ...validationPatchFromClassification({ status, issues }, "prebooking"),
     address_validation_fingerprint: assessed.fingerprint,
     ...(linesChanged
       ? {
@@ -219,8 +250,8 @@ export async function refreshAddressPrebooking(
   logInfo("prebooking.address_checked", {
     organizationId: input.organizationId,
     addressId: input.address.id ?? null,
-    status: assessed.status,
-    issueCodes: assessed.issues.map((issue) => issue.code),
+    status,
+    issueCodes: issues.map((issue) => issue.code),
   });
   if (input.address.id) {
     const { error } = await supabase
@@ -242,7 +273,7 @@ export async function refreshAddressPrebooking(
   return {
     ...input.address,
     ...patch,
-    address_validation_errors: assessed.issues,
+    address_validation_errors: issues,
     autoCorrected: assessed.autoCorrected,
   };
 }

@@ -22,6 +22,7 @@ import {
 } from "@/components/address/address-line-input";
 import { unsetIfDefault } from "@/lib/parsers/whatsapp-customer-message";
 import { PincodeLocationHint } from "@/components/address/pincode-location-hint";
+import { useIndiaPostPincodeLookup } from "@/components/address/india-post-pincode-autofill";
 import { IndiaPostBookingGuide } from "@/components/shipments/india-post-booking-guide";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -45,7 +46,6 @@ import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { DEFAULT_INDIAN_STATE, INDIAN_STATE_OPTIONS, INDIAN_STATES } from "@/lib/indian-states";
 import { indiaPostServiceLabel } from "@/types/domain";
-import type { IndiaPostDirectoryLookup } from "@/lib/india-post/pincode-directory";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
 import { selectableIndiaPostServices } from "@/modules/india-post/contracts";
 import {
@@ -67,7 +67,6 @@ import { DEFAULT_INDIA_POST_SERVICE, PAYMENT_STATUSES, PAYMENT_STATUS_LABELS } f
 import type { OrderRecord, Paginated, ProductRecord } from "@/types/api";
 import { addRupees, INDIA_POST_COD_MAX_RUPEES, tryParseExtraCodCharge } from "@/modules/orders/extra-cod";
 import { catalogCodAdvancePaid } from "@/modules/products/payment";
-import { itemTitle } from "@/modules/products/variant-options";
 import { INDIA_POST_ADDRESS_LINE_MAX } from "@/modules/india-post/spec";
 
 const addressSchema = z.object({
@@ -344,6 +343,8 @@ export default function NewOrderPage() {
   const shipmentWidth = form.watch("shipment.widthCm");
   const shipmentHeight = form.watch("shipment.heightCm");
   const tariffDestinationPincode = form.watch("shippingAddress.pincode");
+  const shippingPin = useIndiaPostPincodeLookup(tariffDestinationPincode);
+  const pinBlocksSubmit = shippingPin.blocksAction;
   const catalogItems = catalog.data?.items ?? [];
   const catalogById = useMemo(
     () => new Map(catalogItems.map((item) => [item.id, item])),
@@ -381,9 +382,9 @@ export default function NewOrderPage() {
     document.getElementById(`item-${field.id}-product`)?.focus();
   }, [items.fields]);
 
-  function applyProductRecord(index: number, product: Pick<ProductRecord, "id" | "name" | "sku" | "price" | "weightGrams" | "group" | "optionValues">) {
+  function applyProductRecord(index: number, product: Pick<ProductRecord, "id" | "name" | "sku" | "price" | "weightGrams">) {
     form.setValue(`lineItems.${index}.productId`, product.id, { shouldDirty: true, shouldValidate: true });
-    form.setValue(`lineItems.${index}.title`, itemTitle(product), { shouldDirty: true, shouldValidate: true });
+    form.setValue(`lineItems.${index}.title`, product.name, { shouldDirty: true, shouldValidate: true });
     form.setValue(`lineItems.${index}.sku`, product.sku, { shouldDirty: true });
     form.setValue(`lineItems.${index}.unitPrice`, product.price, { shouldDirty: true });
     form.setValue(`lineItems.${index}.weightGrams`, product.weightGrams, { shouldDirty: true });
@@ -617,10 +618,10 @@ export default function NewOrderPage() {
         description="Customer, address, items, then book."
         actions={
           <div className="hidden items-center gap-1.5 xl:flex">
-            <Button type="submit" name="submitAction" value="processing" variant="secondary" size="xs" disabled={form.formState.isSubmitting}>
+            <Button type="submit" name="submitAction" value="processing" variant="secondary" size="xs" disabled={form.formState.isSubmitting || pinBlocksSubmit}>
               {form.formState.isSubmitting && activeSubmitAction === "processing" ? "Saving…" : "Processing"}
             </Button>
-            <Button type="submit" name="submitAction" value="book" size="xs" disabled={form.formState.isSubmitting}>
+            <Button type="submit" name="submitAction" value="book" size="xs" disabled={form.formState.isSubmitting || pinBlocksSubmit}>
               {form.formState.isSubmitting && activeSubmitAction === "book" ? "Booking…" : "Book now"}
             </Button>
           </div>
@@ -1015,7 +1016,7 @@ export default function NewOrderPage() {
                             : []),
                           ...catalogItems.map((product) => ({
                             value: product.id,
-                            label: itemTitle(product),
+                            label: product.name,
                             detail: product.sku,
                             group: "Inventory",
                           })),
@@ -1335,10 +1336,10 @@ export default function NewOrderPage() {
       </div>
 
       <div className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-2 gap-2 border-t border-border bg-card/95 p-2 backdrop-blur-sm xl:hidden">
-        <Button type="submit" name="submitAction" value="processing" variant="secondary" className="w-full" size="xs" disabled={form.formState.isSubmitting}>
+        <Button type="submit" name="submitAction" value="processing" variant="secondary" className="w-full" size="xs" disabled={form.formState.isSubmitting || pinBlocksSubmit}>
           {form.formState.isSubmitting && activeSubmitAction === "processing" ? "Saving…" : "Processing"}
         </Button>
-        <Button type="submit" name="submitAction" value="book" className="w-full" size="xs" disabled={form.formState.isSubmitting}>
+        <Button type="submit" name="submitAction" value="book" className="w-full" size="xs" disabled={form.formState.isSubmitting || pinBlocksSubmit}>
           {form.formState.isSubmitting && activeSubmitAction === "book" ? "Booking…" : "Book now"}
         </Button>
       </div>
@@ -1397,20 +1398,9 @@ function PincodeLookup({
   prefix: "shippingAddress" | "billingAddress";
 }) {
   const value = useWatch({ control, name: `${prefix}.pincode` });
-  const pincode = String(value ?? "").replace(/\D/g, "");
-  const ready = /^[1-9][0-9]{5}$/.test(pincode);
+  const { ready, pincode, office, hint } = useIndiaPostPincodeLookup(String(value ?? ""));
   const filledFor = useRef("");
-  const lookup = useQuery({
-    queryKey: ["india-post", "directory", pincode],
-    queryFn: () =>
-      api<IndiaPostDirectoryLookup>(`/api/v1/auth/pincode?pincode=${encodeURIComponent(pincode)}`),
-    enabled: ready,
-    staleTime: Infinity,
-    gcTime: 30 * 60 * 1000,
-    retry: false,
-  });
 
-  const office = lookup.data?.offices?.[0];
   useEffect(() => {
     if (!office || filledFor.current === pincode) return;
     filledFor.current = pincode;
@@ -1422,19 +1412,7 @@ function PincodeLookup({
 
   if (!ready) return null;
 
-  return (
-    <PincodeLocationHint
-      loading={lookup.isPending}
-      error={
-        lookup.isError
-          ? lookup.error instanceof Error
-            ? lookup.error.message
-            : "Could not look up this pincode."
-          : null
-      }
-      offices={lookup.data?.offices}
-    />
-  );
+  return <PincodeLocationHint loading={hint.loading} error={hint.error} offices={hint.offices} />;
 }
 
 function LineLabel({ htmlFor, children }: { htmlFor: string; children: ReactNode }) {
