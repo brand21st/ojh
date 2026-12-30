@@ -76,8 +76,11 @@ beforeAll(async () => {
     create table public.label_templates (
       organization_id uuid primary key references public.organizations(id) on delete cascade,
       template jsonb not null default '{}'::jsonb,
+      multi_print_default_quantity integer not null default 2,
       created_at timestamptz not null default now(),
-      updated_at timestamptz not null default now()
+      updated_at timestamptz not null default now(),
+      constraint label_templates_multi_print_default_quantity_chk
+        check (multi_print_default_quantity >= 1 and multi_print_default_quantity <= 100)
     );
 
     insert into public.organizations (id, name) values

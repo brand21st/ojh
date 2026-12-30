@@ -6,6 +6,7 @@ import {
   STARTER_FEATURES,
   automationToggleLock,
   expandPlanFeatures,
+  featuresForLiveSubscription,
   lockedFeatureForApi,
   lockedFeatureForPath,
   showsStarterOfficialIndiaPostLabel,
@@ -38,6 +39,18 @@ describe("plan entitlements", () => {
 
   it("unlocks every catalog feature during trial", () => {
     expect(expandPlanFeatures([], { trial: true, slug: "starter" })).toEqual(BUSINESS_FEATURES);
+  });
+
+  it("removes plan features once paid coverage has ended", () => {
+    expect(
+      featuresForLiveSubscription({
+        coverageEnded: true,
+        trial: false,
+        status: "ACTIVE",
+        slug: "pro",
+        features: PRO_FEATURES,
+      })
+    ).toEqual([]);
   });
 
   it("does not keep trial unlocks after the trial flag is false", () => {
@@ -89,6 +102,9 @@ describe("plan entitlements", () => {
     expect(lockedFeatureForApi("POST", "label-template/multi-sheet", ["label-template", "multi-sheet"])).toBe(
       FEATURE.multiPrint
     );
+    expect(
+      lockedFeatureForApi("PUT", "label-template/multi-print-default", ["label-template", "multi-print-default"])
+    ).toBe(FEATURE.multiPrint);
     expect(lockedFeatureForApi("POST", "label-template/custom-preview", ["label-template", "custom-preview"])).toBeNull();
     expect(lockedFeatureForApi("POST", "label-template/custom-download", ["label-template", "custom-download"])).toBeNull();
     expect(lockedFeatureForApi("PUT", "label-template", ["label-template"])).toBe(FEATURE.packing);
@@ -99,6 +115,7 @@ describe("plan entitlements", () => {
     const starter = (feature: string) => STARTER_FEATURES.includes(feature as (typeof STARTER_FEATURES)[number]);
     const pro = (feature: string) => PRO_FEATURES.includes(feature as (typeof PRO_FEATURES)[number]);
     expect(automationToggleLock("autoShopifySync", starter)).toBe(FEATURE.automation);
+    expect(automationToggleLock("autoPackageSelection", starter)).toBeNull();
     expect(automationToggleLock("autoShopifyProcessing", starter)).toBe(FEATURE.automation);
     expect(automationToggleLock("autoWatiBooked", pro)).toBe(FEATURE.wati);
     expect(automationToggleLock("autoManifest", pro)).toBeNull();

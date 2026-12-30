@@ -3,7 +3,6 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
 import { logError } from "@/lib/logger";
-import { hasPermission } from "@/lib/permissions/rbac";
 import { assertBrowserOrigin } from "@/lib/security/origin";
 import { normalizeMultiUpDisposition } from "@/modules/labels/multi-up/request";
 import {
@@ -22,7 +21,11 @@ import { retryIncompleteLabelById, retryIncompleteLabelsByIds } from "@/modules/
 import { loadLabelPdfBytes } from "@/modules/labels/load";
 import { pickOfficialPreviewLabel } from "@/modules/labels/preview-pick";
 import { parseLabelTemplate } from "@/modules/labels/template-schema";
-import { getLabelTemplate, saveLabelTemplate } from "@/modules/labels/template-service";
+import {
+  getLabelTemplateRow,
+  saveLabelTemplate,
+  saveMultiPrintDefaultQuantity,
+} from "@/modules/labels/template-service";
 import { organizationLogoUrl } from "@/modules/organizations/branding";
 import { printMultiUpSheet, renderMultiUpSheet } from "@/modules/labels/multi-up/render";
 import {
@@ -48,13 +51,28 @@ export async function handleLabelTemplateRoutes(
   }
 
   if (key === "GET label-template") {
-    const template = await getLabelTemplate(supabase, ctx.organizationId);
+    const row = await getLabelTemplateRow(supabase, ctx.organizationId);
     const { data: org } = await supabase
       .from("organizations")
       .select("logo_path")
       .eq("id", ctx.organizationId)
       .maybeSingle();
-    return { template, logoUrl: organizationLogoUrl(org?.logo_path) };
+    return {
+      template: row.template,
+      multiPrintDefaultQuantity: row.multiPrintDefaultQuantity,
+      logoUrl: organizationLogoUrl(org?.logo_path),
+    };
+  }
+
+  if (key === "PUT label-template/multi-print-default") {
+    assertBrowserOrigin(request, true);
+    const body = (await request.json().catch(() => ({}))) as { quantity?: unknown };
+    const multiPrintDefaultQuantity = await saveMultiPrintDefaultQuantity(
+      supabase,
+      ctx.organizationId,
+      body.quantity as number
+    );
+    return { multiPrintDefaultQuantity };
   }
 
   if (key === "PUT label-template") {
@@ -122,7 +140,7 @@ export async function handleLabelTemplateRoutes(
     const disposition = normalizeMultiUpDisposition(body);
     assertBrowserOrigin(request, disposition === "print");
     if (disposition === "print") {
-      if (!hasPermission(ctx.role, "labels.write")) {
+      if (!ctx.permissions.includes("labels.write")) {
         throw new AppError(ERROR_CODES.FORBIDDEN, "You do not have permission to print labels.");
       }
       return printMultiUpSheet(supabase, ctx, body, {
