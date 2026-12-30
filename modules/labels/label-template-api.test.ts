@@ -4,6 +4,7 @@ import { ptFromMm } from "@/modules/labels/layout/units";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TenantContext } from "@/lib/api/context";
 import { handleLabelTemplateRoutes } from "@/lib/api/v1/label-template";
+import { permissionsFor } from "@/lib/permissions/rbac";
 import { retryIncompleteLabelById, retryIncompleteLabelsByIds } from "@/modules/labels/retry";
 import { applyPaperSize, indiaPostLabelTemplate, type LabelTemplate } from "@/modules/labels/template-schema";
 import { createCustomTextElement } from "@/modules/labels/custom-blocks";
@@ -65,9 +66,15 @@ vi.mock("@/modules/print/service", () => ({
   updatePrintSettings: vi.fn(async () => null),
 }));
 
-const ctx = { organizationId: "org-a", userId: "user-a", role: "OWNER" } as TenantContext;
+const ctx = {
+  organizationId: "org-a",
+  userId: "user-a",
+  role: "OWNER",
+  permissions: permissionsFor("OWNER"),
+} as TenantContext;
 
 let template: LabelTemplate;
+let multiPrintDefaultQuantity = 2;
 let shipment: Record<string, unknown>;
 let labels: unknown = null;
 
@@ -85,8 +92,14 @@ function chain(table: string, data: unknown) {
     limit() {
       return api;
     },
-    maybeSingle: async () => ({ data, error: null }),
-    single: async () => ({ data, error: null }),
+    maybeSingle: async () => ({
+      data: table === "label_templates" ? { template, multi_print_default_quantity: multiPrintDefaultQuantity } : data,
+      error: null,
+    }),
+    single: async () => ({
+      data: table === "label_templates" ? { template, multi_print_default_quantity: multiPrintDefaultQuantity } : data,
+      error: null,
+    }),
     insert(row: Record<string, unknown> | Record<string, unknown>[]) {
       labelOps.push({ op: "insert", table });
       const result = { data: row, error: null };
@@ -103,17 +116,23 @@ function chain(table: string, data: unknown) {
         },
       };
     },
-    update() {
+    update(row: Record<string, unknown>) {
       labelOps.push({ op: "update", table });
+      if (table === "label_templates" && "multi_print_default_quantity" in row) {
+        multiPrintDefaultQuantity = Number(row.multi_print_default_quantity);
+      }
       return api;
     },
     delete() {
       labelOps.push({ op: "delete", table });
       return api;
     },
-    upsert: async (row: { template?: LabelTemplate }) => {
+    upsert: async (row: { template?: LabelTemplate; multi_print_default_quantity?: number }) => {
       labelOps.push({ op: "upsert", table });
       if (table === "label_templates" && row.template) template = row.template;
+      if (table === "label_templates" && row.multi_print_default_quantity != null) {
+        multiPrintDefaultQuantity = row.multi_print_default_quantity;
+      }
       return { error: null };
     },
     then(resolve: (value: { data: unknown; error: null }) => unknown) {
@@ -129,7 +148,9 @@ function chain(table: string, data: unknown) {
 function supabase() {
   return {
     from(table: string) {
-      if (table === "label_templates") return chain(table, { template });
+      if (table === "label_templates") {
+        return chain(table, { template, multi_print_default_quantity: multiPrintDefaultQuantity });
+      }
       if (table === "shipments") return chain(table, shipment);
       if (table === "orders") return chain(table, { id: "ord-1" });
       if (table === "organizations") {
@@ -184,6 +205,7 @@ beforeEach(() => {
   vi.mocked(retryIncompleteLabelById).mockReset();
   vi.mocked(retryIncompleteLabelsByIds).mockReset();
   labels = null;
+  multiPrintDefaultQuantity = 2;
   station = { connected: false, paperSize: "A4" };
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
   // The sender's logo is not there.
@@ -266,6 +288,38 @@ describe("label template API", () => {
       align: "center",
       fontSize: 13,
       showArticleText: true,
+    });
+    expect(loaded.multiPrintDefaultQuantity).toBe(2);
+  });
+
+  it("saves a Multi print quantity default without changing the packing template", async () => {
+    const before = (await call("GET", "label-template")) as {
+      template: LabelTemplate;
+      multiPrintDefaultQuantity: number;
+    };
+    expect(before.multiPrintDefaultQuantity).toBe(2);
+    const saved = (await call("PUT", "label-template/multi-print-default", { quantity: 4 })) as {
+      multiPrintDefaultQuantity: number;
+    };
+    expect(saved.multiPrintDefaultQuantity).toBe(4);
+    await call("PUT", "label-template", { template: before.template });
+    const loaded = (await call("GET", "label-template")) as {
+      template: LabelTemplate;
+      multiPrintDefaultQuantity: number;
+    };
+    expect(loaded.multiPrintDefaultQuantity).toBe(4);
+    expect(loaded.template.page.paperSize).toBe(before.template.page.paperSize);
+  });
+
+  it("rejects an invalid Multi print quantity default", async () => {
+    await expect(call("PUT", "label-template/multi-print-default", { quantity: 0 })).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+    await expect(call("PUT", "label-template/multi-print-default", { quantity: 101 })).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+    await expect(call("PUT", "label-template/multi-print-default", { quantity: 1.5 })).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
     });
   });
 
@@ -563,6 +617,7 @@ describe("label template API", () => {
 
   it("lets a VIEWER preview and download a multi-print sheet but not print", async () => {
     ctx.role = "VIEWER";
+    ctx.permissions = permissionsFor("VIEWER");
     try {
     const preview = await call("POST", "label-template/multi-sheet", {
       disposition: "inline",
@@ -594,6 +649,7 @@ describe("label template API", () => {
     expect(printCalls).toEqual([]);
     } finally {
       ctx.role = "OWNER";
+      ctx.permissions = permissionsFor("OWNER");
     }
   });
 

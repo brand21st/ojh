@@ -138,6 +138,8 @@ export function showsStarterOfficialIndiaPostLabel(input?: { slug?: string | nul
 }
 
 export function automationToggleLock(camel: string, allows: (feature: string) => boolean): string | null {
+  // AutoPack is on for every workspace. Do not hide the switch behind Pro or Shopify.
+  if (camel === "autoPackageSelection") return null;
   if (!allows(FEATURE.automation)) return FEATURE.automation;
   if (camel.startsWith("autoWati") && !allows(FEATURE.wati)) return FEATURE.wati;
   if (camel === "autoManifest" && !allows(FEATURE.manifests)) return FEATURE.manifests;
@@ -184,7 +186,11 @@ export function lockedFeatureForApi(method: string, path: string, slugs: string[
   if (slugs[0] === "tracking" || slugs[0] === "tracking-pages") return FEATURE.trackingPage;
   if (slugs[0] === "automation" && method !== "GET") return FEATURE.automation;
   if (slugs[0] === "manifests" && method !== "GET") return FEATURE.manifests;
-  if (path === "label-template/multi-sheet" || (slugs[0] === "label-template" && slugs[1] === "multi-sheet")) {
+  if (
+    path === "label-template/multi-sheet" ||
+    path === "label-template/multi-print-default" ||
+    (slugs[0] === "label-template" && (slugs[1] === "multi-sheet" || slugs[1] === "multi-print-default"))
+  ) {
     return FEATURE.multiPrint;
   }
   // Sample preview/download share the custom label renderer. Multi print also opens custom-preview.

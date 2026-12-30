@@ -37,6 +37,19 @@ describe("dispatchTenantRoutes", () => {
     await expect(dispatchTenantRoutes(request, supabase, ctx("VIEWER"), route("POST", "orders"))).rejects.toMatchObject({
       code: ERROR_CODES.FORBIDDEN,
     });
+    const saveDefault = new NextRequest("http://localhost/api/v1/label-template/multi-print-default", {
+      method: "PUT",
+    });
+    await expect(
+      dispatchTenantRoutes(
+        saveDefault,
+        supabase,
+        ctx("VIEWER"),
+        route("PUT", "label-template/multi-print-default")
+      )
+    ).rejects.toMatchObject({
+      code: ERROR_CODES.FORBIDDEN,
+    });
   });
 
   it("checks the plan feature before any handler runs", async () => {

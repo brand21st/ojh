@@ -109,7 +109,7 @@ import {
   type NamedLabelTemplate,
 } from "@/modules/labels/template-schema";
 
-type TemplateResponse = { template: LabelTemplate };
+type TemplateResponse = { template: LabelTemplate; multiPrintDefaultQuantity?: number };
 type SheetChoice = MultiPrintPaperId | "custom";
 type CopyRow = { orderId: string; copies: number };
 type LayoutMode = "preset" | "manual";
@@ -336,6 +336,19 @@ export function MultiPrintScreen() {
     },
     onError: (error: Error) => toast.error(error.message),
   });
+  const saveQuantityDefault = useMutation({
+    mutationFn: (quantity: number) =>
+      api<{ multiPrintDefaultQuantity: number }>("/api/v1/label-template/multi-print-default", {
+        method: "PUT",
+        body: JSON.stringify({ quantity }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["label-template"] });
+      setJustSavedQuantityDefault(true);
+      window.setTimeout(() => setJustSavedQuantityDefault(false), 900);
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(labelSearch.trim()), 250);
     return () => window.clearTimeout(timer);
@@ -358,6 +371,8 @@ export function MultiPrintScreen() {
   );
   const [templateId, setTemplateId] = useState("");
   const [justSavedDefault, setJustSavedDefault] = useState(false);
+  const [justSavedQuantityDefault, setJustSavedQuantityDefault] = useState(false);
+  const [quantityTouched, setQuantityTouched] = useState(false);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("preset");
   const [paper, setPaper] = useState<SheetChoice>("A4");
   const [presetQuantity, setPresetQuantity] = useState(2);
@@ -592,6 +607,13 @@ export function MultiPrintScreen() {
     setSelectedSlots([]);
   }, [gridKey]);
 
+  const savedQuantityDefault = templates.data?.multiPrintDefaultQuantity ?? 2;
+
+  useEffect(() => {
+    if (quantityTouched || templates.data?.multiPrintDefaultQuantity == null) return;
+    setPresetQuantity(templates.data.multiPrintDefaultQuantity);
+  }, [quantityTouched, templates.data?.multiPrintDefaultQuantity]);
+
   useEffect(() => {
     if (layoutMode !== "preset" || !fourBySixPresets.length) return;
     if (fourBySixPresets.some((item) => item.quantity === presetQuantity)) return;
@@ -755,6 +777,7 @@ export function MultiPrintScreen() {
   function applyFourBySixPreset(quantity: number) {
     const next = fourBySixPresets.find((item) => item.quantity === quantity);
     if (!next) return;
+    setQuantityTouched(true);
     setPresetQuantity(next.quantity);
     setColumns(String(next.columns));
     setRows(String(next.rows));
@@ -1491,17 +1514,19 @@ export function MultiPrintScreen() {
                   <div className="space-y-1.5">
                     <p className="text-xs font-medium text-ink">How many on a page</p>
                     {fourBySixPresets.length ? (
+                      <>
                       <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Label quantity preset">
                         {fourBySixPresets.map((item) => {
                           const selectedPreset = presetOn && chosenFourBySix?.id === item.id;
                           const copy = presetChoiceCopy(item);
+                          const isSavedDefault = item.quantity === savedQuantityDefault;
                           return (
                             <button
                               key={item.id}
                               type="button"
                               role="radio"
                               aria-checked={selectedPreset}
-                              aria-label={`${copy.title}. ${copy.hint}`}
+                              aria-label={`${copy.title}${isSavedDefault ? " · Default" : ""}. ${copy.hint}`}
                               title={copy.hint}
                               className={cn(
                                 "h-7 max-w-full cursor-pointer whitespace-nowrap rounded-full border px-2.5 text-xs font-semibold transition-[color,background-color,border-color,transform,box-shadow] duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 motion-safe:active:scale-95",
@@ -1511,11 +1536,40 @@ export function MultiPrintScreen() {
                               )}
                               onClick={() => applyFourBySixPreset(item.quantity)}
                             >
-                              {copy.title}
+                              {isSavedDefault ? `${copy.title} · Default` : copy.title}
                             </button>
                           );
                         })}
                       </div>
+                      {canWriteLabels ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          className={cn(
+                            "w-full",
+                            justSavedQuantityDefault &&
+                              "border-amber-300 bg-amber-50 text-amber-950 disabled:opacity-100 motion-safe:animate-[default-save_0.7s_ease-out]"
+                          )}
+                          disabled={
+                            saveQuantityDefault.isPending ||
+                            presetQuantity === savedQuantityDefault ||
+                            justSavedQuantityDefault
+                          }
+                          onClick={() => {
+                            saveQuantityDefault.mutate(presetQuantity, {
+                              onSuccess: () => toast.success("Default labels per page updated."),
+                            });
+                          }}
+                        >
+                          {saveQuantityDefault.isPending
+                            ? "Saving…"
+                            : presetQuantity === savedQuantityDefault || justSavedQuantityDefault
+                              ? "Saved as default"
+                              : "Save as default"}
+                        </Button>
+                      ) : null}
+                      </>
                     ) : (
                       <p className="rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted">No valid label layout for this paper size.</p>
                     )}
@@ -1785,7 +1839,7 @@ export function MultiPrintScreen() {
               <p className="mt-1 max-w-sm text-sm leading-6 text-muted">
                 {items.length
                   ? "Choose a larger paper, fewer labels per page, or open Advanced layout and reduce the label size."
-                  : "Pick an order on the left. A4 with two labels is already selected."}
+                  : "Pick an order on the left. Your saved labels-per-page default is already selected."}
               </p>
             </div>
           )}
