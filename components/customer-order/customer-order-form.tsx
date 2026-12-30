@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { PincodeLocationHint } from "@/components/address/pincode-location-hint";
+import { usePublicOrderPincodeLookup } from "@/components/storefront/store-pincode-lookup";
 import { IndiaWhatsappField } from "@/components/auth/india-whatsapp-field";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
@@ -14,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { api, ApiError } from "@/lib/hooks/use-api";
 import { DEFAULT_INDIAN_STATE, INDIAN_STATE_OPTIONS, INDIAN_STATES } from "@/lib/indian-states";
 import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
-import type { PublicLinkView, PublicPincodeLookup } from "@/modules/customer-order-links/public";
+import type { PublicLinkView } from "@/modules/customer-order-links/public";
 import { publicOrderLinkApiPath } from "@/modules/customer-order-links/schema";
 
 const formSchema = z.object({
@@ -121,6 +122,10 @@ export function CustomerOrderForm({
       pincode: "",
     },
   });
+
+  const pincodeValue = useWatch({ control: form.control, name: "pincode" });
+  const pinLookup = usePublicOrderPincodeLookup(linkRef, pincodeValue);
+  const pinBlocksSubmit = pinLookup.blocksAction;
 
   const heading = useMemo(() => {
     const name = link.data?.merchantName?.trim();
@@ -259,7 +264,12 @@ export function CustomerOrderForm({
         <p className="text-sm text-error">{form.formState.errors.root.message}</p>
       ) : null}
 
-      <Button type="submit" size="lg" className="h-12 w-full text-base" disabled={form.formState.isSubmitting}>
+      <Button
+        type="submit"
+        size="lg"
+        className="h-12 w-full text-base"
+        disabled={form.formState.isSubmitting || pinBlocksSubmit}
+      >
         {form.formState.isSubmitting ? "Submitting…" : "Submit"}
       </Button>
     </form>
@@ -280,23 +290,8 @@ function CustomerPincodeLookup({
   form: ReturnType<typeof useForm<FormValues>>;
 }) {
   const value = useWatch({ control: form.control, name: "pincode" });
-  const pincode = String(value ?? "").replace(/\D/g, "");
-  const ready = /^\d{6}$/.test(pincode);
-  const lookup = useQuery({
-    queryKey: ["public-order-pincode", linkRef, pincode],
-    queryFn: () => {
-      const base = publicOrderLinkApiPath(linkRef, "pincode");
-      if (!base) throw new Error("This link is not valid.");
-      const join = base.includes("?") ? "&" : "?";
-      return api<PublicPincodeLookup>(`${base}${join}pincode=${encodeURIComponent(pincode)}`);
-    },
-    enabled: ready,
-    staleTime: Infinity,
-    gcTime: 30 * 60 * 1000,
-    retry: false,
-  });
+  const { ready, office, hint } = usePublicOrderPincodeLookup(linkRef, String(value ?? ""));
 
-  const office = lookup.data?.offices?.[0];
   useEffect(() => {
     if (!office) return;
     if (office.city && form.getValues("city").trim() !== office.city) {
@@ -310,19 +305,7 @@ function CustomerPincodeLookup({
 
   if (!ready) return null;
 
-  return (
-    <PincodeLocationHint
-      loading={lookup.isPending}
-      error={
-        lookup.isError
-          ? lookup.error instanceof Error
-            ? lookup.error.message
-            : "Could not look up this pincode."
-          : null
-      }
-      offices={lookup.data?.offices}
-    />
-  );
+  return <PincodeLocationHint loading={hint.loading} error={hint.error} offices={hint.offices} />;
 }
 
 function Field({

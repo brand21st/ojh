@@ -2,15 +2,32 @@ export type IndiaPostDirectoryOffice = {
   name: string;
   city: string;
   state: string;
+  officeId?: string;
+  deliveryOfficeFlag?: boolean;
 };
+
+export type PincodeLookupStatus = "verified" | "invalid" | "unavailable";
 
 export type IndiaPostDirectoryLookup = {
   pincode: string;
   offices: IndiaPostDirectoryOffice[];
+  status: PincodeLookupStatus;
 };
 
+export type DirectoryOfficeSearchRow = {
+  office_id?: string | number | null;
+  office_name?: string | null;
+  name?: string | null;
+  city_name?: string | null;
+  city?: string | null;
+  state_name?: string | null;
+  state?: string | null;
+  delivery_office_flag?: boolean | null;
+};
+
+export type DirectoryOfficeSearch = (pincode: string) => Promise<DirectoryOfficeSearchRow[]>;
+
 const DIRECTORY_URL = "https://api.postalpincode.in/pincode/";
-const FALLBACK_DIRECTORY_URL = "https://api.pincodeapi.in/api/v1/pincode/";
 const LOOKUP_TIMEOUT_MS = 8_000;
 
 type PostalOffice = {
@@ -25,13 +42,6 @@ type PostalPincodeResponse = Array<{
   Status?: string;
   PostOffice?: PostalOffice[] | null;
 }>;
-
-type FallbackOffice = {
-  office_name?: string;
-  district?: string;
-  state?: string;
-  office_type?: string;
-};
 
 function text(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
@@ -57,14 +67,6 @@ function uniqueOffices(offices: IndiaPostDirectoryOffice[]) {
   return unique;
 }
 
-function officeRank(office: IndiaPostDirectoryOffice, officeType = "") {
-  const type = officeType.toUpperCase();
-  const name = office.name.toUpperCase();
-  if (type === "HO" || /\bG\.?P\.?O\.?\b/.test(name) || name.endsWith(" HO")) return 0;
-  if (type === "PO" || type === "SO" || name.endsWith(" SO") || name.endsWith(" S.O")) return 1;
-  return 2;
-}
-
 export function indiaPostDirectoryOfficesFromResponse(json: unknown): IndiaPostDirectoryOffice[] {
   const payload = Array.isArray(json) ? (json as PostalPincodeResponse)[0] : null;
   if (!payload || payload.Status !== "Success" || !Array.isArray(payload.PostOffice)) return [];
@@ -76,21 +78,30 @@ export function indiaPostDirectoryOfficesFromResponse(json: unknown): IndiaPostD
   return uniqueOffices(offices);
 }
 
-export function indiaPostDirectoryOfficesFromFallbackResponse(json: unknown): IndiaPostDirectoryOffice[] {
-  if (!json || typeof json !== "object") return [];
-  const payload = json as { success?: boolean; data?: { post_offices?: FallbackOffice[] | null } };
-  if (payload.success === false || !Array.isArray(payload.data?.post_offices)) return [];
-  const ranked: Array<{ office: IndiaPostDirectoryOffice; rank: number }> = [];
-  for (const row of payload.data.post_offices) {
-    const name = text(row?.office_name);
-    const city = text(row?.district) || name;
-    const state = text(row?.state);
+export function indiaPostDirectoryOfficesFromProvider(rows: DirectoryOfficeSearchRow[]): IndiaPostDirectoryOffice[] {
+  const offices: IndiaPostDirectoryOffice[] = [];
+  for (const row of rows) {
+    const name = text(row.office_name) || text(row.name);
+    const city = text(row.city_name) || text(row.city) || name;
+    const state = text(row.state_name) || text(row.state);
     if (!name && !city) continue;
-    const office = { name: name || city, city, state };
-    ranked.push({ office, rank: officeRank(office, text(row?.office_type)) });
+    const officeId = String(row.office_id ?? "").replace(/\D/g, "").slice(0, 8);
+    offices.push({
+      name: name || city,
+      city,
+      state,
+      ...(officeId ? { officeId } : {}),
+      ...(row.delivery_office_flag != null ? { deliveryOfficeFlag: Boolean(row.delivery_office_flag) } : {}),
+    });
   }
-  ranked.sort((a, b) => a.rank - b.rank);
-  return uniqueOffices(ranked.map((item) => item.office));
+  return uniqueOffices(offices);
+}
+
+function primaryAnsweredEmpty(json: unknown) {
+  const payload = Array.isArray(json) ? (json as PostalPincodeResponse)[0] : null;
+  if (!payload) return false;
+  const status = String(payload.Status ?? "");
+  return status === "Error" || status === "Success";
 }
 
 async function fetchDirectoryJson(url: string, fetchImpl: typeof fetch) {
@@ -103,28 +114,53 @@ async function fetchDirectoryJson(url: string, fetchImpl: typeof fetch) {
       headers: { Accept: "application/json" },
     });
     const json = await response.json().catch(() => null);
-    if (!response.ok) return null;
-    return json;
+    if (!response.ok) return { ok: false as const, json: null };
+    return { ok: true as const, json };
   } catch {
-    return null;
+    return { ok: false as const, json: null };
   } finally {
     clearTimeout(timer);
   }
 }
 
+async function fallbackOffices(pincode: string, searchPostOffices?: DirectoryOfficeSearch) {
+  if (!searchPostOffices) return { ran: false as const, offices: [] as IndiaPostDirectoryOffice[] };
+  try {
+    const rows = await searchPostOffices(pincode);
+    return { ran: true as const, offices: indiaPostDirectoryOfficesFromProvider(rows ?? []) };
+  } catch {
+    return { ran: true as const, failed: true as const, offices: [] as IndiaPostDirectoryOffice[] };
+  }
+}
+
 export async function lookupIndiaPostPincodeDirectory(
   rawPincode: string,
-  fetchImpl: typeof fetch = fetch
+  options: { fetchImpl?: typeof fetch; searchPostOffices?: DirectoryOfficeSearch } = {}
 ): Promise<IndiaPostDirectoryLookup> {
   const pincode = rawPincode.replace(/\D/g, "").slice(0, 6);
   if (!/^[1-9][0-9]{5}$/.test(pincode)) {
-    return { pincode, offices: [] };
+    return { pincode, offices: [], status: "invalid" };
   }
 
+  const fetchImpl = options.fetchImpl ?? fetch;
   const primary = await fetchDirectoryJson(`${DIRECTORY_URL}${pincode}`, fetchImpl);
-  const offices = indiaPostDirectoryOfficesFromResponse(primary);
-  if (offices.length) return { pincode, offices };
+  const primaryOffices = indiaPostDirectoryOfficesFromResponse(primary.json);
+  if (primaryOffices.length) {
+    return { pincode, offices: primaryOffices, status: "verified" };
+  }
 
-  const fallback = await fetchDirectoryJson(`${FALLBACK_DIRECTORY_URL}${pincode}`, fetchImpl);
-  return { pincode, offices: indiaPostDirectoryOfficesFromFallbackResponse(fallback) };
+  const fallback = await fallbackOffices(pincode, options.searchPostOffices);
+  if (fallback.offices.length) {
+    return { pincode, offices: fallback.offices, status: "verified" };
+  }
+  if (fallback.failed) {
+    return { pincode, offices: [], status: "unavailable" };
+  }
+  if (primary.ok && primaryAnsweredEmpty(primary.json)) {
+    return { pincode, offices: [], status: "invalid" };
+  }
+  if (!fallback.ran) {
+    return { pincode, offices: [], status: "unavailable" };
+  }
+  return { pincode, offices: [], status: "invalid" };
 }

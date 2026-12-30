@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { pincodeLocationFromLookup, pincodeLookupBlocksAction } from "@/components/address/india-post-pincode-autofill";
 import { PincodeLocationHint } from "@/components/address/pincode-location-hint";
 import { api } from "@/lib/hooks/use-api";
 import { INDIAN_STATES } from "@/lib/indian-states";
@@ -15,18 +16,9 @@ function listedState(value: string) {
   return INDIAN_STATES.find((state) => state.toLowerCase() === normalized) ?? value.trim();
 }
 
-export function StorePincodeLookup({
-  linkRef,
-  pincode,
-  onResolve,
-}: {
-  linkRef: StoreRef;
-  pincode: string;
-  onResolve: (city: string, state: string) => void;
-}) {
-  const digits = pincode.replace(/\D/g, "");
-  const ready = /^\d{6}$/.test(digits);
-  const resolvedRef = useRef("");
+export function usePublicOrderPincodeLookup(linkRef: StoreRef, rawPincode: string) {
+  const digits = String(rawPincode ?? "").replace(/\D/g, "").slice(0, 6);
+  const ready = /^[1-9][0-9]{5}$/.test(digits);
   const lookup = useQuery({
     queryKey: ["store-pincode", linkRef.workspace, linkRef.publicId, linkRef.token, digits],
     queryFn: () => {
@@ -40,8 +32,30 @@ export function StorePincodeLookup({
     gcTime: 30 * 60 * 1000,
     retry: false,
   });
-
   const office = lookup.data?.offices?.[0];
+  return {
+    ready,
+    pincode: digits,
+    lookup,
+    office,
+    verified: lookup.data?.status === "verified",
+    blocksAction: pincodeLookupBlocksAction(ready, lookup),
+    hint: pincodeLocationFromLookup(lookup),
+  };
+}
+
+export function StorePincodeLookup({
+  linkRef,
+  pincode,
+  onResolve,
+}: {
+  linkRef: StoreRef;
+  pincode: string;
+  onResolve: (city: string, state: string) => void;
+}) {
+  const { ready, pincode: digits, office, hint } = usePublicOrderPincodeLookup(linkRef, pincode);
+  const resolvedRef = useRef("");
+
   useEffect(() => {
     if (!office || resolvedRef.current === digits) return;
     resolvedRef.current = digits;
@@ -50,11 +64,5 @@ export function StorePincodeLookup({
 
   if (!ready) return null;
 
-  return (
-    <PincodeLocationHint
-      loading={lookup.isPending}
-      error={lookup.isError ? "Could not look up this PIN code." : null}
-      offices={lookup.data?.offices}
-    />
-  );
+  return <PincodeLocationHint loading={hint.loading} error={hint.error} offices={hint.offices} />;
 }

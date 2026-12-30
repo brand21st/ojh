@@ -7,6 +7,7 @@ import { extractIndiaMobileDigits } from "@/lib/phone/india-whatsapp";
 import { consumeAiCredit } from "@/modules/ai-credits/service";
 import { isAiAddressCheckEnabled } from "@/modules/automation/service";
 import { canonicalStateName } from "@/modules/ai-accountant/gst";
+import { lookupIndiaPostPincodeDirectory } from "@/lib/india-post/pincode-directory";
 import { wrapIndiaPostAddressLines } from "@/modules/india-post/address-lines";
 import { isIndiaPostAcceptedStatus } from "@/modules/india-post/booking-status";
 import { indiaPostIsEligibleBookingOffice, type IndiaPostOffice } from "@/modules/india-post/endpoints";
@@ -15,6 +16,8 @@ import {
   classifyStoredShippingAddress,
   pinOfficeStateConflict,
   formattingReviewOnly,
+  phoneOrPincodeIssue,
+  recipientSourceAdvisoryOnly,
   shippingAddressBookingBlock,
   validationPatchFromClassification,
   type AddressIssue,
@@ -33,8 +36,6 @@ const LOCALITY_TOKEN =
   /\b(nagar|layout|colony|enclave|vihar|puram|pally|palli|street|road|\brd\b|town|village|gram|ganj|bagh|market|bazaar|chowk|cross|extension|extn|society|residency|kunj|peta|palya)\b/i;
 const LANDMARK_TOKEN = /^(near|opp\.?|opposite|behind|beside|next to|landmark|adjacent|close to|nr\.?)\b/i;
 const UNIT_CODE = /^(?:[a-z]\d{1,4}[a-z]?|\d{1,3}[a-z])$/i;
-const HAS_NUMBER = /\d|\p{Nd}/u;
-
 const pinOfficeCache = new Map<string, { at: number; offices: IndiaPostOffice[] }>();
 
 export type PrebookingUiStatus =
@@ -182,15 +183,39 @@ export function cityAlignedToPin(city: string, offices: IndiaPostOffice[]) {
   const eligible = offices.filter(
     (office) => indiaPostIsEligibleBookingOffice(office) && collapse(office.city_name)
   );
-  if (!eligible.length) return null;
+  const pool = eligible.length
+    ? eligible
+    : offices.filter((office) => collapse(office.city_name));
+  if (!pool.length) return null;
   const wanted = collapse(city).toLocaleLowerCase();
-  if (wanted && eligible.some((office) => sameAddressText(office.city_name || "", city))) return null;
-  const cities = distinctPlaceNames(eligible.map((office) => office.city_name || ""));
-  const states = distinctPlaceNames(eligible.map((office) => office.state_name || ""));
+  if (wanted && pool.some((office) => sameAddressText(office.city_name || "", city))) return null;
+  const cities = distinctPlaceNames(pool.map((office) => office.city_name || ""));
+  const states = distinctPlaceNames(pool.map((office) => office.state_name || ""));
   if (cities.length !== 1 || states.length > 1) return null;
   const nextCity = cities[0];
   if (!nextCity || sameAddressText(nextCity, city)) return null;
   return { city: nextCity, ...(states[0] ? { state: states[0] } : {}) };
+}
+
+/**
+ * The state for this PIN, when every eligible office names the same state.
+ * An empty or conflicting entered state is replaced. The PIN is never changed.
+ * Mixed office states return null so the merchant chooses in the full editor.
+ */
+export function stateAlignedToPin(state: string, offices: IndiaPostOffice[]) {
+  const eligible = offices.filter(
+    (office) => indiaPostIsEligibleBookingOffice(office) && collapse(office.state_name)
+  );
+  const pool = eligible.length
+    ? eligible
+    : offices.filter((office) => collapse(office.state_name));
+  const states = distinctPlaceNames(pool.map((office) => office.state_name || ""));
+  if (states.length !== 1) return null;
+  const next = states[0];
+  if (!next) return null;
+  const entered = collapse(state);
+  if (entered && !pinOfficeStateConflict(entered, next)) return null;
+  return { state: next };
 }
 
 /** Street lines still need the model. A clean or invalid address does not. */
@@ -349,6 +374,7 @@ export function formattingSuggestion(address: StoredShippingFields) {
   }
   if (!removed && !messy) return null;
   const wrapped = wrapIndiaPostAddressLines(kept.join(", "));
+  if (wrapped.overflow) return null;
   const next = [wrapped.line1, wrapped.line2 ?? "", wrapped.line3 ?? ""];
   if (next.every((line, index) => collapse(line) === original[index])) return null;
   return {
@@ -362,28 +388,25 @@ export function formattingSuggestion(address: StoredShippingFields) {
   };
 }
 
-function missingHouse(address: StoredShippingFields) {
-  const line1 = collapse(address.line1);
-  if (!line1) return false;
-  if (HAS_NUMBER.test(line1) || HOUSE_TOKEN.test(line1)) return false;
-  const tokens = line1.split(" ").filter(Boolean);
-  const city = collapse(address.city).toLocaleLowerCase();
-  const state = collapse(address.state).toLocaleLowerCase();
-  const samePlace = line1.toLocaleLowerCase() === city || line1.toLocaleLowerCase() === state;
-  return tokens.length < 2 || samePlace;
-}
-
-export async function lookupDestinationOffices(search: SearchPostOffices, pincode: string) {
+export async function lookupDestinationOffices(search: SearchPostOffices | undefined, pincode: string) {
   const pin = pincode.replace(/\D/g, "").slice(0, 6);
   const cached = pinOfficeCache.get(pin);
-  if (cached && Date.now() - cached.at < PIN_CACHE_MS) return { ok: true as const, offices: cached.offices };
-  try {
-    const offices = await search(pin);
-    pinOfficeCache.set(pin, { at: Date.now(), offices });
-    return { ok: true as const, offices };
-  } catch {
-    return { ok: false as const, offices: [] as IndiaPostOffice[] };
+  if (cached && Date.now() - cached.at < PIN_CACHE_MS) {
+    return { status: "verified" as const, offices: cached.offices };
   }
+  const result = await lookupIndiaPostPincodeDirectory(pin, { searchPostOffices: search });
+  if (result.status !== "verified") {
+    return { status: result.status, offices: [] as IndiaPostOffice[] };
+  }
+  const offices: IndiaPostOffice[] = result.offices.map((office) => ({
+    office_id: office.officeId,
+    office_name: office.name,
+    city_name: office.city,
+    state_name: office.state,
+    delivery_office_flag: office.deliveryOfficeFlag,
+  }));
+  pinOfficeCache.set(pin, { at: Date.now(), offices });
+  return { status: "verified" as const, offices };
 }
 
 function contactFromStored(address: StoredShippingFields): NormalizedShopifyShipping {
@@ -451,9 +474,10 @@ export async function assessPrebookingAddress(
   }
   const fitted = wrapIndiaPostAddressLines(current.line1, current.line2, current.line3, current.city);
   if (
-    fitted.line1 !== collapse(current.line1) ||
-    (fitted.line2 ?? "") !== collapse(current.line2) ||
-    (fitted.line3 ?? "") !== collapse(current.line3)
+    !fitted.overflow &&
+    (fitted.line1 !== collapse(current.line1) ||
+      (fitted.line2 ?? "") !== collapse(current.line2) ||
+      (fitted.line3 ?? "") !== collapse(current.line3))
   ) {
     current = { ...current, line1: fitted.line1, line2: fitted.line2 ?? "", line3: fitted.line3 ?? "" };
     autoCorrected = true;
@@ -461,21 +485,14 @@ export async function assessPrebookingAddress(
   const classified = classifyStoredShippingAddress(current);
   const issues: PrebookingIssue[] = classified.issues.map((issue) => ({ ...issue, field: issue.field || "address" }));
   let status: AddressValidationStatus = classified.status;
-  if (status !== "INVALID" && missingHouse(current)) {
-    status = "NEEDS_REVIEW";
-    issues.push({
-      code: "missing_house",
-      field: "line1",
-      message: "House or building details look missing from address line 1.",
-      blocking: false,
-    });
-  }
 
   const pin = collapse(current.pincode);
   const pinReady = /^[1-9][0-9]{5}$/.test(pin);
-  if (status !== "INVALID" && pinReady && options?.searchPostOffices) {
-    const lookup = await lookupDestinationOffices(options.searchPostOffices, pin);
-    if (!lookup.ok) {
+  let pinLookupDown = false;
+  if (status !== "INVALID" && pinReady) {
+    const lookup = await lookupDestinationOffices(options?.searchPostOffices, pin);
+    if (lookup.status === "unavailable") {
+      pinLookupDown = true;
       status = "VALIDATION_UNAVAILABLE";
       issues.push({
         code: "pin_unavailable",
@@ -483,7 +500,16 @@ export async function assessPrebookingAddress(
         message: "India Post PIN verification is temporarily unavailable. Retry the address check.",
         blocking: true,
       });
+      logInfo("prebooking.pin_lookup_unavailable", {
+        addressId: address.id ?? null,
+        pincode: pin,
+      });
     } else {
+      const alignedState = stateAlignedToPin(collapse(current.state) || "", lookup.offices);
+      if (alignedState && !sameAddressText(alignedState.state, collapse(current.state) || "")) {
+        current = { ...current, state: alignedState.state };
+        autoCorrected = true;
+      }
       const offices = assessDestinationOffices(collapse(current.state), collapse(current.city), lookup.offices);
       if (offices.status === "INVALID") {
         status = "INVALID";
@@ -513,8 +539,8 @@ export async function assessPrebookingAddress(
   });
   const wantAi =
     Boolean(options?.allowAi) &&
+    !pinLookupDown &&
     status !== "INVALID" &&
-    status !== "VALIDATION_UNAVAILABLE" &&
     (lineLengthBroken || classified.needsAi || (!autoCorrected && Boolean(formatting)));
   if (wantAi) {
     try {
@@ -523,8 +549,10 @@ export async function assessPrebookingAddress(
       const usage: { inputTokens?: number; outputTokens?: number; model?: string } = {};
       const suggestion = await requestAiAddressSuggestion(contact, undefined, usage);
       const applied = suggestion ? applyAiAddressSuggestion(contact, suggestion) : null;
-      if (applied) {
-        const wrapped = wrapIndiaPostAddressLines(applied.line1, applied.line2, applied.line3, applied.city);
+      const wrapped = applied
+        ? wrapIndiaPostAddressLines(applied.line1, applied.line2, applied.line3, applied.city)
+        : null;
+      if (applied && wrapped && !wrapped.overflow) {
         const lines = { line1: wrapped.line1, line2: wrapped.line2 ?? "", line3: wrapped.line3 ?? "" };
         const changed =
           streetLines(lines).join("|") !== streetLines(contact).join("|") ||
@@ -554,22 +582,6 @@ export async function assessPrebookingAddress(
             source = "ai";
             autoCorrected = true;
           }
-        } else if (changed || applied.status !== "READY" || suggestion?.needs_review) {
-          status = status === "VALIDATION_UNAVAILABLE" ? status : "NEEDS_REVIEW";
-          issues.push({
-            code: "ai_formatting",
-            field: "line1",
-            message: suggestion?.warnings?.[0] || suggestion?.changes?.[0] || "AI suggested an address cleanup. Review it before booking.",
-            blocking: false,
-            suggestion: {
-              line1: lines.line1,
-              line2: lines.line2,
-              line3: lines.line3,
-              city: applied.city,
-              state: applied.state,
-              pincode: applied.pincode,
-            },
-          });
         } else {
           source = alreadyAi || applied.source === "ai" ? "ai" : source;
         }
@@ -625,7 +637,11 @@ export async function refreshAddressPrebooking(
     input.address.address_validation_fingerprint === fingerprint &&
     reusable &&
     !packed &&
-    !(stored === "NEEDS_REVIEW" && formattingReviewOnly(input.address.address_validation_errors)) &&
+    !(
+      stored === "NEEDS_REVIEW" &&
+      (formattingReviewOnly(input.address.address_validation_errors) ||
+        recipientSourceAdvisoryOnly(input.address.address_validation_errors))
+    ) &&
     !stalePinCityReview(input.address.address_validation_errors) &&
     !(wantsAi && !alreadyAi)
   ) {
@@ -688,6 +704,47 @@ export async function refreshAddressPrebooking(
   };
 }
 
+const PIN_VERIFICATION_CODES = new Set(["pin_not_found", "pin_state_mismatch", "pin_unavailable", "invalid_pincode", "INVALID_PINCODE"]);
+
+function pinIssueFromAddress(address: StoredShippingFields) {
+  const errors = Array.isArray(address.address_validation_errors) ? address.address_validation_errors : [];
+  return errors.find((issue) => {
+    const code = String((issue as { code?: unknown }).code ?? "");
+    return PIN_VERIFICATION_CODES.has(code) || phoneOrPincodeIssue(issue);
+  });
+}
+
+function pinVerificationRetryable(address: StoredShippingFields) {
+  const stored = String(address.address_validation_status ?? "").toUpperCase();
+  if (stored === "VALIDATION_UNAVAILABLE") return true;
+  const errors = Array.isArray(address.address_validation_errors) ? address.address_validation_errors : [];
+  return errors.some((issue) => String((issue as { code?: unknown }).code ?? "") === "pin_unavailable");
+}
+
+function pinVerificationBookingBlock(address: StoredShippingFields) {
+  const stored = String(address.address_validation_status ?? "").toUpperCase();
+  const pin = collapse(address.pincode);
+  if (!/^[1-9][0-9]{5}$/.test(pin)) {
+    return {
+      retryable: false,
+      message: "Enter a valid 6-digit PIN code before India Post booking.",
+    };
+  }
+  if (stored === "VALIDATION_UNAVAILABLE" || stored === "INVALID") {
+    const issue = pinIssueFromAddress(address);
+    const code = String((issue as { code?: unknown } | undefined)?.code ?? "");
+    if (PIN_VERIFICATION_CODES.has(code) || stored === "VALIDATION_UNAVAILABLE") {
+      return {
+        retryable: stored === "VALIDATION_UNAVAILABLE" || code === "pin_unavailable",
+        message:
+          String((issue as { message?: unknown } | undefined)?.message ?? "").trim() ||
+          "This PIN code was not found by India Post. Check the PIN and try again.",
+      };
+    }
+  }
+  return null;
+}
+
 /** PostBus address review applies to store orders. Manual and other sources book as entered. */
 export function commerceAddressReviewRequired(source?: string | null) {
   const value = String(source ?? "").trim().toUpperCase();
@@ -713,26 +770,24 @@ export async function gateAddressForBooking(
     };
   }
   const knownSource = String(input.orderSource ?? "").trim();
-  if (knownSource && !commerceAddressReviewRequired(knownSource)) {
-    return { ok: true as const, retryable: false, message: null, address: input.address };
-  }
   const address = await refreshAddressPrebooking(supabase, {
     organizationId: input.organizationId,
     address: input.address,
     searchPostOffices: input.searchPostOffices,
-    allowAi: input.allowAi ?? false,
+    allowAi: commerceAddressReviewRequired(knownSource) ? (input.allowAi ?? false) : false,
   });
-  const status = String(address.address_validation_status ?? "").toUpperCase();
-  if (status === "VALIDATION_UNAVAILABLE") {
-    return {
-      ok: false as const,
-      retryable: true,
-      message: shippingAddressBookingBlock(address) || "India Post PIN verification is temporarily unavailable.",
-      address,
-    };
+  const pinBlock = pinVerificationBookingBlock(address);
+  if (pinBlock) {
+    return { ok: false as const, retryable: pinBlock.retryable, message: pinBlock.message, address };
+  }
+  if (knownSource && !commerceAddressReviewRequired(knownSource)) {
+    return { ok: true as const, retryable: false, message: null, address };
   }
   const block = shippingAddressBookingBlock(address);
-  if (block) return { ok: false as const, retryable: false, message: block, address };
+  if (block) {
+    const retryable = pinVerificationRetryable(address);
+    return { ok: false as const, retryable, message: block, address };
+  }
   return { ok: true as const, retryable: false, message: null, address };
 }
 
@@ -826,7 +881,8 @@ function orderResult(row: PrebookingOrderRow, address: StoredShippingFields | nu
     reviewApplies && Array.isArray(address?.address_validation_errors)
       ? (address.address_validation_errors as PrebookingIssue[])
       : [];
-  const issues = [...storedIssues, ...extra].filter((issue) => issue && (issue.message || issue.code));
+  const keptStored = storedIssues.filter((issue) => phoneOrPincodeIssue(issue));
+  const issues = [...keptStored, ...extra].filter((issue) => issue && (issue.message || issue.code));
   const status = !reviewApplies
     ? extra.some((issue) => issue.blocking)
       ? "fix_required"
@@ -838,13 +894,17 @@ function orderResult(row: PrebookingOrderRow, address: StoredShippingFields | nu
           ? "validation_unavailable"
           : "fix_required"
         : prebookingUiStatus(address?.address_validation_status, address?.address_validation_fingerprint, current);
+  const shown =
+    reviewApplies && !extra.some((issue) => issue.blocking) && !keptStored.length && status !== "validation_unavailable"
+      ? "ready"
+      : status;
   return {
     orderId: row.id,
     orderNumber: String(row.order_number ?? ""),
     customerName: customerNameOf(row) || collapse(address?.name),
     source: String(row.source ?? ""),
-    status,
-    blocking: status !== "ready",
+    status: shown,
+    blocking: shown !== "ready",
     fingerprint: String(address?.address_validation_fingerprint ?? current),
     issues,
     address: addressView(address),

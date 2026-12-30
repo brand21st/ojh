@@ -4,7 +4,15 @@ import path from "path";
 export default defineConfig({
   test: {
     environment: "node",
-    exclude: ["**/node_modules/**", "**/.next/**", "**/.next-verify/**", "**/dist/**", "**/.kilo/**", "**/.worktrees/**"],
+    exclude: [
+      "**/node_modules/**",
+      "**/.next/**",
+      "**/.next-verify/**",
+      "**/dist/**",
+      "**/.kilo/**",
+      "**/.worktrees/**",
+      "**/.claude/worktrees/**",
+    ],
   },
   resolve: {
     alias: {

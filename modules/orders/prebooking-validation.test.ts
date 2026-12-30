@@ -4,6 +4,36 @@ const validateOrdersForBooking = vi.hoisted(() => vi.fn());
 vi.mock("@/modules/india-post/bulk-booking", () => ({
   validateOrdersForBooking,
 }));
+vi.mock("@/lib/india-post/pincode-directory", () => ({
+  lookupIndiaPostPincodeDirectory: async (
+    raw: string,
+    options?: { searchPostOffices?: (pin: string) => Promise<Array<Record<string, unknown>>> }
+  ) => {
+    const pincode = String(raw).replace(/\D/g, "").slice(0, 6);
+    if (!/^[1-9][0-9]{5}$/.test(pincode)) return { pincode, offices: [], status: "invalid" };
+    const search = options?.searchPostOffices;
+    if (!search) return { pincode, offices: [], status: "unavailable" };
+    try {
+      const rows = await search(pincode);
+      const offices = (rows ?? [])
+        .map((row) => {
+          const officeId = String(row.office_id ?? "").replace(/\D/g, "").slice(0, 8);
+          return {
+            name: String(row.office_name ?? row.name ?? "").trim(),
+            city: String(row.city_name ?? row.city ?? "").trim(),
+            state: String(row.state_name ?? row.state ?? "").trim(),
+            ...(officeId ? { officeId } : {}),
+            ...(row.delivery_office_flag != null ? { deliveryOfficeFlag: Boolean(row.delivery_office_flag) } : {}),
+          };
+        })
+        .filter((office) => office.name || office.city);
+      if (offices.length) return { pincode, offices, status: "verified" };
+      return { pincode, offices: [], status: "invalid" };
+    } catch {
+      return { pincode, offices: [], status: "unavailable" };
+    }
+  },
+}));
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { TenantContext } from "@/lib/api/context";
 import { AppError, ERROR_CODES } from "@/lib/api/errors";
@@ -21,7 +51,8 @@ import {
   precheckOrders,
   refreshAddressPrebooking,
 } from "@/modules/orders/prebooking-validation";
-import type { StoredShippingFields } from "@/modules/shopify/shipping-contact";
+import { needsContactCorrection } from "@/modules/orders/contact-correction";
+import { shippingAddressBookingBlock, type StoredShippingFields } from "@/modules/shopify/shipping-contact";
 
 vi.mock("@/modules/shopify/address-ai", () => ({
   requestAiAddressSuggestion: vi.fn(),
@@ -88,10 +119,10 @@ describe("pre-booking address checks", () => {
     expect(result.issues.filter((issue) => issue.blocking)).toEqual([]);
   });
 
-  it("blocks a missing customer name", async () => {
+  it("does not block a missing customer name when the phone and PIN are valid", async () => {
     const result = await assessPrebookingAddress(address({ name: "" }), { searchPostOffices: search([office()]) });
-    expect(result.status).toBe("INVALID");
-    expect(result.issues.some((issue) => issue.code === "missing_name")).toBe(true);
+    expect(result.status).toBe("READY");
+    expect(result.issues.some((issue) => issue.code === "missing_name")).toBe(false);
   });
 
   it("blocks an invalid mobile number", async () => {
@@ -107,12 +138,28 @@ describe("pre-booking address checks", () => {
     expect(lookup).not.toHaveBeenCalled();
   });
 
-  it("blocks a PIN and state mismatch", async () => {
+  it("aligns the state when every India Post office names one state and keeps the PIN", async () => {
     clearDestinationPinCache();
-    const result = await assessPrebookingAddress(address({ state: "Tamil Nadu" }), {
+    const result = await assessPrebookingAddress(address({ state: "Tamil Nadu", pincode: "673121" }), {
       searchPostOffices: search([office({ state_name: "Kerala" })]),
     });
+    expect(result.status).toBe("READY");
+    expect(result.address.state).toBe("Kerala");
+    expect(result.address.pincode).toBe("673121");
+    expect(result.issues.some((issue) => issue.code === "pin_state_mismatch")).toBe(false);
+  });
+
+  it("keeps a PIN-state mismatch when the offices do not agree on one state", async () => {
+    clearDestinationPinCache();
+    const result = await assessPrebookingAddress(address({ state: "Tamil Nadu" }), {
+      searchPostOffices: search([
+        office({ office_id: "1", state_name: "Kerala", city_name: "Kalpetta" }),
+        office({ office_id: "2", state_name: "Karnataka", city_name: "Mangalore" }),
+      ]),
+    });
     expect(result.status).toBe("INVALID");
+    expect(result.address.state).toBe("Tamil Nadu");
+    expect(result.address.pincode).toBe("673121");
     expect(result.issues.some((issue) => issue.code === "pin_state_mismatch")).toBe(true);
   });
 
@@ -231,10 +278,10 @@ describe("pre-booking address checks", () => {
     expect(suggestion?.line1).not.toMatch(/,\s*,/);
   });
 
-  it("flags a very long address for review", async () => {
+  it("keeps a very long address bookable when the phone and PIN are valid", async () => {
     const result = await assessPrebookingAddress(address({ line1: "X".repeat(250) }));
-    expect(result.status).toBe("NEEDS_REVIEW");
-    expect(result.issues.some((issue) => issue.code === "address_too_long")).toBe(true);
+    expect(result.status).toBe("READY");
+    expect(result.issues.some((issue) => issue.code === "address_too_long" || issue.code === "missing_house")).toBe(false);
   });
 
   it("keeps Malayalam characters in a formatting suggestion", () => {
@@ -243,13 +290,13 @@ describe("pre-booking address checks", () => {
     expect(suggestion?.line1).toContain("മെയിൻ റോഡ്");
   });
 
-  it("asks for house details when line 1 is only the city", async () => {
+  it("does not ask for house details when the phone and PIN are valid", async () => {
     clearDestinationPinCache();
     const result = await assessPrebookingAddress(address({ line1: "Kalpetta" }), {
       searchPostOffices: search([office()]),
     });
-    expect(result.status).toBe("NEEDS_REVIEW");
-    expect(result.issues.some((issue) => issue.code === "missing_house")).toBe(true);
+    expect(result.status).toBe("READY");
+    expect(result.issues.some((issue) => issue.code === "missing_house")).toBe(false);
   });
 
   it("keeps the deterministic result when AI times out", async () => {
@@ -264,12 +311,17 @@ describe("pre-booking address checks", () => {
     expect(result.issues.some((issue) => issue.code === "ai_formatting")).toBe(false);
   });
 
-  it("marks the PIN check unavailable when India Post fails", async () => {
+  it("blocks booking when India Post PIN lookup fails", async () => {
     clearDestinationPinCache();
-    const result = await assessPrebookingAddress(address(), {
-      searchPostOffices: search(new Error("timeout")),
-    });
+    const { requestAiAddressSuggestion } = await import("@/modules/shopify/address-ai");
+    vi.mocked(requestAiAddressSuggestion).mockClear();
+    const result = await assessPrebookingAddress(
+      address({ line1: "Near, Temple, Market, School, Hospital, Bank, Bus, Stand" }),
+      { searchPostOffices: search(new Error("timeout")), allowAi: true }
+    );
     expect(result.status).toBe("VALIDATION_UNAVAILABLE");
+    expect(result.issues.some((issue) => issue.code === "pin_unavailable")).toBe(true);
+    expect(requestAiAddressSuggestion).not.toHaveBeenCalled();
   });
 
   it("accepts a PIN that has post offices even when the city name differs", () => {
@@ -357,6 +409,18 @@ describe("pre-booking address checks", () => {
     const result = assessDestinationOffices("Tamil Nadu", "Chengalpattu", []);
     expect(result.status).toBe("INVALID");
     expect(result.message).toMatch(/PIN code was not found/i);
+  });
+
+  it("treats an empty India Post office list as an invalid PIN", async () => {
+    clearDestinationPinCache();
+    const lookup = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([office()]);
+    const empty = await assessPrebookingAddress(address(), { searchPostOffices: lookup });
+    expect(empty.status).toBe("INVALID");
+    expect(empty.issues.some((issue) => issue.code === "pin_not_found")).toBe(true);
+    const retried = await assessPrebookingAddress(address(), { searchPostOffices: lookup });
+    expect(retried.status).toBe("READY");
+    expect(retried.issues.some((issue) => issue.code === "pin_not_found")).toBe(false);
+    expect(lookup).toHaveBeenCalledTimes(2);
   });
 
   it("rewrites a cached READY address when premises sit on line 2", async () => {
@@ -588,7 +652,7 @@ describe("pre-booking address checks", () => {
     expect(requestAiAddressSuggestion).not.toHaveBeenCalled();
   });
 
-  it("blocks booking when PIN verification is down and does not require a barcode", async () => {
+  it("blocks booking when PIN verification is down", async () => {
     clearDestinationPinCache();
     const supabase = {
       from() {
@@ -607,12 +671,99 @@ describe("pre-booking address checks", () => {
     } as unknown as SupabaseClient;
     const gate = await gateAddressForBooking(supabase, {
       organizationId: "org-1",
-      address: address(),
+      address: address({
+        address_validation_status: "VALIDATION_UNAVAILABLE",
+        address_validation_errors: [
+          {
+            code: "pin_unavailable",
+            field: "pincode",
+            message: "India Post PIN verification is temporarily unavailable. Retry the address check.",
+            blocking: true,
+          },
+        ],
+      }),
       searchPostOffices: search(new Error("down")),
       allowAi: false,
+      orderSource: "SHOPIFY",
     });
     expect(gate.ok).toBe(false);
     expect(gate.retryable).toBe(true);
+    expect(gate.message).toMatch(/temporarily unavailable/i);
+  });
+
+  it("blocks a stored PIN outage even when the live phone and PIN format are valid", () => {
+    expect(
+      shippingAddressBookingBlock(
+        address({
+          address_validation_status: "VALIDATION_UNAVAILABLE",
+          address_validation_errors: [
+            {
+              code: "pin_unavailable",
+              field: "pincode",
+              message: "India Post PIN verification is temporarily unavailable. Retry the address check.",
+              blocking: true,
+            },
+          ],
+        })
+      )
+    ).toMatch(/unavailable/i);
+  });
+
+  it("still blocks a PIN-state mismatch when India Post returns offices", async () => {
+    clearDestinationPinCache();
+    const supabase = {
+      from() {
+        return {
+          update() {
+            return this;
+          },
+          eq() {
+            return this;
+          },
+          then(resolve: (value: unknown) => unknown) {
+            return Promise.resolve({ error: null }).then(resolve);
+          },
+        };
+      },
+    } as unknown as SupabaseClient;
+    const gate = await gateAddressForBooking(supabase, {
+      organizationId: "org-1",
+      address: address({ state: "Tamil Nadu" }),
+      searchPostOffices: search([
+        office({ office_id: "1", state_name: "Kerala", city_name: "Kalpetta" }),
+        office({ office_id: "2", state_name: "Karnataka", city_name: "Mangalore" }),
+      ]),
+      orderSource: "SHOPIFY",
+    });
+    expect(gate.ok).toBe(false);
+    expect(gate.message).toMatch(/state/i);
+  });
+
+  it("still blocks a bad phone when PIN verification is down", async () => {
+    clearDestinationPinCache();
+    const supabase = {
+      from() {
+        return {
+          update() {
+            return this;
+          },
+          eq() {
+            return this;
+          },
+          then(resolve: (value: unknown) => unknown) {
+            return Promise.resolve({ error: null }).then(resolve);
+          },
+        };
+      },
+    } as unknown as SupabaseClient;
+    const gate = await gateAddressForBooking(supabase, {
+      organizationId: "org-1",
+      address: address({ phone: "12345" }),
+      searchPostOffices: search(new Error("down")),
+      orderSource: "SHOPIFY",
+    });
+    expect(gate.ok).toBe(false);
+    expect(gate.message).toMatch(/mobile|phone/i);
   });
 
   it("recognizes an India Post address rejection without treating a weight error as one", () => {
@@ -629,11 +780,25 @@ describe("pre-booking address checks", () => {
     expect(commerceAddressReviewRequired("EXCEL")).toBe(false);
   });
 
-  it("lets a manual order book when house details look missing", async () => {
-    const searchPostOffices = vi.fn(async () => {
-      throw new Error("address review should not run");
-    });
-    const gate = await gateAddressForBooking({} as SupabaseClient, {
+  it("lets a manual order book when house details look missing if the PIN is verified", async () => {
+    clearDestinationPinCache();
+    const searchPostOffices = search([office()]);
+    const supabase = {
+      from() {
+        return {
+          update() {
+            return this;
+          },
+          eq() {
+            return this;
+          },
+          then(resolve: (value: unknown) => unknown) {
+            return Promise.resolve({ error: null }).then(resolve);
+          },
+        };
+      },
+    } as unknown as SupabaseClient;
+    const gate = await gateAddressForBooking(supabase, {
       organizationId: "org-1",
       address: address({ line1: "Kalpetta" }),
       searchPostOffices,
@@ -641,10 +806,10 @@ describe("pre-booking address checks", () => {
     });
     expect(gate.ok).toBe(true);
     expect(gate.message).toBeNull();
-    expect(searchPostOffices).not.toHaveBeenCalled();
+    expect(searchPostOffices).toHaveBeenCalled();
   });
 
-  it("still blocks a Shopify order when house details are missing from line 1", async () => {
+  it("books a Shopify order when house details are missing and the phone and PIN are valid", async () => {
     clearDestinationPinCache();
     const supabase = {
       from() {
@@ -668,8 +833,8 @@ describe("pre-booking address checks", () => {
       allowAi: false,
       orderSource: "SHOPIFY",
     });
-    expect(gate.ok).toBe(false);
-    expect(gate.message).toMatch(/House or building details look missing from address line 1/);
+    expect(gate.ok).toBe(true);
+    expect(gate.message).toBeNull();
   });
 
   it("treats a stored address review as ready for manual orders and keeps it for Shopify", async () => {
@@ -730,7 +895,55 @@ describe("pre-booking address checks", () => {
     const shop = result.orders.find((order) => order.orderId === "shop-1");
     expect(manual?.status).toBe("ready");
     expect(manual?.issues.some((issue) => issue.code === "missing_house")).toBe(false);
-    expect(shop?.status).toBe("needs_review");
-    expect(shop?.issues.some((issue) => issue.code === "missing_house")).toBe(true);
+    expect(shop?.status).toBe("ready");
+    expect(shop?.issues.some((issue) => issue.code === "missing_house")).toBe(false);
+  });
+
+  it("treats a buyer-phone note as ready when the name, number, and PIN are valid", async () => {
+    const noted = {
+      ...address(),
+      address_validation_status: "NEEDS_REVIEW",
+      address_validation_errors: [
+        {
+          code: "phone_not_recipient",
+          field: "address",
+          message: "Mobile number may belong to the buyer rather than the shipping recipient.",
+          blocking: false,
+        },
+      ],
+    };
+    const rows = [
+      {
+        id: "shop-note",
+        order_number: "#14599",
+        source: "SHOPIFY",
+        customers: { name: "Sanu C Jacob" },
+        shipments: [{ status: "DRAFT", weight_grams: 500, length_cm: 20, width_cm: 15, height_cm: 10 }],
+        shipping_address: noted,
+      },
+    ];
+    const supabase = {
+      from() {
+        return {
+          select() {
+            return this;
+          },
+          eq() {
+            return this;
+          },
+          in() {
+            return Promise.resolve({ data: rows, error: null });
+          },
+        };
+      },
+    } as unknown as SupabaseClient;
+    validateOrdersForBooking.mockResolvedValue({
+      rows: [{ orderId: "shop-note", valid: true, issues: [] }],
+      issues: [],
+    });
+    const result = await precheckOrders(supabase, ctx, ["shop-note"], { allowAi: false });
+    expect(result.orders[0]?.status).toBe("ready");
+    expect(result.orders[0]?.issues.some((issue) => issue.code === "phone_not_recipient")).toBe(false);
+    expect(needsContactCorrection(result.orders[0]?.issues ?? [])).toBe(false);
   });
 });
